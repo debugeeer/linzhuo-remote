@@ -61,7 +61,13 @@ func TestInteractiveEndToEnd(t *testing.T) {
 		isDirectLAN: func(_, _ netip.Addr) bool { return true },
 		onSession:   func(connected bool, _ string) { events <- connected },
 	}}
-	server.Config.Handler = http.HandlerFunc(h.requestApproval)
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		source, ok := localRequester(w, r)
+		if !ok {
+			return
+		}
+		h.requestInteractive(w, r, service.Address, source)
+	})
 	server.StartTLS()
 	peer := service
 	peer.Token = ""
@@ -170,7 +176,11 @@ func TestInteractiveServiceRefusals(t *testing.T) {
 				req.Header.Set(interactiveHeader, "1")
 			}
 			w := httptest.NewRecorder()
-			h.requestApproval(w, req)
+			if tc.name == "elevated app" {
+				h.requestApproval(w, req)
+			} else {
+				h.requestInteractive(w, req, local, netip.MustParseAddr("192.168.0.13"))
+			}
 			if w.Code != tc.status || called != tc.prompt || h.grant != nil || h.pending != nil {
 				t.Fatalf("status=%d prompt=%v", w.Code, called)
 			}
@@ -190,5 +200,38 @@ func TestInteractiveServiceRefusals(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDirectLANUnattendedServiceConnectsWithoutPairing(t *testing.T) {
+	local := netip.MustParseAddrPort("192.168.10.48:48731")
+	invite, _, err := pairing.New(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &host{ctx: t.Context(), invite: invite, options: Options{
+		approvals: true, serviceMode: true, requireInvite: true,
+		isDirectLAN: func(_, _ netip.Addr) bool { return true },
+	}}
+	req := httptest.NewRequest(http.MethodPost, "/request", strings.NewReader(`{"name":"Host"}`))
+	req.RemoteAddr = "192.168.10.47:55440"
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.requestApproval(w, req)
+	if w.Code != http.StatusOK || h.grant == nil {
+		t.Fatalf("direct LAN unattended service should grant without pairing: status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	hOverlay := &host{ctx: t.Context(), invite: invite, options: Options{
+		approvals: true, serviceMode: true, requireInvite: true,
+		isDirectLAN: func(_, _ netip.Addr) bool { return false },
+	}}
+	req2 := httptest.NewRequest(http.MethodPost, "/request", strings.NewReader(`{"name":"Remote"}`))
+	req2.RemoteAddr = "100.64.0.2:55440"
+	req2.Header.Set("Content-Type", "application/json")
+	w2 := httptest.NewRecorder()
+	hOverlay.requestApproval(w2, req2)
+	if w2.Code != http.StatusForbidden {
+		t.Fatalf("overlay unattended service should still require invite: status=%d", w2.Code)
 	}
 }

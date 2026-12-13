@@ -134,19 +134,15 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 	if !local.IsValid() {
 		local = h.invite.Address
 	}
-	if h.options.requireInvite {
-		if h.options.serviceMode {
-			h.requestInteractive(w, r, local, source)
-			return
-		}
-		signaling.Error(w, http.StatusForbidden, "此设备需要机主提供的配对链接")
-		return
-	}
 	directLANCheck := h.options.isDirectLAN
 	if directLANCheck == nil {
 		directLANCheck = netinfo.IsDirectLANPeer
 	}
 	directLAN := directLANCheck(local.Addr(), source)
+	if h.options.requireInvite && !(h.options.serviceMode && directLAN) {
+		signaling.Error(w, http.StatusForbidden, "此设备需要机主提供的配对链接")
+		return
+	}
 	needsConfirm := h.options.confirmRequests || !directLAN
 	peerLink := ""
 	if !directLAN {
