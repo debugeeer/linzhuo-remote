@@ -95,6 +95,11 @@ begin
   if not GetVersionNumbers(App, NewMS, NewLS) then Exit;
   if GetVersionNumbers(Service, OldMS, OldLS) and
      ((OldMS > NewMS) or ((OldMS = NewMS) and (OldLS >= NewLS))) then Exit;
+  if CompareText(GetSHA256OfFile(App), '{#AppHash}') <> 0 then
+  begin
+    MsgBox('桌面程序与本次安装包不一致，已跳过无人值守服务升级。', mbInformation, MB_OK);
+    Exit;
+  end;
   WizardForm.StatusLabel.Caption := '正在同步升级无人值守服务…';
   if not ShellExec('runas', App, '--refresh-installed-service', ExpandConstant('{app}'),
        SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then

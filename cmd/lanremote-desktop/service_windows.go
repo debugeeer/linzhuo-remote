@@ -108,7 +108,8 @@ func maybeRunSpecialMode(args []string) (handled bool, err error) {
 func queryLinzhuoServiceStatus() (installed, running bool) {
 	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
-		return false, false
+		// Only a confirmed missing service permits an automatic desktop host.
+		return true, false
 	}
 	defer windows.CloseServiceHandle(scm)
 	namePtr, err := windows.UTF16PtrFromString(linzhuoServiceName)

@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"net/netip"
 	"os"
@@ -12,7 +13,47 @@ import (
 	"time"
 
 	"lanremote/internal/diag"
+	"lanremote/internal/pairing"
 )
+
+func TestDesktopDiscoveryFollowsDelayedIPv4(t *testing.T) {
+	ipv6 := netip.MustParseAddrPort("[fe80::1%eth0]:48731")
+	ipv4 := netip.MustParseAddrPort("192.168.7.10:48731")
+	peer := netip.MustParseAddr("192.168.7.11")
+	excluded := netip.MustParseAddr("192.168.7.12")
+	n := &networkListeners{
+		options:  Options{NetworkScope: pairing.ScopeCustom, AllowedCIDRs: []netip.Prefix{netip.PrefixFrom(peer, 32)}},
+		bindings: make(map[netip.AddrPort]*networkBinding),
+	}
+	add := func(local netip.AddrPort) *networkBinding {
+		b := &networkBinding{local: local, allows: n.admission(local.Addr(), nil)}
+		b.ready.Store(true)
+		n.bindings[local] = b
+		return b
+	}
+	add(ipv6)
+	invite := pairing.Invite{Address: ipv6, Fingerprint: [32]byte{1, 2, 3}}
+	device, opts := n.desktopDiscovery("Office", invite)
+	if device.Name != "Office" || device.Address != "0.0.0.0:48731" ||
+		device.Fingerprint != hex.EncodeToString(invite.Fingerprint[:]) {
+		t.Fatal("discovery lost the hostname, identity or shared port before DHCP")
+	}
+	if opts.AllowLocal(ipv4.Addr()) || opts.AllowPeer(peer) {
+		t.Fatal("discovery advertised before the IPv4 listener was ready")
+	}
+	// Keep using the original discovery instance as DHCP comes and goes.
+	lease := add(ipv4)
+	if !opts.AllowLocal(ipv4.Addr()) || !opts.AllowPeer(peer) {
+		t.Fatal("discovery did not recover when IPv4 became available")
+	}
+	if opts.AllowLocal(excluded) || opts.AllowPeer(excluded) {
+		t.Fatal("discovery ignored the local bindings or custom peer permissions")
+	}
+	lease.ready.Store(false)
+	if opts.AllowLocal(ipv4.Addr()) || opts.AllowPeer(peer) {
+		t.Fatal("discovery advertised an inactive IPv4 listener")
+	}
+}
 
 func TestServiceListenerRecovery(t *testing.T) {
 	t.Setenv("ProgramData", t.TempDir())

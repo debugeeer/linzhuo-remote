@@ -877,6 +877,34 @@ func (d *Desktop) serveUntilStopped(run *desktopRun, attempt func(*desktopRun) s
 	return ""
 }
 
+// At boot an IPv6 link-local address may appear before DHCP assigns IPv4.
+// Keep the announcement identity ready even then. The wildcard is only a
+// discovery placeholder for the shared port, never a listener or an invite.
+// Both announcements and probe replies follow the live listener set.
+func (n *networkListeners) desktopDiscovery(name string, invite pairing.Invite) (discovery.Device, discovery.Options) {
+	address := invite.Address
+	if !address.Addr().Is4() {
+		address = netip.AddrPortFrom(netip.IPv4Unspecified(), address.Port())
+	}
+	device := discovery.Device{
+		Name: name, Address: address.String(), Fingerprint: hex.EncodeToString(invite.Fingerprint[:]),
+	}
+	return device, discovery.Options{
+		AllowLocal: n.hasLocal,
+		AllowPeer: func(peer netip.Addr) bool {
+			// An IPv6 listener alone cannot authorize IPv4 probe replies.
+			n.mu.RLock()
+			defer n.mu.RUnlock()
+			for _, binding := range n.bindings {
+				if binding.ready.Load() && binding.local.Addr().Is4() && binding.allows(peer) {
+					return true
+				}
+			}
+			return false
+		},
+	}
+}
+
 func (d *Desktop) runHost(run *desktopRun) string {
 	ctx, cancel := context.WithCancel(run.ctx)
 	defer cancel()
@@ -986,26 +1014,11 @@ func (d *Desktop) runHost(run *desktopRun) string {
 	var search *discovery.Service
 	err = serve(ctx, options, device, stream, log.Default(), func(invite pairing.Invite, listener *host) {
 		curName := d.DeviceName()
-		localDev := discovery.Device{
-			Name: curName, Address: invite.Address.String(), Fingerprint: hex.EncodeToString(invite.Fingerprint[:]),
-		}
 		self := selfPeerInfo(curName, invite.Address.String(), invite.Fingerprint)
 		startDiscovery := func() (*discovery.Service, error) {
-			discOpts := discovery.Options{
-				AllowLocal: listener.listeners.hasLocal,
-				AllowPeer: func(peer netip.Addr) bool {
-					return listener.listeners.allowsPeer(peer.AsSlice())
-				},
-				ProbeTargets: d.discoveryProbeTargets(ctx, scope),
-			}
-			for _, endpoint := range listener.pairingInvites() {
-				ip := endpoint.Address.Addr()
-				if ip.Is4() {
-					localDev.Address = endpoint.Address.String()
-					return discovery.StartWithOptions(ctx, localDev, discOpts)
-				}
-			}
-			return discovery.ListenWithOptions(ctx, discOpts)
+			localDev, discOpts := listener.listeners.desktopDiscovery(curName, invite)
+			discOpts.ProbeTargets = d.discoveryProbeTargets(ctx, scope)
+			return discovery.StartWithOptions(ctx, localDev, discOpts)
 		}
 		started, searchErr := startDiscovery()
 		if searchErr == nil {

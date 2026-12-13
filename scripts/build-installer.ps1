@@ -64,7 +64,8 @@ $rsrcFile = $rsrcPrefix + "_windows_$Arch.syso"
 $finalExe = Join-Path $output "Linzhuo-$Version-windows-$archLabel-setup.exe"
 $savedOS, $savedArch, $savedCGO = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
 try {
-    & $compiler "/O$innerDir" "/DAppVersion=$Version" "/DAppArch=$archLabel" "/DPackageDir=$package" "/DChineseMessages=$language" $script
+    $appHash = (Get-FileHash -LiteralPath $app.FullName -Algorithm SHA256).Hash
+    & $compiler "/O$innerDir" "/DAppVersion=$Version" "/DAppArch=$archLabel" "/DAppHash=$appHash" "/DPackageDir=$package" "/DChineseMessages=$language" $script
     if ($LASTEXITCODE -ne 0) { throw 'Building the Linzhuo Inno Setup payload failed.' }
     $innerExe = Join-Path $innerDir "Linzhuo-$Version-windows-$archLabel-setup.exe"
     New-Item -ItemType Directory -Path $payloadDir -Force | Out-Null
