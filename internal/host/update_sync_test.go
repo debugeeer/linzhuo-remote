@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
 	"strings"
@@ -175,6 +176,27 @@ func TestRemoteUpdateAuthByLinkAndTrust(t *testing.T) {
 		}
 		if _, err := FetchPeerUpdate(subCtx, invite, http.MethodPost, true); err != nil {
 			t.Fatalf("elevated requireInvite host rejected valid owner token: %v", err)
+		}
+	})
+
+	t.Run("direct LAN unattended service allows signed update without pairing token", func(t *testing.T) {
+		h := &host{
+			options: Options{
+				approvals:     true,
+				requireInvite: true,
+				serviceMode:   true,
+				isDirectLAN:   func(netip.Addr, netip.Addr) bool { return true },
+			},
+			invite: pairing.Invite{
+				Address: netip.MustParseAddrPort("192.168.10.48:48731"),
+				Token:   "secret-owner-token",
+			},
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://192.168.10.48:48731/update", nil)
+		req.RemoteAddr = "192.168.10.39:55555"
+		rec := httptest.NewRecorder()
+		if _, ok := h.updateRequest(rec, req); !ok {
+			t.Fatalf("direct LAN service host rejected tokenless signed update: status=%d body=%s", rec.Code, rec.Body.String())
 		}
 	})
 }

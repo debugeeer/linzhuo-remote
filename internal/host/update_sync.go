@@ -68,10 +68,11 @@ func (h *host) currentUpdater() UpdateController {
 // updateRequest authorizes signed update queries/triggers from:
 //  1. An owner pairing link Bearer token (always allowed, including elevated services/overlay).
 //  2. A remembered controller TLS client certificate (owner previously clicked "允许并记住").
-//  3. A direct physical LAN peer on discovery-enabled desktop hosts (non-elevated, no confirmRequests).
+//  3. A direct physical LAN peer on discovery-enabled desktop hosts and Windows
+//     unattended services (no confirmRequests).
 //
 // Update payloads themselves remain strictly verified against the pinned Ed25519
-// release public key, HTTPS origin, and SHA-256 digest before installation.
+// release public key, origin, and SHA-256 digest before installation.
 func (h *host) updateRequest(w http.ResponseWriter, r *http.Request) (netip.Addr, bool) {
 	source, ok := localRequester(w, r)
 	if !ok {
@@ -83,7 +84,7 @@ func (h *host) updateRequest(w http.ResponseWriter, r *http.Request) (netip.Addr
 	if h.options.remembered != "" && h.options.remembered.contains(requestDeviceFingerprint(r)) {
 		return source, true
 	}
-	if h.options.approvals && !h.options.requireInvite && !h.options.confirmRequests && !h.options.restrictedHost {
+	if h.options.approvals && (!h.options.requireInvite || h.options.serviceMode) && !h.options.confirmRequests && !h.options.restrictedHost {
 		local := requestLocalAddress(r)
 		if !local.IsValid() {
 			local = h.invite.Address
