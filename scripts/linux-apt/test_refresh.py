@@ -56,6 +56,15 @@ class DesktopSignatureTest(unittest.TestCase):
             self.assertEqual(refresh.signed_version(raw), '0.9.6')
             with self.assertRaises(InvalidSignature):
                 refresh.signed_version(raw.replace(b'0.9.6', b'0.9.7'))
+            for folder in (b'v0.9.6', b'v0.9.5'):
+                data = payload.replace(b'downloads/', b'downloads/' + folder + b'/')
+                sig = base64.b64encode(private.sign(data))
+                env = b'{"manifest":' + data + b',"signature":"' + sig + b'"}'
+                if folder == b'v0.9.6':
+                    self.assertEqual(refresh.signed_version(env), '0.9.6')
+                else:
+                    with self.assertRaises(ValueError):
+                        refresh.signed_version(env)
 
 
 def command(*args, env=None):

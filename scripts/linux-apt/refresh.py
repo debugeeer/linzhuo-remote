@@ -57,7 +57,8 @@ def signed_version(envelope):
     key.verify(base64.b64decode(signed['signature'], validate=True), raw[start.end():end].encode())
     version = manifest['version']
     require(re.fullmatch(VERSION, version), 'Invalid signed desktop version')
-    require(manifest['url'] == f'{MIRROR}Linzhuo-{version}-windows-x64-setup.exe',
+    name = f'Linzhuo-{version}-windows-x64-setup.exe'
+    require(manifest['url'] in (MIRROR + name, f'{MIRROR}v{version}/{name}'),
             'Expected the primary Windows desktop channel')
     return version
 
