@@ -75,7 +75,7 @@ func serviceBinaryPath() string {
 }
 
 // maybeRunSpecialMode checks whether Linzhuo.exe was invoked in a non-GUI mode
-// (--service, --service-agent, --setup-headless, --uninstall-service,
+// (--service, --service-agent, --interactive-desktop, --setup-headless, --uninstall-service,
 // --apply-service-update). Returns handled=true when the process should exit
 // with the returned error instead of launching the desktop WebView2 shell.
 func maybeRunSpecialMode(args []string) (handled bool, err error) {
@@ -87,6 +87,9 @@ func maybeRunSpecialMode(args []string) (handled bool, err error) {
 		return true, runWindowsService()
 	case "--service-agent":
 		return true, runServiceAgent()
+	case "--interactive-desktop":
+		prepareConsoleCapture()
+		return true, host.RunInteractiveDesktop()
 	case "--setup-headless":
 		return true, runElevatedSetupHeadless(args[1:])
 	case "--uninstall-service":
@@ -943,6 +946,14 @@ func launchAgentInSession(exePath string, sessionID uint32) (windows.Handle, uin
 	return pi.Process, pi.ProcessId, nil
 }
 
+func prepareConsoleCapture() {
+	capture.BoostAppPriority()
+	if dpi := user32.NewProc("SetProcessDpiAwarenessContext"); dpi.Find() == nil {
+		const perMonitorV2 = ^uintptr(3)
+		_, _, _ = dpi.Call(perMonitorV2)
+	}
+}
+
 // runServiceAgent runs inside the active physical Console Session as LocalSystem.
 // It hosts the LAN WebRTC remote desktop listener, handles Lock Screen / UAC
 // capture and input, manages Parsec VDD automatically on headless PCs, and
@@ -950,11 +961,7 @@ func launchAgentInSession(exePath string, sessionID uint32) (windows.Handle, uin
 func runServiceAgent() error {
 	closeLog := initServiceLog("linzhuo.log")
 	defer closeLog()
-	capture.BoostAppPriority()
-	if dpi := user32.NewProc("SetProcessDpiAwarenessContext"); dpi.Find() == nil {
-		const perMonitorV2 = ^uintptr(3)
-		_, _, _ = dpi.Call(perMonitorV2)
-	}
+	prepareConsoleCapture()
 
 	log.Printf("=== Linzhuo %s 无人值守系统代理启动 (pid=%d, display=%s) ===",
 		update.BuildVersion, os.Getpid(), capture.DesktopDiagnostics().Format())

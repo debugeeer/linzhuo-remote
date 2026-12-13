@@ -160,7 +160,11 @@ func (d *Desktop) syncPeersSnapshot(ctx context.Context, self diag.PeerInfo) {
 		self.Name = curName
 		if svcStatusPath != "" {
 			var addresses []string
+			var interactive bool
 			if listener != nil {
+				listener.mu.Lock()
+				interactive = listener.interactive != nil && listener.interactive.reserved
+				listener.mu.Unlock()
 				invites := listener.pairingInvites()
 				addresses = pairingAddresses(invites)
 				if len(invites) > 0 {
@@ -176,6 +180,7 @@ func (d *Desktop) syncPeersSnapshot(ctx context.Context, self diag.PeerInfo) {
 				Version:          update.BuildVersion,
 				UpdatedAt:        time.Now(),
 				State:            st.State,
+				Interactive:      interactive,
 				Address:          st.Address,
 				PairingAddresses: addresses,
 				Network:          &network,

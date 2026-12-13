@@ -50,6 +50,7 @@ type Options struct {
 	remembered      rememberedDevices
 	isDirectLAN     func(local, remote netip.Addr) bool
 	serviceMode     bool
+	interactive     *desktopBroker
 	requireInvite   bool
 	restrictedHost  bool // Linux exposes screen sharing without LAN management or file endpoints.
 	downloads       string
@@ -90,6 +91,8 @@ type host struct {
 	active     *session
 	pending    *pendingApproval
 	grant      *approvalGrant
+
+	interactive *interactiveRequest
 }
 
 func Serve(ctx context.Context, options Options, output io.Writer, logger *log.Logger) error {
@@ -133,6 +136,7 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 	}
 	if options.serviceMode {
 		options.requireInvite = true
+		options.interactive = platformDesktopBroker()
 		createPairing = getServicePairing
 	}
 	invite, cert, err := createPairing(address)
@@ -382,6 +386,12 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusServiceUnavailable, "被控端正在停止，请重新开启后连接")
 		return
 	}
+	if h.interactive != nil && h.interactive.reserved {
+		h.mu.Unlock()
+		cancel()
+		signaling.Error(w, http.StatusConflict, "被控端已有桌面连接，请先断开该连接")
+		return
+	}
 	if h.active != nil {
 		existing := h.active.source
 		h.mu.Unlock()
@@ -402,6 +412,9 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A manual connection can win the slot just after local approval.
+	if h.interactive != nil {
+		h.interactive.cancel()
+	}
 	h.grant = nil
 	if h.pending != nil {
 		h.pending.result <- approvalResult{occupied: true}

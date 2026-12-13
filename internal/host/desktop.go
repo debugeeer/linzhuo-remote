@@ -46,6 +46,7 @@ type ServiceStatusSnapshot struct {
 	Version          string                  `json:"version,omitempty"`
 	UpdatedAt        time.Time               `json:"updatedAt"`
 	State            string                  `json:"state"`
+	Interactive      bool                    `json:"interactive,omitempty"`
 	Address          string                  `json:"address,omitempty"`
 	PairingAddresses []string                `json:"pairingAddresses,omitempty"`
 	Network          *DesktopNetworkSettings `json:"network,omitempty"`
@@ -83,6 +84,7 @@ type DesktopStatus struct {
 	ServiceInstalled               bool                     `json:"serviceInstalled"`
 	ServiceRunning                 bool                     `json:"serviceRunning"`
 	ServiceManaged                 bool                     `json:"serviceManaged"`
+	Interactive                    bool                     `json:"interactive,omitempty"`
 	ServiceVersion                 string                   `json:"serviceVersion,omitempty"`
 	Platform                       string                   `json:"platform,omitempty"`
 	ScreenPermission               bool                     `json:"screenPermission"`
@@ -311,6 +313,7 @@ func (d *Desktop) Status() DesktopStatus {
 				status.Network = &network
 			}
 			status.ServiceVersion = snap.Version
+			status.Interactive = snap.Interactive
 			if snap.Devices != nil {
 				status.Devices = snap.Devices
 			}

@@ -1,0 +1,147 @@
+package host
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/netip"
+	"time"
+
+	"lanremote/internal/netinfo"
+	"lanremote/internal/pairing"
+	"lanremote/internal/signaling"
+)
+
+// A nearby request must never grant control of the LocalSystem agent. After
+// explicit consent it can only introduce an independent, non-elevated desktop.
+type desktopBroker struct {
+	available func() bool
+	confirm   func(context.Context, ApprovalRequest) error
+	serve     func(context.Context, netip.Addr, netip.Addr, chan<- pairing.Invite, func()) error
+}
+
+type interactiveRequest struct {
+	cancel   context.CancelFunc
+	reserved bool // protected by host.mu, only after consent
+}
+
+func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local netip.AddrPort, source netip.Addr) {
+	broker := h.options.interactive
+	direct := h.options.isDirectLAN
+	if direct == nil {
+		direct = netinfo.IsDirectLANPeer
+	}
+	if broker == nil || !direct(local.Addr(), source) || !broker.available() {
+		signaling.Error(w, http.StatusForbidden, "当前无法在本机确认，请使用机主配对链接。如设备曾重新配对，请复制最新链接。")
+		return
+	}
+	// Existing viewers understand the pairing response. Updated viewers check
+	// their saved owner links first, so paired connections never show a dialog.
+	if r.Header.Get(interactiveHeader) != "1" {
+		w.Header().Set(interactiveHeader, "1")
+		signaling.Error(w, http.StatusForbidden, "请使用机主配对链接，或更新主控端后从附近设备申请本次连接。")
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := signaling.ReadJSON(w, r, &body); err != nil || !validComputerName(body.Name) {
+		signaling.Error(w, http.StatusBadRequest, "请求中的设备名称无效")
+		return
+	}
+	h.mu.Lock()
+	if h.active != nil || h.interactive != nil || h.ctx.Err() != nil {
+		h.mu.Unlock()
+		signaling.Error(w, http.StatusConflict, "对方设备正在处理另一项连接")
+		return
+	}
+	ctx, cancel := context.WithCancel(h.ctx)
+	slot := &interactiveRequest{cancel: cancel}
+	h.interactive = slot
+	h.mu.Unlock()
+	release := func() {
+		cancel()
+		h.mu.Lock()
+		h.interactive = nil
+		h.mu.Unlock()
+	}
+	stopRequest := context.AfterFunc(r.Context(), cancel)
+	defer stopRequest()
+	deadline, stop := context.WithTimeout(ctx, approvalWait)
+	defer stop()
+
+	// Also revoke a pending prompt or a one-time session on lock/user switch.
+	go watchInteractiveDesktop(ctx, broker.available, cancel)
+	err := broker.confirm(deadline, ApprovalRequest{Name: body.Name, Address: source.String()})
+	if err != nil || deadline.Err() != nil || r.Context().Err() != nil || !broker.available() {
+		expired := errors.Is(err, context.DeadlineExceeded) || errors.Is(deadline.Err(), context.DeadlineExceeded)
+		release()
+		switch {
+		case expired:
+			signaling.Error(w, http.StatusRequestTimeout, "对方未在规定时间内确认连接")
+		case errors.Is(err, errInteractiveDenied):
+			signaling.Error(w, http.StatusForbidden, "对方已拒绝连接请求")
+		default:
+			signaling.Error(w, http.StatusForbidden, "本次确认已失效，请使用机主配对链接")
+		}
+		return
+	}
+	h.mu.Lock()
+	if h.active != nil || ctx.Err() != nil {
+		h.mu.Unlock()
+		release()
+		signaling.Error(w, http.StatusConflict, "本次连接申请已失效")
+		return
+	}
+	slot.reserved = true
+	h.mu.Unlock()
+
+	ready := make(chan pairing.Invite)
+	go func() {
+		defer release()
+		connected := false
+		err := broker.serve(ctx, local.Addr(), source, ready, func() {
+			connected = true
+			if h.options.onSession != nil {
+				h.options.onSession(true, "")
+			}
+		})
+		if connected && h.options.onSession != nil {
+			h.options.onSession(false, "")
+		}
+		if err != nil && ctx.Err() == nil && h.logger != nil {
+			h.logger.Printf("[host] 本次普通桌面共享失败: %v", err)
+		}
+	}()
+	select {
+	case invite := <-ready:
+		origin := h.invite
+		origin.Address = local
+		if validDesktopDelegation(origin, invite) && broker.available() && deadline.Err() == nil && stopRequest() && r.Context().Err() == nil {
+			w.Header().Set(interactiveHeader, interactiveDesktop)
+			signaling.JSON(w, http.StatusOK, struct {
+				Invite string `json:"invite"`
+			}{invite.String()})
+			return
+		}
+	case <-deadline.Done():
+	}
+	cancel()
+	signaling.Error(w, http.StatusForbidden, "普通桌面连接未就绪，请重试或使用机主配对链接")
+}
+
+func watchInteractiveDesktop(ctx context.Context, available func() bool, cancel context.CancelFunc) {
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if !available() {
+				cancel()
+				return
+			}
+		}
+	}
+}

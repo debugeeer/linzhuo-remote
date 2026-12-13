@@ -750,9 +750,13 @@ function render() {
   if (settingsNameInput && document.activeElement !== settingsNameInput && settingsBackdrop?.hidden) {
     settingsNameInput.value = status.customName || status.name || "";
   }
-  const label = status.serviceManaged
-    ? (phase === "connected" ? "正在被控制（系统服务）" : phase === "starting" ? "系统服务启动中" : "无人值守服务运行中")
-    : localLabels[phase];
+  let label = localLabels[phase];
+  if (status.serviceManaged) {
+    label = phase === "starting" ? "系统服务启动中" : "无人值守服务运行中";
+    if (phase === "connected") {
+      label = status.interactive ? "正在被控制（仅本次，锁屏即断开）" : "正在被控制（系统服务）";
+    }
+  }
   if (localStateText.textContent !== label) {
     localStateText.textContent = label;
   }
@@ -993,7 +997,7 @@ function render() {
       headlessBadge.textContent = listenerReady ? "服务运行中" : "等待就绪";
       headlessBadge.dataset.state = listenerReady ? "ok" : "warn";
       headlessStatus.textContent = listenerReady
-        ? "系统服务已接管被控，支持锁屏界面重连。"
+        ? "已配对设备可在锁屏时连接。桌面解锁时，局域网内的新版邻桌还可申请本次控制，需你在本机确认。"
         : "正在等待系统服务发布监听地址，若超时可点击修复重启。";
       if (status.serviceVersion && status.appVersion && status.serviceVersion !== status.appVersion) {
         headlessStatus.textContent += `（桌面端 v${status.appVersion}，服务 v${status.serviceVersion}）`;

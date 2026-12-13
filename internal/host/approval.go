@@ -17,9 +17,13 @@ import (
 )
 
 const (
-	approvalWait = 22 * time.Second
-	grantWindow  = 15 * time.Second
+	interactiveHeader  = "X-Linzhuo-Interactive"
+	interactiveDesktop = "desktop"
+	approvalWait       = 22 * time.Second
+	grantWindow        = 15 * time.Second
 )
+
+var errInteractiveDenied = errors.New("机主已拒绝本次连接")
 
 type ApprovalRequest struct {
 	ID          string `json:"id"`
@@ -131,11 +135,11 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 		local = h.invite.Address
 	}
 	if h.options.requireInvite {
-		msg := "此设备需要机主提供的配对链接"
 		if h.options.serviceMode {
-			msg = "该设备已开启无人值守服务，首次连接请粘贴配对链接，连接一次后即可直接点击连接"
+			h.requestInteractive(w, r, local, source)
+			return
 		}
-		signaling.Error(w, http.StatusForbidden, msg)
+		signaling.Error(w, http.StatusForbidden, "此设备需要机主提供的配对链接")
 		return
 	}
 	directLANCheck := h.options.isDirectLAN

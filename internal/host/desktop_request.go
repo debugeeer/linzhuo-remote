@@ -48,15 +48,8 @@ func (d *Desktop) RequestConnection(ctx context.Context, id string) (string, err
 		defer cancel()
 		stop := context.AfterFunc(parentCtx, cancel)
 		defer stop()
-		invite, reqErr := requestConnection(ctx, peer, d.DeviceName())
+		invite, reqErr := d.requestNearby(ctx, peer, d.DeviceName())
 		if reqErr != nil {
-			var statusErr *requestStatusError
-			if errors.As(reqErr, &statusErr) && statusErr.canFallbackToOwnerInvite() {
-				if saved, ok := d.savedOwnerInvite(peer.Fingerprint, address); ok {
-					log.Printf("[viewer] 目标设备要求配对链接，已自动复用本机保存的配对链接 -> %s (%s)", device.Name, device.Address)
-					return saved, nil
-				}
-			}
 			log.Printf("[viewer] 请求连接 %s (%s) 失败: %v", device.Name, device.Address, reqErr)
 		} else {
 			log.Printf("[viewer] 已获得 %s (%s) 连接授权", device.Name, device.Address)
@@ -65,6 +58,24 @@ func (d *Desktop) RequestConnection(ctx context.Context, id string) (string, err
 	}
 	log.Printf("[viewer] 找不到待连接设备 id=%s（当前已发现 %d 台设备）", id, len(devices))
 	return "", errors.New("找不到该设备，请确认对方仍在同一局域网内开启应用")
+}
+
+func (d *Desktop) requestNearby(ctx context.Context, peer pairing.Invite, name string) (string, error) {
+	invite, err := requestConnection(ctx, peer, name)
+	var status *requestStatusError
+	if !errors.As(err, &status) || !status.canFallbackToOwnerInvite() {
+		return invite, err
+	}
+	if saved, ok := d.savedOwnerInvite(peer.Fingerprint, peer.Address); ok {
+		log.Printf("[viewer] 目标设备要求配对链接，已自动复用本机保存的配对链接 -> %s", peer.Address)
+		return saved, nil
+	}
+	if !status.interactive {
+		return "", err
+	}
+	// Only ask the person at the desktop if this service offered to do so.
+	// Their answer is final, including a refusal, timeout or intervening lock.
+	return postConnectionRequest(ctx, peer, name, true)
 }
 
 func (d *Desktop) savedOwnerInvite(fingerprint [32]byte, address netip.AddrPort) (string, bool) {
@@ -84,6 +95,7 @@ type requestStatusError struct {
 	status        int
 	message       string
 	requireInvite bool
+	interactive   bool
 }
 
 func (e *requestStatusError) Error() string {
@@ -95,6 +107,10 @@ func (e *requestStatusError) canFallbackToOwnerInvite() bool {
 }
 
 func requestConnection(ctx context.Context, peer pairing.Invite, name string) (string, error) {
+	return postConnectionRequest(ctx, peer, name, false)
+}
+
+func postConnectionRequest(ctx context.Context, peer pairing.Invite, name string, interactive bool) (string, error) {
 	body, err := json.Marshal(struct {
 		Name string `json:"name"`
 	}{Name: name})
@@ -106,6 +122,9 @@ func requestConnection(ctx context.Context, peer pairing.Invite, name string) (s
 		return "", err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	if interactive {
+		request.Header.Set(interactiveHeader, "1")
+	}
 	tlsConfig := peer.TLSConfig()
 	tlsConfig.GetClientCertificate = discoveryClientCertificate
 	transport := &http.Transport{
@@ -147,7 +166,18 @@ func requestConnection(ctx context.Context, peer pairing.Invite, name string) (s
 			break
 		}
 		invite, err := pairing.Parse(reply.Invite)
-		if err == nil && invite.Address == peer.Address && invite.Fingerprint == peer.Fingerprint {
+		if err != nil {
+			break
+		}
+		if interactive {
+			// The pinned service may only delegate the approved request to a
+			// separate desktop on the same machine. Never accept its own invite.
+			if response.Header.Get(interactiveHeader) != interactiveDesktop || !validDesktopDelegation(peer, invite) {
+				break
+			}
+			return invite.String(), nil
+		}
+		if invite.Address == peer.Address && invite.Fingerprint == peer.Fingerprint {
 			return invite.String(), nil
 		}
 	case http.StatusForbidden:
@@ -159,6 +189,7 @@ func requestConnection(ctx context.Context, peer pairing.Invite, name string) (s
 				status:        response.StatusCode,
 				message:       payload.Error,
 				requireInvite: true,
+				interactive:   response.Header.Get(interactiveHeader) == "1",
 			}
 		}
 		return "", &requestStatusError{
@@ -176,4 +207,11 @@ func requestConnection(ctx context.Context, peer pairing.Invite, name string) (s
 		}
 	}
 	return "", errors.New("对方设备返回了无效的连接响应")
+}
+
+func validDesktopDelegation(peer, invite pairing.Invite) bool {
+	return invite.Address.IsValid() && invite.Address.Addr() == peer.Address.Addr() &&
+		invite.Address.Port() != 0 && invite.Address.Port() != peer.Address.Port() &&
+		invite.Fingerprint != ([32]byte{}) && invite.Fingerprint != peer.Fingerprint &&
+		invite.Token != "" && invite.Token != peer.Token
 }
