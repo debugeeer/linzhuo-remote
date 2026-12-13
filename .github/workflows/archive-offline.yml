@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
-concurrency: offline-095-archive
+concurrency: offline-095-win7
 jobs:
   archive:
     if: github.ref == 'refs/heads/main'
@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        part: [0,1,2,3,4,5,6,7]
+        part: [0,1]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,9 +30,11 @@ jobs:
           draft = json.loads(subprocess.check_output(['gh','release','view',tag,'--json','assets,isDraft']))
           assert draft['isDraft']
           already = {a['name']:a['digest'] for a in draft['assets']}
-          source = 'https://yl.zj-ai.cn/linzhuo/downloads/offline/0.9.5-r1/'
-          entries = json.loads(pathlib.Path('scripts/release/offline-095.json').read_bytes())
-          selected = list(entries.items())[int(os.environ['PART'])::8]
+          source = 'https://yl.zj-ai.cn/linzhuo/downloads/'
+          entries = {
+            'Linzhuo-2026.12.10-win7-SP1-x64-setup.exe':'ba27be44c3fe49fe5c4f0c308cb3b29fbac8cdf2fffec2b2bbdc9735817512c8',
+            'Linzhuo-2026.12.10-win7-SP1-x86-setup.exe':'a16b31012e7d8755985b0635ff9b8099548e40530b7aab6a28126ba361166e48'}
+          selected = [(n,dict(path=n,sha=s)) for n,s in entries.items()][int(os.environ['PART'])::2]
           for n, info in selected:
               if already.get(n) == 'sha256:'+info['sha']:
                   continue
