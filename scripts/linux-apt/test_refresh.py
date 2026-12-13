@@ -20,6 +20,32 @@ from cryptography.exceptions import InvalidSignature
 
 
 class DesktopSignatureTest(unittest.TestCase):
+    def test_windows_only_release_keeps_last_signed_linux_version(self):
+        private = Ed25519PrivateKey.generate()
+        public = private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+        def envelope(v):
+            raw = json.dumps({'version': v, 'url': f'{refresh.MIRROR}Linzhuo-{v}-windows-x64-setup.exe'}).encode()
+            signature = base64.b64encode(private.sign(raw))
+            return b'{"manifest":' + raw + b',"signature":"' + signature + b'"}'
+
+        with tempfile.TemporaryDirectory() as root, patch.object(refresh, 'DESKTOP_KEY', base64.b64encode(public)):
+            updates = Path(root) / 'updates'
+            updates.mkdir()
+            primary = updates / 'windows-amd64.json'
+            primary.write_bytes(envelope('1.0.11'))
+            baseline = updates / 'linux-base-for-1.0.11.json'
+            baseline.write_bytes(envelope('1.0.10'))
+            self.assertEqual(refresh.linux_release_version(Path(root)), '1.0.10')
+            baseline.write_bytes(envelope('1.0.10').replace(b'1.0.10', b'1.0.09'))
+            with self.assertRaises(InvalidSignature):
+                refresh.linux_release_version(Path(root))
+            baseline.write_bytes(envelope('1.0.12'))
+            with self.assertRaises(ValueError):
+                refresh.linux_release_version(Path(root))
+            primary.write_bytes(envelope('1.0.12'))
+            self.assertEqual(refresh.linux_release_version(Path(root)), '1.0.12')
+
     def test_exact_signed_bytes_and_primary_channel(self):
         private = Ed25519PrivateKey.generate()
         public = private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)

@@ -7,6 +7,7 @@ const platformPanels = platformTabs.map(tab => document.getElementById(tab.hash.
 
 const DOWNLOAD_BASE = "https://yl.zj-ai.cn/linzhuo/downloads/";
 const DESKTOP_VERSION = "1.0.10";
+const WINDOWS_VERSION = "1.0.11";
 const MACOS_VERSION = "1.0.10";
 const ANDROID_VERSION = "0.2.0";
 const ANDROID_APK_URL = DOWNLOAD_BASE + "Linzhuo-android-0.2.0.apk?build=a6b348180a67";
@@ -85,8 +86,8 @@ function configureDownloadsForEnv(env) {
   const presets = {
     windows: {
       label: "下载 Windows 联网安装器",
-      href: `${DOWNLOAD_BASE}Linzhuo-${DESKTOP_VERSION}-windows-online-setup.exe`,
-      meta: "Windows 10 / 11 x64 正式版 · Windows 7 SP1 32 / 64 位兼容预览版"
+      href: `${DOWNLOAD_BASE}Linzhuo-${WINDOWS_VERSION}-windows-online-setup.exe`,
+      meta: `Windows 10 / 11 x64、Windows 10 x86 正式版 v${WINDOWS_VERSION} · Windows 7 SP1 兼容预览版`
     },
     macos: {
       label: "下载 macOS 通用版",
@@ -107,7 +108,7 @@ function configureDownloadsForEnv(env) {
     ios: {
       label: "选择平台下载",
       href: "#download",
-      meta: `暂未提供 iOS 版 · macOS v${MACOS_VERSION} · Windows / Linux v${DESKTOP_VERSION} · Android v${ANDROID_VERSION}`
+      meta: `暂未提供 iOS 版 · Windows v${WINDOWS_VERSION} · macOS v${MACOS_VERSION} · Linux v${DESKTOP_VERSION} · Android v${ANDROID_VERSION}`
     }
   };
   const chosen = presets[env.os] || presets.windows;

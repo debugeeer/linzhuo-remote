@@ -13,7 +13,7 @@
 
 | 平台 | 当前版本 | 作为主控端 | 作为被控端 | 声音、剪贴板与文件 |
 | --- | --- | --- | --- | --- |
-| **Windows 10 / 11 (x64 / x86)** | `v1.0.10` | 原生桌面客户端，4K60 多机快切 | DXGI 零拷贝、无人值守服务与 Parsec 虚拟屏（64 位） | 双向系统声、远程麦克风、流式不限大小文件互传 |
+| **Windows 10 / 11 (x64 / x86)** | `v1.0.11` | 原生桌面客户端，4K60 多机快切 | DXGI 零拷贝、无人值守服务与 Parsec 虚拟屏（64 位） | 双向系统声、远程麦克风、流式不限大小文件互传 |
 | **Windows 7 SP1 (x64 / x86)** | `2026.12.10` 兼容预览版 | 独立桌面客户端 | 已登录图形桌面共享 | 支持自动 / 空闲时更新检查 |
 | **macOS 12.0+** | `v1.0.10` | 原生通用客户端（Apple / Intel），支持原生窗口全屏与无边框远控全屏 | ScreenCaptureKit + VideoToolbox 零拷贝，硬件分级选档 | 系统声回传（13+）、BlackHole 2ch 麦、流式不限大小文件 |
 | **Linux（5 架构）** | `v1.0.10` | 本机浏览器直连（需支持 WebRTC H.264） | X11 与 Wayland 门户，支持「允许并记住」 | 双向纯文本剪贴板、可选系统声音回传 |
@@ -24,6 +24,8 @@
 
 ## 近期版本亮点（v1.0 系列）
 
+- **`v1.0.11` · Windows 升级后自动恢复被控**
+  - 修复升级后被控意外暂停和无人值守服务启动失败的问题，改进已配对设备重连及解锁后的连接确认。
 - **`v1.0.9` · Windows 无人值守支持机主确认本次连接**
   - 主控桌面端和 Windows 被控服务都更新后，若配对失效或从未配对，机主可在已解锁的桌面确认同一局域网内的连接申请。本次授权在锁屏时结束，已有有效配对的设备仍可直接连接。
 - **`v1.0.8` · 无人值守服务一键直连优化与 Windows 启动自动开启被控**
@@ -128,7 +130,7 @@
 
 Windows 10 / 11 x64 使用正式版，界面依赖 Microsoft Edge WebView2（可选的 Parsec 虚拟屏需 Win10 1903+ 或 Win11）。Windows 7 SP1 提供独立的 32 位与 64 位兼容预览版，自带界面与视频组件，支持在已登录桌面远控。Windows 8 / 8.1 暂无对应版本。
 
-1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-windows-online-setup.exe)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-windows-x64.exe)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-windows-x86.exe)、[离线完整安装包](https://lz.zj-ai.cn/offline/)。
+1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.11-windows-online-setup.exe)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.11-windows-x64.exe)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.11-windows-x86.exe)、[离线完整安装包](https://lz.zj-ai.cn/offline/)。
 2. 两台电脑接入同一局域网（或同一私有组网）并打开「邻桌」。Windows 10 / 11 正式版首次运行若缺少 FFmpeg，会自动下载并校验约 39 MB 视频组件；组件就绪后即可纯内网离线使用。
 3. 在被控机点击「开启被控」，在主控机的「附近设备」点选目标电脑即可连接；Windows 无人值守服务（`LinzhuoService`）使用机主分享的配对链接。
 
@@ -224,8 +226,8 @@ go build ./cmd/lanremote
 
 - **构建 Windows 桌面版与安装包**（需 PowerShell 与 [Inno Setup](https://jrsoftware.org/inno-setup/downloads)）：
   ```powershell
-  .\scripts\build-windows.ps1 -Version 1.0.10 -Output dist/Linzhuo.exe
-  .\scripts\build-installer.ps1 -Version 1.0.10 -PackageDir dist -OutputDirectory dist
+  .\scripts\build-windows.ps1 -Version 1.0.11 -Output dist/Linzhuo.exe
+  .\scripts\build-installer.ps1 -Version 1.0.11 -PackageDir dist -OutputDirectory dist
   ```
 - **构建 macOS 通用版**：
   - 使用 Apple Developer ID Application 证书：

@@ -3,6 +3,7 @@ import base64
 import html
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -32,15 +33,19 @@ def preflight(v):
 
 def render(v):
     version(v)
-    old = Path("website/platforms.js").read_text(encoding="utf8").split('const DESKTOP_VERSION = "')[1].split('"')[0]
-    version(old)
+    # A Windows-only release can leave other desktop downloads one version behind.
+    platforms = Path("website/platforms.js").read_text(encoding="utf8")
+    old = dict(re.findall(r'^const (DESKTOP|WINDOWS|MACOS)_VERSION = "([^"]+)";', platforms, re.M))
+    require(set(old) == {"DESKTOP", "WINDOWS", "MACOS"}, "Missing desktop version")
+    latest = max(old.values(), key=version)
+    previous = re.compile(r"(?<![0-9.])(?:" + "|".join(map(re.escape, old.values())) + r")(?![0-9]|\.[0-9])")
     for name in ("website/index.html", "website/mirror/index.html", "website/platforms.js",
                  "scripts/build-windows.ps1", "scripts/build-macos.sh", "README.md"):
         path = Path(name)
         data = path.read_text(encoding="utf8")
-        require(old in data, name)
+        require(previous.search(data), name)
         history = ('class="release-tag"', '<li><strong>v', '- **`v')
-        data = "".join(line if any(mark in line for mark in history) else line.replace(old, v)
+        data = "".join(line if any(mark in line for mark in history) else previous.sub(v, line)
                        for line in data.splitlines(keepends=True))
         notes = html.escape(os.environ.get("NOTES", "").strip() or "桌面版更新，详情见 GitHub 发布说明。")
         if name == "website/index.html":
@@ -50,7 +55,7 @@ def render(v):
                      '</span><strong>邻桌桌面版</strong></div><p>'+notes+'</p></li>\n              ')
             data = data.replace(marker, entry+marker, 1)
         if name == "website/mirror/index.html":
-            marker = "<li><strong>v"+old
+            marker = "<li><strong>v"+latest+"</strong>"
             require(marker in data, "Missing mirror history")
             data = data.replace(marker, f"<li><strong>v{v}</strong> · {notes}</li>\n            "+marker, 1)
         path.write_text(data, encoding="utf8")

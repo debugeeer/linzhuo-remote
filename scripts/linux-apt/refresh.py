@@ -62,6 +62,21 @@ def signed_version(envelope):
     return version
 
 
+def linux_release_version(mirror):
+    updates = mirror / 'updates'
+    current = signed_version((updates / 'windows-amd64.json').read_bytes())
+    # A Windows-only release keeps the last complete desktop release's
+    # signed envelope. The marker is scoped to this Windows version so
+    # the next full release automatically resumes normal publication.
+    baseline = updates / f'linux-base-for-{current}.json'
+    if not baseline.exists():
+        return current
+    previous = signed_version(baseline.read_bytes())
+    require(tuple(map(int, previous.split('.'))) < tuple(map(int, current.split('.'))),
+            'Invalid Linux baseline')
+    return previous
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -309,7 +324,7 @@ def main():
     args = cli.parse_args()
     # Nginx must be able to traverse only the published directories and indexes.
     os.umask(0o022)
-    version = signed_version((args.mirror_root / 'updates/windows-amd64.json').read_bytes())
+    version = linux_release_version(args.mirror_root)
     try:
         release = github_release(version)
     except (HTTPError, URLError, TimeoutError) as err:
