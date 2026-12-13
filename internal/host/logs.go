@@ -248,6 +248,7 @@ func (d *Desktop) CollectLogs(ctx context.Context, target, mode string, linesLim
 	d.mu.Lock()
 	var listener *host
 	status := d.status
+	svcMode := d.serviceMode
 	if d.run != nil && d.run.ctx.Err() == nil {
 		listener = d.run.host
 	}
@@ -257,25 +258,56 @@ func (d *Desktop) CollectLogs(ctx context.Context, target, mode string, linesLim
 	if listener != nil {
 		localReport = listener.nodeReport(mode, linesLimit)
 	} else {
+		address, state := status.Address, status.State
+		svcManaged := false
+		if !svcMode {
+			if _, running := d.serviceState(); running {
+				svcManaged = true
+				if snap, ok := readServiceStatusSnapshot(); ok {
+					address = snap.Address
+					if snap.State != "" {
+						state = snap.State
+					} else {
+						state = "waiting"
+					}
+				} else {
+					state = "starting"
+				}
+			}
+		}
+		var peers []diag.PeerInfo
+		for _, dev := range d.discoveredDevices() {
+			peers = append(peers, diag.PeerInfo{
+				ID:          dev.ID,
+				Name:        dev.Name,
+				Address:     dev.Address,
+				Fingerprint: dev.Fingerprint,
+				MAC:         dev.MAC,
+			})
+		}
 		lines, total := diag.ReadLines(mode, linesLimit)
 		micDevice, micProblem := capture.MicStatus()
+		_, vddDetail := capture.VDDStatus()
 		localReport = diag.NodeReport{
-			Device:     d.DeviceName(),
-			Version:    update.BuildVersion,
-			OS:         runtime.GOOS,
-			Arch:       runtime.GOARCH,
-			PID:        os.Getpid(),
-			Address:    status.Address,
-			State:      status.State,
-			Display:    capture.DesktopDiagnostics().Format(),
-			MicDevice:  micDevice,
-			MicProblem: micProblem,
-			UptimeSec:  diag.UptimeSeconds(),
-			Now:        time.Now().Format(time.RFC3339),
-			LogPath:    diag.LogFile(),
-			Mode:       mode,
-			TotalLines: total,
-			Lines:      lines,
+			Device:      d.DeviceName(),
+			Version:     update.BuildVersion,
+			OS:          runtime.GOOS,
+			Arch:        runtime.GOARCH,
+			PID:         os.Getpid(),
+			Address:     address,
+			State:       state,
+			ServiceMode: svcManaged,
+			Display:     capture.DesktopDiagnostics().Format(),
+			VDD:         vddDetail,
+			MicDevice:   micDevice,
+			MicProblem:  micProblem,
+			UptimeSec:   diag.UptimeSeconds(),
+			Now:         time.Now().Format(time.RFC3339),
+			LogPath:     diag.LogFile(),
+			Mode:        mode,
+			TotalLines:  total,
+			Peers:       peers,
+			Lines:       lines,
 		}
 	}
 	localReport.Local = true
@@ -348,7 +380,8 @@ func serviceConfirmationEvents(path string) []string {
 	var events []string
 	for _, line := range lines {
 		if strings.Contains(line, "[host] 暂无法在机主桌面确认连接:") ||
-			strings.Contains(line, "[host] 在机主桌面确认连接失败:") {
+			strings.Contains(line, "[host] 在机主桌面确认连接失败:") ||
+			strings.Contains(line, "[host] 本次普通桌面共享失败:") {
 			events = append(events, "[无人值守服务] "+diag.Sanitize(line))
 		}
 	}

@@ -531,6 +531,12 @@ func handleBridgeMessage(raw string) {
 		case "read":
 			got, err := st.clipDevice.ClipboardRead(ctx)
 			replyBridge(req.ID, got, err)
+		case "write-report":
+			err := st.clipDevice.ClipboardWriteReport(ctx, text)
+			if err != nil {
+				log.Printf("[clipboard] 复制本机诊断报告失败 (%d bytes): %v", len(text), err)
+			}
+			replyBridge(req.ID, "", err)
 		case "write":
 			err := st.clipDevice.ClipboardWrite(ctx, text)
 			replyBridge(req.ID, "", err)

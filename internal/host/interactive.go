@@ -131,18 +131,22 @@ func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local 
 			h.logger.Printf("[host] 本次普通桌面共享失败: %v", err)
 		}
 	}()
+	// Give the freshly launched user desktop its own startup budget after the
+	// owner clicks Yes, rather than sharing the dialog timeout.
+	startDeadline, stopStart := context.WithTimeout(ctx, 10*time.Second)
+	defer stopStart()
 	select {
 	case invite := <-ready:
 		origin := h.invite
 		origin.Address = local
-		if validDesktopDelegation(origin, invite) && broker.available() && deadline.Err() == nil && stopRequest() && r.Context().Err() == nil {
+		if validDesktopDelegation(origin, invite) && broker.available() && startDeadline.Err() == nil && stopRequest() && r.Context().Err() == nil {
 			w.Header().Set(interactiveHeader, interactiveDesktop)
 			signaling.JSON(w, http.StatusOK, struct {
 				Invite string `json:"invite"`
 			}{invite.String()})
 			return
 		}
-	case <-deadline.Done():
+	case <-startDeadline.Done():
 	}
 	cancel()
 	signaling.Error(w, http.StatusForbidden, "普通桌面连接未就绪，请重试或使用机主配对链接")

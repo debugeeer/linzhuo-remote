@@ -34,6 +34,7 @@ var user32 = windows.NewLazySystemDLL("user32.dll")
 func main() {
 	if handled, err := maybeRunSpecialMode(os.Args[1:]); handled {
 		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return

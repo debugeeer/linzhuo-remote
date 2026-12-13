@@ -44,7 +44,7 @@ func (d *Desktop) RequestConnection(ctx context.Context, id string) (string, err
 		peer.Address = address
 		copy(peer.Fingerprint[:], fingerprint)
 		log.Printf("[viewer] 发起连接请求 -> %s (%s)", device.Name, device.Address)
-		ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 		defer cancel()
 		stop := context.AfterFunc(parentCtx, cancel)
 		defer stop()

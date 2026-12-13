@@ -41,14 +41,22 @@ func encodeWinClipboard(text string) ([]uint16, error) {
 }
 
 // A local report never travels over the remote clipboard data channel.
-func encodeLocalReport(text string) ([]uint16, error) {
+func normalizeLocalReport(text string) (string, error) {
 	if len(text) > 8<<20 {
-		return nil, errors.New("诊断报告超过 8 MiB，请导出文件")
+		return "", errors.New("诊断报告超过 8 MiB，请导出文件")
 	}
 	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return nil, errClipboardInvalid
+		return "", errClipboardInvalid
 	}
-	return winClipboardUnits(clipboardNewlines.Replace(text)), nil
+	return clipboardNewlines.Replace(text), nil
+}
+
+func encodeLocalReport(text string) ([]uint16, error) {
+	normalized, err := normalizeLocalReport(text)
+	if err != nil {
+		return nil, err
+	}
+	return winClipboardUnits(normalized), nil
 }
 
 func winClipboardUnits(text string) []uint16 {

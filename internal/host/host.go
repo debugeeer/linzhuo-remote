@@ -238,7 +238,7 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 	}
 	server := signaling.Server(listeners.requirePeer(routes))
 	if options.approvals || options.confirmRequests {
-		server.WriteTimeout = 30 * time.Second
+		server.WriteTimeout = 35 * time.Second
 	}
 	server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
 	if !options.requireInvite && (options.confirmRequests || (options.approvals && !options.restrictedHost)) {

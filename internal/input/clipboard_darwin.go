@@ -81,6 +81,20 @@ func (*Controller) ClipboardWrite(ctx context.Context, text string) error {
 	return macPasteboardWriteText(ctx, normalized)
 }
 
+// ClipboardWriteReport writes a local diagnostic report into NSPasteboard
+// without applying the 60 KiB remote clipboard sync cap.
+func (*Controller) ClipboardWriteReport(ctx context.Context, text string) error {
+	normalized, err := normalizeLocalReport(text)
+	if err != nil {
+		return err
+	}
+	if err := acquireMacClipboard(ctx); err != nil {
+		return err
+	}
+	defer releaseMacClipboard()
+	return macPasteboardWriteText(ctx, normalized)
+}
+
 // ClipboardPaste writes text to NSPasteboard and posts Command+V.
 func (c *Controller) ClipboardPaste(ctx context.Context, text string) error {
 	normalized, err := normalizeClipboardText(text)

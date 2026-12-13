@@ -208,8 +208,8 @@ export function initializeLanLogs(desktopKey, { localOnly = false } = {}) {
     }
     try {
       if (typeof window.lanremoteClipboard === "function") {
-        const windows = reports.some((r) => r.local && r.os === "windows");
-        await window.lanremoteClipboard(windows ? "write-report" : "write", formatted, desktopKey);
+        const supportsReport = reports.some((r) => r.local && (r.os === "windows" || r.os === "darwin"));
+        await window.lanremoteClipboard(supportsReport ? "write-report" : "write", formatted, desktopKey);
       } else {
         await navigator.clipboard.writeText(formatted);
       }
