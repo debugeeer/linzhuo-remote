@@ -261,7 +261,17 @@ func (c *Client) Check(ctx context.Context) (*Release, error) {
 	defer cancel()
 	response, err := c.get(ctx, c.manifestURL)
 	if err != nil {
-		return nil, err
+		// When the opt-in beta channel has no online manifest yet (HTTP 404),
+		// fall back to the stable manifest instead of surfacing a 404 error.
+		if c.channel == ChannelBeta && !c.allowLocalHTTP && errors.Is(err, errHTTPNotFound) {
+			stableURL, parseErr := parseHTTPS(ChannelManifestURL(c.manifestURL.String(), ChannelStable))
+			if parseErr == nil {
+				response, err = c.get(ctx, stableURL)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer response.Close()
 	data, err := io.ReadAll(io.LimitReader(response, maxManifestBytes+1))
@@ -409,6 +419,8 @@ func (r *Release) copyAndVerify(destination io.Writer, input io.Reader, beforeVe
 	return nil
 }
 
+var errHTTPNotFound = errors.New("HTTP 404")
+
 func (c *Client) get(ctx context.Context, address *url.URL) (io.ReadCloser, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
 	if err != nil {
@@ -420,6 +432,9 @@ func (c *Client) get(ctx context.Context, address *url.URL) (io.ReadCloser, erro
 	}
 	if response.StatusCode != http.StatusOK {
 		_ = response.Body.Close()
+		if response.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("update server returned %w", errHTTPNotFound)
+		}
 		return nil, fmt.Errorf("update server returned HTTP %d", response.StatusCode)
 	}
 	return response.Body, nil
