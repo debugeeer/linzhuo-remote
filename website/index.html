@@ -12,8 +12,8 @@
   <title>邻桌 Linzhuo · 开源跨设备局域网远控</title>
   <link rel="canonical" href="https://lz.zj-ai.cn/">
   <link rel="icon" type="image/png" href="./assets/linzhuo-app-icon.png?v=offline1">
-  <link rel="stylesheet" href="./styles.css?v=1.0.10">
-  <script src="./platforms.js?v=1.0.11" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=1.0.18">
+  <script src="./platforms.js?v=1.0.18" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到正文</a>
@@ -48,7 +48,7 @@
           <div class="hero-cta-group">
             <a class="btn-primary" id="hero-primary-cta" href="#download">选择平台下载 <span aria-hidden="true">↓</span></a>
             <p class="hero-meta">
-              <span id="hero-meta-release">Windows v1.0.11 · macOS / Linux v1.0.10 · Android v0.2.0</span>
+              <span id="hero-meta-release">Windows / macOS / Linux v1.0.18 · Android v0.2.0</span>
               <span class="hero-meta-sep" aria-hidden="true">·</span>
               <a href="#download">全部 5 个平台</a>
               <span class="hero-meta-sep" aria-hidden="true">·</span>
@@ -314,13 +314,13 @@
           <section class="platform-panel" id="windows" aria-labelledby="tab-windows">
             <div class="platform-summary">
               <h3>Windows 桌面客户端</h3>
-              <p class="platform-release">Windows 10 / 11（64 位与 Win10 32 位）正式版 v1.0.11 · Windows 7 SP1 兼容预览版</p>
+              <p class="platform-release">Windows 10 / 11（64 位与 Win10 32 位）正式版 v1.0.18 · Windows 7 SP1 兼容预览版</p>
               <p>在目标电脑上运行联网安装器，它会识别 Windows 版本和系统位数（含 Windows 10 32 位与 Windows 7 SP1 32/64 位），自动下载对应版本。</p>
               <div class="platform-actions">
-                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.11-windows-online-setup.exe">下载 Windows 联网安装器 <span aria-hidden="true">↓</span></a>
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-windows-online-setup.exe">下载 Windows 联网安装器 <span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.11-windows-x64.exe">Windows 10 / 11 x64 绿色版</a>
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.11-windows-x86.exe">Windows 10 32 位（x86）绿色版</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-windows-x64.exe">Windows 10 / 11 x64 绿色版</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-windows-x86.exe">Windows 10 32 位（x86）绿色版</a>
                   <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验清单</a>
                 </div>
               </div>
@@ -336,12 +336,12 @@
           <section class="platform-panel" id="macos" aria-labelledby="tab-macos">
             <div class="platform-summary">
               <h3>macOS 通用客户端</h3>
-              <p class="platform-release">v1.0.10 · macOS 12.0 及以上（Apple 芯片与 Intel 通用）</p>
+              <p class="platform-release">v1.0.18 · macOS 12.0 及以上（Apple 芯片与 Intel 通用）</p>
               <p>macOS 12.3+ 原生采用 ScreenCaptureKit 与 VideoToolbox 零拷贝直推 H.264，自动按硬件性能选档；保留原生窗口全屏空间并与无边框远控全屏互相独立，支持 macOS 原生快捷键与全量自定义。</p>
               <div class="platform-actions">
-                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-macos-universal.dmg">下载通用 DMG 安装包 <span aria-hidden="true">↓</span></a>
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-macos-universal.dmg">下载通用 DMG 安装包 <span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/v1.0.10/Linzhuo-1.0.10-macos-universal.zip">ZIP 压缩包</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/v1.0.18/Linzhuo-1.0.18-macos-universal.zip">ZIP 压缩包</a>
                   <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验清单</a>
                 </div>
               </div>
@@ -357,13 +357,13 @@
           <section class="platform-panel platform-panel-linux" id="linux" aria-labelledby="tab-linux">
             <div class="platform-summary">
               <h3>Linux 桌面版与信创包</h3>
-              <p class="platform-release">桌面版 v1.0.10 · DEB / RPM / 便携包 · 5 种 CPU 架构</p>
+              <p class="platform-release">桌面版 v1.0.18 · DEB / RPM / 便携包 · 5 种 CPU 架构</p>
               <p>主控界面在本机浏览器打开，被控端支持 X11 与具备 RemoteDesktop / ScreenCast 门户的 Wayland 桌面。在 Ubuntu 允许并记住常用主控后，可从「附近设备」重连，也可在两端复制、粘贴纯文本。</p>
               <div class="platform-actions">
                 <a class="btn-primary" id="linux-primary-cta" href="https://yl.zj-ai.cn/linzhuo/downloads/linzhuo-linux-install.sh">下载 Ubuntu / Debian 联网安装脚本 <span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
                   <a href="#linux-packages">其他发行版与架构</a>
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-amd64.tar.gz">统信 UOS 推荐（amd64 便携包）</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-amd64.tar.gz">统信 UOS 推荐（amd64 便携包）</a>
                   <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验清单</a>
                 </div>
               </div>
@@ -371,14 +371,14 @@
             <dl class="platform-facts">
               <div><dt>联网安装与更新</dt><dd>Ubuntu 24.04 / 26.04、Debian 13 的 amd64 和 arm64 电脑可用同一脚本。在下载目录运行 <code>sudo bash ./linzhuo-linux-install.sh</code>，脚本会按系统和架构安装，并通过邻桌签名 APT 仓库接收更新。已安装官方 DEB（含 v0.9.5 离线版）的电脑可直接运行此脚本，原位升级。</dd></div>
               <div><dt>按发行版选包</dt><dd>Ubuntu、Debian、银河麒麟桌面 V10 选 <strong>DEB</strong>；Fedora、RHEL、openEuler 选 <strong>RPM</strong>；统信 UOS V20 1070（默认签名策略拒绝 DEB）及免安装场景选 <strong>tar.gz 便携包</strong>。</dd></div>
-              <div><dt>安装与启动</dt><dd>下载目录运行 <code>sudo apt install ./Linzhuo-1.0.10-linux-amd64.deb</code> 或 <code>sudo dnf install ./Linzhuo-1.0.10-linux-amd64.rpm</code>；便携包解压后普通用户运行 <code>./linzhuo</code>。</dd></div>
+              <div><dt>安装与启动</dt><dd>下载目录运行 <code>sudo apt install ./Linzhuo-1.0.18-linux-amd64.deb</code> 或 <code>sudo dnf install ./Linzhuo-1.0.18-linux-amd64.rpm</code>；便携包解压后普通用户运行 <code>./linzhuo</code>。</dd></div>
               <div><dt>架构确认</dt><dd>终端运行 <code>uname -m</code> 核对 CPU 架构，APT 系统也可用 <code>dpkg --print-architecture</code>。</dd></div>
             </dl>
 
             <div class="linux-matrix" id="linux-packages">
               <div class="table-scroll">
                 <table class="data-table">
-                  <caption>全部 5 种 CPU 架构与 3 种打包格式（v1.0.10）</caption>
+                  <caption>全部 5 种 CPU 架构与 3 种打包格式（v1.0.18）</caption>
                   <thead>
                     <tr>
                       <th scope="col">架构标识</th>
@@ -392,37 +392,37 @@
                     <tr>
                       <th scope="row"><code>amd64</code></th>
                       <td>x86_64（Intel、AMD、海光、兆芯）· Ubuntu / 麒麟 / 统信已实测</td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-amd64.deb" aria-label="下载 amd64 DEB">DEB</a></td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-amd64.rpm" aria-label="下载 amd64 RPM">RPM</a></td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-amd64.tar.gz" aria-label="下载 amd64 便携包">tar.gz</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-amd64.deb" aria-label="下载 amd64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-amd64.rpm" aria-label="下载 amd64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-amd64.tar.gz" aria-label="下载 amd64 便携包">tar.gz</a></td>
                     </tr>
                     <tr>
                       <th scope="row"><code>arm64</code></th>
                       <td>aarch64（飞腾、鲲鹏等 64 位 ARM）· 已构建待实机验证</td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-arm64.deb" aria-label="下载 arm64 DEB">DEB</a></td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-arm64.rpm" aria-label="下载 arm64 RPM">RPM</a></td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-arm64.tar.gz" aria-label="下载 arm64 便携包">tar.gz</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-arm64.deb" aria-label="下载 arm64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-arm64.rpm" aria-label="下载 arm64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-arm64.tar.gz" aria-label="下载 arm64 便携包">tar.gz</a></td>
                     </tr>
                     <tr>
                       <th scope="row"><code>loong64</code></th>
                       <td>loongarch64（龙芯 3A5000 / 3A6000 上游新世界 ABI）· 已构建待实机验证</td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-loong64.deb" aria-label="下载 loong64 DEB">DEB</a></td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-loong64.rpm" aria-label="下载 loong64 RPM">RPM</a></td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-loong64.tar.gz" aria-label="下载 loong64 便携包">tar.gz</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-loong64.deb" aria-label="下载 loong64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-loong64.rpm" aria-label="下载 loong64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-loong64.tar.gz" aria-label="下载 loong64 便携包">tar.gz</a></td>
                     </tr>
                     <tr>
                       <th scope="row"><code>mips64le</code></th>
                       <td>小端 MIPS64（龙芯 3A3000 / 4000，Debian 称 mips64el）· 已构建待实机验证</td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-mips64le.deb" aria-label="下载 mips64le DEB">DEB</a></td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-mips64le.rpm" aria-label="下载 mips64le RPM">RPM</a></td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-mips64le.tar.gz" aria-label="下载 mips64le 便携包">tar.gz</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-mips64le.deb" aria-label="下载 mips64le DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-mips64le.rpm" aria-label="下载 mips64le RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-mips64le.tar.gz" aria-label="下载 mips64le 便携包">tar.gz</a></td>
                     </tr>
                     <tr>
                       <th scope="row"><code>riscv64</code></th>
                       <td>64 位 RISC-V · 已构建待实机验证</td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-riscv64.deb" aria-label="下载 riscv64 DEB">DEB</a></td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-riscv64.rpm" aria-label="下载 riscv64 RPM">RPM</a></td>
-                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-riscv64.tar.gz" aria-label="下载 riscv64 便携包">tar.gz</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-riscv64.deb" aria-label="下载 riscv64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-riscv64.rpm" aria-label="下载 riscv64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-riscv64.tar.gz" aria-label="下载 riscv64 便携包">tar.gz</a></td>
                     </tr>
                   </tbody>
                 </table>
@@ -496,21 +496,21 @@
               <tbody>
                 <tr>
                   <th scope="row">Windows 10 / 11</th>
-                  <td><span class="status-cell status-ready">v1.0.11</span></td>
+                  <td><span class="status-cell status-ready">v1.0.18</span></td>
                   <td>原生客户端 · 4K60 多机快切、自定义快捷键</td>
                   <td>DXGI 零拷贝 · 无人值守服务与 Parsec VDD</td>
                   <td>双向语音、远程麦、流式不限大小文件互传（Win7 SP1 另有 2026.12.10 兼容预览版）</td>
                 </tr>
                 <tr>
                   <th scope="row">macOS 12+</th>
-                  <td><span class="status-cell status-ready">v1.0.10</span></td>
+                  <td><span class="status-cell status-ready">v1.0.18</span></td>
                   <td>原生通用客户端 · 独立原生全屏与远控全屏、原生快捷键</td>
                   <td>ScreenCaptureKit + VideoToolbox · 硬件分级选档</td>
                   <td>系统声（13+）、BlackHole 麦、流式不限大小文件</td>
                 </tr>
                 <tr>
                   <th scope="row">Linux（5 架构）</th>
-                  <td><span class="status-cell status-ready">v1.0.10</span></td>
+                  <td><span class="status-cell status-ready">v1.0.18</span></td>
                   <td>本机浏览器直连（需 H.264）· 快捷键可自定义</td>
                   <td>X11 与 Wayland 门户 · 支持「允许并记住」</td>
                   <td>双向纯文本剪贴板、可选系统声音回传</td>
@@ -668,7 +668,7 @@
           <article class="ecosystem-row">
             <div class="ecosystem-lead">
               <h3>Linux 桌面与信创系统</h3>
-              <p>已发布 v1.0.10 · 支持 5 种 CPU 架构</p>
+              <p>已发布 v1.0.18 · 支持 5 种 CPU 架构</p>
               <a class="inline-link" href="#linux">选择 Linux 安装包 <span aria-hidden="true">↑</span></a>
             </div>
             <div class="ecosystem-detail">
@@ -735,6 +735,7 @@
           <h2 id="updates-title">近期更新与常见问题</h2>
           <div class="update-summary">
             <ul class="release-highlights" aria-label="v1.0 系列更新亮点">
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.18</span><strong>同局域网零障碍直连、4 MiB 剪贴板与旧款 Intel Mac 优化</strong></div><p>同物理局域网免配对直连 Windows 无人值守服务（含锁屏/无显示器）、免配对同步签名更新与读取脱敏诊断日志；远控剪贴板升级 4 MiB 自动分片传输；优化旧款 Intel Mac 起步画质档位；修复 Windows 覆盖安装前托盘旧进程未退出，并隐藏远控左侧常驻竖条（鼠标移至左边缘自动滑出）。</p></li>
               <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.11</span><strong>Windows 升级后自动恢复被控</strong></div><p>修复升级后被控意外暂停和无人值守服务启动失败的问题，改进已配对设备重连及解锁后的连接确认。</p></li>
               <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.10</span><strong>邻桌桌面版</strong></div><p>邻桌 v1.0.10 桌面版。本次更新改进 Windows、macOS 和 Linux 安装包的构建与发布校验，增强剪贴板文件传输取消场景的自动化测试。沿用 v1.0.9 的连接和配对方式。</p></li>
               <li class="release-item">

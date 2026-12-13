@@ -13,10 +13,10 @@
 
 | 平台 | 当前版本 | 作为主控端 | 作为被控端 | 声音、剪贴板与文件 |
 | --- | --- | --- | --- | --- |
-| **Windows 10 / 11 (x64 / x86)** | `v1.0.11` | 原生桌面客户端，4K60 多机快切 | DXGI 零拷贝、无人值守服务与 Parsec 虚拟屏（64 位） | 双向系统声、远程麦克风、流式不限大小文件互传 |
+| **Windows 10 / 11 (x64 / x86)** | `v1.0.18` | 原生桌面客户端，4K60 多机快切 | DXGI 零拷贝、无人值守服务与 Parsec 虚拟屏（64 位） | 双向系统声、远程麦克风、流式不限大小文件互传 |
 | **Windows 7 SP1 (x64 / x86)** | `2026.12.10` 兼容预览版 | 独立桌面客户端 | 已登录图形桌面共享 | 支持自动 / 空闲时更新检查 |
-| **macOS 12.0+** | `v1.0.10` | 原生通用客户端（Apple / Intel），支持原生窗口全屏与无边框远控全屏 | ScreenCaptureKit + VideoToolbox 零拷贝，硬件分级选档 | 系统声回传（13+）、BlackHole 2ch 麦、流式不限大小文件 |
-| **Linux（5 架构）** | `v1.0.10` | 本机浏览器直连（需支持 WebRTC H.264） | X11 与 Wayland 门户，支持「允许并记住」 | 双向纯文本剪贴板、可选系统声音回传 |
+| **macOS 12.0+** | `v1.0.18` | 原生通用客户端（Apple / Intel），支持原生窗口全屏与无边框远控全屏 | ScreenCaptureKit + VideoToolbox 零拷贝，硬件分级选档 | 系统声回传（13+）、BlackHole 2ch 麦、流式不限大小文件 |
+| **Linux（5 架构）** | `v1.0.18` | 本机浏览器直连（需支持 WebRTC H.264） | X11 与 Wayland 门户，支持「允许并记住」 | 双向纯文本剪贴板、可选系统声音回传 |
 | **Android 10+** | `v0.2.0` | 原生 APK，附近发现、配对链接与断线自动重连 | 默认只读，启用无障碍后可由电脑键鼠操作 | 支持手机端控制与文字输入，手机共享当前仅传画面 |
 | **HarmonyOS（API 26+）** | 手机版 `v0.1.0` 邀请测试 | 华为应用市场邀请测试，手机触屏控制 Windows 电脑 | 经机主授权共享手机屏幕，电脑端只读 | 手机共享当前仅传画面；平板与鸿蒙电脑待真机验证 |
 
@@ -24,6 +24,10 @@
 
 ## 近期版本亮点（v1.0 系列）
 
+- **`v1.0.18` · 同局域网零障碍直连、4 MiB 大文本剪贴板与旧款 Intel Mac 流畅度优化**
+  - 同物理局域网直连免配对直接连接 Windows 无人值守服务（含锁屏/无显示器状态）、免配对同步签名更新与一键拉取脱敏诊断日志；跨网段/组网仍保留配对链接保护。
+  - 远控剪贴板升级至 4 MiB 自动分片传输，支持跨机直接复制粘贴大段日志与代码；Windows / macOS 本机诊断报告一键复制放宽至 8 MiB。
+  - 优化 6/7 代及更早 Intel Mac 默认起步画质档位（1080p60 / Wi-Fi 6 Mbps），消除连上初期拥塞卡顿；修复 Windows 覆盖安装前托盘旧实例未自动退出、隐藏远控画面左侧常驻竖条（鼠标移至左边缘仍自动滑出）。
 - **`v1.0.11` · Windows 升级后自动恢复被控**
   - 修复升级后被控意外暂停和无人值守服务启动失败的问题，改进已配对设备重连及解锁后的连接确认。
 - **`v1.0.9` · Windows 无人值守支持机主确认本次连接**
@@ -130,7 +134,7 @@
 
 Windows 10 / 11 x64 使用正式版，界面依赖 Microsoft Edge WebView2（可选的 Parsec 虚拟屏需 Win10 1903+ 或 Win11）。Windows 7 SP1 提供独立的 32 位与 64 位兼容预览版，自带界面与视频组件，支持在已登录桌面远控。Windows 8 / 8.1 暂无对应版本。
 
-1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.11-windows-online-setup.exe)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.11-windows-x64.exe)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.11-windows-x86.exe)、[离线完整安装包](https://lz.zj-ai.cn/offline/)。
+1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-windows-online-setup.exe)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-windows-x64.exe)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-windows-x86.exe)、[离线完整安装包](https://lz.zj-ai.cn/offline/)。
 2. 两台电脑接入同一局域网（或同一私有组网）并打开「邻桌」。Windows 10 / 11 正式版首次运行若缺少 FFmpeg，会自动下载并校验约 39 MB 视频组件；组件就绪后即可纯内网离线使用。
 3. 在被控机点击「开启被控」，在主控机的「附近设备」点选目标电脑即可连接；Windows 无人值守服务（`LinzhuoService`）使用机主分享的配对链接。
 
@@ -138,7 +142,7 @@ Windows 10 / 11 x64 使用正式版，界面依赖 Microsoft Edge WebView2（可
 
 ### 2. macOS 通用版（macOS 12.0+，Apple 芯片 & Intel）
 
-1. 下载 [macOS 通用 DMG 安装包](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-macos-universal.dmg)，将 `Linzhuo.app` 拖入「应用程序」。
+1. 下载 [macOS 通用 DMG 安装包](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-macos-universal.dmg)，将 `Linzhuo.app` 拖入「应用程序」。
 2. 首次打开若遇系统未公证拦截提示，可在「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端执行一次：
    ```bash
    xattr -cr /Applications/Linzhuo.app
@@ -165,9 +169,9 @@ sudo bash ./linzhuo-linux-install.sh
 
 | 系统或场景 | 推荐格式与安装方式 |
 | --- | --- |
-| Ubuntu、Debian、Linux Mint、deepin、使用 APT 的银河麒麟、openKylin | `.deb`：`sudo apt install ./Linzhuo-1.0.10-linux-$(dpkg --print-architecture).deb`（Ubuntu 26.04 LTS 默认连带安装 Wayland 所需 GStreamer / PipeWire / `libei1` 推荐依赖；仅当主控可加 `--no-install-recommends`） |
-| 统信 UOS V20 专业版 1070（x86-64） | 推荐 [amd64 便携包](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.10-linux-amd64.tar.gz)（系统默认签名策略会拦截第三方 DEB），解压后以普通用户运行 `./linzhuo` |
-| Fedora、RHEL、Rocky Linux、AlmaLinux、openEuler、使用 RPM 的麒麟 | `.rpm`：`sudo dnf install ./Linzhuo-1.0.10-linux-amd64.rpm`（openSUSE 可用 `zypper install`） |
+| Ubuntu、Debian、Linux Mint、deepin、使用 APT 的银河麒麟、openKylin | `.deb`：`sudo apt install ./Linzhuo-1.0.18-linux-$(dpkg --print-architecture).deb`（Ubuntu 26.04 LTS 默认连带安装 Wayland 所需 GStreamer / PipeWire / `libei1` 推荐依赖；仅当主控可加 `--no-install-recommends`） |
+| 统信 UOS V20 专业版 1070（x86-64） | 推荐 [amd64 便携包](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.18-linux-amd64.tar.gz)（系统默认签名策略会拦截第三方 DEB），解压后以普通用户运行 `./linzhuo` |
+| Fedora、RHEL、Rocky Linux、AlmaLinux、openEuler、使用 RPM 的麒麟 | `.rpm`：`sudo dnf install ./Linzhuo-1.0.18-linux-amd64.rpm`（openSUSE 可用 `zypper install`） |
 | Arch、Manjaro、Alpine 或免安装场景 | `.tar.gz` 便携包：解压后进入目录以普通用户运行 `./linzhuo` |
 
 > **五种 CPU 架构**：`amd64`（Intel / AMD / 海光 / 兆芯）、`arm64`（飞腾 / 鲲鹏等 AArch64）、`loong64`（龙芯 3A5000 / 6000 上游新世界 ABI）、`mips64le`（龙芯 3A3000 / 4000 小端 MIPS64，Debian 称 `mips64el`）与 `riscv64`。可在终端运行 `uname -m`、`dpkg --print-architecture` 或 `rpm --eval '%{_arch}'` 核对；完整下载列表见 [官方高速镜像](https://yl.zj-ai.cn/linzhuo/)。暂不提供龙芯旧世界 ABI、申威 SW64 与 32 位包。
@@ -226,13 +230,13 @@ go build ./cmd/lanremote
 
 - **构建 Windows 桌面版与安装包**（需 PowerShell 与 [Inno Setup](https://jrsoftware.org/inno-setup/downloads)）：
   ```powershell
-  .\scripts\build-windows.ps1 -Version 1.0.11 -Output dist/Linzhuo.exe
-  .\scripts\build-installer.ps1 -Version 1.0.11 -PackageDir dist -OutputDirectory dist
+  .\scripts\build-windows.ps1 -Version 1.0.18 -Output dist/Linzhuo.exe
+  .\scripts\build-installer.ps1 -Version 1.0.18 -PackageDir dist -OutputDirectory dist
   ```
 - **构建 macOS 通用版**：
   - 使用 Apple Developer ID Application 证书：
     ```bash
-    MACOS_TEAM_ID=YOURTEAMID VERSION=1.0.10 bash scripts/build-macos.sh
+    MACOS_TEAM_ID=YOURTEAMID VERSION=1.0.18 bash scripts/build-macos.sh
     ```
   - 本机临时签名开发构建（产物输出至 `dist/local-macos/`）：
     ```bash
@@ -242,7 +246,7 @@ go build ./cmd/lanremote
     ```bash
     export MACOS_SIGNING_MODE=project MACOS_PROJECT_CERT_SHA1=你的证书指纹
     VERSION=1.0.3 bash scripts/build-macos.sh
-    VERSION=1.0.10 bash scripts/build-macos.sh
+    VERSION=1.0.18 bash scripts/build-macos.sh
     ```
     未设置 `PUBLIC_KEY` 时试验包输出至 `dist/trial-macos/`；设置 `PUBLIC_KEY` 后启用官网签名在线升级并输出至 `dist/`。
 - **构建 Linux 开发包**（Bash、Go、GNU tar 与 gzip；安装 nFPM 后加 `--native` 可同时生成 DEB / RPM）：
