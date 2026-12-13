@@ -386,22 +386,23 @@
         <section id="desktop" aria-labelledby="desktop-title">
           <div class="section-title"><h2 id="desktop-title">桌面版</h2></div>
           <div class="platform">
-            <div><h3>Windows 联网安装器</h3><p>自动选择 Windows 10 / 11 x64、Windows 10 32 位（x86）正式版 v1.0.8，或 Windows 7 SP1 32 / 64 位兼容预览版。</p></div>
+            <div><h3>Windows 联网安装器</h3><p>自动选择 Windows 10 / 11 x64、Windows 10 32 位（x86）正式版 v1.0.9，或 Windows 7 SP1 32 / 64 位兼容预览版。</p></div>
             <div class="actions">
-              <a class="primary" href="downloads/Linzhuo-1.0.8-windows-online-setup.exe">下载 Windows 联网安装器</a>
-              <a href="downloads/Linzhuo-1.0.8-windows-x64.exe">Win10/11 x64 绿色版</a>
-              <a href="downloads/Linzhuo-1.0.8-windows-x86.exe">Win10 32 位绿色版</a>
+              <a class="primary" href="downloads/Linzhuo-1.0.9-windows-online-setup.exe">下载 Windows 联网安装器</a>
+              <a href="downloads/Linzhuo-1.0.9-windows-x64.exe">Win10/11 x64 绿色版</a>
+              <a href="downloads/Linzhuo-1.0.9-windows-x86.exe">Win10 32 位绿色版</a>
             </div>
           </div>
           <div class="platform">
-            <div><h3>macOS v1.0.8</h3><p>macOS 12.0 及以上 · Apple 芯片与 Intel 通用</p></div>
+            <div><h3>macOS v1.0.9</h3><p>macOS 12.0 及以上 · Apple 芯片与 Intel 通用</p></div>
             <div class="actions">
-              <a class="primary" href="downloads/Linzhuo-1.0.8-macos-universal.dmg">下载通用 DMG</a>
-              <a href="downloads/Linzhuo-1.0.8-macos-universal.zip">ZIP 压缩包</a>
+              <a class="primary" href="downloads/Linzhuo-1.0.9-macos-universal.dmg">下载通用 DMG</a>
+              <a href="downloads/Linzhuo-1.0.9-macos-universal.zip">ZIP 压缩包</a>
             </div>
           </div>
           <p class="note">Windows 10 / 11 和 Mac 用户可在顶栏或「设置 → 更新与诊断」检查更新（支持同局域网一键同步更新）；Mac 版使用固定项目签名证书，应用内更新保留录屏与辅助功能权限。Windows 7 SP1 兼容预览版支持自动及空闲时安装更新。<a href="https://lz.zj-ai.cn/#updates">查看升级说明</a></p>
           <ul class="release-list" aria-label="v1.0 系列近期更新要点">
+            <li><strong>v1.0.9</strong> · Windows 无人值守支持机主在解锁后确认同一局域网内的本次连接，锁屏即断开。有效配对仍可直连。请同时更新主控桌面端和 Windows 被控服务。</li>
             <li><strong>v1.0.8：</strong>优化 Windows 无人值守系统服务连接体验（首次用配对链接连过一次后，后续直接点击附近设备即可自动复用配对链接并适配最新 IP 秒连，未配对时返回明确提示）；修复 Windows 桌面端更新重启或启动后默认未开启被控的问题。</li>
             <li><strong>v1.0.7：</strong>新增 Windows 10 32 位（x86）正式版（绿色版与离线安装器），统一联网安装器自动识别 Win10 32 位下发对应包，并配套 32 位 FFmpeg 国内镜像源与独立签名在线更新通道。</li>
             <li><strong>v1.0.6：</strong>彻底修复 Windows 11 最大化后最小化再恢复整窗黑屏（含多屏与自动隐藏任务栏）：WM_NCCALCSIZE 改用 MonitorFromRect 按目标矩形取屏、work == monitor 自动缩进 1px 防全屏 Direct Flip 丢帧、主窗口补齐 WS_CLIPCHILDREN 与 WM_ERASEBKGND 保护，并将还原刷新升级为动画完成后的三阶段跨帧异步提交。</li>
@@ -431,7 +432,7 @@
         </section>
 
         <section id="linux" aria-labelledby="linux-title">
-          <div class="section-title"><h2 id="linux-title">Linux</h2><span class="version">v1.0.8</span></div>
+          <div class="section-title"><h2 id="linux-title">Linux</h2><span class="version">v1.0.9</span></div>
           <div class="platform">
             <div><h3>Ubuntu / Debian 联网安装</h3><p>适用于 Ubuntu 24.04、26.04 和 Debian 13 的 amd64 / arm64 系统。</p></div>
             <div class="actions"><a class="primary" href="downloads/linzhuo-linux-install.sh">下载联网安装脚本</a></div>
@@ -454,33 +455,33 @@
               <tbody>
                 <tr>
                   <th scope="row">amd64<small><code>x86_64</code> · Intel、AMD、海光、兆芯</small></th>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-amd64.deb" aria-label="下载 Linux amd64 DEB">DEB</a></td>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-amd64.rpm" aria-label="下载 Linux amd64 RPM">RPM</a></td>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-amd64.tar.gz" aria-label="下载 Linux amd64 便携版 tar.gz">tar.gz</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-amd64.deb" aria-label="下载 Linux amd64 DEB">DEB</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-amd64.rpm" aria-label="下载 Linux amd64 RPM">RPM</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-amd64.tar.gz" aria-label="下载 Linux amd64 便携版 tar.gz">tar.gz</a></td>
                 </tr>
                 <tr>
                   <th scope="row">arm64<small><code>aarch64</code> · 64 位飞腾、鲲鹏等</small></th>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-arm64.deb" aria-label="下载 Linux arm64 DEB">DEB</a></td>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-arm64.rpm" aria-label="下载 Linux arm64 RPM">RPM</a></td>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-arm64.tar.gz" aria-label="下载 Linux arm64 便携版 tar.gz">tar.gz</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-arm64.deb" aria-label="下载 Linux arm64 DEB">DEB</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-arm64.rpm" aria-label="下载 Linux arm64 RPM">RPM</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-arm64.tar.gz" aria-label="下载 Linux arm64 便携版 tar.gz">tar.gz</a></td>
                 </tr>
                 <tr>
                   <th scope="row">loong64<small><code>loongarch64</code> · 上游 LoongArch Linux ABI，如龙芯 3A5000 / 3A6000</small></th>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-loong64.deb" aria-label="下载 Linux loong64 DEB">DEB</a></td>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-loong64.rpm" aria-label="下载 Linux loong64 RPM">RPM</a></td>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-loong64.tar.gz" aria-label="下载 Linux loong64 便携版 tar.gz">tar.gz</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-loong64.deb" aria-label="下载 Linux loong64 DEB">DEB</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-loong64.rpm" aria-label="下载 Linux loong64 RPM">RPM</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-loong64.tar.gz" aria-label="下载 Linux loong64 便携版 tar.gz">tar.gz</a></td>
                 </tr>
                 <tr>
                   <th scope="row">mips64le<small>小端 MIPS64 · Debian 架构名 <code>mips64el</code></small></th>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-mips64le.deb" aria-label="下载 Linux mips64le DEB">DEB</a></td>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-mips64le.rpm" aria-label="下载 Linux mips64le RPM">RPM</a></td>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-mips64le.tar.gz" aria-label="下载 Linux mips64le 便携版 tar.gz">tar.gz</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-mips64le.deb" aria-label="下载 Linux mips64le DEB">DEB</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-mips64le.rpm" aria-label="下载 Linux mips64le RPM">RPM</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-mips64le.tar.gz" aria-label="下载 Linux mips64le 便携版 tar.gz">tar.gz</a></td>
                 </tr>
                 <tr>
                   <th scope="row">riscv64<small><code>riscv64</code> · 64 位 RISC-V</small></th>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-riscv64.deb" aria-label="下载 Linux riscv64 DEB">DEB</a></td>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-riscv64.rpm" aria-label="下载 Linux riscv64 RPM">RPM</a></td>
-                  <td><a href="downloads/Linzhuo-1.0.8-linux-riscv64.tar.gz" aria-label="下载 Linux riscv64 便携版 tar.gz">tar.gz</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-riscv64.deb" aria-label="下载 Linux riscv64 DEB">DEB</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-riscv64.rpm" aria-label="下载 Linux riscv64 RPM">RPM</a></td>
+                  <td><a href="downloads/Linzhuo-1.0.9-linux-riscv64.tar.gz" aria-label="下载 Linux riscv64 便携版 tar.gz">tar.gz</a></td>
                 </tr>
               </tbody>
             </table>
@@ -490,8 +491,8 @@
           <h3 id="linux-update">Linux 安装与更新</h3>
           <p class="note">Linux 桌面版支持「允许并记住」常用主控、双向纯文本剪贴板，以及 Wayland 编码前帧率限制。手动升级时请先退出正在运行的邻桌，再安装同架构同格式的新包（下列命令以 amd64 为例）。</p>
           <dl class="update-steps">
-            <div><dt>DEB</dt><dd>在下载目录运行 APT 安装，已有旧版时覆盖升级。<br><code class="command">sudo apt install ./Linzhuo-1.0.8-linux-amd64.deb</code></dd></div>
-            <div><dt>RPM</dt><dd>在 DNF 发行版下载目录运行以下命令安装或升级。<br><code class="command">sudo dnf install ./Linzhuo-1.0.8-linux-amd64.rpm</code></dd></div>
+            <div><dt>DEB</dt><dd>在下载目录运行 APT 安装，已有旧版时覆盖升级。<br><code class="command">sudo apt install ./Linzhuo-1.0.9-linux-amd64.deb</code></dd></div>
+            <div><dt>RPM</dt><dd>在 DNF 发行版下载目录运行以下命令安装或升级。<br><code class="command">sudo dnf install ./Linzhuo-1.0.9-linux-amd64.rpm</code></dd></div>
             <div><dt>便携版 tar.gz</dt><dd>将新版解压到独立目录，进入目录后以普通用户运行 <code>./linzhuo</code>。</dd></div>
           </dl>
 

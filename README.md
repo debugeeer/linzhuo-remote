@@ -13,10 +13,10 @@
 
 | 平台 | 当前版本 | 作为主控端 | 作为被控端 | 声音、剪贴板与文件 |
 | --- | --- | --- | --- | --- |
-| **Windows 10 / 11 (x64 / x86)** | `v1.0.8` | 原生桌面客户端，4K60 多机快切 | DXGI 零拷贝、无人值守服务与 Parsec 虚拟屏（64 位） | 双向系统声、远程麦克风、流式不限大小文件互传 |
+| **Windows 10 / 11 (x64 / x86)** | `v1.0.9` | 原生桌面客户端，4K60 多机快切 | DXGI 零拷贝、无人值守服务与 Parsec 虚拟屏（64 位） | 双向系统声、远程麦克风、流式不限大小文件互传 |
 | **Windows 7 SP1 (x64 / x86)** | `2026.12.10` 兼容预览版 | 独立桌面客户端 | 已登录图形桌面共享 | 支持自动 / 空闲时更新检查 |
-| **macOS 12.0+** | `v1.0.8` | 原生通用客户端（Apple / Intel），支持原生窗口全屏与无边框远控全屏 | ScreenCaptureKit + VideoToolbox 零拷贝，硬件分级选档 | 系统声回传（13+）、BlackHole 2ch 麦、流式不限大小文件 |
-| **Linux（5 架构）** | `v1.0.8` | 本机浏览器直连（需支持 WebRTC H.264） | X11 与 Wayland 门户，支持「允许并记住」 | 双向纯文本剪贴板、可选系统声音回传 |
+| **macOS 12.0+** | `v1.0.9` | 原生通用客户端（Apple / Intel），支持原生窗口全屏与无边框远控全屏 | ScreenCaptureKit + VideoToolbox 零拷贝，硬件分级选档 | 系统声回传（13+）、BlackHole 2ch 麦、流式不限大小文件 |
+| **Linux（5 架构）** | `v1.0.9` | 本机浏览器直连（需支持 WebRTC H.264） | X11 与 Wayland 门户，支持「允许并记住」 | 双向纯文本剪贴板、可选系统声音回传 |
 | **Android 10+** | `v0.2.0` | 原生 APK，附近发现、配对链接与断线自动重连 | 默认只读，启用无障碍后可由电脑键鼠操作 | 支持手机端控制与文字输入，手机共享当前仅传画面 |
 | **HarmonyOS（API 26+）** | 手机版 `v0.1.0` 邀请测试 | 华为应用市场邀请测试，手机触屏控制 Windows 电脑 | 经机主授权共享手机屏幕，电脑端只读 | 手机共享当前仅传画面；平板与鸿蒙电脑待真机验证 |
 
@@ -24,6 +24,8 @@
 
 ## 近期版本亮点（v1.0 系列）
 
+- **`v1.0.9` · Windows 无人值守支持机主确认本次连接**
+  - 主控桌面端和 Windows 被控服务都更新后，若配对失效或从未配对，机主可在已解锁的桌面确认同一局域网内的连接申请。本次授权在锁屏时结束，已有有效配对的设备仍可直接连接。
 - **`v1.0.8` · 无人值守服务一键直连优化与 Windows 启动自动开启被控**
   - 优化 Windows 无人值守系统服务（`LinzhuoService`）的直连体验：首次通过配对链接连接过一次后，主控端后续直接点击附近设备即可自动复用已保存的持久配对链接并适配最新局域网 IP 秒连；未配对设备直接点击时返回明确提示，不再误报「对方设备当前未接受连接」。
   - 修复 Windows 桌面端（未安装系统服务时）在版本更新重启或开机启动后默认停在未开启被控状态的问题：与 macOS 保持一致，只要用户未手动暂停，启动时即自动开启被控监听与局域网发现。
@@ -81,6 +83,8 @@
 - **流式批量文件互传**：在远程画面内直接复制粘贴文本与多文件，支持不限总大小的流式批量互传与实时进度提示，落盘前自动校验目标目录剩余空间并保留至少 `512 MiB` 安全余量。
 
 ### 5. Windows 无人值守、无头虚拟屏与远程唤醒
+- **仅允许本次连接**：如果之前从「附近设备」连接过，但没有当前有效的机主配对链接，双方使用支持本次确认的桌面版时，可在同一局域网内再次点击电脑。机主在本机已解锁的普通 Windows 桌面确认后，申请方可控制本次桌面。拒绝、超时或锁屏会结束申请，已建立的临时连接也会在锁屏时断开。临时授权不会保存为无人值守配对。
+- **继续免确认连接**：在被控端「配对链接连接 → 本机配对链接」复制当前链接，仅在信任的主控端粘贴一次。已有有效配对的电脑仍可从附近设备直接连接。若使用另一账户、旧版客户端、跨网段或无法确认机主身份，请使用当前配对链接。
 - **无人值守服务（`LinzhuoService`）**：在 Windows 设置中开启后，使用机主配对链接即可连接锁屏界面、操作 UAC 管理员窗口及退出 RDP 后直连控制台。若系统要求 `Ctrl+Alt+Del`，可点击远控顶部按钮或按对应快捷键发送（服务发送该组合键需 Windows 策略允许，详见[微软策略说明](https://learn.microsoft.com/zh-cn/windows/client-management/mdm/policy-csp-admx-winlogon#softwaresasgeneration)）。
 - **虚拟显示器与网络唤醒**：无显示输出的 Windows 主机可选装微软 WHQL 签名的 Parsec 虚拟显示器（VDD，需 Windows 10 1903+ 或 Windows 11），连接时按主控端分辨率建屏、断开后卸载；离线设备支持 Wake-on-LAN 唤醒。
 
@@ -124,7 +128,7 @@
 
 Windows 10 / 11 x64 使用正式版，界面依赖 Microsoft Edge WebView2（可选的 Parsec 虚拟屏需 Win10 1903+ 或 Win11）。Windows 7 SP1 提供独立的 32 位与 64 位兼容预览版，自带界面与视频组件，支持在已登录桌面远控。Windows 8 / 8.1 暂无对应版本。
 
-1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.8-windows-online-setup.exe)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.8-windows-x64.exe)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.8-windows-x86.exe)、[离线完整安装包](https://lz.zj-ai.cn/offline/)。
+1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.9-windows-online-setup.exe)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.9-windows-x64.exe)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.9-windows-x86.exe)、[离线完整安装包](https://lz.zj-ai.cn/offline/)。
 2. 两台电脑接入同一局域网（或同一私有组网）并打开「邻桌」。Windows 10 / 11 正式版首次运行若缺少 FFmpeg，会自动下载并校验约 39 MB 视频组件；组件就绪后即可纯内网离线使用。
 3. 在被控机点击「开启被控」，在主控机的「附近设备」点选目标电脑即可连接；Windows 无人值守服务（`LinzhuoService`）使用机主分享的配对链接。
 
@@ -132,7 +136,7 @@ Windows 10 / 11 x64 使用正式版，界面依赖 Microsoft Edge WebView2（可
 
 ### 2. macOS 通用版（macOS 12.0+，Apple 芯片 & Intel）
 
-1. 下载 [macOS 通用 DMG 安装包](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.8-macos-universal.dmg)，将 `Linzhuo.app` 拖入「应用程序」。
+1. 下载 [macOS 通用 DMG 安装包](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.9-macos-universal.dmg)，将 `Linzhuo.app` 拖入「应用程序」。
 2. 首次打开若遇系统未公证拦截提示，可在「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端执行一次：
    ```bash
    xattr -cr /Applications/Linzhuo.app
@@ -159,9 +163,9 @@ sudo bash ./linzhuo-linux-install.sh
 
 | 系统或场景 | 推荐格式与安装方式 |
 | --- | --- |
-| Ubuntu、Debian、Linux Mint、deepin、使用 APT 的银河麒麟、openKylin | `.deb`：`sudo apt install ./Linzhuo-1.0.8-linux-$(dpkg --print-architecture).deb`（Ubuntu 26.04 LTS 默认连带安装 Wayland 所需 GStreamer / PipeWire / `libei1` 推荐依赖；仅当主控可加 `--no-install-recommends`） |
-| 统信 UOS V20 专业版 1070（x86-64） | 推荐 [amd64 便携包](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.8-linux-amd64.tar.gz)（系统默认签名策略会拦截第三方 DEB），解压后以普通用户运行 `./linzhuo` |
-| Fedora、RHEL、Rocky Linux、AlmaLinux、openEuler、使用 RPM 的麒麟 | `.rpm`：`sudo dnf install ./Linzhuo-1.0.8-linux-amd64.rpm`（openSUSE 可用 `zypper install`） |
+| Ubuntu、Debian、Linux Mint、deepin、使用 APT 的银河麒麟、openKylin | `.deb`：`sudo apt install ./Linzhuo-1.0.9-linux-$(dpkg --print-architecture).deb`（Ubuntu 26.04 LTS 默认连带安装 Wayland 所需 GStreamer / PipeWire / `libei1` 推荐依赖；仅当主控可加 `--no-install-recommends`） |
+| 统信 UOS V20 专业版 1070（x86-64） | 推荐 [amd64 便携包](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.9-linux-amd64.tar.gz)（系统默认签名策略会拦截第三方 DEB），解压后以普通用户运行 `./linzhuo` |
+| Fedora、RHEL、Rocky Linux、AlmaLinux、openEuler、使用 RPM 的麒麟 | `.rpm`：`sudo dnf install ./Linzhuo-1.0.9-linux-amd64.rpm`（openSUSE 可用 `zypper install`） |
 | Arch、Manjaro、Alpine 或免安装场景 | `.tar.gz` 便携包：解压后进入目录以普通用户运行 `./linzhuo` |
 
 > **五种 CPU 架构**：`amd64`（Intel / AMD / 海光 / 兆芯）、`arm64`（飞腾 / 鲲鹏等 AArch64）、`loong64`（龙芯 3A5000 / 6000 上游新世界 ABI）、`mips64le`（龙芯 3A3000 / 4000 小端 MIPS64，Debian 称 `mips64el`）与 `riscv64`。可在终端运行 `uname -m`、`dpkg --print-architecture` 或 `rpm --eval '%{_arch}'` 核对；完整下载列表见 [官方高速镜像](https://yl.zj-ai.cn/linzhuo/)。暂不提供龙芯旧世界 ABI、申威 SW64 与 32 位包。
@@ -220,13 +224,13 @@ go build ./cmd/lanremote
 
 - **构建 Windows 桌面版与安装包**（需 PowerShell 与 [Inno Setup](https://jrsoftware.org/inno-setup/downloads)）：
   ```powershell
-  .\scripts\build-windows.ps1 -Version 1.0.8 -Output dist/Linzhuo.exe
-  .\scripts\build-installer.ps1 -Version 1.0.8 -PackageDir dist -OutputDirectory dist
+  .\scripts\build-windows.ps1 -Version 1.0.9 -Output dist/Linzhuo.exe
+  .\scripts\build-installer.ps1 -Version 1.0.9 -PackageDir dist -OutputDirectory dist
   ```
 - **构建 macOS 通用版**：
   - 使用 Apple Developer ID Application 证书：
     ```bash
-    MACOS_TEAM_ID=YOURTEAMID VERSION=1.0.8 bash scripts/build-macos.sh
+    MACOS_TEAM_ID=YOURTEAMID VERSION=1.0.9 bash scripts/build-macos.sh
     ```
   - 本机临时签名开发构建（产物输出至 `dist/local-macos/`）：
     ```bash
@@ -236,7 +240,7 @@ go build ./cmd/lanremote
     ```bash
     export MACOS_SIGNING_MODE=project MACOS_PROJECT_CERT_SHA1=你的证书指纹
     VERSION=1.0.3 bash scripts/build-macos.sh
-    VERSION=1.0.8 bash scripts/build-macos.sh
+    VERSION=1.0.9 bash scripts/build-macos.sh
     ```
     未设置 `PUBLIC_KEY` 时试验包输出至 `dist/trial-macos/`；设置 `PUBLIC_KEY` 后启用官网签名在线升级并输出至 `dist/`。
 - **构建 Linux 开发包**（Bash、Go、GNU tar 与 gzip；安装 nFPM 后加 `--native` 可同时生成 DEB / RPM）：
