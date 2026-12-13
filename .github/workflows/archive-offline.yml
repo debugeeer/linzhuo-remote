@@ -1,0 +1,49 @@
+name: 归档离线安装包
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: offline-095-archive
+jobs:
+  archive:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        part: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: command -v aria2c || (sudo apt-get update && sudo apt-get install -y aria2)
+      - name: Copy verified public files to the offline draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PART: ${{ matrix.part }}
+        shell: python
+        run: |
+          import hashlib, json, os, pathlib, subprocess, time
+          tag = 'offline-0.9.5-r1'
+          draft = json.loads(subprocess.check_output(['gh','release','view',tag,'--json','assets,isDraft']))
+          assert draft['isDraft']
+          already = {a['name']:a['digest'] for a in draft['assets']}
+          source = 'https://yl.zj-ai.cn/linzhuo/downloads/offline/0.9.5-r1/'
+          entries = json.loads(pathlib.Path('scripts/release/offline-095.json').read_bytes())
+          selected = list(entries.items())[int(os.environ['PART'])::8]
+          for n, info in selected:
+              if already.get(n) == 'sha256:'+info['sha']:
+                  continue
+              assert pathlib.Path(n).name == n
+              p = pathlib.Path(os.environ['RUNNER_TEMP'])/n
+              print(n,flush=True)
+              subprocess.run(['aria2c','--summary-interval=20','--show-console-readout=false',
+                  '--max-tries=6','--timeout=60','--retry-wait=4','--connect-timeout=20',
+                  '--auto-file-renaming=false','--file-allocation=none','-x','6','-s','6',
+                  '-k','8M','-d',str(p.parent),'-o',n,source+info['path']],check=True)
+              with p.open('rb') as f:
+                  assert hashlib.file_digest(f,'sha256').hexdigest() == info['sha']
+              subprocess.run(['gh','release','upload',tag,p], check=True)
+              print('Verified and uploaded',n,flush=True)
