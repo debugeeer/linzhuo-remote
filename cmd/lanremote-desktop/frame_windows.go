@@ -12,8 +12,10 @@ import (
 )
 
 const (
-	wmClose         = 0x0010
-	wmNCDestroy     = 0x0082
+	wmClose           = 0x0010
+	wmQueryEndSession = 0x0011
+	wmEndSession      = 0x0016
+	wmNCDestroy       = 0x0082
 	wmNCCalcSize    = 0x0083
 	wmNCHitTest     = 0x0084
 	wmNCLButtonDown = 0x00a1
@@ -171,6 +173,13 @@ func installWindowFrame(window webview.WebView) error {
 
 func frameProc(hwnd, message, wParam, lParam, _, _ uintptr) uintptr {
 	switch message {
+	case wmQueryEndSession:
+		return 1
+	case wmEndSession:
+		if wParam != 0 {
+			quitApp(hwnd)
+		}
+		return 0
 	case wmNCCalcSize:
 		// Let the WebView fill the original window. A maximized window's outer
 		// rectangle includes an invisible resize margin, so clamp to the target

@@ -71,6 +71,35 @@ Filename: "{app}\Linzhuo.exe"; Description: "{cm:LaunchLinzhuo}"; Flags: postins
 Filename: "{app}\Linzhuo.exe"; Flags: nowait skipifnotsilent; Check: ShouldRelaunch
 
 [Code]
+const
+  WM_CLOSE = $0010;
+
+// Gracefully close a tray-resident desktop GUI instance before overwriting
+// Linzhuo.exe so the post-install launch opens the new version instead of
+// activating the old single-instance window. Never touches LinzhuoService.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Wnd: HWND;
+  Attempts: Integer;
+begin
+  Result := '';
+  Wnd := FindWindowByWindowName('邻桌 Linzhuo');
+  if Wnd <> 0 then
+    PostMessage(Wnd, WM_CLOSE, 0, 0);
+  Attempts := 0;
+  while (Attempts < 40) and CheckForMutexes('Local\Linzhuo-Desktop-Instance') do
+  begin
+    if (Attempts = 10) or (Attempts = 20) then
+    begin
+      Wnd := FindWindowByWindowName('邻桌 Linzhuo');
+      if Wnd <> 0 then
+        PostMessage(Wnd, WM_CLOSE, 0, 0);
+    end;
+    Sleep(100);
+    Attempts := Attempts + 1;
+  end;
+end;
+
 // Silent updates use the service's own signed release channel. An interactive
 // offline upgrade can update the existing service from this package as well.
 function HasAutomaticService: Boolean;
