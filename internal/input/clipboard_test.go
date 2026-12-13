@@ -9,7 +9,7 @@ import (
 )
 
 func TestLargeLocalReportIsNotARemoteClipboardMessage(t *testing.T) {
-	text := strings.Repeat("文", 20480) + "12345678"
+	text := strings.Repeat("a", MaxClipboardBytes+1)
 	if _, err := encodeWinClipboard(text); !errors.Is(err, errClipboardTooLarge) {
 		t.Fatal("remote clipboard limit lost")
 	}

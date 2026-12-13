@@ -9,7 +9,7 @@ import (
 )
 
 // MaxClipboardBytes bounds the UTF-8 text carried over the clipboard channel.
-const MaxClipboardBytes = 60 << 10
+const MaxClipboardBytes = 4 << 20
 
 // A full-sized LF-only payload can double in length when converted to CRLF.
 const maxClipboardUnits = 2*MaxClipboardBytes + 1
@@ -17,7 +17,7 @@ const maxClipboardUnits = 2*MaxClipboardBytes + 1
 var (
 	// ErrClipboardUnchanged reports that sending Ctrl+C/Cmd+C did not change the OS clipboard.
 	ErrClipboardUnchanged = errors.New("clipboard did not change after copy")
-	errClipboardTooLarge  = errors.New("clipboard text exceeds the 60 KiB limit")
+	errClipboardTooLarge  = errors.New("clipboard text exceeds the 4 MiB limit")
 	errClipboardInvalid   = errors.New("clipboard contains invalid Unicode text")
 	clipboardNewlines     = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 )

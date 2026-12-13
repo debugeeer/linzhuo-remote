@@ -59,6 +59,7 @@ type session struct {
 	clipSnapOrder      []string
 	clipCopyStop       context.CancelFunc
 	clipCopyGeneration uint64
+	clipIncoming       *clipboardChunkAssembly
 	lastMotion      uint64
 	lastControl     uint64
 	pendingMove     *positionedEvent

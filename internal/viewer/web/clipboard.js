@@ -7,6 +7,8 @@ const feedback = document.querySelector("#clipboard-feedback");
 const fileFeedback = document.querySelector("#clipboard-file-feedback");
 const fileEventType = "application/x-ndjson";
 const sizeLimit = 60 * 1024;
+const maxTextLimit = 4 * 1024 * 1024;
+const chunkChars = 16 * 1024;
 const encoder = new TextEncoder();
 
 const contexts = new WeakMap();
@@ -199,8 +201,8 @@ function describeLocalClipboardError(error, op) {
   if (low.includes("busy") || detail.includes("占用")) {
     return "本机剪贴板正被其他程序占用，请稍后重试";
   }
-  if (low.includes("60 kib") || low.includes("exceeds")) {
-    return "文本太长，单次剪贴板传输上限为 60 KiB";
+  if (low.includes("60 kib") || low.includes("4 mib") || low.includes("exceeds")) {
+    return "文本太长，单次剪贴板传输上限为 4 MiB";
   }
   if (low.includes("no plain text")) {
     return "";
@@ -578,6 +580,49 @@ export function clipboardMessage(channel, message, encoded) {
     }
   } else if (message.type === "clipboard-result" && encoder.encode(encoded).byteLength <= sizeLimit) {
     receiveResult(ctx, message);
+  } else if (message.type === "clipboard-result-chunk" && typeof message.id === "string") {
+    receiveResultChunk(ctx, message);
+  }
+}
+
+function receiveResultChunk(ctx, chunk) {
+  const { id, seq, total, data } = chunk;
+  if (!Number.isInteger(seq) || !Number.isInteger(total) || total <= 0 || seq < 0 || seq >= total || typeof data !== "string") {
+    return;
+  }
+  if (seq === 0) {
+    ctx.resultChunk = { id, total, next: 0, parts: [] };
+  }
+  const asm = ctx.resultChunk;
+  if (!asm || asm.id !== id || asm.total !== total || asm.next !== seq) {
+    ctx.resultChunk = null;
+    return;
+  }
+  asm.parts.push(data);
+  asm.next += 1;
+  if (asm.next === asm.total) {
+    const text = asm.parts.join("");
+    ctx.resultChunk = null;
+    receiveResult(ctx, { type: "clipboard-result", id, text });
+  }
+}
+
+function sendChunkedPaste(channel, request) {
+  const text = request.text || "";
+  const total = Math.max(1, Math.ceil(text.length / chunkChars));
+  for (let i = 0; i < total; i += 1) {
+    const slice = text.slice(i * chunkChars, (i + 1) * chunkChars);
+    const frame = {
+      type: "clipboard-paste-chunk",
+      id: request.id,
+      seq: i,
+      total,
+      data: slice,
+    };
+    if (i === 0 && request.anchor) {
+      frame.anchor = request.anchor;
+    }
+    channel.send(JSON.stringify(frame));
   }
 }
 
@@ -667,12 +712,20 @@ export function pasteTypedText(text) {
   }
   if (context.pasteJob) throw new Error("正在等待上次粘贴完成。");
   const id = randomUUID();
-  const encoded = JSON.stringify({ type: "clipboard-paste", id, text });
-  if (encoder.encode(encoded).byteLength > sizeLimit) throw new Error("单次文字上限为 60 KiB。");
+  const request = { type: "clipboard-paste", id, text };
+  const encoded = JSON.stringify(request);
+  const needsChunk = encoder.encode(encoded).byteLength > sizeLimit;
+  if (needsChunk && encoder.encode(text || "").byteLength > maxTextLimit) {
+    throw new Error("单次文字上限为 4 MiB。");
+  }
   const job = { id, posted: false, localText: null, localSeq: null };
   context.pasteJob = job;
   try {
-    context.channel.send(encoded);
+    if (needsChunk) {
+      sendChunkedPaste(context.channel, request);
+    } else {
+      context.channel.send(encoded);
+    }
     job.posted = true;
     job.timer = setTimeout(() => finishPaste(context, job, "粘贴文字超时，请重试", true), 6000);
   } catch {
@@ -923,9 +976,21 @@ async function performPaste(context, onRemotePasteFallback) {
     return;
   }
   const encoded = JSON.stringify(request);
-  if (encoder.encode(encoded).byteLength > sizeLimit) {
+  const encodedBytes = encoder.encode(encoded).byteLength;
+  if (encodedBytes > sizeLimit) {
     if (job.kind === "paste-files") {
       finishPaste(context, job, "对方版本无法接收这批文件，请更新后重试", true);
+      return;
+    }
+    const textBytes = encoder.encode(request.text || "").byteLength;
+    if (textBytes <= maxTextLimit) {
+      try {
+        sendChunkedPaste(context.channel, request);
+        job.reading = false;
+        job.posted = true;
+      } catch {
+        finishPaste(context, job, "无法发送剪贴板请求，请重新连接", true);
+      }
       return;
     }
     if (anchor) {
@@ -940,7 +1005,7 @@ async function performPaste(context, onRemotePasteFallback) {
       }
     }
     consumeLocalPaste(context, localSeq, job.localText);
-    finishPaste(context, job, "文本太长，单次剪贴板传输上限为 60 KiB", true);
+    finishPaste(context, job, "文本太长，单次剪贴板传输上限为 4 MiB", true);
     return;
   }
   try {

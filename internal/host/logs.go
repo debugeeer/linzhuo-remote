@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,12 +19,41 @@ import (
 	"lanremote/internal/capture"
 	"lanremote/internal/diag"
 	"lanremote/internal/discovery"
+	"lanremote/internal/netinfo"
 	"lanremote/internal/signaling"
 	"lanremote/internal/update"
 )
 
+func (h *host) logsRequest(w http.ResponseWriter, r *http.Request) (netip.Addr, bool) {
+	source, ok := localRequester(w, r)
+	if !ok {
+		return netip.Addr{}, false
+	}
+	if tokenEqual(bearer(r), h.invite.Token) {
+		return source, true
+	}
+	if h.options.remembered != "" && h.options.remembered.contains(requestDeviceFingerprint(r)) {
+		return source, true
+	}
+	if h.options.approvals && (!h.options.requireInvite || h.options.serviceMode) && !h.options.confirmRequests && !h.options.restrictedHost {
+		local := requestLocalAddress(r)
+		if !local.IsValid() {
+			local = h.invite.Address
+		}
+		directLANCheck := h.options.isDirectLAN
+		if directLANCheck == nil {
+			directLANCheck = netinfo.IsDirectLANPeer
+		}
+		if directLANCheck(local.Addr(), source) {
+			return source, true
+		}
+	}
+	signaling.Error(w, http.StatusUnauthorized, "此设备的诊断日志需要机主配对链接或先通过「允许并记住」授权")
+	return netip.Addr{}, false
+}
+
 func (h *host) logs(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.ownerRequest(w, r); !ok {
+	if _, ok := h.logsRequest(w, r); !ok {
 		return
 	}
 	mode := diag.NormalizeMode(r.URL.Query().Get("mode"))
@@ -329,7 +359,7 @@ func (d *Desktop) CollectLogs(ctx context.Context, target, mode string, linesLim
 
 	var selected []managementPeer
 	needle := strings.ToLower(target)
-	for _, peer := range d.managementPeers() {
+	for _, peer := range d.syncUpdatePeers() {
 		if strings.EqualFold(target, "all") || strings.EqualFold(peer.ID, target) ||
 			strings.Contains(strings.ToLower(peer.Name), needle) || strings.Contains(strings.ToLower(peer.Address), needle) {
 			selected = append(selected, peer)

@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pion/webrtc/v4"
 
@@ -14,8 +16,18 @@ import (
 
 const (
 	clipboardMessageLimit = 60 << 10
+	clipboardChunkBytes   = 32 << 10
+	maxClipboardChunks    = 256
 	maxClipboardSnapshots = 16
 )
+
+type clipboardChunkAssembly struct {
+	id     string
+	anchor string
+	total  int
+	next   int
+	buf    strings.Builder
+}
 
 type clipboardDevice interface {
 	ClipboardAvailable() bool
@@ -96,15 +108,56 @@ func (s *session) sendClipboardResult(channel *webrtc.DataChannel, result clipbo
 		return
 	}
 	payload := encodeClipboardResult(result)
-	if len(payload) > clipboardMessageLimit {
-		if len(result.Files) > 0 {
-			result.Files, result.Error = nil, "文件清单太长，请更新主控端后重试。"
-		} else {
-			result.Text, result.Error = nil, "文本过长，剪贴板消息最多支持 60 KiB。"
-		}
-		payload = encodeClipboardResult(result)
+	if len(payload) <= clipboardMessageLimit {
+		_ = channel.SendText(payload)
+		return
 	}
-	_ = channel.SendText(payload)
+	if result.Text != nil && len(result.Files) == 0 && len(*result.Text) <= input.MaxClipboardBytes {
+		chunks := splitUTF8Chunks(*result.Text, clipboardChunkBytes)
+		total := len(chunks)
+		for i, chunk := range chunks {
+			msg, _ := json.Marshal(struct {
+				Type  string `json:"type"`
+				ID    string `json:"id"`
+				Seq   int    `json:"seq"`
+				Total int    `json:"total"`
+				Data  string `json:"data"`
+			}{Type: "clipboard-result-chunk", ID: result.ID, Seq: i, Total: total, Data: chunk})
+			if err := channel.SendText(string(msg)); err != nil {
+				return
+			}
+		}
+		return
+	}
+	if len(result.Files) > 0 {
+		result.Files, result.Error = nil, "文件清单太长，请更新主控端后重试。"
+	} else {
+		result.Text, result.Error = nil, "文本过长，单次剪贴板传输最多支持 4 MiB。"
+	}
+	_ = channel.SendText(encodeClipboardResult(result))
+}
+
+func splitUTF8Chunks(text string, maxBytes int) []string {
+	if len(text) == 0 {
+		return []string{""}
+	}
+	var out []string
+	for len(text) > 0 {
+		if len(text) <= maxBytes {
+			out = append(out, text)
+			break
+		}
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		if cut == 0 {
+			_, cut = utf8.DecodeRuneInString(text)
+		}
+		out = append(out, text[:cut])
+		text = text[cut:]
+	}
+	return out
 }
 
 // Pion runs the reliable control channel's callbacks in message order. Keep
@@ -119,6 +172,12 @@ func (s *session) handleClipboard(channel *webrtc.DataChannel, device clipboardD
 				s.recordClipboardSnapshot(header.ID, seqDev.ClipboardSeq())
 			}
 		}
+		return true
+	case "clipboard-paste-chunk":
+		if !validClipboardID(header.ID) || s.ctx.Err() != nil {
+			return true
+		}
+		s.handleClipboardPasteChunk(channel, device, header.ID, raw)
 		return true
 	case "clipboard-paste", "clipboard-paste-files", "clipboard-check-anchor", "clipboard-copy", "clipboard-read":
 	default:
@@ -145,6 +204,64 @@ func (s *session) handleClipboard(channel *webrtc.DataChannel, device clipboardD
 	}
 	s.sendClipboardResult(channel, result)
 	return true
+}
+
+func (s *session) handleClipboardPasteChunk(channel *webrtc.DataChannel, device clipboardDevice, id string, raw []byte) {
+	if len(raw) > clipboardMessageLimit {
+		s.sendClipboardResult(channel, clipboardResult{Type: "clipboard-result", ID: id, Error: "剪贴板分片超出单包上限。"})
+		return
+	}
+	var chunk struct {
+		Seq    int    `json:"seq"`
+		Total  int    `json:"total"`
+		Data   string `json:"data"`
+		Anchor string `json:"anchor"`
+	}
+	if json.Unmarshal(raw, &chunk) != nil || chunk.Total <= 0 || chunk.Total > maxClipboardChunks || chunk.Seq < 0 || chunk.Seq >= chunk.Total {
+		s.sendClipboardResult(channel, clipboardResult{Type: "clipboard-result", ID: id, Error: "剪贴板分片参数无效。"})
+		return
+	}
+	s.clipMu.Lock()
+	if chunk.Seq == 0 {
+		s.clipIncoming = &clipboardChunkAssembly{id: id, anchor: chunk.Anchor, total: chunk.Total}
+	}
+	asm := s.clipIncoming
+	if asm == nil || asm.id != id || asm.total != chunk.Total || asm.next != chunk.Seq {
+		s.clipIncoming = nil
+		s.clipMu.Unlock()
+		s.sendClipboardResult(channel, clipboardResult{Type: "clipboard-result", ID: id, Error: "剪贴板分片顺序异常，请重试。"})
+		return
+	}
+	if asm.buf.Len()+len(chunk.Data) > input.MaxClipboardBytes {
+		s.clipIncoming = nil
+		s.clipMu.Unlock()
+		s.sendClipboardResult(channel, clipboardResult{Type: "clipboard-result", ID: id, Error: "文本过长，单次剪贴板传输最多支持 4 MiB。"})
+		return
+	}
+	asm.buf.WriteString(chunk.Data)
+	asm.next++
+	done := asm.next == asm.total
+	var fullText, anchor string
+	if done {
+		fullText = asm.buf.String()
+		anchor = asm.anchor
+		s.clipIncoming = nil
+	}
+	s.clipMu.Unlock()
+	if !done {
+		return
+	}
+	result := clipboardResult{Type: "clipboard-result", ID: id}
+	if device == nil || !device.ClipboardAvailable() {
+		result.Error = "被控设备不支持剪贴板。"
+	} else {
+		assembled, _ := json.Marshal(struct {
+			Text   string `json:"text"`
+			Anchor string `json:"anchor,omitempty"`
+		}{Text: fullText, Anchor: anchor})
+		s.runClipboard(device, "clipboard-paste", assembled, &result)
+	}
+	s.sendClipboardResult(channel, result)
 }
 
 func clipboardBatchRequested(raw []byte) bool {
