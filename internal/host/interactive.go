@@ -15,10 +15,12 @@ import (
 // A nearby request must never grant control of the LocalSystem agent. After
 // explicit consent it can only introduce an independent, non-elevated desktop.
 type desktopBroker struct {
-	available func() bool
-	confirm   func(context.Context, ApprovalRequest) error
-	serve     func(context.Context, netip.Addr, netip.Addr, chan<- pairing.Invite, func()) error
+	check   func() error
+	confirm func(context.Context, ApprovalRequest) error
+	serve   func(context.Context, netip.Addr, netip.Addr, chan<- pairing.Invite, func()) error
 }
+
+func (b *desktopBroker) available() bool { return b.check() == nil }
 
 type interactiveRequest struct {
 	cancel   context.CancelFunc
@@ -31,8 +33,21 @@ func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local 
 	if direct == nil {
 		direct = netinfo.IsDirectLANPeer
 	}
-	if broker == nil || !direct(local.Addr(), source) || !broker.available() {
-		signaling.Error(w, http.StatusForbidden, "当前无法在本机确认，请使用机主配对链接。如设备曾重新配对，请复制最新链接。")
+	if broker == nil {
+		signaling.Error(w, http.StatusForbidden, "被控服务不支持本次确认，请更新被控端或使用机主配对链接。")
+		return
+	}
+	if !direct(local.Addr(), source) {
+		signaling.Error(w, http.StatusForbidden, "未识别为局域网直连。请让两台电脑接入同一有线或 Wi-Fi 网段，或使用机主配对链接。")
+		return
+	}
+	if err := broker.check(); err != nil {
+		// Log the cause locally. Do not disclose the console's lock state,
+		// active account or privilege level to unpaired network peers.
+		if h.logger != nil {
+			h.logger.Printf("[host] 暂无法在机主桌面确认连接: %v", err)
+		}
+		signaling.Error(w, http.StatusForbidden, "请机主在被控电脑上登录并解锁普通桌面后重试，或使用最新的机主配对链接。")
 		return
 	}
 	// Existing viewers understand the pairing response. Updated viewers check
@@ -82,6 +97,9 @@ func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local 
 		case errors.Is(err, errInteractiveDenied):
 			signaling.Error(w, http.StatusForbidden, "对方已拒绝连接请求")
 		default:
+			if err != nil && !errors.Is(err, context.Canceled) && h.logger != nil {
+				h.logger.Printf("[host] 在机主桌面确认连接失败: %v", err)
+			}
 			signaling.Error(w, http.StatusForbidden, "本次确认已失效，请使用机主配对链接")
 		}
 		return

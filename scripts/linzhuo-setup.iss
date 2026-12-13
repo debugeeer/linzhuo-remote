@@ -46,10 +46,12 @@ Name: "zhcn"; MessagesFile: "{#ChineseMessages}"
 [CustomMessages]
 zhcn.LaunchLinzhuo=打开邻桌 Linzhuo
 zhcn.AutoStartLinzhuo=开机自动启动邻桌（后台驻留系统托盘）
+zhcn.RefreshService=同步升级已启用的无人值守服务，保留原机主和配对（需要管理员授权）
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 Name: "autostart"; Description: "{cm:AutoStartLinzhuo}"
+Name: "refreshservice"; Description: "{cm:RefreshService}"; Check: HasAutomaticService
 
 [Files]
 Source: "{#PackageDir}\Linzhuo.exe"; DestDir: "{app}"; Flags: replacesameversion
@@ -69,6 +71,36 @@ Filename: "{app}\Linzhuo.exe"; Description: "{cm:LaunchLinzhuo}"; Flags: postins
 Filename: "{app}\Linzhuo.exe"; Flags: nowait skipifnotsilent; Check: ShouldRelaunch
 
 [Code]
+// Silent updates use the service's own signed release channel. An interactive
+// offline upgrade can update the existing service from this package as well.
+function HasAutomaticService: Boolean;
+var
+  StartType: Cardinal;
+begin
+  Result := not WizardSilent and
+    RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Services\LinzhuoService', 'Start', StartType) and
+    (StartType = 2);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+  OldMS, OldLS, NewMS, NewLS: Cardinal;
+  App, Service: String;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  if not HasAutomaticService or not WizardIsTaskSelected('refreshservice') then Exit;
+  App := ExpandConstant('{app}\Linzhuo.exe');
+  Service := ExpandConstant('{commonpf}\LinzhuoService\Linzhuo.exe');
+  if not GetVersionNumbers(App, NewMS, NewLS) then Exit;
+  if GetVersionNumbers(Service, OldMS, OldLS) and
+     ((OldMS > NewMS) or ((OldMS = NewMS) and (OldLS >= NewLS))) then Exit;
+  WizardForm.StatusLabel.Caption := '正在同步升级无人值守服务…';
+  if not ShellExec('runas', App, '--refresh-installed-service', ExpandConstant('{app}'),
+       SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    MsgBox('桌面端已安装，无人值守服务未能同步升级。请在邻桌的无人值守设置中查看服务状态。', mbInformation, MB_OK);
+end;
+
 // Silent updates relaunch the app; /NOLAUNCH lets scripted installs skip it.
 function ShouldRelaunch: Boolean;
 var

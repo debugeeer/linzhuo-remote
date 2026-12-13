@@ -83,6 +83,17 @@ func pairingOwnerSID(svc registry.Key) (string, error) {
 	return owner, err
 }
 
+// An unreadable key is not evidence of an unclaimed legacy installation.
+func serviceOwnerMissing() bool {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, serviceKeyPath, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	owner, err := pairingOwnerSID(k)
+	return err == nil && owner == ""
+}
+
 func publishServiceInvite(invite string) (string, func(), error) {
 	svc, err := registry.OpenKey(registry.LOCAL_MACHINE, serviceKeyPath, registry.QUERY_VALUE|registry.CREATE_SUB_KEY)
 	if err != nil {

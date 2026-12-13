@@ -52,9 +52,9 @@ func interactiveWorkerAllowed() bool {
 	if err != nil || owner == "" {
 		return false
 	}
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	return err == nil && user != nil && user.User.Sid != nil &&
-		info.allowsApproval(windows.WTSGetActiveConsoleSessionId(), owner, user.User.Sid.String(), capture.ActiveInputDesktop())
+	user, err := validateDesktopToken(windows.GetCurrentProcessToken(), owner, session, false)
+	return err == nil &&
+		info.allowsApproval(windows.WTSGetActiveConsoleSessionId(), owner, user.sid, capture.ActiveInputDesktop())
 }
 
 func interactiveWorkerOptions(r *bufio.Reader) (Options, netip.Addr, error) {

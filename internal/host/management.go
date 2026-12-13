@@ -3,9 +3,10 @@ package host
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 
 	"lanremote/internal/diag"
 	"lanremote/internal/discovery"
@@ -14,9 +15,8 @@ import (
 
 const maxStoredOwnerInvites = 24
 
-// RememberOwnerInvite keeps a manually supplied pairing link for diagnostics
-// and signed updates (persisted in user preferences when configured). Discovery
-// grants are never registered here by the UI.
+// RememberOwnerInvite keeps a manually supplied pairing link for reconnection,
+// diagnostics and signed updates. Never persist one-time discovery grants.
 func (d *Desktop) RememberOwnerInvite(raw string) (int, error) {
 	invite, err := pairing.Parse(raw)
 	if err != nil {
@@ -26,70 +26,100 @@ func (d *Desktop) RememberOwnerInvite(raw string) (int, error) {
 		d.rememberOverlayPeer(invite.Address.Addr())
 	}
 	d.mu.Lock()
-	if d.ownerInvites == nil {
-		d.ownerInvites = make(map[[32]byte]pairing.Invite)
-	}
-	d.ownerInvites[invite.Fingerprint] = invite
-	count := len(d.ownerInvites)
-	path := d.ownerInvitesPath
-	var snapshot []string
-	if path != "" {
-		snapshot = make([]string, 0, len(d.ownerInvites))
-		for _, inv := range d.ownerInvites {
-			snapshot = append(snapshot, inv.String())
+	defer d.mu.Unlock()
+	if d.ownerInvitesPath == "" {
+		if d.ownerInvites == nil {
+			d.ownerInvites = make(map[[32]byte]pairing.Invite)
 		}
-		sort.Strings(snapshot)
-		if len(snapshot) > maxStoredOwnerInvites {
-			snapshot = snapshot[:maxStoredOwnerInvites]
-		}
+		d.ownerInvites[invite.Fingerprint] = invite
+		return len(d.ownerInvites), nil
 	}
-	d.mu.Unlock()
-	if path != "" {
-		saveOwnerInvites(path, snapshot)
+
+	// The original JSON array doubles as the recency list. Keep the entire
+	// read-modify-write under the lock so a slower save cannot undo a newer one.
+	previous, err := readOwnerInvites(d.ownerInvitesPath)
+	if err != nil {
+		return 0, fmt.Errorf("无法读取已保存的机主配对链接：%w", err)
 	}
-	return count, nil
+	invites, snapshot := parseOwnerInvites(append([]string{invite.String()}, previous...))
+	if err := saveOwnerInvites(d.ownerInvitesPath, snapshot); err != nil {
+		return 0, fmt.Errorf("无法保存机主配对链接：%w", err)
+	}
+	d.ownerInvites = invites
+	return len(invites), nil
 }
 
 func loadOwnerInvites(path string) map[[32]byte]pairing.Invite {
-	data, err := os.ReadFile(path)
+	raw, err := readOwnerInvites(path)
 	if err != nil {
 		return nil
 	}
+	invites, _ := parseOwnerInvites(raw)
+	return invites
+}
+
+func readOwnerInvites(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	var raw []string
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil
+		return nil, err
 	}
-	invites := make(map[[32]byte]pairing.Invite, len(raw))
+	return raw, nil
+}
+
+// The first link for a fingerprint is the most recently supplied one.
+func parseOwnerInvites(raw []string) (map[[32]byte]pairing.Invite, []string) {
+	invites := make(map[[32]byte]pairing.Invite)
+	var snapshot []string
 	for _, item := range raw {
 		inv, err := pairing.Parse(item)
 		if err != nil {
 			continue
 		}
+		if _, exists := invites[inv.Fingerprint]; exists {
+			continue
+		}
 		invites[inv.Fingerprint] = inv
+		snapshot = append(snapshot, inv.String())
 		if len(invites) >= maxStoredOwnerInvites {
 			break
 		}
 	}
 	if len(invites) == 0 {
-		return nil
+		return nil, nil
 	}
-	return invites
+	return invites, snapshot
 }
 
-func saveOwnerInvites(path string, invites []string) {
+func saveOwnerInvites(path string, invites []string) error {
 	data, err := json.Marshal(invites)
 	if err != nil {
-		return
+		return err
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return
+		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return
+	tmp, err := os.CreateTemp(dir, ".owner-invites-*")
+	if err != nil {
+		return err
 	}
-	_ = os.Rename(tmp, path)
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 type managementPeer struct {
@@ -122,7 +152,11 @@ func (d *Desktop) managementPeersLocked(discovered []discovery.Device) []managem
 				if dev.Fingerprint == "" {
 					dev.Fingerprint = id
 				}
-				if dev.Address == "" {
+				// A matching pin also lets updates and diagnostics follow an
+				// address change without replacing the manually saved link.
+				if current, err := invite.WithEndpoint(dev.Address); err == nil {
+					invite = current
+				} else {
 					dev.Address = address
 				}
 				break

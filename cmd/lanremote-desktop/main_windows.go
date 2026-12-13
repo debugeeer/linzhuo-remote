@@ -80,7 +80,6 @@ func run() error {
 	defer cancel()
 	go update.CleanupOldStages()
 	go host.CleanupClipboardCache()
-	_, serviceRunning := queryLinzhuoServiceStatus()
 	launchURL, desktopHost, stop, err := viewer.StartDesktopWithOptions(ctx, viewer.DesktopOptions{
 		ServiceBridge: &winServiceBridge{},
 	})
@@ -129,11 +128,10 @@ func run() error {
 	}
 	desktopHost.SetUpdater(updater)
 	defer stopUpdate()
-	if serviceRunning {
-		startAutoSyncLocalService(ctx, desktopHost)
-	} else if desktopHost.StartWindowsHostIfReady() {
+	if desktopHost.StartWindowsHostIfReady() {
 		log.Printf("[host] Windows 启动时自动开启被控模式")
 	}
+	startAutoSyncLocalService(ctx, desktopHost)
 	hwnd := uintptr(window.Window())
 	stopWatch := make(chan struct{})
 	defer close(stopWatch)

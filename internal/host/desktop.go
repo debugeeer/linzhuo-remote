@@ -46,6 +46,7 @@ type ServiceStatusSnapshot struct {
 	Version          string                  `json:"version,omitempty"`
 	UpdatedAt        time.Time               `json:"updatedAt"`
 	State            string                  `json:"state"`
+	Detail           string                  `json:"detail,omitempty"`
 	Interactive      bool                    `json:"interactive,omitempty"`
 	Address          string                  `json:"address,omitempty"`
 	PairingAddresses []string                `json:"pairingAddresses,omitempty"`
@@ -85,6 +86,7 @@ type DesktopStatus struct {
 	ServiceRunning                 bool                     `json:"serviceRunning"`
 	ServiceManaged                 bool                     `json:"serviceManaged"`
 	Interactive                    bool                     `json:"interactive,omitempty"`
+	ServiceOwnerMissing            bool                     `json:"serviceOwnerMissing,omitempty"`
 	ServiceVersion                 string                   `json:"serviceVersion,omitempty"`
 	Platform                       string                   `json:"platform,omitempty"`
 	ScreenPermission               bool                     `json:"screenPermission"`
@@ -246,7 +248,13 @@ func (d *Desktop) serviceState() (installed, running bool) {
 }
 
 func (d *Desktop) Status() DesktopStatus {
+	svcInstalled, svcRunning := d.serviceState()
 	d.mu.Lock()
+	// The service may have come back since the GUI started. An existing
+	// session can finish, but an idle desktop must release discovery.
+	if svcRunning && !d.serviceMode && d.run != nil && d.status.State != "connected" {
+		d.run.cancel()
+	}
 	status := d.status
 	status.PairedPeerCount = len(d.ownerInvites)
 	var listener *host
@@ -259,7 +267,6 @@ func (d *Desktop) Status() DesktopStatus {
 	svcMode := d.serviceMode
 	d.mu.Unlock()
 	d.triggerProbeRefresh()
-	svcInstalled, svcRunning := d.serviceState()
 	screenOK, accessOK := capture.PlatformPermissions()
 	screenPending := !screenOK && capture.ScreenPermissionPendingRestart()
 	if runtime.GOOS == "darwin" {
@@ -291,7 +298,10 @@ func (d *Desktop) Status() DesktopStatus {
 		d.mu.Lock()
 		d.stopPassive()
 		d.mu.Unlock()
+		status.Error, status.Detail, status.Invite, status.Address = "", "", "", ""
+		status.PairingAddresses, status.Devices = nil, []discovery.Device{}
 		if snap, ok := readServiceStatusSnapshot(); ok {
+			status.Detail = snap.Detail
 			if snap.State != "" {
 				status.State = snap.State
 			} else {
@@ -314,6 +324,9 @@ func (d *Desktop) Status() DesktopStatus {
 			}
 			status.ServiceVersion = snap.Version
 			status.Interactive = snap.Interactive
+			if snap.Invite == "" && snap.Address != "" {
+				status.ServiceOwnerMissing = serviceOwnerMissing()
+			}
 			if snap.Devices != nil {
 				status.Devices = snap.Devices
 			}
@@ -368,7 +381,7 @@ func (d *Desktop) discoveredDevices() []discovery.Device {
 func (d *Desktop) readPassiveDevices(status *DesktopStatus) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.run != nil || d.ctx.Err() != nil {
+	if d.run != nil || d.ctx.Err() != nil || d.headlessBusy {
 		return
 	}
 	if d.passive == nil && time.Since(d.lastListen) >= 5*time.Second {
@@ -430,19 +443,21 @@ func (d *Desktop) StartDarwinHostIfReady() bool {
 }
 
 // StartWindowsHostIfReady automatically enables Windows desktop host mode on
-// startup when the LocalSystem unattended service is not running and the user
-// did not explicitly pause host sharing.
+// startup only when no unattended service is installed. During updates the
+// service can be stopped briefly. Do not advertise a different identity or
+// switch to the ordinary desktop's more permissive LAN policy in that window.
 func (d *Desktop) StartWindowsHostIfReady() bool {
 	if runtime.GOOS != "windows" {
 		return false
 	}
-	if _, running := d.serviceState(); running {
+	if installed, running := d.serviceState(); installed || running {
 		return false
 	}
 	if loadWindowsHostPaused() {
+		log.Printf("[host] 保留上次手动暂停被控的设置")
 		return false
 	}
-	d.Start()
+	_, _ = d.start(0)
 	return true
 }
 
@@ -620,6 +635,9 @@ func (d *Desktop) SetupHeadless(ctx context.Context, installVDD, installService 
 	bridge := d.serviceBridge
 	wasSharing := d.run != nil && d.run.ctx.Err() == nil
 	d.headlessBusy = true
+	if installService {
+		d.stopPassive()
+	}
 	d.mu.Unlock()
 	defer func() {
 		d.mu.Lock()
@@ -773,7 +791,7 @@ func (d *Desktop) Close() {
 
 func (d *Desktop) serve(run *desktopRun) {
 	defer run.cancel()
-	problem := d.runHost(run)
+	problem := d.serveUntilStopped(run, d.runHost)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if run.ctx.Err() != nil {
@@ -785,8 +803,52 @@ func (d *Desktop) serve(run *desktopRun) {
 	close(run.done)
 }
 
+// The SCM supervises the agent process, not the LAN listener inside it. Keep
+// the same cancellation handle across attempts so Stop, Close and handoff to
+// the service also cancel a pending retry. A desktop outside Windows retains
+// its existing manual retry / permission flow.
+func (d *Desktop) serveUntilStopped(run *desktopRun, attempt func(*desktopRun) string) string {
+	retry := d.isServiceMode() || runtime.GOOS == "windows"
+	delay := time.Second
+	for run.ctx.Err() == nil {
+		problem := attempt(run)
+		if !retry || problem == "" || run.ctx.Err() != nil {
+			return problem
+		}
+		d.mu.Lock()
+		if run.ctx.Err() != nil || d.run != run {
+			d.mu.Unlock()
+			return ""
+		}
+		if run.host != nil {
+			delay = time.Second
+		}
+		run.host, run.search = nil, nil
+		d.status = d.statusFor("starting")
+		detail := fmt.Sprintf("%s %d 秒后自动重试。", problem, int(delay/time.Second))
+		d.status.Detail = detail
+		service := d.serviceMode
+		d.mu.Unlock()
+		log.Printf("[host] %s", detail)
+		if service {
+			writeServiceStatusSnapshot(diag.ServiceStatusPath(), ServiceStatusSnapshot{
+				OwnerPID: os.Getpid(), Version: update.BuildVersion, UpdatedAt: time.Now(),
+				State: "starting", Detail: detail, Name: d.DeviceName(),
+			})
+		}
+		select {
+		case <-run.ctx.Done():
+			return ""
+		case <-time.After(delay):
+			delay = min(2*delay, 15*time.Second)
+		}
+	}
+	return ""
+}
+
 func (d *Desktop) runHost(run *desktopRun) string {
-	ctx := run.ctx
+	ctx, cancel := context.WithCancel(run.ctx)
+	defer cancel()
 	if ctx.Err() != nil {
 		return ""
 	}
@@ -889,7 +951,7 @@ func (d *Desktop) runHost(run *desktopRun) string {
 			}
 		},
 	}
-	var searchMu sync.Mutex
+	var background sync.WaitGroup
 	var search *discovery.Service
 	err = serve(ctx, options, device, stream, log.Default(), func(invite pairing.Invite, listener *host) {
 		curName := d.DeviceName()
@@ -916,9 +978,7 @@ func (d *Desktop) runHost(run *desktopRun) string {
 		}
 		started, searchErr := startDiscovery()
 		if searchErr == nil {
-			searchMu.Lock()
 			search = started
-			searchMu.Unlock()
 		}
 		d.mu.Lock()
 		if ctx.Err() == nil {
@@ -929,24 +989,26 @@ func (d *Desktop) runHost(run *desktopRun) string {
 				log.Printf("局域网自动发现启动失败（将在后台自动重试）: %v", searchErr)
 				d.status.DiscoveryError = "正在重试开启局域网自动发现，也可先用配对链接连接。"
 			}
-			go d.syncPeersSnapshot(ctx, self)
+			background.Go(func() { d.syncPeersSnapshot(ctx, run, self) })
 		}
 		d.mu.Unlock()
 		if searchErr != nil {
-			go func() {
-				for attempt := 1; attempt <= 5; attempt++ {
+			background.Go(func() {
+				delay := 1500 * time.Millisecond
+				for attempt := 1; attempt <= 5 || serviceMode; attempt++ {
 					select {
 					case <-ctx.Done():
 						return
-					case <-time.After(1500 * time.Millisecond):
+					case <-time.After(delay):
 					}
 					retry, retryErr := startDiscovery()
 					if retryErr != nil {
+						if attempt >= 5 {
+							delay = min(2*delay, 15*time.Second)
+						}
 						continue
 					}
-					searchMu.Lock()
 					search = retry
-					searchMu.Unlock()
 					d.mu.Lock()
 					if ctx.Err() == nil && d.run == run {
 						run.search = retry
@@ -961,14 +1023,15 @@ func (d *Desktop) runHost(run *desktopRun) string {
 					d.status.DiscoveryError = "无法开启自动发现，可通过配对链接手动连接。"
 				}
 				d.mu.Unlock()
-			}()
+			})
 		}
 	})
-	searchMu.Lock()
-	activeSearch := search
-	searchMu.Unlock()
-	if activeSearch != nil {
-		activeSearch.Close()
+	// Stop stale discovery and snapshot writers before publishing a retry or
+	// handing the listener back to the service.
+	cancel()
+	background.Wait()
+	if search != nil {
+		search.Close()
 	}
 	if err != nil {
 		log.Printf("局域网被控端退出: %v", err)

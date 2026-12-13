@@ -96,6 +96,8 @@ func maybeRunSpecialMode(args []string) (handled bool, err error) {
 		return true, runElevatedUninstallService(args[1:])
 	case "--apply-service-update":
 		return true, runApplyServiceUpdate(args[1:])
+	case "--refresh-installed-service":
+		return true, refreshInstalledService()
 	default:
 		return false, nil
 	}
@@ -115,7 +117,8 @@ func queryLinzhuoServiceStatus() (installed, running bool) {
 	}
 	sh, err := windows.OpenService(scm, namePtr, windows.SERVICE_QUERY_STATUS)
 	if err != nil {
-		return false, false
+		// A restricted account cannot assume the service was uninstalled.
+		return !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST), false
 	}
 	defer windows.CloseServiceHandle(sh)
 	var st windows.SERVICE_STATUS
@@ -402,7 +405,7 @@ func runElevatedUninstallService(args []string) error {
 	return err
 }
 
-func installAndStartLinzhuoService(ffmpegPath string) error {
+func installAndStartLinzhuoService(ffmpegPath string) (result error) {
 	srcExe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("无法获取当前程序路径：%w", err)
@@ -433,9 +436,31 @@ func installAndStartLinzhuoService(ffmpegPath string) error {
 	defer m.Disconnect()
 
 	// Stop existing service if present so we can update the binary cleanly.
-	if existing, err := m.OpenService(linzhuoServiceName); err == nil {
-		_ = stopServiceAndWait(existing, 8*time.Second)
-		_ = existing.Close()
+	s, err := m.OpenService(linzhuoServiceName)
+	startAttempted := false
+	if err == nil {
+		defer s.Close()
+		st, err := s.Query()
+		if err != nil {
+			return fmt.Errorf("读取原无人值守服务状态失败：%w", err)
+		}
+		cfg, err := s.Config()
+		if err != nil {
+			return fmt.Errorf("读取原无人值守服务配置失败：%w", err)
+		}
+		if err := stopServiceAndWait(s, 8*time.Second); err != nil {
+			return fmt.Errorf("停止原无人值守服务失败：%w", err)
+		}
+		// A failed repair should not strand a previously running service.
+		if st.State == svc.Running && cfg.StartType == mgr.StartAutomatic {
+			defer func() {
+				if result != nil && !startAttempted {
+					result = errors.Join(result, restoreAutomaticService(s))
+				}
+			}()
+		}
+	} else if !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return fmt.Errorf("打开原无人值守服务失败：%w", err)
 	}
 
 	if !strings.EqualFold(filepath.Clean(srcExe), filepath.Clean(dstExe)) {
@@ -452,10 +477,6 @@ func installAndStartLinzhuoService(ffmpegPath string) error {
 		}
 	}
 
-	// Ensure Windows Defender Firewall allows LAN connections to both the service
-	// binary and installed per-user GUI binaries across Private/Public/Domain.
-	ensureAllFirewallRules(dstExe)
-
 	svcConfig := mgr.Config{
 		ServiceType:      windows.SERVICE_WIN32_OWN_PROCESS,
 		StartType:        mgr.StartAutomatic,
@@ -466,11 +487,8 @@ func installAndStartLinzhuoService(ffmpegPath string) error {
 		BinaryPathName:   fmt.Sprintf(`"%s" --service`, dstExe),
 	}
 
-	var s *mgr.Service
-	if existing, err := m.OpenService(linzhuoServiceName); err == nil {
-		s = existing
+	if s != nil {
 		if err := s.UpdateConfig(svcConfig); err != nil {
-			s.Close()
 			return fmt.Errorf("更新系统服务配置失败：%w", err)
 		}
 	} else {
@@ -479,8 +497,8 @@ func installAndStartLinzhuoService(ffmpegPath string) error {
 			return fmt.Errorf("注册 Windows 系统服务失败：%w", err)
 		}
 		s = created
+		defer s.Close()
 	}
-	defer s.Close()
 	if err := host.SetServicePairingOwner(); err != nil {
 		return fmt.Errorf("无法配置机主的配对凭据权限：%w", err)
 	}
@@ -488,10 +506,11 @@ func installAndStartLinzhuoService(ffmpegPath string) error {
 	// Configure automatic crash recovery (restart after 3s / 5s / 10s).
 	_ = exec.Command("sc.exe", "failure", linzhuoServiceName, "reset=", "60", "actions=", "restart/3000/restart/5000/restart/10000").Run()
 
-	if err := s.Start(); err != nil {
+	startAttempted = true
+	if err := startServiceAndWait(s, 10*time.Second); err != nil {
 		return fmt.Errorf("启动无人值守系统服务失败：%w", err)
 	}
-	return waitServiceState(s, svc.Running, 10*time.Second)
+	return nil
 }
 
 func uninstallLinzhuoService() error {
@@ -518,25 +537,43 @@ func uninstallLinzhuoService() error {
 	return nil
 }
 
-func stopServiceAndWait(s *mgr.Service, timeout time.Duration) error {
+func stopServiceAndWait(s serviceControl, timeout time.Duration) error {
 	st, err := s.Query()
-	if err != nil || st.State == svc.Stopped {
+	if err != nil {
+		return err
+	}
+	if st.State == svc.Stopped {
 		return nil
 	}
-	_, _ = s.Control(svc.Stop)
+	if st.State != svc.StopPending {
+		if _, err := s.Control(svc.Stop); err != nil {
+			return err
+		}
+	}
 	return waitServiceState(s, svc.Stopped, timeout)
 }
 
-func waitServiceState(s *mgr.Service, want svc.State, timeout time.Duration) error {
+func waitServiceState(s serviceControl, want svc.State, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	for {
 		st, err := s.Query()
-		if err == nil && st.State == want {
+		if err != nil {
+			return err
+		}
+		if st.State == want {
 			return nil
 		}
-		time.Sleep(250 * time.Millisecond)
+		if want == svc.Running && st.State == svc.Stopped {
+			if st.Win32ExitCode != 0 {
+				return syscall.Errno(st.Win32ExitCode)
+			}
+			return windows.ERROR_SERVICE_NOT_ACTIVE
+		}
+		if time.Until(deadline) <= 0 {
+			return fmt.Errorf("等待服务状态 %d 超时（当前状态 %d）", want, st.State)
+		}
+		time.Sleep(min(250*time.Millisecond, time.Until(deadline)))
 	}
-	return fmt.Errorf("等待服务状态 %d 超时", want)
 }
 
 func copyFileAtomic(src, dst string) error {
@@ -575,11 +612,9 @@ func copyFileAtomic(src, dst string) error {
 				return err2
 			}
 		}
-		_ = os.Remove(dst)
-		if err2 := os.Rename(tmp, dst); err2 != nil {
-			_ = os.Remove(tmp)
-			return err2
-		}
+		// Never delete the working service binary on a failed replacement.
+		_ = os.Remove(tmp)
+		return err
 	}
 	return nil
 }
@@ -687,22 +722,27 @@ func startAutoSyncLocalService(ctx context.Context, desktopHost *host.Desktop) {
 			return
 		case <-time.After(2 * time.Second):
 		}
-		lastTriggeredVer := ""
+		if installed, running := queryLinzhuoServiceStatus(); installed && !running {
+			if err := retryFailedServiceAtLaunch(); err != nil {
+				log.Printf("[service-sync] 无法恢复异常停止的服务: %v", err)
+			}
+		}
+		var nextAttempt time.Time
 		ticker := time.NewTicker(25 * time.Second)
 		defer ticker.Stop()
 		for {
 			st := desktopHost.Status()
-			if st.ServiceManaged && st.ServiceVersion != "" && st.AppVersion != "" &&
-				update.IsNewerVersion(st.AppVersion, st.ServiceVersion) && lastTriggeredVer != st.AppVersion {
-				lastTriggeredVer = st.AppVersion
+			if shouldSyncLocalService(st, nextAttempt, time.Now()) {
 				log.Printf("[service-sync] 检测到后台服务版本 (v%s) 落后于桌面端 (v%s)，正在自动触发无人值守同步升级与防火墙刷新…",
 					st.ServiceVersion, st.AppVersion)
 				reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 				if _, err := desktopHost.TriggerLocalServiceUpdate(reqCtx); err != nil {
 					log.Printf("[service-sync] 自动触发后台服务升级失败（稍后重试）: %v", err)
-					lastTriggeredVer = ""
 				} else {
-					log.Printf("[service-sync] 已自动派发后台服务升级任务，无需人工干预")
+					// HTTP acceptance is not installation. Retry if the signed
+					// download failed or the service is still behind later.
+					nextAttempt = time.Now().Add(5 * time.Minute)
+					log.Printf("[service-sync] 已派发后台服务升级任务，等待新版服务就绪")
 				}
 				cancel()
 			}
@@ -715,6 +755,12 @@ func startAutoSyncLocalService(ctx context.Context, desktopHost *host.Desktop) {
 	}()
 }
 
+func shouldSyncLocalService(st host.DesktopStatus, next, now time.Time) bool {
+	return st.ServiceManaged && st.Invite != "" && st.State == "waiting" &&
+		st.ServiceVersion != "" && st.AppVersion != "" && !now.Before(next) &&
+		update.IsNewerVersion(st.AppVersion, st.ServiceVersion)
+}
+
 // runWindowsService runs in Session 0 under the Windows Service Control Manager
 // (LocalSystem). It keeps one LocalSystem --service-agent alive inside the
 // active physical Console Session so capture and input work on the Lock Screen,
@@ -723,15 +769,6 @@ func runWindowsService() error {
 	closeLog := initServiceLog("service.log")
 	defer closeLog()
 	log.Printf("=== LinzhuoService %s Session-0 守护启动 (pid=%d) ===", update.BuildVersion, os.Getpid())
-	if exe, err := os.Executable(); err == nil {
-		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = resolved
-		}
-		ensureAllFirewallRules(exe)
-	}
-	if ok, _ := capture.VDDStatus(); ok {
-		_ = capture.ConfigureVDDResolutions()
-	}
 	return svc.Run(linzhuoServiceName, &linzhuoSCMHandler{})
 }
 
@@ -750,6 +787,19 @@ func (h *linzhuoSCMHandler) Execute(_ []string, r <-chan svc.ChangeRequest, s ch
 	}()
 
 	s <- svc.Status{State: svc.Running, Accepts: accepted}
+	// Neither SCM registration nor agent startup should wait for netsh or
+	// driver probes. This also refreshes the rules after a service update.
+	go func() {
+		if exe, err := os.Executable(); err == nil {
+			if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+				exe = resolved
+			}
+			ensureAllFirewallRules(exe)
+		}
+		if ok, _ := capture.VDDStatus(); ok {
+			_ = capture.ConfigureVDDResolutions()
+		}
+	}()
 	for {
 		c := <-r
 		switch c.Cmd {
@@ -1199,35 +1249,61 @@ func (u *serviceUpdater) applyServiceInstall() {
 	u.stage = nil
 	u.mu.Unlock()
 	if stage == nil {
+		u.serviceInstallFailed(errors.New("升级包未就绪"))
 		return
 	}
 	if u.host != nil {
 		u.host.NotifyUpdating(ver)
 		time.Sleep(250 * time.Millisecond)
 	}
+	if u.ctx.Err() != nil {
+		_ = stage.Close()
+		return
+	}
+	if err := dispatchServiceInstall(ver, stage.Path()); err != nil {
+		_ = stage.Close()
+		u.serviceInstallFailed(err)
+	}
+}
+
+// If a helper could not start or exited before stopping this agent, allow
+// the next sync to check the signed release again instead of staying busy.
+func (u *serviceUpdater) serviceInstallFailed(err error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.ctx.Err() != nil {
+		return
+	}
+	u.autoInstall, u.status.AutoInstall = false, false
+	u.status.State, u.status.Message = "error", "无人值守升级未完成，将在下次同步时重试"
+	log.Printf("[service-update] %s: %v", u.status.Message, err)
+}
+
+func dispatchServiceInstall(ver, payload string) error {
 	// Copy current service binary to a temp helper so stopping LinzhuoService
 	// never locks C:\Program Files\LinzhuoService\Linzhuo.exe during overwrite.
 	exe, err := os.Executable()
 	if err != nil {
-		return
+		return err
 	}
 	helperDir, err := os.MkdirTemp("", "linzhuo-svc-upd-*")
 	if err != nil {
-		return
+		return err
 	}
+	defer os.RemoveAll(helperDir)
 	helperExe := filepath.Join(helperDir, "LinzhuoUpdater.exe")
 	if err := copyFileAtomic(exe, helperExe); err != nil {
-		_ = os.RemoveAll(helperDir)
-		return
+		return err
 	}
-	cmd := exec.Command(helperExe, "--apply-service-update", stage.Path())
+	cmd := exec.Command(helperExe, "--apply-service-update", payload)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.DETACHED_PROCESS}
 	if err := cmd.Start(); err != nil {
-		log.Printf("[service-update] 启动服务升级器失败: %v", err)
-		_ = os.RemoveAll(helperDir)
-		return
+		return err
 	}
-	log.Printf("[service-update] 已派发无人值守升级任务 (v%s, setup=%s)", ver, stage.Path())
+	log.Printf("[service-update] 已派发无人值守升级任务 (v%s)", ver)
+	// This goroutine is independent of service shutdown. A successful
+	// replacement terminates this process before the helper exits.
+	return cmd.Wait()
 }
 
 func (u *serviceUpdater) close() {
@@ -1249,10 +1325,13 @@ func runApplyServiceUpdate(args []string) error {
 		return errors.New("missing update payload path")
 	}
 	stagedExe := args[0]
-	svcDir := serviceInstallDir()
-	dstExe := serviceBinaryPath()
-	isInnoSetup := strings.Contains(strings.ToLower(filepath.Base(stagedExe)), "setup")
-	log.Printf("[service-update] 开始执行无人值守升级: payload=%s directBinary=%v dir=%s", stagedExe, !isInnoSetup, svcDir)
+	if info, err := os.Stat(stagedExe); err != nil {
+		log.Printf("[service-update] 无法访问升级包: %v", err)
+		return err
+	} else if !info.Mode().IsRegular() {
+		log.Printf("[service-update] 升级包不是普通文件")
+		return errors.New("升级包不是普通文件")
+	}
 
 	m, err := mgr.Connect()
 	if err != nil {
@@ -1261,17 +1340,36 @@ func runApplyServiceUpdate(args []string) error {
 	}
 	defer m.Disconnect()
 
-	if s, err := m.OpenService(linzhuoServiceName); err == nil {
-		_ = stopServiceAndWait(s, 10*time.Second)
-		_ = s.Close()
+	s, err := m.OpenService(linzhuoServiceName)
+	if err != nil {
+		log.Printf("[service-update] 打开无人值守服务失败: %v", err)
+		return err
 	}
-	time.Sleep(600 * time.Millisecond)
+	defer s.Close()
+	if err := replaceRunningService(s, func() error {
+		return applyServicePayload(stagedExe)
+	}); err != nil {
+		log.Printf("[service-update] 无人值守升级未完成: %v", err)
+		return err
+	}
+	log.Printf("[service-update] LinzhuoService 升级完成，系统服务已运行")
+	if err := exec.Command("sc.exe", "failure", linzhuoServiceName, "reset=", "60", "actions=", "restart/3000/restart/5000/restart/10000").Run(); err != nil {
+		log.Printf("[service-update] 刷新故障恢复配置失败: %v", err)
+	}
+	return nil
+}
+
+func applyServicePayload(stagedExe string) error {
+	svcDir := serviceInstallDir()
+	dstExe := serviceBinaryPath()
+	isInnoSetup := strings.Contains(strings.ToLower(filepath.Base(stagedExe)), "setup")
+	log.Printf("[service-update] 开始执行无人值守升级: payload=%s directBinary=%v dir=%s", stagedExe, !isInnoSetup, svcDir)
 
 	if !isInnoSetup {
 		// Preferred path: directly overwrite C:\Program Files\LinzhuoService\Linzhuo.exe
 		// with the Ed25519+SHA256 verified binary — zero Inno Setup / GUI / TEMP failure modes.
 		if err := os.MkdirAll(svcDir, 0o755); err != nil {
-			log.Printf("[service-update] 创建服务目录失败: %v", err)
+			return fmt.Errorf("创建服务目录失败：%w", err)
 		}
 		var copyErr error
 		for attempt := 0; attempt < 25; attempt++ {
@@ -1282,11 +1380,10 @@ func runApplyServiceUpdate(args []string) error {
 			time.Sleep(200 * time.Millisecond)
 		}
 		if copyErr != nil {
-			log.Printf("[service-update] 替换服务主程序失败: %v", copyErr)
-		} else {
-			log.Printf("[service-update] 已原子替换服务主程序: %s", dstExe)
-			syncInstalledUserBinaries(stagedExe)
+			return fmt.Errorf("替换服务主程序失败：%w", copyErr)
 		}
+		log.Printf("[service-update] 已原子替换服务主程序: %s", dstExe)
+		syncInstalledUserBinaries(stagedExe)
 	} else {
 		// Legacy Inno Setup fallback with explicit C:\Windows\Temp environment.
 		setupLog := ""
@@ -1297,7 +1394,9 @@ func runApplyServiceUpdate(args []string) error {
 		if sysTemp == "" || sysTemp == "Temp" {
 			sysTemp = `C:\Windows\Temp`
 		}
-		_ = os.MkdirAll(sysTemp, 0o755)
+		if err := os.MkdirAll(sysTemp, 0o755); err != nil {
+			return fmt.Errorf("准备安装临时目录失败：%w", err)
+		}
 		installArgs := []string{
 			"/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOLAUNCH", "/NOICONS",
 			"/ALLUSERS", "/NOCLOSEAPPLICATIONS", "/NORESTARTAPPLICATIONS", "/TASKS=",
@@ -1320,28 +1419,9 @@ func runApplyServiceUpdate(args []string) error {
 					log.Printf("[service-update] Inno Setup 日志尾部:\n%s", tail)
 				}
 			}
-		} else {
-			log.Printf("[service-update] 安装包覆盖升级完成")
+			return fmt.Errorf("安装包覆盖升级失败：%w", err)
 		}
-	}
-
-	// Always refresh Windows Firewall rules (service + desktop LAN), crash recovery,
-	// and Parsec VDD preset resolutions automatically during every service update.
-	ensureAllFirewallRules(dstExe)
-	_ = exec.Command("sc.exe", "failure", linzhuoServiceName, "reset=", "60", "actions=", "restart/3000/restart/5000/restart/10000").Run()
-	if ok, _ := capture.VDDStatus(); ok {
-		_ = capture.ConfigureVDDResolutions()
-	}
-
-	if s, err := m.OpenService(linzhuoServiceName); err == nil {
-		if err := s.Start(); err != nil {
-			log.Printf("[service-update] 重启服务失败: %v", err)
-		} else if err := waitServiceState(s, svc.Running, 10*time.Second); err != nil {
-			log.Printf("[service-update] 等待服务运行超时: %v", err)
-		} else {
-			log.Printf("[service-update] LinzhuoService 无人值守升级、防火墙同步并重启成功")
-		}
-		_ = s.Close()
+		log.Printf("[service-update] 安装包覆盖升级完成")
 	}
 	return nil
 }

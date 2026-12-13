@@ -23,8 +23,8 @@ func promptInteractiveOwner(ctx context.Context, request ApprovalRequest) error 
 	if err := windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &session); err != nil {
 		return err
 	}
-	if !interactiveOwnerDesktop() {
-		return errInteractiveDenied
+	if err := checkInteractiveOwnerDesktop(); err != nil {
+		return err
 	}
 	return confirmInteractiveRequest(ctx, request, session, windows.WTSGetActiveConsoleSessionId(), sendOwnerPrompt)
 }

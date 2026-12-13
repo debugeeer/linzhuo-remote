@@ -2,6 +2,8 @@ package host
 
 import (
 	"context"
+	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -13,6 +15,15 @@ import (
 	"lanremote/internal/pairing"
 )
 
+func testDesktopCheck(open *atomic.Bool) func() error {
+	return func() error {
+		if !open.Load() {
+			return errors.New("test console inaccessible")
+		}
+		return nil
+	}
+}
+
 func TestInteractiveEndToEnd(t *testing.T) {
 	// Real TLS and the normal desktop client, with a fake local UI and worker.
 	// Never display an OS prompt, read saved credentials or share the desktop.
@@ -21,7 +32,7 @@ func TestInteractiveEndToEnd(t *testing.T) {
 	var prompts atomic.Int32
 	events := make(chan bool, 2)
 	broker := &desktopBroker{
-		available: unlocked.Load,
+		check: testDesktopCheck(&unlocked),
 		confirm: func(ctx context.Context, req ApprovalRequest) error {
 			if req.Name != "Office" || req.Address != "127.0.0.1" || req.CanRemember {
 				t.Errorf("invalid consent request: %+v", req)
@@ -119,7 +130,7 @@ func TestInteractiveServiceRefusals(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			broker := &desktopBroker{
-				available: open.Load,
+				check: testDesktopCheck(&open),
 				confirm: func(_ context.Context, _ ApprovalRequest) error {
 					called = true
 					switch tc.name {
@@ -151,6 +162,8 @@ func TestInteractiveServiceRefusals(t *testing.T) {
 				body = `{"name":""}`
 			}
 			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/request", strings.NewReader(body))
+			var logs strings.Builder
+			h.logger = log.New(&logs, "", 0)
 			req.RemoteAddr = "192.168.0.13:55440"
 			req.Header.Set("Content-Type", "application/json")
 			if tc.name != "legacy request" {
@@ -163,6 +176,18 @@ func TestInteractiveServiceRefusals(t *testing.T) {
 			}
 			if (w.Header().Get(interactiveHeader) == "1") != (tc.name == "legacy request") {
 				t.Fatal("unexpected confirmation offer")
+			}
+			if tc.name == "locked" || tc.name == "overlay" {
+				message := w.Body.String()
+				if !strings.Contains(message, "配对链接") || strings.Contains(message, "test console inaccessible") {
+					t.Fatal("missing owner fallback or leaked console details", message)
+				}
+				if tc.name == "locked" && (!strings.Contains(message, "登录并解锁") || !strings.Contains(logs.String(), "test console inaccessible")) {
+					t.Fatal("missing local diagnostic or remote approval guidance")
+				}
+				if tc.name == "overlay" && (!strings.Contains(message, "局域网直连") || logs.Len() != 0) {
+					t.Fatal("non-direct peer should not probe the console")
+				}
 			}
 		})
 	}

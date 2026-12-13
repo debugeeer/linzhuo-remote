@@ -1,0 +1,158 @@
+package host
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"os"
+	"runtime"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"lanremote/internal/diag"
+)
+
+func TestServiceListenerRecovery(t *testing.T) {
+	t.Setenv("ProgramData", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		run := &desktopRun{ctx: ctx, cancel: cancel}
+		d := &Desktop{ctx: ctx, serviceMode: true, run: run}
+		tries := 0
+		last := time.Now()
+		wantWait := []time.Duration{0, 1, 2, 4, 8, 15, 15}
+		err := d.serveUntilStopped(run, func(current *desktopRun) string {
+			if current != run || tries >= len(wantWait) || time.Since(last) != wantWait[tries]*time.Second {
+				t.Fatalf("invalid retry %d after %s", tries, time.Since(last))
+			}
+			last = time.Now()
+			tries++
+			if tries > 1 {
+				snap, ok := readServiceStatusSnapshot()
+				if !ok || snap.OwnerPID != os.Getpid() || snap.State != "starting" ||
+					!strings.Contains(snap.Detail, "自动重试") || snap.Invite != "" || snap.Address != "" {
+					t.Fatalf("missing or stale retry state: %+v", snap)
+				}
+			}
+			if tries < len(wantWait) {
+				return "等待局域网"
+			}
+			return ""
+		})
+		if err != "" || tries != len(wantWait) {
+			t.Fatalf("attempts=%d error=%s", tries, err)
+		}
+	})
+}
+
+func TestServiceRetryCanceledByStop(t *testing.T) {
+	t.Setenv("ProgramData", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		run := &desktopRun{ctx: ctx, cancel: cancel}
+		d := &Desktop{ctx: ctx, serviceMode: true, run: run}
+		tries := 0
+		go d.serveUntilStopped(run, func(*desktopRun) string {
+			tries++
+			return "等待端口"
+		})
+		synctest.Wait()
+		d.stop(false)
+		time.Sleep(time.Minute)
+		if tries != 1 {
+			t.Fatalf("unexpected retry after stop, attempts=%d", tries)
+		}
+	})
+}
+
+func TestServiceCanRecoverFromOccupiedPort(t *testing.T) {
+	t.Setenv("ProgramData", t.TempDir())
+	tcp, udp, err := listenPair(netip.MustParseAddrPort("127.0.0.1:0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	defer udp.Close()
+	addr := netip.MustParseAddrPort(tcp.Addr().String())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	run := &desktopRun{ctx: ctx, cancel: cancel}
+	d := &Desktop{ctx: ctx, serviceMode: true, run: run}
+	tries := 0
+	d.serveUntilStopped(run, func(*desktopRun) string {
+		tries++
+		listener, socket, err := listenPair(addr)
+		if err != nil {
+			if tries > 1 {
+				t.Fatal(err)
+			}
+			tcp.Close()
+			udp.Close()
+			return "监听端口占用"
+		}
+		listener.Close()
+		socket.Close()
+		return ""
+	})
+	if tries != 2 || ctx.Err() != nil {
+		t.Fatalf("attempts=%d, context=%v", tries, ctx.Err())
+	}
+}
+
+type recoveryBridge struct {
+	installed, running bool
+}
+
+func (b *recoveryBridge) ServiceStatus() (bool, bool) { return b.installed, b.running }
+func (*recoveryBridge) SetupHeadless(context.Context, bool, bool, string) error {
+	return errors.New("unexpected install")
+}
+func (*recoveryBridge) UninstallService(context.Context) error {
+	return errors.New("unexpected uninstall")
+}
+
+func TestWindowsStartupHonorsServiceAndPause(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows desktop launch")
+	}
+	t.Setenv("APPDATA", t.TempDir())
+	b := &recoveryBridge{installed: true}
+	d := &Desktop{ctx: t.Context(), serviceBridge: b}
+	if d.StartWindowsHostIfReady() || d.run != nil {
+		t.Fatal("started a competing desktop while service was between versions")
+	}
+	b.installed = false
+	saveWindowsHostPaused(true)
+	if d.StartWindowsHostIfReady() || d.run != nil || !loadWindowsHostPaused() {
+		t.Fatal("startup overrode manual pause")
+	}
+}
+
+func TestServiceHandoffPreservesConnectedSession(t *testing.T) {
+	t.Setenv("ProgramData", t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b := &recoveryBridge{installed: true, running: true}
+	d := &Desktop{
+		ctx: ctx, serviceBridge: b, run: &desktopRun{ctx: ctx, cancel: cancel},
+		micChecked: time.Now(), vddChecked: time.Now(),
+	}
+	writeServiceStatusSnapshot(diag.ServiceStatusPath(), ServiceStatusSnapshot{
+		State: "starting", Detail: "正在重试", UpdatedAt: time.Now(),
+	})
+	d.status.State = "connected"
+	d.Status()
+	if ctx.Err() != nil {
+		t.Fatal("interrupted a connected user")
+	}
+	d.status = DesktopStatus{State: "waiting", Invite: "obsolete", Address: "old"}
+	st := d.Status()
+	if ctx.Err() == nil || !st.ServiceManaged || st.State != "starting" || st.Detail != "正在重试" ||
+		st.Invite != "" || st.Address != "" {
+		t.Fatalf("desktop did not yield to restarting service: %+v", st)
+	}
+}

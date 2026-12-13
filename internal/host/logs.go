@@ -106,7 +106,7 @@ func discoveryPeers(search *discovery.Service) []diag.PeerInfo {
 	return out
 }
 
-func (d *Desktop) syncPeersSnapshot(ctx context.Context, self diag.PeerInfo) {
+func (d *Desktop) syncPeersSnapshot(ctx context.Context, run *desktopRun, self diag.PeerInfo) {
 	path := diag.PeersSnapshotPath()
 	d.mu.Lock()
 	svcMode := d.serviceMode
@@ -126,17 +126,17 @@ func (d *Desktop) syncPeersSnapshot(ctx context.Context, self diag.PeerInfo) {
 		return
 	}
 	var pairingInstance string
+	var releasePairing func()
+	var retryPairing time.Time
 	pid := os.Getpid()
 	defer diag.RemovePeersSnapshotIfOwner(path, pid)
 	if svcStatusPath != "" {
-		instance, release, err := publishServiceInvite(invite)
-		if err != nil {
-			log.Printf("[service] 无法发布机主配对凭据: %v", err)
-		} else {
-			pairingInstance = instance
-			defer release()
-		}
-		defer func() { _ = os.Remove(svcStatusPath) }()
+		defer func() {
+			_ = os.Remove(svcStatusPath)
+			if releasePairing != nil {
+				releasePairing()
+			}
+		}()
 	}
 
 	lastKey := ""
@@ -147,7 +147,7 @@ func (d *Desktop) syncPeersSnapshot(ctx context.Context, self diag.PeerInfo) {
 		network := d.network
 		var search *discovery.Service
 		var listener *host
-		if d.run != nil && d.run.ctx == ctx {
+		if d.run == run {
 			search, listener = d.run.search, d.run.host
 		}
 		d.mu.Unlock()
@@ -159,6 +159,17 @@ func (d *Desktop) syncPeersSnapshot(ctx context.Context, self diag.PeerInfo) {
 		curName := d.DeviceName()
 		self.Name = curName
 		if svcStatusPath != "" {
+			// A transient registry error must not leave a healthy listener
+			// without its owner link until the next manual service repair.
+			if pairingInstance == "" && !time.Now().Before(retryPairing) {
+				instance, release, err := publishServiceInvite(invite)
+				if err != nil {
+					log.Printf("[service] 无法发布机主配对凭据，将自动重试: %v", err)
+					retryPairing = time.Now().Add(15 * time.Second)
+				} else {
+					pairingInstance, releasePairing = instance, release
+				}
+			}
 			var addresses []string
 			var interactive bool
 			if listener != nil {

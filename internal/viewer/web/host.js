@@ -770,6 +770,16 @@ function render() {
   stopButton.textContent = phase === "stopping" ? "暂停中…" : "暂停被控";
 
   renderPairingLink(accepting ? status.invite || "" : "");
+  if (status.platform === "windows" && hostLinkEmpty) {
+    hostLinkEmpty.textContent = status.serviceManaged && accepting && status.address
+      ? (status.serviceOwnerMissing ? "请在无人值守设置中登记机主。" : "请使用开启无人值守服务的机主账号查看配对链接。")
+      : phase === "starting" ? status.detail || "正在准备本机被控服务…" : "开启本机被控后将自动生成配对链接。";
+    if (phase === "starting" && !status.serviceManaged) {
+      startButton.hidden = true;
+      stopButton.hidden = false;
+      stopButton.textContent = "取消开启";
+    }
+  }
   renderHostNetwork(phase);
   showMessage(hostError, hostActionError || status.error);
 
@@ -992,20 +1002,30 @@ function render() {
     const svcRunning = Boolean(status.serviceRunning);
     const svcInstalled = Boolean(status.serviceInstalled);
     const vddInstalled = Boolean(status.vddInstalled);
-    const listenerReady = Boolean(status.serviceManaged && accepting && status.invite);
+    const listenerReady = Boolean(status.serviceManaged && accepting && status.address);
     if (svcRunning) {
-      headlessBadge.textContent = listenerReady ? "服务运行中" : "等待就绪";
-      headlessBadge.dataset.state = listenerReady ? "ok" : "warn";
-      headlessStatus.textContent = listenerReady
-        ? "已配对设备可在锁屏时连接。桌面解锁时，局域网内的新版邻桌还可申请本次控制，需你在本机确认。"
-        : "正在等待系统服务发布监听地址，若超时可点击修复重启。";
+      const missingLink = listenerReady && !status.invite;
+      headlessBadge.textContent = !listenerReady ? "正在启动" : missingLink ? "已运行 · 需机主确认" : "服务运行中";
+      headlessBadge.dataset.state = listenerReady && !missingLink ? "ok" : "warn";
+      if (!listenerReady) {
+        headlessStatus.textContent = status.detail || "正在等待系统服务发布监听地址。";
+      } else if (missingLink) {
+        hostNeedsAttention = true;
+        headlessStatus.textContent = status.serviceOwnerMissing
+          ? "旧版服务未登记机主。请由机主在本机授权修复一次，再将新配对链接复制到主控端。"
+          : "服务已在监听，当前账号暂时读不到配对链接。请使用开启服务的机主账号登录。";
+      } else {
+        headlessStatus.textContent = "已配对设备可在锁屏时连接。机主解锁桌面后，还可以确认同一局域网的单次连接申请。";
+      }
       if (status.serviceVersion && status.appVersion && status.serviceVersion !== status.appVersion) {
         headlessStatus.textContent += `（桌面端 v${status.appVersion}，服务 v${status.serviceVersion}）`;
       }
     } else {
       headlessBadge.textContent = svcInstalled ? "服务已停止" : "未开启";
       headlessBadge.dataset.state = svcInstalled ? "warn" : "checking";
-      headlessStatus.textContent = "开启后可在 Windows 锁屏或无显示器时继续被控（需管理员授权）。";
+      headlessStatus.textContent = svcInstalled
+        ? "服务已安装。升级期间会短暂停止，若一直未恢复，可由机主启动并修复服务。"
+        : "首次开启需要管理员授权。开启后，系统服务会在开机和升级后自动启动。";
     }
     if (vddInstalled) {
       headlessStatus.textContent += " 虚拟显示器已安装。";
@@ -1019,7 +1039,7 @@ function render() {
     }
     if (headlessRepairSvcBtn) {
       headlessRepairSvcBtn.hidden = !svcRunning;
-      headlessRepairSvcBtn.textContent = "修复并重启服务";
+      headlessRepairSvcBtn.textContent = status.serviceOwnerMissing ? "登记机主并重启服务" : "修复并重启服务";
     }
     if (headlessInstallVDDBtn) {
       headlessInstallVDDBtn.hidden = vddInstalled;

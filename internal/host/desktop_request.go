@@ -86,7 +86,11 @@ func (d *Desktop) savedOwnerInvite(fingerprint [32]byte, address netip.AddrPort)
 		return "", false
 	}
 	if address.IsValid() {
-		saved.Address = address
+		var err error
+		saved, err = saved.WithEndpoint(address.String())
+		if err != nil {
+			return "", false
+		}
 	}
 	return saved.String(), true
 }

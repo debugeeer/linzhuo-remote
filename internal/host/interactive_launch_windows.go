@@ -14,13 +14,11 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/windows"
-
 	"lanremote/internal/pairing"
 )
 
 func platformDesktopBroker() *desktopBroker {
-	return &desktopBroker{interactiveOwnerDesktop, promptInteractiveOwner, runUserDesktop}
+	return &desktopBroker{check: checkInteractiveOwnerDesktop, confirm: promptInteractiveOwner, serve: runUserDesktop}
 }
 
 // Keep the user token and the pipe handles local. Neither a service credential
@@ -30,18 +28,11 @@ func runUserDesktop(ctx context.Context, local, peer netip.Addr, ready chan<- pa
 	if err != nil {
 		return err
 	}
-	var session uint32
-	if err := windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &session); err != nil {
-		return err
-	}
-	var token windows.Token
-	if err := windows.WTSQueryUserToken(session, &token); err != nil {
+	token, err := openInteractiveOwnerToken()
+	if err != nil {
 		return err
 	}
 	defer token.Close()
-	if token.IsElevated() || !interactiveOwnerDesktop() {
-		return errors.New("无法使用机主普通桌面")
-	}
 	cmd := exec.CommandContext(ctx, exe, "--interactive-desktop")
 	cmd.Dir = filepath.Dir(exe)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(token), HideWindow: true}
