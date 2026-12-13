@@ -902,16 +902,16 @@ func (s *session) run(config capture.Config) {
 			prevFIR = s.rtcpStats.fir.Load()
 			prevRR = s.rtcpStats.rrCount.Load()
 			prevViewer = nil
-			// Clear stale pre-pause network metrics and restore full preset
-			// bitrate on resume so an old Wi-Fi blip never leaves the resumed
-			// session trapped in a degraded adaptive tier.
+			// Clear stale pre-pause network metrics while keeping the adapted
+			// bitrate/perf tier so resuming a tab does not re-trigger Wi-Fi
+			// congestion with a full-bitrate burst.
 			s.viewerStats.Store(nil)
 			s.viewerBuffer.Store(nil)
 			s.host.rtx.reset()
 			congestedUntil = time.Time{}
-			controller = newBitrateController(0, resumeNow)
-			config = applyAdaptiveConfig(baseConfig, 0, 0)
-			s.notifyStream(config, baseConfig.BitrateKbps, currentPreset, autoMode, 0, 0, "")
+			controller.resetOnResume(resumeNow)
+			config = applyAdaptiveConfig(baseConfig, controller.level, controller.perfLevel)
+			s.notifyStream(config, baseConfig.BitrateKbps, currentPreset, autoMode, controller.level, controller.perfLevel, "")
 			continue
 		}
 		pendingEarly := s.qualityReq
@@ -1172,16 +1172,16 @@ func (s *session) run(config capture.Config) {
 			prevFIR = s.rtcpStats.fir.Load()
 			prevRR = s.rtcpStats.rrCount.Load()
 			prevViewer = nil
-			// Clear stale pre-pause network metrics and restore full preset
-			// bitrate on resume so an old Wi-Fi blip never leaves the resumed
-			// session trapped in a degraded adaptive tier.
+			// Clear stale pre-pause network metrics while keeping the adapted
+			// bitrate/perf tier so resuming a tab does not re-trigger Wi-Fi
+			// congestion with a full-bitrate burst.
 			s.viewerStats.Store(nil)
 			s.viewerBuffer.Store(nil)
 			s.host.rtx.reset()
 			congestedUntil = time.Time{}
-			controller = newBitrateController(0, resumeNow)
-			config = applyAdaptiveConfig(baseConfig, 0, 0)
-			s.notifyStream(config, baseConfig.BitrateKbps, currentPreset, autoMode, 0, 0, "")
+			controller.resetOnResume(resumeNow)
+			config = applyAdaptiveConfig(baseConfig, controller.level, controller.perfLevel)
+			s.notifyStream(config, baseConfig.BitrateKbps, currentPreset, autoMode, controller.level, controller.perfLevel, "")
 			continue
 		}
 		if !pausedNow {

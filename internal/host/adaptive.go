@@ -97,8 +97,9 @@ func (r *rtpRewriter) rewrite(packet []byte, now time.Time) {
 	}
 }
 
-// bitrateLevels scale the preset bitrate cap. Level 0 is the full preset.
-var bitrateLevels = []float64{1.0, 0.75, 0.55, 0.4, 0.28}
+// bitrateLevels scale the preset bitrate cap. Level 0 is the full preset;
+// levels 5..6 are emergency low-bitrate recovery tiers for severe Wi-Fi collapse.
+var bitrateLevels = []float64{1.0, 0.75, 0.55, 0.4, 0.28, 0.18, 0.12}
 
 // adaptSample captures one ~2s observation window across network, host encoder,
 // and viewer decoder dimensions.
@@ -145,6 +146,21 @@ func newBitrateController(startLevel int, now time.Time) *bitrateController {
 	}
 }
 
+// resetOnResume clears transient pre-pause counters while preserving the
+// adapted bitrate/perf tier so switching tabs back does not slam a congested
+// Wi-Fi link with a full-bitrate burst.
+func (c *bitrateController) resetOnResume(now time.Time) {
+	if c == nil {
+		return
+	}
+	c.warmupEnd = now.Add(5 * time.Second)
+	c.lastChange = now
+	c.cleanSince = now
+	c.perfCleanSince = now
+	c.badWindows = 0
+	c.perfBadWindows = 0
+}
+
 // observe evaluates a legacy network-only sample assuming active video traffic.
 func (c *bitrateController) observe(now time.Time, loss float64, stalled bool) (int, string, bool) {
 	level, _, reason, changed := c.observeSample(adaptSample{
@@ -184,7 +200,8 @@ func (c *bitrateController) observeSample(s adaptSample) (bitrateLevel, perfLeve
 		netSevere = s.loss >= 0.12 && s.winPkts >= 220
 	}
 	netCollapse = (s.rttMs >= 500 && s.loss >= 0.10 && s.winPkts >= 80) ||
-		(s.rttMs >= 1000 && s.loss >= 0.05 && s.winPkts >= 60)
+		(s.rttMs >= 1000 && s.loss >= 0.05 && s.winPkts >= 60) ||
+		(s.loss >= 0.25 && s.winPkts >= 80 && s.viewerFPS == 0)
 
 	if !netBad {
 		c.badWindows = 0
@@ -240,11 +257,26 @@ func (c *bitrateController) observeSample(s adaptSample) (bitrateLevel, perfLeve
 		// Under catastrophic Wi-Fi bufferbloat (e.g. RTT >= 500ms with >= 10%
 		// loss), step down two bitrate tiers at once so the next PLI recovery
 		// IDR shrinks immediately instead of stalling 10+ seconds waiting on
-		// single-step reductions.
+		// single-step reductions. Once already in the emergency bitrate range,
+		// also step down perfLevel in auto mode to shrink keyframe macroblocks.
 		c.level = min(c.level+2, lastBitrate)
+		if s.allowPerf && c.perfLevel < s.maxPerf && c.level >= 4 {
+			c.perfLevel++
+			c.perfBadWindows = 0
+			c.perfCleanSince = s.now
+		}
 		c.badWindows = 0
 		c.lastChange, c.cleanSince, c.warmupEnd = s.now, s.now, s.now.Add(4*time.Second)
 		return c.level, c.perfLevel, fmt.Sprintf("严重拥塞快速降码率 丢包 %.1f%% RTT=%dms", s.loss*100, max(s.rttMs, 0)), true
+
+	case c.level == lastBitrate && s.allowPerf && c.perfLevel < s.maxPerf && (netCollapse || (netSevere && c.badWindows >= 2)):
+		// Bitrate is already at the emergency floor; step down FPS/resolution
+		// so recovery IDR keyframes are small enough to cross a stalled link.
+		c.perfLevel++
+		c.badWindows = 0
+		c.perfBadWindows = 0
+		c.lastChange, c.cleanSince, c.perfCleanSince, c.warmupEnd = s.now, s.now, s.now, s.now.Add(6*time.Second)
+		return c.level, c.perfLevel, fmt.Sprintf("严重拥塞降画质保连通 丢包 %.1f%% RTT=%dms", s.loss*100, max(s.rttMs, 0)), true
 
 	case c.level < lastBitrate && (netSevere || c.badWindows >= 2):
 		c.level++
@@ -291,7 +323,11 @@ func scaledBitrate(base, level int) int {
 	if level >= len(bitrateLevels) {
 		level = len(bitrateLevels) - 1
 	}
-	return max(int(float64(base)*bitrateLevels[level]), min(base, 1500))
+	floor := 1500
+	if level >= 5 {
+		floor = 600
+	}
+	return max(int(float64(base)*bitrateLevels[level]), min(base, floor))
 }
 
 func maxPerfLevel(base capture.Config) int {

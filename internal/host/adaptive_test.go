@@ -440,25 +440,62 @@ func TestBitrateControllerFastReliefOnWiFiCollapse(t *testing.T) {
 		loss:       0.18,
 		winPkts:    180,
 		actualKbps: 1800,
-		capKbps:    10000,
+		capKbps:    6000,
 		rttMs:      1900,
 		decMs:      -1,
+		allowPerf:  true,
+		maxPerf:    2,
 	})
 	if !changed || lvl != 2 || perf != 0 {
 		t.Fatalf("expected 2-tier fast drop (lvl=2, perf=0) on Wi-Fi collapse, got lvl=%d perf=%d changed=%v reason=%q", lvl, perf, changed, reason)
 	}
-	// If collapse persists after 4s warmup, drop directly to the floor tier.
-	lvl, _, _, changed = c.observeSample(adaptSample{
+	// Sustained collapse drops to level 4 and steps perfLevel 0 -> 1.
+	lvl, perf, _, changed = c.observeSample(adaptSample{
 		now:        start.Add(11 * time.Second),
 		loss:       0.12,
 		winPkts:    120,
 		actualKbps: 1200,
-		capKbps:    5500,
+		capKbps:    3300,
 		rttMs:      1500,
 		decMs:      -1,
+		allowPerf:  true,
+		maxPerf:    2,
 	})
-	if !changed || lvl != len(bitrateLevels)-1 {
-		t.Fatalf("expected floor tier %d on sustained Wi-Fi collapse, got lvl=%d changed=%v", len(bitrateLevels)-1, lvl, changed)
+	if !changed || lvl != 4 || perf != 1 {
+		t.Fatalf("expected lvl=4 perf=1 on sustained collapse, got lvl=%d perf=%d changed=%v", lvl, perf, changed)
+	}
+	// Continued collapse (even with rttMs=-1 and viewerFPS=0, 30%+ loss) drops to emergency floor + 720p (perf=2).
+	lvl, perf, _, changed = c.observeSample(adaptSample{
+		now:        start.Add(16 * time.Second),
+		loss:       0.32,
+		winPkts:    120,
+		actualKbps: 900,
+		capKbps:    1680,
+		rttMs:      -1,
+		decMs:      -1,
+		viewerFPS:  0,
+		allowPerf:  true,
+		maxPerf:    2,
+	})
+	if !changed || lvl != len(bitrateLevels)-1 || perf != 2 {
+		t.Fatalf("expected emergency floor lvl=%d perf=2 on persistent collapse, got lvl=%d perf=%d changed=%v", len(bitrateLevels)-1, lvl, perf, changed)
+	}
+	if got := scaledBitrate(6000, lvl); got != 720 {
+		t.Fatalf("emergency scaledBitrate(6000, %d) = %d, want 720", lvl, got)
+	}
+	if got := scaledBitrate(2500, lvl); got != 600 {
+		t.Fatalf("emergency scaledBitrate floor(2500, %d) = %d, want 600", lvl, got)
+	}
+	// Resuming from background pause must preserve adapted level/perfLevel.
+	resumeAt := start.Add(40 * time.Second)
+	c.resetOnResume(resumeAt)
+	if c.level != len(bitrateLevels)-1 || c.perfLevel != 2 {
+		t.Fatalf("resetOnResume lost adapted tier: level=%d perf=%d", c.level, c.perfLevel)
+	}
+	if _, _, _, changed := c.observeSample(adaptSample{
+		now: resumeAt.Add(2 * time.Second), loss: 0.5, winPkts: 200, actualKbps: 500, capKbps: 720, rttMs: 2000, allowPerf: true, maxPerf: 2,
+	}); changed {
+		t.Fatal("resetOnResume did not re-arm warmup")
 	}
 }
 
