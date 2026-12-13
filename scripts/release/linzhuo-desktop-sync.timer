@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new signed Linzhuo desktop release
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

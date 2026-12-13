@@ -1,5 +1,6 @@
 """Run from the repository root on an isolated release runner."""
 import base64
+import html
 import json
 import os
 import subprocess
@@ -31,14 +32,28 @@ def preflight(v):
 
 def render(v):
     version(v)
-    old = Path("website/platforms.js").read_text().split('const DESKTOP_VERSION = "')[1].split('"')[0]
+    old = Path("website/platforms.js").read_text(encoding="utf8").split('const DESKTOP_VERSION = "')[1].split('"')[0]
     version(old)
     for name in ("website/index.html", "website/mirror/index.html", "website/platforms.js",
                  "scripts/build-windows.ps1", "scripts/build-macos.sh", "README.md"):
         path = Path(name)
-        data = path.read_bytes()
-        require(old.encode() in data, name)
-        path.write_bytes(data.replace(old.encode(), v.encode()))
+        data = path.read_text(encoding="utf8")
+        require(old in data, name)
+        history = ('class="release-tag"', '<li><strong>v', '- **`v')
+        data = "".join(line if any(mark in line for mark in history) else line.replace(old, v)
+                       for line in data.splitlines(keepends=True))
+        notes = html.escape(os.environ.get("NOTES", "").strip() or "桌面版更新，详情见 GitHub 发布说明。")
+        if name == "website/index.html":
+            marker = '<li class="release-item">'
+            require(marker in data, "Missing website history")
+            entry = (marker + '<div class="release-head"><span class="release-tag">v'+v+
+                     '</span><strong>邻桌桌面版</strong></div><p>'+notes+'</p></li>\n              ')
+            data = data.replace(marker, entry+marker, 1)
+        if name == "website/mirror/index.html":
+            marker = "<li><strong>v"+old
+            require(marker in data, "Missing mirror history")
+            data = data.replace(marker, f"<li><strong>v{v}</strong> · {notes}</li>\n            "+marker, 1)
+        path.write_text(data, encoding="utf8")
 
 
 def sign(v):
@@ -65,14 +80,14 @@ def sign(v):
             subprocess.run(["dist/sign", "sign", "-key", private, "-version", v,
                             "-artifact", out/f"Linzhuo-{v}-{s}", "-url", address(v, s),
                             "-notes", notes, "-out", target], check=True)
-            updates[c] = target.read_text()
+            updates[c] = target.read_text(encoding="utf8")
     data = json.dumps(dict(version=v, files=files, site=site, updates=updates), sort_keys=True).encode()
     catalog = json.dumps(dict(catalog=base64.b64encode(data).decode(), signature=base64.b64encode(
         key.sign(b"linzhuo-desktop-v1\n"+data)).decode())).encode()
     require(len(catalog) < 4000000, "Site too large")
     validate(catalog, v)
     (out/INDEX).write_bytes(catalog)
-    Path("dist/notes.txt").write_text(notes)
+    Path("dist/notes.txt").write_text(notes, encoding="utf8")
     print("Verified all 22 packages, 5 signed updates and signed deployment catalog")
 
 

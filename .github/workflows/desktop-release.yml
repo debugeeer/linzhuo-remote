@@ -99,11 +99,14 @@ jobs:
           merge-multiple: true
           path: dist/media
       - name: Build site and release tool
+        env:
+          NOTES: ${{ inputs.notes }}
         run: |
           go build -o dist/sign ./cmd/linzhuo-release
           python3 scripts/release/release.py render
           sudo apt-get update
           sudo apt-get install -y python3-fonttools python3-brotli python3-pil python3-cryptography python-is-python3
+          /usr/bin/python3 scripts/release/test_sync.py
           PATH=/usr/bin:$PATH pwsh -File website/build.ps1 -Output dist/site -MirrorOutput dist/site/mirror
       - name: Verify packages and sign five manifests
         env:
@@ -118,3 +121,22 @@ jobs:
       - name: Verify automatic mirror deployment
         if: inputs.publish
         run: /usr/bin/python3 scripts/release/release.py live
+
+  record:
+    needs: assemble
+    if: ${{ !cancelled() && inputs.publish && needs.assemble.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record published versions and download URLs on main
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          python3 scripts/release/release.py render
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md scripts/build-windows.ps1 scripts/build-macos.sh website/index.html website/mirror/index.html website/platforms.js
+          git commit -m "Record desktop v$VERSION download links"
+          git push origin HEAD:refs/heads/main
