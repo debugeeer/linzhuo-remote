@@ -1,0 +1,11 @@
+[Unit]
+Description=Local socket for historical desktop downloads
+
+[Socket]
+ListenStream=/run/linzhuo-history.sock
+SocketUser=www-data
+SocketMode=0600
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

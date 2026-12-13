@@ -1,0 +1,16 @@
+[Unit]
+Description=Retain the three most recent verified desktop releases locally
+After=network-online.target linzhuo-history.socket
+Requires=linzhuo-history.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /usr/local/libexec/linzhuo-desktop/retain.py retire
+TimeoutStartSec=15min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/srv/linzhuo-publish /srv/linzhuo/downloads /var/lib/linzhuo-history
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

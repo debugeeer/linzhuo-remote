@@ -1,0 +1,18 @@
+[Unit]
+Description=Restore verified Linzhuo desktop packages on demand
+Requires=linzhuo-history.socket
+
+[Service]
+DynamicUser=yes
+CacheDirectory=linzhuo-history
+ExecStart=/usr/bin/python3 -B /usr/local/libexec/linzhuo-desktop/history.py
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+TasksMax=48
+MemoryMax=240M
+Restart=on-failure
