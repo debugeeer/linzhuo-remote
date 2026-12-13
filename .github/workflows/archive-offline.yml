@@ -28,7 +28,10 @@ jobs:
               return {a['name']:a for a in r['assets']}
           data = json.loads(pathlib.Path('scripts/release/offline-095.json').read_bytes())
           ready = inspect(dest)
-          parts = inspect(src)
+          assert len(inspect(src))==63
+          parts = {a['name']: a for a in json.loads(subprocess.check_output(
+              ['gh','api','repos/{owner}/{repo}/releases/480090314/assets?per_page=100']))}
+          assert len(parts)==63 and all(isinstance(a['id'],int) for a in parts.values())
           for v,count in [('02',25),('03',20),('05',18)]:
               name='Linzhuo-0.9.5-linux-source-'+v+'.tar'
               if name in ready:
