@@ -1,0 +1,130 @@
+{
+  "Linzhuo-0.9.5-debian-13-amd64-full.run": {
+    "path": "Linzhuo-0.9.5-debian-13-amd64-full.run",
+    "sha": "fb6cc5c6dc18005759899fc6dc1d0033d291637a2a58893e05ae511da5df0fae"
+  },
+  "Linzhuo-0.9.5-debian-13-arm64-full.run": {
+    "path": "Linzhuo-0.9.5-debian-13-arm64-full.run",
+    "sha": "9bcaa80d01f5c13a46e26faad85fd1350d05719e64ce5d8b7d4b95e40824c6c5"
+  },
+  "Linzhuo-0.9.5-ubuntu-24.04-amd64-full.run": {
+    "path": "Linzhuo-0.9.5-ubuntu-24.04-amd64-full.run",
+    "sha": "9aa07ee1c75ec77e2ca564fba4bfad3ee044ce85f0d707f6039f06f658445808"
+  },
+  "Linzhuo-0.9.5-ubuntu-24.04-arm64-full.run": {
+    "path": "Linzhuo-0.9.5-ubuntu-24.04-arm64-full.run",
+    "sha": "ac9e5b8a0c950174584e7bd6927412f4f778ecf0fc5410a3e8b41bcb6c896ce4"
+  },
+  "Linzhuo-0.9.5-ubuntu-26.04-amd64-full.run": {
+    "path": "Linzhuo-0.9.5-ubuntu-26.04-amd64-full.run",
+    "sha": "395de4ca322bc8a7a58f4336fd3013da7d3f3e8eda40a2f738e3a70e64784db5"
+  },
+  "Linzhuo-0.9.5-ubuntu-26.04-arm64-full.run": {
+    "path": "Linzhuo-0.9.5-ubuntu-26.04-arm64-full.run",
+    "sha": "34b5446a6bc1922bf6cb10e1a3bccabf558d35e59cb6771ef2947a43bde020c6"
+  },
+  "Linzhuo-0.9.5-macos-universal-public-offline.pkg": {
+    "path": "Linzhuo-0.9.5-macos-universal-public-offline.pkg",
+    "sha": "28b9c639594bf141b04b222bb29f510399f726fe2a3a6a4ab7bfd04502a43f83"
+  },
+  "Linzhuo-0.9.5-windows-x64-public-offline-setup.exe": {
+    "path": "Linzhuo-0.9.5-windows-x64-public-offline-setup.exe",
+    "sha": "472086727603594d4d17ae6142abb7aa0f793cd636bbdae87ad44014076e1e25"
+  },
+  "Linzhuo-windows7-SP1-x64-preview-public-offline-setup.exe": {
+    "path": "Linzhuo-windows7-SP1-x64-preview-public-offline-setup.exe",
+    "sha": "564d615005d032cf42aee991fc3f39cd2d45e23a740f5d387865bd4c01dac505"
+  },
+  "Linzhuo-windows7-SP1-x86-preview-public-offline-setup.exe": {
+    "path": "Linzhuo-windows7-SP1-x86-preview-public-offline-setup.exe",
+    "sha": "e288bf10279c04b5e1345702797ca9c93b9abe786bdb3319e37566985c91fbf8"
+  },
+  "Linzhuo-android-0.2.0.apk": {
+    "path": "Linzhuo-android-0.2.0.apk",
+    "sha": "a6b348180a6733b05556460189ad1522482ee8f33ca2e812a4eb96f43231cee9"
+  },
+  "SHA256SUMS.txt": {
+    "path": "SHA256SUMS.txt",
+    "sha": "edec6c3d4a5bc35c18cba2e097e5dafbb69e671305d906d76729f74606325f41"
+  },
+  "archive-source-indexes.tar": {
+    "path": "sources/linux/archive-source-indexes.tar",
+    "sha": "76073bb631f5b0b61848532512266bdb5f3e0d72424e0dcdc118efdadb4f2d4c"
+  },
+  "component-notices.zip": {
+    "path": "sources/linux/component-notices.zip",
+    "sha": "06cb7d3158f9dfb458b1a2495d51541bbb742aad3abaa00356e32a6b07b940fd"
+  },
+  "linux-source-SHA256SUMS.txt": {
+    "path": "sources/linux/linux-source-SHA256SUMS.txt",
+    "sha": "4c06bf45af8b0e286cef6dbf6cbc2ee11fb97a2c96165312736b8a7295ee2a28"
+  },
+  "Linzhuo-0.9.5-linux-source-01.tar": {
+    "path": "sources/linux/Linzhuo-0.9.5-linux-source-01.tar",
+    "sha": "26eb8039919d86d1ebdf8d071187924580637e40320e4f437228afc681c9c80a"
+  },
+  "Linzhuo-0.9.5-linux-source-02.tar": {
+    "path": "sources/linux/Linzhuo-0.9.5-linux-source-02.tar",
+    "sha": "77341a58570edb674281077ccdf64f80077ffe66777c01dff557d540398f5d84"
+  },
+  "Linzhuo-0.9.5-linux-source-03.tar": {
+    "path": "sources/linux/Linzhuo-0.9.5-linux-source-03.tar",
+    "sha": "f71fac78c9f617fe253c88e831e625a4fb4182030319421becf276a5b08bfe5b"
+  },
+  "Linzhuo-0.9.5-linux-source-04.tar": {
+    "path": "sources/linux/Linzhuo-0.9.5-linux-source-04.tar",
+    "sha": "57667c2cd8e61e47b7c92be91d670b8b380145c52b87018de2ca8751ddabde1b"
+  },
+  "Linzhuo-0.9.5-linux-source-05.tar": {
+    "path": "sources/linux/Linzhuo-0.9.5-linux-source-05.tar",
+    "sha": "f7c58adf2295ba3cc5ce99eafd50110624528459c8010b8147449fc3d17067b5"
+  },
+  "linzhuo-installer-source.tar.gz": {
+    "path": "sources/linux/linzhuo-installer-source.tar.gz",
+    "sha": "f10de8e116ac5bbeb320264a7c965db1ee5ca32d6d5c14e9b149a4d6e7730c25"
+  },
+  "linux-README.md": {
+    "path": "sources/linux/README.md",
+    "sha": "c0b785d595097b2cddb387cc5b7551407336efcfeff1d3ed8720c76025b40c1c"
+  },
+  "source-index.json": {
+    "path": "sources/linux/source-index.json",
+    "sha": "74496ad55d1ee7cace1320c6a3075e7dffbc28863fecfca30628c8e4d1d39a43"
+  },
+  "source-volumes.py": {
+    "path": "sources/linux/source-volumes.py",
+    "sha": "c29ae699ca0514e35cc3de823dece1bbf7f1eff39dbb234c9e0bc0d58a1e391c"
+  },
+  "Linzhuo-0.9.5-macos-universal-public-offline-sources.tar.gz": {
+    "path": "sources/macos/Linzhuo-0.9.5-macos-universal-public-offline-sources.tar.gz",
+    "sha": "49fd8de68d8728bba9448b57b49546c525e775289fd7e33bf516ba035de1f3aa"
+  },
+  "windows7-media-source.zip": {
+    "path": "sources/windows/windows7-media-source.zip",
+    "sha": "75a98bd3891c5e37dd00dbe2443b9af86f5edb09063b782e9183735ded41f6bb"
+  },
+  "windows-media-source.zip": {
+    "path": "sources/windows/windows-media-source.zip",
+    "sha": "6792e0f29033330a6b9e81c369e01795560812a4e2e83eaca666aae5c1177c11"
+  },
+  "Linzhuo-LICENSE.txt": {
+    "path": "sources/android/Linzhuo-LICENSE.txt",
+    "sha": "9555a3de4c5774d5865721254d8fb935895b507bcc25c396c127fa0554227914"
+  },
+  "OFL-Yongle.txt": {
+    "path": "sources/android/OFL-Yongle.txt",
+    "sha": "e92631c000fc7c42ade2e0abe2abb6aa3636022e61ca8ca1a5b0bab489eb8d2f"
+  },
+  "android-README.md": {
+    "path": "sources/android/README.md",
+    "sha": "f250da5495f1c73ae438c2e64c81d337315b115b76b7cb641d44152d89faf0c3"
+  },
+  "WebRTC-LICENSE.md": {
+    "path": "sources/android/WebRTC-LICENSE.md",
+    "sha": "d1f9382c6878ac024155fd6d44a5977329108bb8b0a01cea40e4a2f1d7de252e"
+  },
+  "WebRTC-SDK-LICENSE.txt": {
+    "path": "sources/android/WebRTC-SDK-LICENSE.txt",
+    "sha": "e6b282fe6c0fb353928923470457f31b44cbab203effd60c0cde4a5bb96c8aec"
+  }
+}
