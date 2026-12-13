@@ -53,4 +53,4 @@ jobs:
                   assert hashlib.file_digest(f,'sha256').hexdigest()==data[name]['sha']
               print('Source hash matches origin',name,flush=True)
               subprocess.run(['gh','release','upload',dest,target],check=True)
-          assert len(inspect(dest))==35\n
+          assert len(inspect(dest))==35
