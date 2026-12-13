@@ -268,9 +268,9 @@ func TestChooseAutoProfile(t *testing.T) {
 	if got.Width != 2560 || got.Height != 1600 || got.FPS != 60 || got.BitrateKbps != 12000 || got.H264Level != 52 {
 		t.Fatalf("macos-mid Retina wired = %+v", got)
 	}
-	// Older / dual-core Intel Mac: stays at smooth 1080p60 even on a Retina screen.
+	// Older / dual-core / <= 7th-gen Intel Mac: stays at smooth 1080p60 (6 Mbps on Wi-Fi).
 	got = chooseAutoProfile(netinfo.WiFi, netinfo.Wired, 2560, 1600, "macos-low")
-	if got.Width != 1920 || got.Height != 1080 || got.FPS != 60 || got.BitrateKbps != 8000 || got.H264Level != 42 {
+	if got.Width != 1920 || got.Height != 1080 || got.FPS != 60 || got.BitrateKbps != 6000 || got.H264Level != 42 {
 		t.Fatalf("macos-low Retina wifi = %+v", got)
 	}
 	// Mac on a 1080p external display: never upscale.

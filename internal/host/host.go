@@ -655,11 +655,11 @@ func chooseMacAutoProfile(hostLink, viewerLink netinfo.Link, dispW, dispH int, t
 		return capture.Config{Width: w, Height: h, FPS: 60, BitrateKbps: kbps, H264Level: 52}
 
 	default:
-		// Older / dual-core / Core m Intel Mac ("macos-low") or unknown fallback:
-		// prioritize steady 60fps at 1080p over higher-pixel Retina scaling.
+		// Older / dual-core / <= 7th-gen Intel Mac ("macos-low") or unknown fallback:
+		// prioritize steady 60fps at 1080p with Wi-Fi-friendly 6 Mbps starting bitrate.
 		kbps := 10000
 		if anyWiFi {
-			kbps = 8000
+			kbps = 6000
 		}
 		return capture.Config{Width: 1920, Height: 1080, FPS: 60, BitrateKbps: kbps, H264Level: 42}
 	}

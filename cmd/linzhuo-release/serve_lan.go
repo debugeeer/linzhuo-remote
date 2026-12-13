@@ -38,6 +38,7 @@ func runServeLAN(args []string) error {
 	version := flags.String("version", "", "release version (X.Y.Z)")
 	setupFile := flags.String("setup", "", "Windows setup.exe path")
 	binFile := flags.String("bin", "", "Windows Linzhuo.exe path for service updates")
+	macZipFile := flags.String("mac-zip", "", "macOS universal .zip path")
 	arch := flags.String("arch", "amd64", "target architecture (amd64 or 386)")
 	notes := flags.String("notes", "局域网本地测试更新", "release notes")
 	targetFilter := flags.String("target", "", "optional comma-separated device name or IP filter")
@@ -47,8 +48,8 @@ func runServeLAN(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *keyFile == "" || *version == "" || (*setupFile == "" && *binFile == "") {
-		return errors.New("usage: linzhuo-release serve-lan -key <key.pem> -version <X.Y.Z> -setup <setup.exe> [-bin <Linzhuo.exe>] [-target <name|ip>]")
+	if *keyFile == "" || *version == "" || (*setupFile == "" && *binFile == "" && *macZipFile == "") {
+		return errors.New("usage: linzhuo-release serve-lan -key <key.pem> -version <X.Y.Z> [-setup <setup.exe>] [-bin <Linzhuo.exe>] [-mac-zip <macos.zip>] [-target <name|ip>]")
 	}
 	if !releaseVersion.MatchString(*version) {
 		return errors.New("release versions must use X.Y.Z")
@@ -95,6 +96,15 @@ func runServeLAN(args []string) error {
 		}
 		manifests["/updates/windows-"+*arch+"-service.json"] = data
 		downloads["/downloads/"+name] = *binFile
+	}
+	if *macZipFile != "" {
+		name := filepath.Base(*macZipFile)
+		data, err := signBytes(key, *version, *macZipFile, baseURL+"/downloads/"+name, *notes)
+		if err != nil {
+			return fmt.Errorf("签名 macOS 更新包失败: %w", err)
+		}
+		manifests["/updates/darwin-universal.json"] = data
+		downloads["/downloads/"+name] = *macZipFile
 	}
 
 	mux := http.NewServeMux()

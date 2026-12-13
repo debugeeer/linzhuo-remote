@@ -9,10 +9,10 @@ import (
 // core count to a VideoToolbox H.264 performance tier used by auto quality
 // selection:
 //   - "apple": Apple Silicon (M1/M2/M3/M4 dedicated Media Engine)
-//   - "macos-mid": 4+ core Skylake (6th-gen) or newer Intel Mac / Xeon W
-//     (easily sustains 2560x1600@60fps; 4K Retina exceeds 60fps budget)
-//   - "macos-low": older (<= 5th-gen) or <= 2-core / Core m Intel Mac
-//     (stays at smooth 1080p60)
+//   - "macos-mid": 4+ core 8th-gen (Coffee Lake, 2018+) or newer Intel Mac / Xeon W
+//     (sustains 2560x1600@60fps; 4K Retina exceeds 60fps budget)
+//   - "macos-low": older (<= 7th-gen, including 2016/2017 4-core Skylake/Kaby Lake)
+//     or <= 2-core / Core m Intel Mac (stays at smooth 1080p60)
 //   - "macos": unknown fallback when hardware sysctl info is unavailable
 func classifyMacHardware(arch, cpuBrand string, physicalCPUs int) string {
 	low := strings.ToLower(strings.TrimSpace(cpuBrand))
@@ -35,7 +35,7 @@ func classifyMacHardware(arch, cpuBrand string, physicalCPUs int) string {
 		return "macos-low"
 	}
 	if gen := parseIntelCoreGen(low); gen > 0 {
-		if gen >= 6 && (physicalCPUs == 0 || physicalCPUs >= 4) {
+		if gen >= 8 && (physicalCPUs == 0 || physicalCPUs >= 4) {
 			return "macos-mid"
 		}
 		return "macos-low"

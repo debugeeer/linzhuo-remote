@@ -12,7 +12,8 @@ func TestClassifyMacHardware(t *testing.T) {
 	}{
 		{"apple silicon arm64", "arm64", "Apple M2 Pro", 10, "apple"},
 		{"apple silicon rosetta", "amd64", "Apple M1 Max", 10, "apple"},
-		{"2016 mbp15 i7-6700hq", "amd64", "Intel(R) Core(TM) i7-6700HQ CPU @ 2.60GHz", 4, "macos-mid"},
+		{"2016 mbp15 i7-6700hq", "amd64", "Intel(R) Core(TM) i7-6700HQ CPU @ 2.60GHz", 4, "macos-low"},
+		{"2018 mbp15 i7-8750h", "amd64", "Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz", 6, "macos-mid"},
 		{"2019 mbp16 i9-9880h", "amd64", "Intel(R) Core(TM) i9-9880H CPU @ 2.30GHz", 8, "macos-mid"},
 		{"2020 mbp13 ice lake 4c", "amd64", "Intel(R) Core(TM) i5-1038NG7 CPU @ 2.00GHz", 4, "macos-mid"},
 		{"2020 imac 5k comet lake", "amd64", "Intel(R) Core(TM) i9-10910 CPU @ 3.60GHz", 10, "macos-mid"},
