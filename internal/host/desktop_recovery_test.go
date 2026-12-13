@@ -132,6 +132,58 @@ func TestWindowsStartupHonorsServiceAndPause(t *testing.T) {
 	}
 }
 
+func TestWindowsIdleStopCannotDisableStartup(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows desktop preferences")
+	}
+	t.Setenv("APPDATA", t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b := &recoveryBridge{}
+	d := &Desktop{ctx: ctx, serviceBridge: b, micChecked: time.Now(), vddChecked: time.Now()}
+	d.status = d.statusFor("idle")
+	if err := d.setWindowsShareOnLaunchLocked(true); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Stop(); loadWindowsHostPaused() || !got.ShareOnLaunch {
+		t.Fatal("idle stop changed the next-launch preference")
+	}
+	runCtx, stopRun := context.WithCancel(ctx)
+	defer stopRun()
+	d.run = &desktopRun{ctx: runCtx, cancel: stopRun}
+	d.status = d.statusFor("waiting")
+	if got := d.Stop(); !loadWindowsHostPaused() || got.ShareOnLaunch || runCtx.Err() == nil {
+		t.Fatal("a real user pause did not stop and persist")
+	}
+	b.installed = true
+	if _, err := d.SetShareOnLaunch(true); err == nil || !loadWindowsHostPaused() {
+		t.Fatal("a service-managed desktop changed the user's launch preference")
+	}
+}
+
+func TestWindowsUpgradeKeepsEnabledPreference(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows desktop preferences")
+	}
+	t.Setenv("APPDATA", t.TempDir())
+	parent, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	runCtx, stop := context.WithCancel(parent)
+	defer stop()
+	d := &Desktop{ctx: parent, run: &desktopRun{ctx: runCtx, cancel: stop},
+		micChecked: time.Now(), vddChecked: time.Now()}
+	d.status = d.statusFor("waiting")
+	got, err := d.SetShareOnLaunch(true)
+	if err != nil || !got.ShareOnLaunch || got.State != "waiting" || runCtx.Err() != nil {
+		t.Fatalf("changing startup disrupted sharing: %v", err)
+	}
+	d.stop(false)
+	d.Stop()
+	if loadWindowsHostPaused() || !d.status.ShareOnLaunch {
+		t.Fatal("handoff or shutdown disabled the next launch")
+	}
+}
+
 func TestServiceHandoffPreservesConnectedSession(t *testing.T) {
 	t.Setenv("ProgramData", t.TempDir())
 	ctx, cancel := context.WithCancel(t.Context())

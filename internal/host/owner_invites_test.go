@@ -86,6 +86,11 @@ func TestOwnerInvitesUpgradeAndReconnect(t *testing.T) {
 	if err != nil || got != service.String() {
 		t.Fatalf("could not reuse saved authorization at the discovered address: %v", err)
 	}
+	unpaired := &Desktop{}
+	got, err = unpaired.requestNearby(ctx, peer, "Office")
+	if got != "" || err == nil || !strings.Contains(err.Error(), "复制本机链接") || !strings.Contains(err.Error(), "配对链接连接") {
+		t.Fatalf("missing guidance for legacy service without matching authorization: %v", err)
+	}
 }
 
 func TestOwnerInvitesConcurrentSaves(t *testing.T) {

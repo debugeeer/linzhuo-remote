@@ -91,6 +91,6 @@ func loadWindowsHostPaused() bool {
 	return err == nil && strings.TrimSpace(string(data)) == "true"
 }
 
-func saveWindowsHostPaused(paused bool) {
-	_ = saveDesktopPreference("windows-host-paused", strconv.FormatBool(paused)+"\n")
+func saveWindowsHostPaused(paused bool) error {
+	return saveDesktopPreference("windows-host-paused", strconv.FormatBool(paused)+"\n")
 }

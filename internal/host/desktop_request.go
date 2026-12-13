@@ -71,6 +71,11 @@ func (d *Desktop) requestNearby(ctx context.Context, peer pairing.Invite, name s
 		return saved, nil
 	}
 	if !status.interactive {
+		// Earlier Windows services use one response for every condition
+		// that prevents a prompt. Only the viewer knows its cache missed.
+		if status.status == http.StatusForbidden && strings.HasPrefix(status.message, "当前无法在本机确认，请使用机主配对链接") {
+			return "", errors.New("对方的无人值守服务暂时无法弹窗确认，本机也没有匹配的机主授权。请在被控端点击「复制本机链接」，再在这里选择「配对链接连接」。")
+		}
 		return "", err
 	}
 	// Only ask the person at the desktop if this service offered to do so.

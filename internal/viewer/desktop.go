@@ -81,9 +81,11 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 	routes.HandleFunc("POST /api/host/forget-controllers", d.authorized(origin, d.forgetControllers))
 	routes.HandleFunc("POST /api/host/network", d.authorized(origin, d.setNetwork))
 	routes.HandleFunc("GET /api/host/logs", d.authorized(origin, d.logs))
+	if d.linuxDesktop || runtime.GOOS == "windows" {
+		routes.HandleFunc("POST /api/host/share-on-launch", d.authorized(origin, d.setShareOnLaunch))
+	}
 	if d.linuxDesktop {
 		routes.HandleFunc("POST /api/host/start", d.authorized(origin, d.startSharing))
-		routes.HandleFunc("POST /api/host/share-on-launch", d.authorized(origin, d.setShareOnLaunch))
 		routes.Handle("POST /api/host/", http.NotFoundHandler())
 		return
 	}

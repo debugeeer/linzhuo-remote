@@ -20,8 +20,18 @@ import (
 	"lanremote/internal/host"
 )
 
+// The local API persists host preferences, even when exercising Linux routes
+// on another OS. Keep all Desktop instances out of the developer's profile.
+func isolateDesktopProfile(t *testing.T) {
+	t.Helper()
+	root := t.TempDir()
+	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA", "ProgramData"} {
+		t.Setenv(name, filepath.Join(root, name))
+	}
+}
+
 func TestDesktopHostAPI(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateDesktopProfile(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	launch, _, stop, err := StartDesktop(ctx)
@@ -68,7 +78,10 @@ func TestDesktopHostAPI(t *testing.T) {
 		{name: "detached approve", method: http.MethodPost, path: "approve", capability: key, requestOrigin: origin, body: `{"id":"some-id","allow":false}`, want: http.StatusConflict},
 	}
 	for _, tc := range tests {
-		if (tc.path == "share-on-launch" || tc.path == "forget-controllers") && runtime.GOOS != "linux" {
+		if tc.path == "share-on-launch" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+			continue
+		}
+		if tc.path == "forget-controllers" && runtime.GOOS != "linux" {
 			continue
 		}
 		t.Run(tc.name, func(t *testing.T) {
@@ -144,6 +157,7 @@ func TestCLIHostAPIUnavailable(t *testing.T) {
 }
 
 func TestLinuxDesktopControls(t *testing.T) {
+	isolateDesktopProfile(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	d := &desktopEndpoints{key: "local-test-key", host: host.NewDesktop(ctx), linuxDesktop: true}
@@ -186,6 +200,7 @@ func TestLinuxDesktopControls(t *testing.T) {
 }
 
 func TestLinuxDesktopLogs(t *testing.T) {
+	isolateDesktopProfile(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	d := &desktopEndpoints{key: "local-test-key", host: host.NewDesktop(ctx), linuxDesktop: true}

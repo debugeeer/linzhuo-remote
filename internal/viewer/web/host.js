@@ -795,13 +795,20 @@ function render() {
     forgetControllers.disabled = Boolean(hostAction);
   }
 
-  if (shareKey) {
-    hostPortRow.hidden = !status.listenPort || accepting;
-    shareOnLaunchRow.hidden = status.platform !== "linux";
+  const windowsDesktop = status.platform === "windows" && !status.serviceInstalled && !status.serviceRunning;
+  shareOnLaunchRow.hidden = !(windowsDesktop || (shareKey && status.platform === "linux"));
+  if (!shareOnLaunchRow.hidden) {
     shareOnLaunch.disabled = Boolean(hostAction);
+    const caption = shareOnLaunchRow.querySelector(".toggle-copy > span");
+    if (caption) caption.textContent = windowsDesktop
+      ? "下次启动或升级重启时生效。手动暂停被控会同时关闭此选项。"
+      : "从下次启动生效";
     if (hostAction !== "share-on-launch") {
       shareOnLaunch.checked = status.shareOnLaunch === true;
     }
+  }
+  if (shareKey) {
+    hostPortRow.hidden = !status.listenPort || accepting;
     hostPort.disabled = phase !== "idle";
     if (status.listenPort && hostPort.defaultValue !== String(status.listenPort)) {
       hostPort.defaultValue = String(status.listenPort);

@@ -165,6 +165,8 @@ func NewDesktop(ctx context.Context) *Desktop {
 	d.status = d.statusFor("idle")
 	if runtime.GOOS == "linux" {
 		d.status.ShareOnLaunch = loadShareOnLaunch()
+	} else if runtime.GOOS == "windows" {
+		d.status.ShareOnLaunch = !loadWindowsHostPaused()
 	}
 	// Undo speaker/default-device changes left by a session that was killed,
 	// and warm audio/display probes asynchronously so desktop startup never stalls.
@@ -420,8 +422,14 @@ func (d *Desktop) isServiceMode() bool {
 func (d *Desktop) Start() DesktopStatus {
 	if runtime.GOOS == "darwin" {
 		saveDarwinHostPaused(false)
-	} else if runtime.GOOS == "windows" && !d.isServiceMode() {
-		saveWindowsHostPaused(false)
+	} else if runtime.GOOS == "windows" {
+		d.mu.Lock()
+		if !d.serviceMode {
+			if err := d.setWindowsShareOnLaunchLocked(true); err != nil {
+				log.Printf("[host] 无法保存启动被控设置: %v", err)
+			}
+		}
+		d.mu.Unlock()
 	}
 	status, _ := d.start(0)
 	return status
@@ -454,7 +462,7 @@ func (d *Desktop) StartWindowsHostIfReady() bool {
 		return false
 	}
 	if loadWindowsHostPaused() {
-		log.Printf("[host] 保留上次手动暂停被控的设置")
+		log.Printf("[host] 启动被控设置已关闭，可在设置 → 被控中开启")
 		return false
 	}
 	_, _ = d.start(0)
@@ -472,14 +480,32 @@ func (d *Desktop) StartSharingIfConfigured() {
 	}
 }
 
+func (d *Desktop) setWindowsShareOnLaunchLocked(enabled bool) error {
+	if err := saveWindowsHostPaused(!enabled); err != nil {
+		return err
+	}
+	d.status.ShareOnLaunch = enabled
+	return nil
+}
+
 func (d *Desktop) SetShareOnLaunch(enabled bool) (DesktopStatus, error) {
-	if runtime.GOOS != "linux" {
-		return DesktopStatus{}, errors.New("该设置仅适用于 Linux 桌面版")
+	if runtime.GOOS == "windows" {
+		if installed, running := d.serviceState(); installed || running {
+			return DesktopStatus{}, errors.New("已安装无人值守服务，系统服务负责启动被控")
+		}
 	}
 	d.mu.Lock()
-	err := saveDesktopPreference("share-on-launch", strconv.FormatBool(enabled)+"\n")
-	if err == nil {
-		d.status.ShareOnLaunch = enabled
+	var err error
+	switch runtime.GOOS {
+	case "windows":
+		err = d.setWindowsShareOnLaunchLocked(enabled)
+	case "linux":
+		err = saveDesktopPreference("share-on-launch", strconv.FormatBool(enabled)+"\n")
+		if err == nil {
+			d.status.ShareOnLaunch = enabled
+		}
+	default:
+		err = errors.New("当前系统不支持此设置")
 	}
 	d.mu.Unlock()
 	if err != nil {
@@ -532,16 +558,21 @@ func (d *Desktop) Stop() DesktopStatus {
 }
 
 func (d *Desktop) stop(persistPaused bool) DesktopStatus {
-	if persistPaused {
-		if runtime.GOOS == "darwin" {
-			saveDarwinHostPaused(true)
-		} else if runtime.GOOS == "windows" && !d.isServiceMode() {
-			saveWindowsHostPaused(true)
-		}
-	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.run != nil {
+		// Idle stop requests, shutdown and service handoff are not user
+		// decisions to disable sharing on the next launch.
+		if persistPaused && !d.serviceMode && d.run.ctx.Err() == nil {
+			switch runtime.GOOS {
+			case "darwin":
+				saveDarwinHostPaused(true)
+			case "windows":
+				if err := d.setWindowsShareOnLaunchLocked(false); err != nil {
+					log.Printf("[host] 无法保存暂停被控设置: %v", err)
+				}
+			}
+		}
 		d.status = d.statusFor("stopping")
 		d.run.cancel()
 	} else {
@@ -659,7 +690,7 @@ func (d *Desktop) SetupHeadless(ctx context.Context, installVDD, installService 
 	if err != nil && installService && wasSharing {
 		// If setup failed or user canceled UAC, restore the user-session host.
 		if _, running := d.serviceState(); !running {
-			d.Start()
+			_, _ = d.start(0)
 		}
 	}
 	return d.Status(), err
