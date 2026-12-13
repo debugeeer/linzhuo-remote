@@ -1,51 +1,56 @@
-name: 归档离线安装包
+name: 核对离线源码分卷
 on:
   workflow_dispatch:
 permissions:
   contents: write
-concurrency: offline-095-retry
+concurrency: offline-095-reassemble
 jobs:
-  archive:
+  assemble:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      max-parallel: 8
-      matrix:
-        part: [0,1,2,3,4,5,6,7]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: command -v aria2c || (sudo apt-get update && sudo apt-get install -y aria2)
-      - name: Copy verified public files to the offline draft
+      - name: Verify each full source volume before upload
         env:
           GH_TOKEN: ${{ github.token }}
-          PART: ${{ matrix.part }}
         shell: python
         run: |
-          import hashlib, json, os, pathlib, subprocess, time
-          tag = 'offline-0.9.5-r1'
-          draft = json.loads(subprocess.check_output(['gh','release','view',tag,'--json','assets,isDraft']))
-          assert draft['isDraft']
-          already = {a['name']:a['digest'] for a in draft['assets']}
-          source = 'https://yl.zj-ai.cn/linzhuo/downloads/offline/0.9.5-r1/'
-          entries = json.loads(pathlib.Path('scripts/release/offline-095.json').read_bytes())
-          selected = list(entries.items())[int(os.environ['PART'])::8]
-          selected.reverse()
-          for n, info in selected:
-              if already.get(n) == 'sha256:'+info['sha']:
+          import hashlib, json, pathlib, subprocess, time, shutil
+          src = 'offline-stage-095-235'
+          dest = 'offline-0.9.5-r1'
+          def inspect(tag):
+              r = json.loads(subprocess.check_output(['gh','release','view',tag,'--json','assets,isDraft,databaseId']))
+              assert r['isDraft']
+              if tag==src: assert r['databaseId']==480090314
+              return {a['name']:a for a in r['assets']}
+          data = json.loads(pathlib.Path('scripts/release/offline-095.json').read_bytes())
+          ready = inspect(dest)
+          parts = inspect(src)
+          for v,count in [('02',25),('03',20),('05',18)]:
+              name='Linzhuo-0.9.5-linux-source-'+v+'.tar'
+              if name in ready:
+                  assert ready[name]['digest']=='sha256:'+data[name]['sha']
                   continue
-              assert pathlib.Path(n).name == n
-              p = pathlib.Path(os.environ['RUNNER_TEMP'])/n
-              print(n,flush=True)
-              subprocess.run(['aria2c','--summary-interval=20','--show-console-readout=false',
-                  '--max-tries=12','--timeout=20','--retry-wait=3','--connect-timeout=12',
-                  '--auto-file-renaming=false','--file-allocation=none','-x','8','-s','8',
-                  '-k','2M','-d',str(p.parent),'-o',n,source+info['path']],check=True)
-              with p.open('rb') as f:
-                  assert hashlib.file_digest(f,'sha256').hexdigest() == info['sha']
-              if n not in json.loads(subprocess.check_output(['gh','release','view',tag,'--json','assets','--jq','[.assets[].name]'])):
-                  subprocess.run(['gh','release','upload',tag,p], check=True)
-              print('Verified and uploaded',n,flush=True)
+              target=pathlib.Path(name)
+              with target.open('xb') as dst:
+                  for i in range(count):
+                      pn=name+'.p%03d'%i
+                      part=parts[pn]
+                      assert part["state"]=="uploaded"
+                      for attempt in range(4):
+                          try:
+                              b=subprocess.check_output(['gh','api','repos/{owner}/{repo}/releases/assets/'+str(part['id']),'-H','Accept: application/octet-stream'])
+                              assert 'sha256:'+hashlib.sha256(b).hexdigest()==part['digest']
+                              break
+                          except Exception:
+                              if attempt==3: raise
+                              time.sleep(4)
+                      dst.write(b)
+              with target.open('rb') as f:
+                  assert hashlib.file_digest(f,'sha256').hexdigest()==data[name]['sha']
+              print('Source hash matches origin',name,flush=True)
+              subprocess.run(['gh','release','upload',dest,target],check=True)
+          assert len(inspect(dest))==35\n
