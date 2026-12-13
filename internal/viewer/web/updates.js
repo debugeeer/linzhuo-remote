@@ -10,6 +10,8 @@ const syncAllButton = document.querySelector("#update-sync-all");
 const peersList = document.querySelector("#update-peers");
 const revealButton = document.querySelector("#update-reveal");
 const manualDownloadButton = document.querySelector("#update-manual-download");
+const betaRow = document.querySelector("#update-beta-row");
+const betaCheckbox = document.querySelector("#update-beta-channel");
 const details = document.querySelector("#update-details");
 const progress = document.querySelector("#update-progress");
 const progressLabel = document.querySelector("#update-progress-label");
@@ -120,8 +122,16 @@ function render() {
   panel.dataset.state = phase;
   panel.dataset.error = String(Boolean(failure));
 
+  const isBeta = state.channel === "beta";
   const verText = state.currentVersion ? "v" + state.currentVersion : "";
-  setText(version, verText);
+  setText(version, isBeta && verText ? `${verText} · Beta` : verText);
+  if (betaRow && betaCheckbox) {
+    betaRow.hidden = unconfigured;
+    if (pendingAction !== "channel-beta" && pendingAction !== "channel-stable") {
+      betaCheckbox.checked = isBeta;
+    }
+    betaCheckbox.disabled = Boolean(pendingAction) || phase === "installing" || syncInProgress;
+  }
   if (sidebarVersionBtn) {
     sidebarVersionBtn.hidden = !verText;
     setText(sidebarVersion, verText);
@@ -448,6 +458,10 @@ export function initializeUpdates(desktopKey, onOpenSettings, onBeforeLocalResta
   });
   manualDownloadButton?.addEventListener("click", () => {
     void request("open-downloads");
+  });
+  betaCheckbox?.addEventListener("change", () => {
+    const nextAction = betaCheckbox.checked ? "channel-beta" : "channel-stable";
+    void request(nextAction);
   });
   updatePill?.addEventListener("click", () => onOpenSettings?.());
   sidebarVersionBtn?.addEventListener("click", () => onOpenSettings?.());

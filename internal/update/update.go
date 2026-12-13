@@ -73,6 +73,7 @@ type envelope struct {
 type Client struct {
 	manifestURL     *url.URL
 	downloadsPrefix string
+	channel         string
 	key             ed25519.PublicKey
 	current         version
 	http            *http.Client
@@ -107,22 +108,34 @@ func defaultServiceManifestURL() string {
 }
 
 func NewClient() (*Client, error) {
+	return NewClientForChannel(LoadChannel())
+}
+
+// NewClientForChannel creates a desktop update client for the requested channel
+// ("stable" or "beta").
+func NewClientForChannel(channel string) (*Client, error) {
 	u := ManifestURL
 	if u == "" || ((runtime.GOOS == "darwin" || runtime.GOARCH == "386") && u == "https://yl.zj-ai.cn/linzhuo/updates/windows-amd64.json") {
 		u = defaultManifestURL()
 	}
-	return newClient(BuildVersion, u, PublicKey, nil)
+	return newClient(BuildVersion, ChannelManifestURL(u, channel), PublicKey, nil)
 }
 
 // NewServiceClient creates an update client targeting the direct signed
 // Linzhuo.exe binary manifest used by LinzhuoService for unattended upgrades
 // without invoking the interactive/Inno Setup wrapper.
 func NewServiceClient() (*Client, error) {
+	return NewServiceClientForChannel(LoadServiceChannel())
+}
+
+// NewServiceClientForChannel creates a service update client for the requested
+// channel ("stable" or "beta").
+func NewServiceClientForChannel(channel string) (*Client, error) {
 	u := ServiceManifestURL
 	if u == "" || (runtime.GOARCH == "386" && u == "https://yl.zj-ai.cn/linzhuo/updates/windows-amd64-service.json") {
 		u = defaultServiceManifestURL()
 	}
-	return newClient(BuildVersion, u, PublicKey, nil)
+	return newClient(BuildVersion, ChannelManifestURL(u, channel), PublicKey, nil)
 }
 
 // IsNewerVersion reports whether candidate is strictly newer than current (X.Y.Z).
@@ -141,7 +154,16 @@ func newClient(current, manifestURL, publicKey string, transport http.RoundTripp
 		return nil, fmt.Errorf("invalid updater build version: %w", err)
 	}
 	location, err := parseHTTPS(manifestURL)
-	if err != nil || path.Base(path.Dir(location.Path)) != "updates" {
+	if err != nil {
+		return nil, errors.New("invalid HTTPS update manifest location")
+	}
+	updatesDir := path.Dir(location.Path)
+	channel := ChannelStable
+	if path.Base(updatesDir) == ChannelBeta && path.Base(path.Dir(updatesDir)) == "updates" {
+		channel = ChannelBeta
+		updatesDir = path.Dir(updatesDir)
+	}
+	if path.Base(updatesDir) != "updates" {
 		return nil, errors.New("invalid HTTPS update manifest location")
 	}
 	key, err := base64.StdEncoding.Strict().DecodeString(publicKey)
@@ -150,7 +172,8 @@ func newClient(current, manifestURL, publicKey string, transport http.RoundTripp
 	}
 	return &Client{
 		manifestURL:     location,
-		downloadsPrefix: path.Join(path.Dir(path.Dir(location.Path)), "downloads") + "/",
+		downloadsPrefix: path.Join(path.Dir(updatesDir), "downloads") + "/",
+		channel:         channel,
 		key:             ed25519.PublicKey(key),
 		current:         version,
 		downloadIdle:    downloadIdleLimit,
@@ -164,6 +187,13 @@ func newClient(current, manifestURL, publicKey string, transport http.RoundTripp
 }
 
 func (c *Client) Version() string { return c.current.String() }
+
+func (c *Client) Channel() string {
+	if c == nil || c.channel == "" {
+		return ChannelStable
+	}
+	return c.channel
+}
 
 func (r *Release) Version() string { return r.version.String() }
 

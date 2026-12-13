@@ -1104,26 +1104,63 @@ type serviceUpdater struct {
 
 func newServiceUpdater(parent context.Context, desktopHost *host.Desktop) *serviceUpdater {
 	ctx, cancel := context.WithCancel(parent)
+	channel := update.LoadServiceChannel()
 	u := &serviceUpdater{
 		ctx:    ctx,
 		cancel: cancel,
 		host:   desktopHost,
-		status: host.UpdateStatus{State: "unconfigured", CurrentVersion: update.BuildVersion},
+		status: host.UpdateStatus{State: "unconfigured", Channel: channel, CurrentVersion: update.BuildVersion},
 	}
-	if svcClient, err := update.NewServiceClient(); err == nil {
+	u.initClientsLocked(channel)
+	return u
+}
+
+func (u *serviceUpdater) initClientsLocked(channel string) {
+	channel = update.NormalizeChannel(channel)
+	u.client = nil
+	u.fallback = nil
+	u.activeClient = nil
+	u.status.Channel = channel
+	if svcClient, err := update.NewServiceClientForChannel(channel); err == nil {
 		u.client = svcClient
 		u.activeClient = svcClient
-		u.status = host.UpdateStatus{State: "idle", CurrentVersion: svcClient.Version()}
+		u.status = host.UpdateStatus{State: "idle", Channel: channel, CurrentVersion: svcClient.Version()}
 	}
-	if fbClient, err := update.NewClient(); err == nil {
+	if fbClient, err := update.NewClientForChannel(channel); err == nil {
 		u.fallback = fbClient
 		if u.client == nil {
 			u.client = fbClient
 			u.activeClient = fbClient
-			u.status = host.UpdateStatus{State: "idle", CurrentVersion: fbClient.Version()}
+			u.status = host.UpdateStatus{State: "idle", Channel: channel, CurrentVersion: fbClient.Version()}
 		}
 	}
-	return u
+}
+
+// SetUpdateChannel updates the persisted channel for LinzhuoService and rebuilds
+// its signed manifest clients.
+func (u *serviceUpdater) SetUpdateChannel(channel string) (host.UpdateStatus, error) {
+	channel = update.NormalizeChannel(channel)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.ctx.Err() != nil {
+		return host.UpdateStatus{}, errors.New("邻桌服务正在停止")
+	}
+	if u.status.State == "installing" {
+		return u.status, errors.New("无人值守服务正在安装更新，暂无法切换通道")
+	}
+	if err := update.SaveServiceChannel(channel); err != nil {
+		return u.status, fmt.Errorf("无法保存无人值守服务更新通道：%w", err)
+	}
+	u.release = nil
+	if u.stage != nil {
+		_ = u.stage.Close()
+		u.stage = nil
+	}
+	u.autoInstall = false
+	u.initClientsLocked(channel)
+	st := u.status
+	st.AutoInstall = u.autoInstall
+	return st, nil
 }
 
 func (u *serviceUpdater) UpdateStatus() host.UpdateStatus {
@@ -1165,16 +1202,22 @@ func (u *serviceUpdater) TriggerRemoteUpdate(install bool) (host.UpdateStatus, e
 }
 
 func (u *serviceUpdater) check() {
-	chosenClient := u.client
+	u.mu.Lock()
+	client, fallback := u.client, u.fallback
+	u.mu.Unlock()
+	if client == nil {
+		return
+	}
+	chosenClient := client
 	release, err := chosenClient.Check(u.ctx)
-	if err != nil && u.fallback != nil && u.fallback != u.client {
+	if err != nil && fallback != nil && fallback != client {
 		log.Printf("[service-update] 直装二进制清单检查失败（%v），回退标准安装包清单", err)
-		chosenClient = u.fallback
+		chosenClient = fallback
 		release, err = chosenClient.Check(u.ctx)
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.ctx.Err() != nil {
+	if u.ctx.Err() != nil || u.client != client {
 		return
 	}
 	if err != nil {

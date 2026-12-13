@@ -41,15 +41,16 @@ func bindUpdate(ctx context.Context, window webview.WebView, launchURL string, d
 		return nil, nil, errors.New("无法初始化邻桌更新")
 	}
 	ctx, cancel := context.WithCancel(ctx)
+	channel := update.LoadChannel()
 	updater := &desktopUpdater{
 		ctx: ctx, cancel: cancel, host: desktopHost, window: window,
 		base:   strings.TrimSuffix(base, "/"),
 		key:    key,
-		status: host.UpdateStatus{State: "unconfigured", CurrentVersion: update.BuildVersion},
+		status: host.UpdateStatus{State: "unconfigured", Channel: channel, CurrentVersion: update.BuildVersion},
 	}
-	if client, err := update.NewClient(); err == nil {
+	if client, err := update.NewClientForChannel(channel); err == nil {
 		updater.client = client
-		updater.status = host.UpdateStatus{State: "idle", CurrentVersion: client.Version()}
+		updater.status = host.UpdateStatus{State: "idle", Channel: client.Channel(), CurrentVersion: client.Version()}
 	}
 	if err := window.Bind("linzhuoUpdate", updater.action); err != nil {
 		cancel()
@@ -139,6 +140,14 @@ func (u *desktopUpdater) action(action, capability string) (host.UpdateStatus, e
 			u.status.State, u.status.Message = "installing", ""
 			go u.restart(150 * time.Millisecond)
 		}
+	case "channel-beta", "channel-stable":
+		target := update.ChannelStable
+		if action == "channel-beta" {
+			target = update.ChannelBeta
+		}
+		if err := u.setChannelLocked(target); err != nil {
+			return u.status, err
+		}
 	case "reveal":
 		if u.stage == nil {
 			return u.status, errors.New("尚未下载安装包")
@@ -159,13 +168,14 @@ func (u *desktopUpdater) action(action, capability string) (host.UpdateStatus, e
 }
 
 func (u *desktopUpdater) startDownloadLocked(release *update.Release) {
-	if release == nil {
+	if release == nil || u.client == nil {
 		return
 	}
+	client := u.client
 	u.status.State, u.status.Message = "connecting", ""
 	u.status.ReceivedBytes, u.status.TotalBytes = 0, release.Size()
 	u.downloads.Add(1)
-	go u.download(release)
+	go u.download(client, release)
 }
 
 func (u *desktopUpdater) schedule() {
@@ -192,17 +202,73 @@ func (u *desktopUpdater) schedule() {
 func (u *desktopUpdater) checkLocked() {
 	switch u.status.State {
 	case "idle", "current", "available", "error":
+		client := u.client
+		if client == nil {
+			return
+		}
 		u.status.State, u.status.Message = "checking", ""
 		u.status.ReceivedBytes, u.status.TotalBytes = 0, 0
-		go u.check()
+		go u.check(client)
 	}
 }
 
-func (u *desktopUpdater) check() {
-	release, err := u.client.Check(u.ctx)
+func (u *desktopUpdater) setChannelLocked(channel string) error {
+	channel = update.NormalizeChannel(channel)
+	if u.status.State == "installing" {
+		return errors.New("正在安装更新，暂无法切换通道")
+	}
+	if err := update.SaveChannel(channel); err != nil {
+		return fmt.Errorf("无法保存更新通道设置：%w", err)
+	}
+	u.status.Channel = channel
+	if u.client != nil {
+		client, err := update.NewClientForChannel(channel)
+		if err != nil {
+			return fmt.Errorf("无法切换更新通道：%w", err)
+		}
+		u.client = client
+		u.release = nil
+		if u.stage != nil {
+			_ = u.stage.Close()
+			u.stage = nil
+		}
+		u.autoInstall = false
+		u.status.AutoInstall = false
+		u.status.CanReveal = false
+		u.status.Version, u.status.Notes, u.status.Message = "", "", ""
+		u.status.ReceivedBytes, u.status.TotalBytes = 0, 0
+		u.status.State = "idle"
+		u.checkLocked()
+	}
+	if u.host != nil {
+		go func(ch string) {
+			reqCtx, cancel := context.WithTimeout(u.ctx, 5*time.Second)
+			defer cancel()
+			if err := u.host.SyncLocalServiceChannel(reqCtx, ch); err != nil {
+				log.Printf("[update] 同步本地无人值守服务通道失败: %v", err)
+			}
+		}(channel)
+	}
+	return nil
+}
+
+// SetUpdateChannel implements host.updateChannelSetter for owner-authenticated requests.
+func (u *desktopUpdater) SetUpdateChannel(channel string) (host.UpdateStatus, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.ctx.Err() != nil {
+	if err := u.setChannelLocked(channel); err != nil {
+		return u.status, err
+	}
+	st := u.status
+	st.AutoInstall = u.autoInstall
+	return st, nil
+}
+
+func (u *desktopUpdater) check(client *update.Client) {
+	release, err := client.Check(u.ctx)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.ctx.Err() != nil || u.client != client {
 		return
 	}
 	if err != nil {
@@ -224,17 +290,20 @@ func (u *desktopUpdater) check() {
 	u.startDownloadLocked(release)
 }
 
-func (u *desktopUpdater) download(release *update.Release) {
+func (u *desktopUpdater) download(client *update.Client, release *update.Release) {
 	defer u.downloads.Done()
-	stage, err := u.client.Stage(u.ctx, release, func(progress update.DownloadProgress) {
+	stage, err := client.Stage(u.ctx, release, func(progress update.DownloadProgress) {
 		u.mu.Lock()
 		defer u.mu.Unlock()
+		if u.client != client {
+			return
+		}
 		u.status.State = string(progress.Phase)
 		u.status.ReceivedBytes, u.status.TotalBytes = progress.Received, progress.Total
 	})
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.ctx.Err() != nil {
+	if u.ctx.Err() != nil || u.client != client {
 		if stage != nil {
 			_ = stage.Close()
 		}

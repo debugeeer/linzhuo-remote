@@ -24,6 +24,7 @@ import (
 // UpdateStatus mirrors the local desktop updater state for UI and LAN sync.
 type UpdateStatus struct {
 	State          string `json:"state"`
+	Channel        string `json:"channel,omitempty"`
 	CurrentVersion string `json:"currentVersion"`
 	Version        string `json:"version,omitempty"`
 	Notes          string `json:"notes,omitempty"`
@@ -38,6 +39,10 @@ type UpdateStatus struct {
 type UpdateController interface {
 	UpdateStatus() UpdateStatus
 	TriggerRemoteUpdate(install bool) (UpdateStatus, error)
+}
+
+type updateChannelSetter interface {
+	SetUpdateChannel(channel string) (UpdateStatus, error)
 }
 
 // PeerUpdateResult reports the update state of one discovered LAN device.
@@ -113,7 +118,9 @@ func (h *host) postUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Install bool `json:"install"`
+		Install     bool   `json:"install"`
+		Channel     string `json:"channel,omitempty"`
+		ChannelOnly bool   `json:"channelOnly,omitempty"`
 	}
 	if r.Body != nil {
 		_ = signaling.ReadJSON(w, r, &req)
@@ -126,6 +133,27 @@ func (h *host) postUpdate(w http.ResponseWriter, r *http.Request) {
 			Message:        "当前设备不支持自动更新（开发构建或非 Windows 桌面端）",
 		})
 		return
+	}
+	// Only an owner-authenticated request may switch the release channel.
+	if req.Channel != "" {
+		if !tokenEqual(bearer(r), h.invite.Token) {
+			signaling.Error(w, http.StatusUnauthorized, "切换更新通道需要机主配对链接")
+			return
+		}
+		if setter, ok := ctrl.(updateChannelSetter); ok {
+			status, err := setter.SetUpdateChannel(req.Channel)
+			if err != nil {
+				signaling.Error(w, http.StatusConflict, err.Error())
+				return
+			}
+			if h.logger != nil {
+				h.logger.Printf("[update] 机主 %s 已将本机更新通道切换为 %s", source, status.Channel)
+			}
+			if req.ChannelOnly {
+				signaling.JSON(w, http.StatusOK, status)
+				return
+			}
+		}
 	}
 	if h.logger != nil {
 		h.logger.Printf("[update] 收到局域网设备 %s 的同步更新请求 (install=%v)", source, req.Install)
@@ -206,6 +234,24 @@ func (d *Desktop) TriggerLocalServiceUpdate(ctx context.Context) (UpdateStatus, 
 	return FetchPeerUpdate(ctx, inv, http.MethodPost, true)
 }
 
+// SyncLocalServiceChannel asks the local LocalSystem LinzhuoService (if running
+// and owned by this user) to switch its update channel without UAC prompts.
+func (d *Desktop) SyncLocalServiceChannel(ctx context.Context, channel string) error {
+	snap, ok := readServiceStatusSnapshot()
+	if !ok || snap.Invite == "" {
+		return nil
+	}
+	inv, err := pairing.Parse(snap.Invite)
+	if err != nil {
+		return err
+	}
+	_, err = postPeerUpdateBody(ctx, inv, struct {
+		Channel     string `json:"channel"`
+		ChannelOnly bool   `json:"channelOnly"`
+	}{Channel: update.NormalizeChannel(channel), ChannelOnly: true})
+	return err
+}
+
 func (d *Desktop) syncPeerUpdates(ctx context.Context, targetIDs []string, method string, install bool) []PeerUpdateResult {
 	devices := d.syncUpdatePeers()
 	if len(devices) == 0 {
@@ -263,15 +309,19 @@ func (d *Desktop) syncPeerUpdates(ctx context.Context, targetIDs []string, metho
 // with certificate SHA-256 fingerprint pinning.
 func FetchPeerUpdate(ctx context.Context, peer pairing.Invite, method string, install bool) (UpdateStatus, error) {
 	if method != http.MethodPost {
-		method = http.MethodGet
+		return fetchPeerUpdateRequest(ctx, peer, http.MethodGet, nil)
 	}
-	var body io.Reader
-	if method == http.MethodPost {
-		data, _ := json.Marshal(struct {
-			Install bool `json:"install"`
-		}{Install: install})
-		body = bytes.NewReader(data)
-	}
+	return postPeerUpdateBody(ctx, peer, struct {
+		Install bool `json:"install"`
+	}{Install: install})
+}
+
+func postPeerUpdateBody(ctx context.Context, peer pairing.Invite, payload any) (UpdateStatus, error) {
+	data, _ := json.Marshal(payload)
+	return fetchPeerUpdateRequest(ctx, peer, http.MethodPost, bytes.NewReader(data))
+}
+
+func fetchPeerUpdateRequest(ctx context.Context, peer pairing.Invite, method string, body io.Reader) (UpdateStatus, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "https://"+peer.Authority()+"/update", body)
 	if err != nil {
 		return UpdateStatus{}, err
