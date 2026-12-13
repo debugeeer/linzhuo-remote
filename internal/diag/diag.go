@@ -331,6 +331,11 @@ func FilterLines(all []string, mode string, limit int) []string {
 	return out
 }
 
+// ServiceLogTail reads only the service file, never the GUI ring buffer.
+func ServiceLogTail(path string) ([]string, bool) {
+	return readFileTailLines(path, maxReadBytes)
+}
+
 func readFileTailLines(path string, maxBytes int64) ([]string, bool) {
 	cur, ok := readTailBytes(path, maxBytes)
 	if !ok {

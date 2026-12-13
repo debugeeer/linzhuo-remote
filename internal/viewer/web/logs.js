@@ -160,6 +160,10 @@ export function initializeLanLogs(desktopKey, { localOnly = false } = {}) {
       const keptIdx = prevAddr ? reports.findIndex((r) => r.address === prevAddr) : -1;
       selectedIdx = keptIdx >= 0 ? keptIdx : 0;
       const okCount = reports.filter((r) => !r.error).length;
+      if (!localOnly && reports.length === 1 && reports[0].local && reports[0].peers?.length) {
+        showFeedback("仅有本机日志。读取附近设备的日志需要机主配对。");
+        return;
+      }
       showFeedback(localOnly ? "已读取本机诊断日志" : `已拉取 ${okCount}/${reports.length} 台设备日志`);
     } catch (error) {
       showFeedback(error instanceof Error && error.message ? error.message : "读取诊断日志失败", true);
@@ -204,13 +208,15 @@ export function initializeLanLogs(desktopKey, { localOnly = false } = {}) {
     }
     try {
       if (typeof window.lanremoteClipboard === "function") {
-        await window.lanremoteClipboard("write", formatted, desktopKey);
+        const windows = reports.some((r) => r.local && r.os === "windows");
+        await window.lanremoteClipboard(windows ? "write-report" : "write", formatted, desktopKey);
       } else {
         await navigator.clipboard.writeText(formatted);
       }
-      showFeedback(localOnly ? "已复制本机诊断日志到剪贴板" : "已复制全部设备诊断日志到剪贴板");
+      showFeedback(localOnly || reports.length === 1 ? "已复制本机诊断日志到剪贴板" : "已复制本次读取的诊断日志到剪贴板");
     } catch {
-      showFeedback("复制失败，请点击导出报告", true);
+      logClient("logs", "copy failed bytes=" + new TextEncoder().encode(formatted).length, "", "error");
+      showFeedback("无法写入剪贴板，请重试或导出报告。", true);
     }
   });
   downloadBtn?.addEventListener("click", () => {
@@ -228,6 +234,6 @@ export function initializeLanLogs(desktopKey, { localOnly = false } = {}) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showFeedback(localOnly ? "已导出本机诊断日志报告" : "已导出全网诊断日志报告");
+    showFeedback(localOnly || reports.length === 1 ? "已导出本机诊断日志报告" : "已导出本次读取的诊断日志报告");
   });
 }

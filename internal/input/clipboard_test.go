@@ -5,7 +5,24 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
+
+func TestLargeLocalReportIsNotARemoteClipboardMessage(t *testing.T) {
+	text := strings.Repeat("文", 20480) + "12345678"
+	if _, err := encodeWinClipboard(text); !errors.Is(err, errClipboardTooLarge) {
+		t.Fatal("remote clipboard limit lost")
+	}
+	units, err := encodeLocalReport(text)
+	if err != nil || units[len(units)-1] != 0 || string(utf16.Decode(units[:len(units)-1])) != text {
+		t.Fatal("local report truncated", err)
+	}
+	for _, bad := range []string{"a\x00b", "\xff", strings.Repeat("x", (8<<20)+1)} {
+		if _, err := encodeLocalReport(bad); err == nil {
+			t.Fatal("invalid report accepted")
+		}
+	}
+}
 
 func TestClipboardUnicodeAndNewlines(t *testing.T) {
 	encoded, err := encodeWinClipboard("中文🙂\r\nA\rB\n")

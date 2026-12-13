@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -15,6 +16,22 @@ import (
 	"lanremote/internal/diag"
 	"lanremote/internal/pairing"
 )
+
+func TestLocalServiceConfirmationEvents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "linzhuo.log")
+	if got := serviceConfirmationEvents(path); len(got) != 0 {
+		t.Fatal(got)
+	}
+	raw := "unrelated event\n" + strings.Repeat("[host] 暂无法在机主桌面确认连接: 原因 lanremote://private\n", 6)
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := serviceConfirmationEvents(path)
+	text := strings.Join(got, "\n")
+	if len(got) != 5 || strings.Contains(text, "private") || strings.Contains(text, "unrelated") || !strings.Contains(text, "原因") {
+		t.Fatal(got)
+	}
+}
 
 func TestDesktopDiscoveryFollowsDelayedIPv4(t *testing.T) {
 	ipv6 := netip.MustParseAddrPort("[fe80::1%eth0]:48731")

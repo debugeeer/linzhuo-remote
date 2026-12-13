@@ -54,6 +54,7 @@ func TestNearbyInteractiveApproval(t *testing.T) {
 		{"legacy service", 404, "", false, true, 0, "saved"},
 		{"locked paired", 403, needLink, false, true, 0, "saved"},
 		{"locked unpaired", 403, needLink, false, false, 0, ""},
+		{"service cannot prompt", 403, "请机主在被控电脑上登录并解锁普通桌面后重试，或使用最新的机主配对链接。", false, false, 0, ""},
 		{"paired skips prompt", 403, needLink, true, true, 0, "saved"},
 		{"explicit denial", 403, denied, true, true, 0, ""},
 		{"changed identity approved", 403, needLink, true, false, 200, "desktop"},
@@ -120,6 +121,9 @@ func TestNearbyInteractiveApproval(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			got, err := desktop.requestNearby(ctx, peer, "Test desktop")
+			if tc.name == "service cannot prompt" && (err == nil || !strings.Contains(err.Error(), "本机也没有匹配的机主授权")) {
+				t.Fatalf("missing pairing diagnostic: %v", err)
+			}
 			wantCalls := int32(1)
 			if tc.second != 0 {
 				wantCalls++

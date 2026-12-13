@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -278,6 +279,17 @@ func (d *Desktop) CollectLogs(ctx context.Context, target, mode string, linesLim
 		}
 	}
 	localReport.Local = true
+	if runtime.GOOS == "windows" && listener == nil && diag.ServiceDataDir() != "" {
+		if installed, _ := d.serviceState(); installed {
+			// The GUI and the service write different logs. Include only
+			// recent confirmation failures in the local GUI report.
+			path := filepath.Join(diag.ServiceDataDir(), "logs", "linzhuo.log")
+			if events := serviceConfirmationEvents(path); len(events) > 0 {
+				localReport.Lines = append(localReport.Lines, events...)
+				localReport.TotalLines += len(events)
+			}
+		}
+	}
 
 	if strings.EqualFold(target, "local") || strings.EqualFold(target, "self") {
 		return []diag.NodeReport{localReport}
@@ -315,6 +327,10 @@ func (d *Desktop) CollectLogs(ctx context.Context, target, mode string, linesLim
 	})
 
 	if strings.EqualFold(target, "all") {
+		if len(remoteReports) == 0 && len(localReport.Peers) > 0 {
+			localReport.Lines = append(localReport.Lines, "[诊断] 仅含本机日志。发现的设备尚无可用的机主配对记录，未读取其日志。")
+			localReport.TotalLines++
+		}
 		return append([]diag.NodeReport{localReport}, remoteReports...)
 	}
 	if len(remoteReports) == 0 && (strings.Contains(strings.ToLower(localReport.Device), strings.ToLower(target)) ||
@@ -322,6 +338,21 @@ func (d *Desktop) CollectLogs(ctx context.Context, target, mode string, linesLim
 		return []diag.NodeReport{localReport}
 	}
 	return remoteReports
+}
+
+func serviceConfirmationEvents(path string) []string {
+	lines, ok := diag.ServiceLogTail(path)
+	if !ok {
+		return nil
+	}
+	var events []string
+	for _, line := range lines {
+		if strings.Contains(line, "[host] 暂无法在机主桌面确认连接:") ||
+			strings.Contains(line, "[host] 在机主桌面确认连接失败:") {
+			events = append(events, "[无人值守服务] "+diag.Sanitize(line))
+		}
+	}
+	return events[max(0, len(events)-5):]
 }
 
 func selfPeerInfo(name string, inviteAddress string, fingerprint [32]byte) diag.PeerInfo {

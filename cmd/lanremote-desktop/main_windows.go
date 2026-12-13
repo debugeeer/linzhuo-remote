@@ -176,6 +176,12 @@ func bindClipboard(window webview.WebView, launchURL string) error {
 				log.Printf("[clipboard] 本机读取失败: %v", err)
 			}
 			return got, err
+		case "write-report":
+			err := device.ClipboardWriteReport(ctx, text)
+			if err != nil {
+				log.Printf("[clipboard] 复制本机诊断报告失败 (%d bytes): %v", len(text), err)
+			}
+			return "", err
 		case "write":
 			err := device.ClipboardWrite(ctx, text)
 			if err != nil {

@@ -125,6 +125,18 @@ func (*Controller) ClipboardWrite(ctx context.Context, text string) error {
 	if err != nil {
 		return err
 	}
+	return setLocalClipboard(ctx, units)
+}
+
+func (*Controller) ClipboardWriteReport(ctx context.Context, text string) error {
+	units, err := encodeLocalReport(text)
+	if err != nil {
+		return err
+	}
+	return setLocalClipboard(ctx, units)
+}
+
+func setLocalClipboard(ctx context.Context, units []uint16) error {
 	if err := acquireWinClipboard(ctx); err != nil {
 		return err
 	}
