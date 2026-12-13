@@ -31,8 +31,20 @@ def retire(apply):
     if (STATE/"paused").exists():
         return
     live = current()
-    require(all(json.loads((MIRROR/n).read_bytes())["manifest"]["version"] == live
-                for n in METADATA if n.startswith("updates/")), "Inconsistent channels")
+    channels = {Path(n).stem: json.loads((MIRROR/n).read_bytes())["manifest"]["version"]
+                for n in METADATA if n.startswith("updates/")}
+    if any(v != live for v in channels.values()):
+        # A Windows-only release keeps the previous Linux and macOS packages
+        # live. Never retire by Windows version while this split is in effect.
+        mac = channels.get("darwin-universal")
+        windows = ("windows-amd64", "windows-amd64-service", "windows-386", "windows-386-service")
+        require(channels == {**dict.fromkeys(windows, live), "darwin-universal": mac}
+                and version(mac) < version(live), "Inconsistent channels")
+        base = MIRROR/"updates"/f"linux-base-for-{live}.json"
+        require(base.is_file() and json.loads(base.read_bytes())["manifest"]["version"] == mac,
+                "Inconsistent channels")
+        print(f"Windows-only release {live}, Linux/macOS {mac}. Skipping package retirement.", flush=True)
+        return
     versions = {}
     for p in MEDIA.glob("Linzhuo-*-windows-x64-setup.exe"):
         m = re.fullmatch(r"Linzhuo-([0-9]+\.[0-9]+\.[0-9]+)-windows-x64-setup\.exe",p.name)
