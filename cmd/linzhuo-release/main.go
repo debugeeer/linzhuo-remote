@@ -45,7 +45,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: linzhuo-release keygen|public-key|sign -key <private-key.pem>")
+		return errors.New("usage: linzhuo-release keygen|public-key|sign|serve-lan -key <private-key.pem>")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	keyFile := flags.String("key", "", "path to the private signing key")
@@ -91,6 +91,8 @@ func run(args []string) error {
 			noteText = string(data)
 		}
 		return sign(*keyFile, *version, *artifact, *address, noteText, *output)
+	case "serve-lan":
+		return runServeLAN(args[1:])
 	default:
 		return fmt.Errorf("unknown release command %q", args[0])
 	}

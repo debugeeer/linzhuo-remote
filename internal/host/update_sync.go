@@ -45,6 +45,10 @@ type updateChannelSetter interface {
 	SetUpdateChannel(channel string) (UpdateStatus, error)
 }
 
+type localUpdateTrigger interface {
+	TriggerLocalUpdate(baseURL string, install bool) (UpdateStatus, error)
+}
+
 // PeerUpdateResult reports the update state of one discovered LAN device.
 type PeerUpdateResult struct {
 	ID      string        `json:"id"`
@@ -118,9 +122,10 @@ func (h *host) postUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Install     bool   `json:"install"`
-		Channel     string `json:"channel,omitempty"`
-		ChannelOnly bool   `json:"channelOnly,omitempty"`
+		Install      bool   `json:"install"`
+		Channel      string `json:"channel,omitempty"`
+		ChannelOnly  bool   `json:"channelOnly,omitempty"`
+		LocalBaseURL string `json:"localBaseUrl,omitempty"`
 	}
 	if r.Body != nil {
 		_ = signaling.ReadJSON(w, r, &req)
@@ -154,6 +159,26 @@ func (h *host) postUpdate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	if req.LocalBaseURL != "" {
+		trigger, ok := ctrl.(localUpdateTrigger)
+		if !ok {
+			signaling.Error(w, http.StatusConflict, "当前设备不支持局域网本地测试源")
+			return
+		}
+		if h.logger != nil {
+			h.logger.Printf("[update] 收到局域网设备 %s 的本地测试源更新请求 (source=%s install=%v)", source, req.LocalBaseURL, req.Install)
+		}
+		status, err := trigger.TriggerLocalUpdate(req.LocalBaseURL, req.Install)
+		if err != nil {
+			if h.logger != nil {
+				h.logger.Printf("[update] 触发局域网本地测试源更新失败: %v", err)
+			}
+			signaling.Error(w, http.StatusConflict, err.Error())
+			return
+		}
+		signaling.JSON(w, http.StatusOK, status)
+		return
 	}
 	if h.logger != nil {
 		h.logger.Printf("[update] 收到局域网设备 %s 的同步更新请求 (install=%v)", source, req.Install)
@@ -314,6 +339,16 @@ func FetchPeerUpdate(ctx context.Context, peer pairing.Invite, method string, in
 	return postPeerUpdateBody(ctx, peer, struct {
 		Install bool `json:"install"`
 	}{Install: install})
+}
+
+// TriggerPeerLocalUpdate asks a peer that has opted into the Beta test channel
+// to fetch and install an Ed25519-signed test release directly from a LAN HTTP
+// server base URL.
+func TriggerPeerLocalUpdate(ctx context.Context, peer pairing.Invite, localBaseURL string, install bool) (UpdateStatus, error) {
+	return postPeerUpdateBody(ctx, peer, struct {
+		Install      bool   `json:"install"`
+		LocalBaseURL string `json:"localBaseUrl"`
+	}{Install: install, LocalBaseURL: localBaseURL})
 }
 
 func postPeerUpdateBody(ctx context.Context, peer pairing.Invite, payload any) (UpdateStatus, error) {

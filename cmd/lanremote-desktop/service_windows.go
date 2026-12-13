@@ -1136,6 +1136,52 @@ func (u *serviceUpdater) initClientsLocked(channel string) {
 	}
 }
 
+// TriggerLocalUpdate checks and installs an Ed25519-signed test package from a
+// LAN HTTP server when LinzhuoService has opted into the Beta test channel.
+func (u *serviceUpdater) TriggerLocalUpdate(baseURL string, install bool) (host.UpdateStatus, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.ctx.Err() != nil {
+		return host.UpdateStatus{}, errors.New("邻桌服务正在停止")
+	}
+	if u.status.Channel != update.ChannelBeta {
+		return u.status, errors.New("无人值守服务未开启「接收测试版更新」，已拒绝局域网本地测试源")
+	}
+	if u.status.State == "installing" {
+		return u.status, errors.New("无人值守服务正在安装更新")
+	}
+	svcURL, err := update.LocalManifestURL(baseURL, true)
+	if err != nil {
+		return u.status, err
+	}
+	svcClient, err := update.NewLocalClient(svcURL)
+	if err != nil {
+		return u.status, err
+	}
+	fbURL, err := update.LocalManifestURL(baseURL, false)
+	if err == nil {
+		if fbClient, err2 := update.NewLocalClient(fbURL); err2 == nil {
+			u.fallback = fbClient
+		}
+	}
+	u.client = svcClient
+	u.activeClient = svcClient
+	u.release = nil
+	if u.stage != nil {
+		_ = u.stage.Close()
+		u.stage = nil
+	}
+	u.autoInstall = install
+	u.status.AutoInstall = install
+	u.status.Version, u.status.Notes, u.status.Message = "", "", ""
+	u.status.ReceivedBytes, u.status.TotalBytes = 0, 0
+	u.status.State = "checking"
+	go u.check()
+	st := u.status
+	st.AutoInstall = u.autoInstall
+	return st, nil
+}
+
 // SetUpdateChannel updates the persisted channel for LinzhuoService and rebuilds
 // its signed manifest clients.
 func (u *serviceUpdater) SetUpdateChannel(channel string) (host.UpdateStatus, error) {

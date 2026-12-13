@@ -13,12 +13,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"lanremote/internal/pairing"
 )
 
 var (
@@ -74,6 +77,7 @@ type Client struct {
 	manifestURL     *url.URL
 	downloadsPrefix string
 	channel         string
+	allowLocalHTTP  bool
 	key             ed25519.PublicKey
 	current         version
 	http            *http.Client
@@ -136,6 +140,49 @@ func NewServiceClientForChannel(channel string) (*Client, error) {
 		u = defaultServiceManifestURL()
 	}
 	return newClient(BuildVersion, ChannelManifestURL(u, channel), PublicKey, nil)
+}
+
+// NewLocalClient creates an update client for an opt-in LAN test server
+// serving Ed25519-signed manifests from a private IP address.
+func NewLocalClient(manifestURL string) (*Client, error) {
+	return newLocalClient(BuildVersion, manifestURL, PublicKey, nil)
+}
+
+func newLocalClient(current, manifestURL, publicKey string, transport http.RoundTripper) (*Client, error) {
+	version, err := parseVersion(current)
+	if err != nil {
+		return nil, fmt.Errorf("invalid updater build version: %w", err)
+	}
+	location, err := parseLocalURL(manifestURL)
+	if err != nil {
+		return nil, err
+	}
+	updatesDir := path.Dir(location.Path)
+	if path.Base(updatesDir) == ChannelBeta && path.Base(path.Dir(updatesDir)) == "updates" {
+		updatesDir = path.Dir(updatesDir)
+	}
+	if path.Base(updatesDir) != "updates" {
+		return nil, errors.New("invalid LAN update manifest location")
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(publicKey)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return nil, errors.New("missing or invalid Ed25519 update verification key")
+	}
+	return &Client{
+		manifestURL:     location,
+		downloadsPrefix: path.Join(path.Dir(updatesDir), "downloads") + "/",
+		channel:         ChannelBeta,
+		allowLocalHTTP:  true,
+		key:             ed25519.PublicKey(key),
+		current:         version,
+		downloadIdle:    downloadIdleLimit,
+		http: &http.Client{
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errors.New("update redirects are not allowed")
+			},
+		},
+	}, nil
 }
 
 // IsNewerVersion reports whether candidate is strictly newer than current (X.Y.Z).
@@ -251,8 +298,13 @@ func (c *Client) verify(data []byte) (*Release, error) {
 	if err != nil {
 		return nil, err
 	}
-	asset, err := parseHTTPS(metadata.URL)
-	if err != nil || !strings.EqualFold(c.manifestURL.Host, asset.Host) ||
+	var asset *url.URL
+	if c.allowLocalHTTP {
+		asset, err = parseLocalURL(metadata.URL)
+	} else {
+		asset, err = parseHTTPS(metadata.URL)
+	}
+	if err != nil || asset.Scheme != c.manifestURL.Scheme || !strings.EqualFold(c.manifestURL.Host, asset.Host) ||
 		!strings.HasPrefix(asset.Path, c.downloadsPrefix) ||
 		(!strings.HasSuffix(asset.Path, ".exe") && !strings.HasSuffix(asset.Path, ".zip")) {
 		return nil, errors.New("signed update executable is outside the configured download location")
@@ -379,6 +431,20 @@ func parseHTTPS(raw string) (*url.URL, error) {
 		location.Fragment != "" || location.Opaque != "" || location.RawQuery != "" || location.ForceQuery ||
 		location.Path != path.Clean(location.Path) || strings.Contains(location.Path, "\\") || location.RawPath != "" {
 		return nil, errors.New("update location must be an unambiguous HTTPS URL")
+	}
+	return location, nil
+}
+
+func parseLocalURL(raw string) (*url.URL, error) {
+	location, err := url.Parse(raw)
+	if err != nil || (location.Scheme != "http" && location.Scheme != "https") || location.Hostname() == "" || location.User != nil ||
+		location.Fragment != "" || location.Opaque != "" || location.RawQuery != "" || location.ForceQuery ||
+		(location.Path != "" && location.Path != path.Clean(location.Path)) || strings.Contains(location.Path, "\\") || location.RawPath != "" {
+		return nil, errors.New("局域网测试更新源地址无效")
+	}
+	addr, err := netip.ParseAddr(location.Hostname())
+	if err != nil || !pairing.IsLocal(addr.Unmap()) || addr.IsLoopback() {
+		return nil, errors.New("局域网测试更新源必须使用局域网私网 IP 地址")
 	}
 	return location, nil
 }

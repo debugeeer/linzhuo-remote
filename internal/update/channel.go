@@ -51,6 +51,28 @@ func ChannelManifestURL(baseURL, channel string) string {
 	return u.String()
 }
 
+// LocalManifestURL resolves a LAN test server base URL (for example
+// "http://192.168.10.39:58732") to this machine's platform manifest path under
+// /updates/. It validates that the host is a private LAN IP.
+func LocalManifestURL(baseURL string, service bool) (string, error) {
+	base, err := parseLocalURL(strings.TrimRight(strings.TrimSpace(baseURL), "/"))
+	if err != nil {
+		return "", err
+	}
+	target := defaultManifestURL()
+	if service {
+		target = defaultServiceManifestURL()
+	}
+	file := path.Base(target)
+	u := *base
+	if u.Path == "" || u.Path == "/" {
+		u.Path = "/updates/" + file
+	} else {
+		u.Path = path.Join(u.Path, "updates", file)
+	}
+	return u.String(), nil
+}
+
 func userChannelPath() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {

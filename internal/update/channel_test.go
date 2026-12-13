@@ -67,3 +67,34 @@ func TestChannelFileRoundTrip(t *testing.T) {
 		t.Fatalf("after write stable = %q, want stable", got)
 	}
 }
+
+func TestLocalClientValidation(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+
+	u, err := LocalManifestURL("http://192.168.10.39:58732", false)
+	if err != nil {
+		t.Fatalf("LocalManifestURL rejected valid LAN IP: %v", err)
+	}
+	c, err := newLocalClient("1.0.11", u, pubB64, nil)
+	if err != nil {
+		t.Fatalf("newLocalClient rejected valid LAN manifest: %v", err)
+	}
+	if !c.allowLocalHTTP || c.downloadsPrefix != "/downloads/" {
+		t.Fatalf("unexpected local client config: allowLocalHTTP=%v prefix=%q", c.allowLocalHTTP, c.downloadsPrefix)
+	}
+
+	for _, bad := range []string{
+		"http://example.com/updates/windows-amd64.json",
+		"http://8.8.8.8:8080/updates/windows-amd64.json",
+		"http://127.0.0.1:8080/updates/windows-amd64.json",
+		"http://192.168.10.39:58732/other/windows-amd64.json",
+	} {
+		if _, err := newLocalClient("1.0.11", bad, pubB64, nil); err == nil {
+			t.Fatalf("newLocalClient unexpectedly accepted %q", bad)
+		}
+	}
+}

@@ -230,6 +230,46 @@ func (u *desktopUpdater) setChannelLocked(channel string) error {
 	return nil
 }
 
+// TriggerLocalUpdate checks and installs an Ed25519-signed test package from a
+// LAN HTTP server when this device has opted into the Beta test channel.
+func (u *desktopUpdater) TriggerLocalUpdate(baseURL string, install bool) (host.UpdateStatus, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.ctx.Err() != nil {
+		return host.UpdateStatus{}, errors.New("邻桌正在关闭")
+	}
+	if u.status.Channel != update.ChannelBeta {
+		return u.status, errors.New("本机未开启「接收测试版更新」，已拒绝局域网本地测试源")
+	}
+	if u.status.State == "installing" {
+		return u.status, errors.New("本机正在安装更新")
+	}
+	manifestURL, err := update.LocalManifestURL(baseURL, false)
+	if err != nil {
+		return u.status, err
+	}
+	client, err := update.NewLocalClient(manifestURL)
+	if err != nil {
+		return u.status, err
+	}
+	u.client = client
+	u.release = nil
+	if u.stage != nil {
+		_ = u.stage.Close()
+		u.stage = nil
+	}
+	u.autoInstall = install
+	u.status.AutoInstall = install
+	u.status.CanReveal = false
+	u.status.Version, u.status.Notes, u.status.Message = "", "", ""
+	u.status.ReceivedBytes, u.status.TotalBytes = 0, 0
+	u.status.State = "checking"
+	go u.check(client)
+	st := u.status
+	st.AutoInstall = u.autoInstall
+	return st, nil
+}
+
 // SetUpdateChannel implements host.updateChannelSetter for owner-authenticated requests.
 func (u *desktopUpdater) SetUpdateChannel(channel string) (host.UpdateStatus, error) {
 	u.mu.Lock()
