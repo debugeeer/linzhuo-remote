@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -190,6 +191,30 @@ func TestClipboardUploadCancellationRemovesPartialFile(t *testing.T) {
 	}
 }
 
+// Send one chunk over TLS, then apply deterministic backpressure. Waiting for
+// HTTP headers alone does not establish that a write is blocked on the host.
+type stalledDownload struct {
+	http.ResponseWriter
+	blocked chan struct{}
+	pipe    net.Conn
+	sent    bool
+}
+
+func (w *stalledDownload) SetWriteDeadline(t time.Time) error {
+	return w.pipe.SetWriteDeadline(t)
+}
+
+func (w *stalledDownload) Write(p []byte) (int, error) {
+	if !w.sent {
+		w.sent = true
+		n, err := w.ResponseWriter.Write(p)
+		w.ResponseWriter.(http.Flusher).Flush()
+		return n, err
+	}
+	close(w.blocked)
+	return w.pipe.Write(p)
+}
+
 func TestClipboardDownloadCancellationInterruptsWrite(t *testing.T) {
 	h, s, cancel := newClipboardTestSession(t)
 	path := filepath.Join(t.TempDir(), "clipboard.bin")
@@ -207,11 +232,15 @@ func TestClipboardDownloadCancellationInterruptsWrite(t *testing.T) {
 		t.Fatalf("clipboard copy metadata = %+v", copyResult)
 	}
 	finished := make(chan struct{})
+	pipe, peer := net.Pipe()
+	blocked := make(chan struct{})
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(finished)
-		h.clipboardDownload(w, r)
+		h.clipboardDownload(&stalledDownload{ResponseWriter: w, pipe: pipe, blocked: blocked}, r)
 	}))
 	defer server.Close()
+	defer pipe.Close()
+	defer peer.Close()
 	client := server.Client()
 	client.Timeout = 10 * time.Second
 	req := clipboardTestRequest(t, http.MethodGet, server.URL+ClipboardDownloadPath+"?id="+copyResult.Files[0].ID, nil, 0, s)
@@ -222,6 +251,11 @@ func TestClipboardDownloadCancellationInterruptsWrite(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("download status %d", resp.StatusCode)
+	}
+	select {
+	case <-blocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("download did not reach the stalled write")
 	}
 	cancel()
 	select {

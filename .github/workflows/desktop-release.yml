@@ -1,0 +1,120 @@
+name: 发布邻桌正式版
+run-name: ${{ inputs.publish && '发布' || '演练' }} v${{ inputs.version }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 桌面版本号 (X.Y.Z)
+        required: true
+        type: string
+      notes:
+        description: 更新说明（可选）
+        type: string
+      publish:
+        description: 正式发布并同步官网、镜像和自动更新（不勾选仅演练）
+        type: boolean
+        default: false
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+permissions:
+  contents: read
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/release/release.py preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  linux:
+    needs: check
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      version: ${{ inputs.version }}
+
+  mac:
+    needs: check
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      version: ${{ inputs.version }}
+    secrets:
+      MACOS_PROJECT_P12_BASE64: ${{ secrets.MACOS_PROJECT_P12_BASE64 }}
+      MACOS_PROJECT_P12_PASSWORD: ${{ secrets.MACOS_PROJECT_P12_PASSWORD }}
+
+  mac-backup:
+    needs: mac
+    if: failure() && needs.mac.result == 'failure' && needs.mac.outputs.started != 'yes'
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      version: ${{ inputs.version }}
+      runner: macos-15
+    secrets:
+      MACOS_PROJECT_P12_BASE64: ${{ secrets.MACOS_PROJECT_P12_BASE64 }}
+      MACOS_PROJECT_P12_PASSWORD: ${{ secrets.MACOS_PROJECT_P12_PASSWORD }}
+
+  windows:
+    needs: check
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 ./...
+      - run: ./scripts/release/windows.ps1 -Version $env:VERSION
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linzhuo-windows
+          path: dist/Linzhuo-*-windows-*.exe
+          if-no-files-found: error
+
+  assemble:
+    needs: [check, windows, linux, mac, mac-backup]
+    if: >-
+      !cancelled() && needs.check.result == 'success' &&
+      needs.windows.result == 'success' && needs.linux.result == 'success' &&
+      (needs.mac.result == 'success' || needs.mac-backup.result == 'success')
+    environment: desktop-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linzhuo-*
+          merge-multiple: true
+          path: dist/media
+      - name: Build site and release tool
+        run: |
+          go build -o dist/sign ./cmd/linzhuo-release
+          python3 scripts/release/release.py render
+          sudo apt-get update
+          sudo apt-get install -y python3-fonttools python3-brotli python3-pil python3-cryptography python-is-python3
+          PATH=/usr/bin:$PATH pwsh -File website/build.ps1 -Output dist/site -MirrorOutput dist/site/mirror
+      - name: Verify packages and sign five manifests
+        env:
+          DESKTOP_UPDATE_KEY: ${{ secrets.DESKTOP_UPDATE_KEY }}
+          NOTES: ${{ inputs.notes }}
+        run: /usr/bin/python3 scripts/release/release.py sign
+      - name: Upload and verify draft before publishing
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 scripts/release/release.py publish
+      - name: Verify automatic mirror deployment
+        if: inputs.publish
+        run: /usr/bin/python3 scripts/release/release.py live

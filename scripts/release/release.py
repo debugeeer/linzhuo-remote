@@ -1,0 +1,123 @@
+"""Run from the repository root on an isolated release runner."""
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.request import urlopen
+
+from common import (CHANNELS, INDEX, ROOT, SITE, address, checksums, names, require,
+                    sha, validate, version)
+
+out = Path("dist/media")
+
+
+def gh(*args):
+    return subprocess.check_output(["gh", *args], text=True).strip()
+
+
+def preflight(v):
+    version(v)
+    latest = gh("api", "repos/{owner}/{repo}/releases/latest", "--jq", ".tag_name")
+    require(version(v) > version(latest.removeprefix("v")), "Version must increase")
+    require(not gh("api", "repos/{owner}/{repo}/git/matching-refs/tags/v"+v,
+                   "--jq", '.[]|select(.ref=="refs/tags/v'+v+'")|.ref'), "Tag exists")
+    require(gh("api", "repos/{owner}/{repo}/commits/main", "--jq", ".sha") == os.environ["GITHUB_SHA"],
+            "main moved, please restart on current main")
+
+
+def render(v):
+    version(v)
+    old = Path("website/platforms.js").read_text().split('const DESKTOP_VERSION = "')[1].split('"')[0]
+    version(old)
+    for name in ("website/index.html", "website/mirror/index.html", "website/platforms.js",
+                 "scripts/build-windows.ps1", "scripts/build-macos.sh", "README.md"):
+        path = Path(name)
+        data = path.read_bytes()
+        require(old.encode() in data, name)
+        path.write_bytes(data.replace(old.encode(), v.encode()))
+
+
+def sign(v):
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    require(sorted(p.name for p in out.iterdir()) == names(v), "Unexpected artifact set")
+    files = {n: sha(out/n) for n in names(v)}
+    (out/"SHA256SUMS.txt").write_bytes(checksums(files))
+    site = {}
+    for n in SITE:
+        data = (Path("dist/site")/n).read_bytes()
+        if n in ("index.html", "mirror/index.html", "platforms.js"):
+            require(v.encode() in data, n)
+        site[n] = base64.b64encode(data).decode()
+    updates = {}
+    pem = os.environ.pop("DESKTOP_UPDATE_KEY").encode()
+    key = load_pem_private_key(pem, password=None)
+    notes = os.environ.get("NOTES", "").strip() or f"邻桌 v{v} 桌面版"
+    require(len(notes.encode()) <= 4096, "Notes too long")
+    with tempfile.TemporaryDirectory() as tmp:
+        private = Path(tmp)/"key.pem"
+        private.write_bytes(pem)
+        for c, s in CHANNELS.items():
+            target = Path(tmp)/(c+".json")
+            subprocess.run(["dist/sign", "sign", "-key", private, "-version", v,
+                            "-artifact", out/f"Linzhuo-{v}-{s}", "-url", address(v, s),
+                            "-notes", notes, "-out", target], check=True)
+            updates[c] = target.read_text()
+    data = json.dumps(dict(version=v, files=files, site=site, updates=updates), sort_keys=True).encode()
+    catalog = json.dumps(dict(catalog=base64.b64encode(data).decode(), signature=base64.b64encode(
+        key.sign(b"linzhuo-desktop-v1\n"+data)).decode())).encode()
+    require(len(catalog) < 4000000, "Site too large")
+    validate(catalog, v)
+    (out/INDEX).write_bytes(catalog)
+    Path("dist/notes.txt").write_text(notes)
+    print("Verified all 22 packages, 5 signed updates and signed deployment catalog")
+
+
+def publish(v):
+    preflight(v)
+    validate((out/INDEX).read_bytes(), v)
+    tag = "v"+v
+    gh("release", "create", tag, "--draft", "--target", os.environ["GITHUB_SHA"],
+       "--title", "邻桌 "+tag, "--notes-file", "dist/notes.txt")
+    # Upload in small batches. A failed draft is never promoted automatically.
+    paths = sorted(out.iterdir())
+    for i in range(0, len(paths), 3):
+        gh("release", "upload", tag, *paths[i:i+3])
+    assets = json.loads(gh("release", "view", tag, "--json", "assets"))["assets"]
+    require({a["name"]: a["digest"] for a in assets} ==
+            {p.name: "sha256:"+sha(p) for p in paths}, "Draft digest mismatch")
+    preflight(v)
+    gh("release", "edit", tag, "--draft=false", "--latest", "--target", os.environ["GITHUB_SHA"])
+
+
+def live(v):
+    item = validate((out/INDEX).read_bytes(), v)
+    for attempt in range(45):
+        try:
+            def get(url):
+                with urlopen(url, timeout=15) as f:
+                    return f.read(4000000)
+            for c, text in item["updates"].items():
+                require(get(ROOT+"updates/"+c+".json") == text.encode(), c)
+            require(get(ROOT+"downloads/SHA256SUMS.txt") == checksums(item["files"]), "checksums")
+            for url in (ROOT, "https://lz.zj-ai.cn/"):
+                require(f"Linzhuo-{v}-windows-online-setup.exe".encode() in get(url), url)
+            import gzip
+            for suite in ("noble", "resolute", "trixie"):
+                for arch in ("amd64", "arm64"):
+                    data = gzip.decompress(get(ROOT+f"apt/dists/{suite}/main/binary-{arch}/Packages.gz"))
+                    require(f"Version: {v}\n".encode() in data, "APT")
+            print("Public site, mirror, updates and APT verified")
+            return
+        except (ValueError, OSError) as err:
+            print("Waiting for mirror:", err, flush=True)
+            time.sleep(40)
+    raise RuntimeError("Release published, mirror not confirmed. Inspect linzhuo-desktop-sync.")
+
+
+if __name__ == "__main__":
+    {"preflight": preflight, "render": render, "sign": sign, "publish": publish,
+     "live": live}[sys.argv[1]](os.environ["VERSION"])

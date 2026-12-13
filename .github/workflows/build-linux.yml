@@ -1,5 +1,10 @@
 name: Test and build Linux
 on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
   pull_request:
   workflow_dispatch:
     inputs:

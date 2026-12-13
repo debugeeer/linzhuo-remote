@@ -1,6 +1,25 @@
 name: Build macOS Universal App
 
 on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      signing_mode:
+        type: string
+        default: project
+      runner:
+        type: string
+        default: macos-15-intel
+    outputs:
+      started:
+        value: ${{ jobs.build-macos.outputs.started }}
+    secrets:
+      MACOS_PROJECT_P12_BASE64:
+        required: true
+      MACOS_PROJECT_P12_PASSWORD:
+        required: true
   workflow_dispatch:
     inputs:
       version:
@@ -11,7 +30,7 @@ on:
         description: "Base64 Ed25519 update public key"
         required: false
         type: string
-        default: ""
+        default: "7HzmhT46zRLVvVaLSyDqEh26YB3S+4AxDzEuhc/THR4="
       signing_mode:
         description: "macOS signing identity"
         type: choice
@@ -32,8 +51,12 @@ on:
 
 jobs:
   build-macos:
+    outputs:
+      started: ${{ steps.start.outputs.started }}
     runs-on: ${{ inputs.runner || 'macos-15' }}
     steps:
+      - id: start
+        run: echo "started=yes" >> "$GITHUB_OUTPUT"
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -78,7 +101,7 @@ jobs:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets[inputs.signing_mode == 'project' && 'MACOS_PROJECT_P12_BASE64' || 'MACOS_CERTIFICATE_P12_BASE64'] }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets[inputs.signing_mode == 'project' && 'MACOS_PROJECT_P12_PASSWORD' || 'MACOS_CERTIFICATE_PASSWORD'] }}
           SIGNING_MODE: ${{ inputs.signing_mode }}
-          PUBLIC_KEY: ${{ inputs.public_key }}
+          PUBLIC_KEY: ${{ inputs.public_key || '7HzmhT46zRLVvVaLSyDqEh26YB3S+4AxDzEuhc/THR4=' }}
         run: |
           set -euo pipefail
           if [[ "$SIGNING_MODE" == project ]]; then
@@ -105,7 +128,7 @@ jobs:
       - name: Build, test, sign, and package Universal macOS app
         env:
           VERSION: ${{ inputs.version }}
-          PUBLIC_KEY: ${{ inputs.public_key }}
+          PUBLIC_KEY: ${{ inputs.public_key || '7HzmhT46zRLVvVaLSyDqEh26YB3S+4AxDzEuhc/THR4=' }}
           MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
           MACOS_SIGNING_MODE: ${{ inputs.signing_mode }}
           MACOS_PROJECT_CERT_SHA1: ${{ vars.MACOS_PROJECT_CERT_SHA1 }}
@@ -113,6 +136,7 @@ jobs:
           MACOS_ADHOC_BUILD: "0"
         run: |
           chmod +x scripts/build-macos.sh
+          go test -count=20 -run '^TestClipboardDownloadCancellationInterruptsWrite$' ./internal/host
           ./scripts/build-macos.sh
 
       - name: Remove temporary signing keychain
