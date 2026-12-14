@@ -676,6 +676,21 @@ func (s *session) notifyStream(cfg capture.Config, maxKbps int, preset string, a
 	_ = channel.SendText(string(payload))
 }
 
+func (s *session) sendNetHint(hint string) {
+	if hint == "" {
+		return
+	}
+	channel := s.controlDC.Load()
+	if channel == nil || channel.ReadyState() != webrtc.DataChannelStateOpen {
+		return
+	}
+	payload, _ := json.Marshal(struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}{"net-hint", hint})
+	_ = channel.SendText(string(payload))
+}
+
 func (s *session) acceptChannel(channel *webrtc.DataChannel) bool {
 	s.channelMu.Lock()
 	defer s.channelMu.Unlock()
@@ -864,6 +879,18 @@ func (s *session) run(config capture.Config) {
 	// sustained host/viewer overload. Some changes require a capture restart.
 	controller := newBitrateController(0, time.Now())
 	config = applyAdaptiveConfig(baseConfig, controller.level, controller.perfLevel)
+	var lastNetHintAt time.Time
+	if runtime.GOOS == "darwin" {
+		go func() {
+			if d := netinfo.ProbeNetworkDiagnostics(s.ctx); d != nil && d.Summary != "" {
+				if d.Hint != "" {
+					s.host.logger.Printf("[net-diag] %s | 建议: %s", d.Summary, d.Hint)
+				} else {
+					s.host.logger.Printf("[net-diag] %s", d.Summary)
+				}
+			}
+		}()
+	}
 	s.host.logger.Printf("远控已连接，来源 %s，本机网络 %s，画质档位 %s（%d×%d %d fps），码率 %d/%d kbps",
 		s.source, s.effectiveLink(), currentPreset, config.Width, config.Height, config.FPS, config.BitrateKbps, baseConfig.BitrateKbps)
 	s.notifyStream(config, baseConfig.BitrateKbps, currentPreset, autoMode, controller.level, controller.perfLevel, "")
@@ -970,9 +997,26 @@ func (s *session) run(config capture.Config) {
 			if nextAdaptCfg != nil {
 				return
 			}
+			prevLevel := controller.level
 			level, perf, reason, changed := controller.observeSample(sample)
 			if !changed {
 				return
+			}
+			if level > prevLevel && s.effectiveLink() != netinfo.Wired &&
+				(lastNetHintAt.IsZero() || sample.now.Sub(lastNetHintAt) >= 5*time.Minute) {
+				lastNetHintAt = sample.now
+				go func() {
+					d := netinfo.ProbeNetworkDiagnostics(s.ctx)
+					if d == nil {
+						return
+					}
+					if d.Summary != "" {
+						s.host.logger.Printf("[net-diag] 拥塞体检: %s", d.Summary)
+					}
+					if d.Hint != "" {
+						s.sendNetHint(d.Hint)
+					}
+				}()
 			}
 			candidate := applyAdaptiveConfig(baseConfig, level, perf)
 			if candidate == config {

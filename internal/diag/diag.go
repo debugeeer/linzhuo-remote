@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"lanremote/internal/netinfo"
 	"lanremote/internal/pairing"
 )
 
@@ -57,9 +58,10 @@ type NodeReport struct {
 	OS          string     `json:"os"`
 	Arch        string     `json:"arch"`
 	PID         int        `json:"pid"`
-	Address     string     `json:"address,omitempty"`
-	Link        string     `json:"link,omitempty"`
-	State       string     `json:"state,omitempty"`
+	Address     string                      `json:"address,omitempty"`
+	Link        string                      `json:"link,omitempty"`
+	Network     *netinfo.NetworkDiagnostics `json:"network,omitempty"`
+	State       string                      `json:"state,omitempty"`
 	ActivePeer  string     `json:"activePeer,omitempty"`
 	Display     string     `json:"display,omitempty"`
 	VDD         string     `json:"vdd,omitempty"`
@@ -539,6 +541,12 @@ func FormatBundle(reports []NodeReport) string {
 		}
 		if r.Display != "" {
 			fmt.Fprintf(&b, "显示与桌面: %s\n", r.Display)
+		}
+		if r.Network != nil && r.Network.Summary != "" {
+			fmt.Fprintf(&b, "无线与系统网络体检: %s\n", r.Network.Summary)
+			if r.Network.Hint != "" {
+				fmt.Fprintf(&b, "网络优化建议: %s\n", r.Network.Hint)
+			}
 		}
 		if r.VDD != "" || r.ServiceMode {
 			svcLabel := "普通用户模式"

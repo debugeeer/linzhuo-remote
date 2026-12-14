@@ -1323,6 +1323,14 @@ function monitorSession(session) {
         if (active === session) {
           renderQualityHud(session);
         }
+      } else if (message.type === "net-hint") {
+        const hint = typeof message.message === "string" ? message.message.trim() : "";
+        if (hint) {
+          logClient("adapt", `网络体检建议: ${hint}`, session.name);
+          if (active === session) {
+            showSwitchToast(hint, false, 8000);
+          }
+        }
       } else if (message.type === "capabilities" || message.type === "clipboard-result") {
         if (message.type === "capabilities") {
           // The phone shell has a signaling bridge, with no desktop clipboard or file endpoints.
@@ -2157,7 +2165,7 @@ function sendWheel(position, deltaX, deltaY) {
   }
 }
 
-function showSwitchToast(message, isError = false) {
+function showSwitchToast(message, isError = false, durationMs = 0) {
   if (!switchFeedback) {
     return;
   }
@@ -2166,10 +2174,11 @@ function showSwitchToast(message, isError = false) {
   switchFeedback.dataset.error = String(Boolean(isError));
   switchFeedback.hidden = !message;
   if (message) {
+    const ms = durationMs > 0 ? durationMs : (isError ? 7000 : 1800);
     switchToastTimer = setTimeout(() => {
       switchFeedback.hidden = true;
       delete switchFeedback.dataset.error;
-    }, isError ? 7000 : 1800);
+    }, ms);
   }
 }
 
