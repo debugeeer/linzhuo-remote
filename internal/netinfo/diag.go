@@ -154,7 +154,11 @@ func (d *NetworkDiagnostics) BuildHint() string {
 	airDropOn := d.AirDrop == "everyone" || d.AirDrop == "contacts"
 	handoffOn := d.Handoff != nil && *d.Handoff
 	awdlActive := d.AWDLActive != nil && *d.AWDLActive
-	if airDropOn || handoffOn || awdlActive {
+	if airDropOn || handoffOn {
+		tips = append(tips, "检测到 Mac 隔空投送（AirDrop）/ 接力处于开启状态，易引起 Wi-Fi 间歇断流，建议临时关闭")
+	} else if awdlActive && d.WiFiBand == "5GHz" && d.Channel > 0 && d.Channel != 149 && d.Channel != 44 {
+		tips = append(tips, fmt.Sprintf("Mac 底层无线直连（awdl0）处于活跃状态且当前 5GHz 信道为 %d，若仍偶发抖动建议将路由器 5GHz 信道改为 149 或插网线", d.Channel))
+	} else if awdlActive && d.AirDrop == "" && d.Handoff == nil {
 		tips = append(tips, "检测到 Mac 隔空投送（AirDrop）/ 接力处于开启状态，易引起 Wi-Fi 间歇断流，建议临时关闭")
 	}
 	if d.LowPower && len(tips) < 2 {
