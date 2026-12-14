@@ -5,6 +5,8 @@ import { logClient } from "./logs.js";
 
 const feedback = document.querySelector("#clipboard-feedback");
 const fileFeedback = document.querySelector("#clipboard-file-feedback");
+const fileFeedbackText = document.querySelector("#clipboard-file-feedback-text");
+const fileFeedbackClose = document.querySelector("#clipboard-file-feedback-close");
 const fileEventType = "application/x-ndjson";
 const sizeLimit = 60 * 1024;
 const maxTextLimit = 4 * 1024 * 1024;
@@ -12,10 +14,34 @@ const chunkChars = 16 * 1024;
 const encoder = new TextEncoder();
 
 const contexts = new WeakMap();
+const activeContexts = new Set();
 let clipboard = null;
+let latestRemoteCopy = null;
+let fileFeedbackDismissed = false;
+let fileNotice = "";
+let fileNoticeFailed = false;
 let messageTimer = 0;
 let fileMessageTimer = 0;
 let snapshotCounter = 0;
+
+if (fileFeedbackClose) {
+  fileFeedbackClose.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    dismissFileFeedback();
+  });
+}
+
+function dismissFileFeedback() {
+  clearTimeout(fileMessageTimer);
+  fileFeedbackDismissed = true;
+  fileNotice = "";
+  fileNoticeFailed = false;
+  if (fileFeedback) {
+    fileFeedback.hidden = true;
+    delete fileFeedback.dataset.error;
+  }
+}
 
 function hasNativeBridge() {
   return Boolean(desktopKey && typeof window.lanremoteClipboard === "function");
@@ -31,24 +57,64 @@ function showMessage(text = "", failed = false) {
   }
 }
 
+function activeFileProgressLines() {
+  const lines = [];
+  for (const ctx of activeContexts) {
+    if (ctx.pasteJob?.fileStatus) lines.push(ctx.pasteJob.fileStatus);
+    if (ctx.copyJob?.fileStatus) lines.push(ctx.copyJob.fileStatus);
+  }
+  return lines;
+}
+
+function setFileFeedbackContent(text) {
+  if (fileFeedbackText) {
+    if (fileFeedbackText.textContent !== text) {
+      fileFeedbackText.textContent = text;
+    }
+  } else if (fileFeedback && fileFeedback.textContent !== text) {
+    fileFeedback.textContent = text;
+  }
+}
+
 function renderFileFeedback(context, message = "", failed = false) {
-  if (clipboard !== context || !fileFeedback) {
+  if (!fileFeedback) {
+    return;
+  }
+  if (!clipboard) {
+    clearTimeout(fileMessageTimer);
+    fileFeedback.hidden = true;
     return;
   }
   clearTimeout(fileMessageTimer);
-  const progress = [context?.pasteJob?.fileStatus, context?.copyJob?.fileStatus].filter(Boolean);
-  const text = progress.length ? progress.join("\n") : message;
-  if (fileFeedback.textContent !== text) {
-    fileFeedback.textContent = text;
+  if (message) {
+    fileFeedbackDismissed = false;
+    fileNotice = message;
+    fileNoticeFailed = failed;
   }
-  fileFeedback.dataset.error = String(!progress.length && failed);
+  const progress = activeFileProgressLines();
+  if (progress.length) {
+    fileNotice = "";
+    fileNoticeFailed = false;
+  }
+  if (fileFeedbackDismissed && !message) {
+    fileFeedback.hidden = true;
+    return;
+  }
+  const text = progress.length ? progress.join("\n") : fileNotice;
+  setFileFeedbackContent(text);
+  fileFeedback.dataset.error = String(!progress.length && fileNoticeFailed);
   fileFeedback.hidden = !text;
-  if (message && !progress.length) {
-    fileMessageTimer = setTimeout(() => renderFileFeedback(context), failed ? 6000 : 2400);
+  if (fileNotice && !progress.length) {
+    fileMessageTimer = setTimeout(() => {
+      fileNotice = "";
+      fileNoticeFailed = false;
+      renderFileFeedback(clipboard);
+    }, fileNoticeFailed ? 10000 : 5000);
   }
 }
 
 function updateFileProgress(context, job, label, { completed, total } = {}) {
+  fileFeedbackDismissed = false;
   job.fileStatus = Number.isSafeInteger(completed) && Number.isSafeInteger(total) && total > 0
     ? `${label} ${completed}/${total} 个文件`
     : `${label}…`;
@@ -154,17 +220,34 @@ function finishPaste(context, job, message = "", failed = false) {
   }
 }
 
+function resolveCopyJobDone(job) {
+  if (job?.resolveDone) {
+    const resolve = job.resolveDone;
+    job.resolveDone = null;
+    resolve();
+  }
+  if (latestRemoteCopy?.job === job) {
+    latestRemoteCopy = null;
+  }
+}
+
 function finishCopy(context, job, message = "", failed = false) {
   if (!currentCopyJob(context, job)) {
+    resolveCopyJobDone(job);
     return;
   }
   clearTimeout(job.timer);
   job.transfer?.abort();
   context.copyJob = null;
+  resolveCopyJobDone(job);
   if (job.fileStatus) {
     renderFileFeedback(context, message, failed);
-  } else if (clipboard === context && (message || failed)) {
-    showMessage(message, failed);
+  } else if (message || failed) {
+    if (clipboard === context) {
+      showMessage(message, failed);
+    } else if (failed) {
+      renderFileFeedback(context, message, true);
+    }
   }
 }
 
@@ -176,6 +259,7 @@ function cancelCopyJob(context) {
   clearTimeout(job.timer);
   job.transfer?.abort();
   context.copyJob = null;
+  resolveCopyJobDone(job);
   if (job.fileStatus) {
     renderFileFeedback(context);
   }
@@ -234,7 +318,8 @@ function receiveResult(context, message) {
     if (message.usedRemote === true) {
       finishPaste(context, pasteJob, "");
     } else {
-      finishPaste(context, pasteJob, pasteJob.fileCount ? `已粘贴 ${pasteJob.fileCount} 个文件到对方电脑` : "已粘贴到对方电脑");
+      const dstName = context.session?.name || "对方电脑";
+      finishPaste(context, pasteJob, pasteJob.fileCount ? `已粘贴 ${pasteJob.fileCount} 项到 ${dstName}` : `已粘贴到 ${dstName}`);
     }
     return;
   }
@@ -278,7 +363,8 @@ function receiveResult(context, message) {
 async function pullRemoteFiles(context, job, fileReference, count) {
   clearTimeout(job.timer);
   job.transfer = new AbortController();
-  const label = "正在下载";
+  const srcName = context.session?.name || "远端";
+  const label = `正在从 ${srcName} 下载`;
   updateFileProgress(context, job, label, { completed: 0, total: count });
   try {
     const expectedSeqStr = await job.localSeqAtStartPromise;
@@ -322,7 +408,8 @@ async function pullRemoteFiles(context, job, fileReference, count) {
       context.hasPendingLocalPaste = false;
       context.anchorId = "";
     }
-    finishCopy(context, job, `已复制 ${result.count || count} 个文件到本机剪贴板，按 ${viewerPlatform() === "darwin" ? "Cmd+V" : "Ctrl+V"} 即可粘贴`);
+    const srcName = context.session?.name || "远端";
+    finishCopy(context, job, `已从 ${srcName} 复制 ${result.count || count} 项到本机剪贴板，按 ${viewerPlatform() === "darwin" ? "Cmd+V" : "Ctrl+V"} 即可粘贴`);
   } catch (error) {
     finishCopy(context, job, error instanceof Error && error.message ? error.message : "拉取远端剪贴板文件失败", true);
   }
@@ -417,9 +504,11 @@ export function attachClipboard(channel, session = null) {
       localCheckToken: 0,
     };
     contexts.set(channel, ctx);
+    activeContexts.add(ctx);
   } else {
     ctx.session = session || ctx.session;
     ctx.needsLocalCheck = true;
+    activeContexts.add(ctx);
   }
   clipboard = ctx;
   showMessage();
@@ -432,6 +521,7 @@ export function detachClipboard(channel) {
   }
   const ctx = contexts.get(channel);
   if (ctx) {
+    activeContexts.delete(ctx);
     clearTimeout(ctx.pasteJob?.timer);
     ctx.pasteJob?.transfer?.abort();
     if (ctx.pasteJob?.anchorResolve) {
@@ -742,11 +832,15 @@ function performCopy(context) {
   context.localCheckToken++;
 
   cancelCopyJob(context);
+  let resolveDone = null;
+  const donePromise = new Promise((resolve) => { resolveDone = resolve; });
   const job = {
     id: randomUUID(),
     kind: "copy",
     posted: false,
     localSeqAtStartPromise: null,
+    donePromise,
+    resolveDone,
     timer: 0,
   };
   job.localSeqAtStartPromise = readLocalSeq().then((seq) => {
@@ -757,8 +851,9 @@ function performCopy(context) {
     return seq;
   });
   context.copyJob = job;
+  latestRemoteCopy = { context, job };
   const batchCopy = context.fileBatches && desktopKey && context.session?.id;
-  job.timer = setTimeout(() => finishCopy(context, job, ""), batchCopy ? 10000 : 6000);
+  job.timer = setTimeout(() => finishCopy(context, job, batchCopy ? "读取远端文件列表超时，请重试" : "", batchCopy), batchCopy ? 20000 : 6000);
 
   try {
     context.channel.send(JSON.stringify({
@@ -787,6 +882,20 @@ async function performPaste(context, onRemotePasteFallback) {
   };
   context.pasteJob = job;
   job.timer = setTimeout(() => finishPaste(context, job, "剪贴板操作超时，请重试", true), 6000);
+
+  if (latestRemoteCopy && latestRemoteCopy.context !== context && latestRemoteCopy.context.copyJob === latestRemoteCopy.job) {
+    const srcName = latestRemoteCopy.context.session?.name || "远端";
+    clearTimeout(job.timer);
+    job.fileStatus = `正在等待从 ${srcName} 拉取文件…`;
+    renderFileFeedback(context);
+    await latestRemoteCopy.job.donePromise;
+    if (!currentPasteJob(context, job)) {
+      return;
+    }
+    job.fileStatus = "";
+    renderFileFeedback(context);
+    job.timer = setTimeout(() => finishPaste(context, job, "剪贴板操作超时，请重试", true), 6000);
+  }
 
   if (context.localCheckPromise) {
     await context.localCheckPromise;
@@ -844,7 +953,8 @@ async function performPaste(context, onRemotePasteFallback) {
     }
     clearTimeout(job.timer);
     job.transfer = new AbortController();
-    const label = "正在上传";
+    const dstName = context.session?.name || "远端";
+    const label = `正在上传到 ${dstName}`;
     updateFileProgress(context, job, label);
     try {
       const fileRes = await fetch("/api/host/clipboard/paste-files", {
@@ -887,7 +997,8 @@ async function performPaste(context, onRemotePasteFallback) {
         job.fileCount = filePayload.count || request.files?.length;
         request.type = "clipboard-paste-files";
         if (request.fileBatch) request.fileCount = job.fileCount;
-        job.fileStatus = "正在写入对方剪贴板…";
+        const dstName = context.session?.name || "远端";
+        job.fileStatus = `正在写入 ${dstName} 剪贴板…`;
         renderFileFeedback(context);
         clearTimeout(job.timer);
         job.timer = setTimeout(() => finishPaste(context, job, "等待对方粘贴文件超时，请重试", true), request.fileBatch ? 30000 : 6000);

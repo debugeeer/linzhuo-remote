@@ -402,7 +402,10 @@
         </div>
 
         <div id="clipboard-feedback" class="toast-feedback" role="status" hidden></div>
-        <div id="clipboard-file-feedback" class="toast-feedback toast-top-right" role="status" hidden></div>
+        <div id="clipboard-file-feedback" class="toast-feedback toast-clipboard-center" role="status" data-viewer-ui hidden>
+          <span id="clipboard-file-feedback-text" class="toast-clipboard-text"></span>
+          <button id="clipboard-file-feedback-close" class="toast-clipboard-close" type="button" title="关闭提示" aria-label="关闭提示">×</button>
+        </div>
         <div id="switch-feedback" class="switch-toast" role="status" hidden></div>
         <button id="audio-handoff" class="audio-handoff" type="button" data-viewer-ui hidden
                 title="点击将远程声音输出切换到当前正在控制的设备">
