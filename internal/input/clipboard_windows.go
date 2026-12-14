@@ -668,7 +668,6 @@ func decodeWinDropFiles(ctx context.Context, raw []byte) ([]string, error) {
 	units := unsafe.Slice((*uint16)(unsafe.Pointer(&unitBytes[0])), unitCount)
 
 	var files []string
-	var sawFolder bool
 	start := 0
 	for i := 0; i < len(units); i++ {
 		if units[i] != 0 {
@@ -686,18 +685,11 @@ func decodeWinDropFiles(ctx context.Context, raw []byte) ([]string, error) {
 		if statErr != nil {
 			continue
 		}
-		if info.IsDir() {
-			sawFolder = true
-			continue
-		}
-		if info.Mode().IsRegular() {
+		if info.IsDir() || info.Mode().IsRegular() {
 			files = append(files, path)
 		}
 	}
 	if len(files) == 0 {
-		if sawFolder {
-			return nil, errClipboardFoldersOnly
-		}
 		return nil, errClipboardNoFiles
 	}
 	return files, nil

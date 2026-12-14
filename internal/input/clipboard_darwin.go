@@ -275,22 +275,14 @@ func filterMacClipboardFiles(raw []string, err error) ([]string, error) {
 		return nil, nil
 	}
 	var files []string
-	var sawFolder bool
 	for _, path := range raw {
 		info, statErr := os.Stat(path)
 		if statErr != nil {
 			continue
 		}
-		if info.IsDir() {
-			sawFolder = true
-			continue
-		}
-		if info.Mode().IsRegular() {
+		if info.IsDir() || info.Mode().IsRegular() {
 			files = append(files, path)
 		}
-	}
-	if len(files) == 0 && sawFolder {
-		return nil, errMacClipboardFolders
 	}
 	return files, nil
 }

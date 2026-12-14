@@ -20,6 +20,8 @@ const (
 	MaxFileBytes         = 512 << 20
 	ClipboardBatchHeader = "X-LanRemote-Clipboard-Batch"
 	NameHeader           = "X-LanRemote-Filename"
+	RelPathHeader        = "X-LanRemote-RelPath"
+	EntryKindHeader      = "X-LanRemote-Entry-Kind"
 	SessionHeader        = "X-LanRemote-Session"
 	UploadPath           = "/files/upload"
 	Timeout              = 10 * time.Minute

@@ -27,9 +27,11 @@ const (
 )
 
 type clipboardFileMeta struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Size int64  `json:"size"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	RelPath string `json:"relPath,omitempty"`
+	IsDir   bool   `json:"isDir,omitempty"`
+	Size    int64  `json:"size"`
 }
 
 type copiedClipboardFile struct {
@@ -47,7 +49,11 @@ type clipboardPasteBatch struct {
 	id        string
 	ctx       context.Context
 	cancel    context.CancelFunc
+	rootDir   string
+	fileMode  os.FileMode
 	paths     []string
+	topSeen   map[string]struct{}
+	count     int
 	uploading bool
 }
 
@@ -112,17 +118,24 @@ func (s *clipboardFileStore) beginPasteUpload(ctx context.Context, id string) (*
 	return s.pasting, nil
 }
 
-func (s *clipboardFileStore) finishPasteUpload(batch *clipboardPasteBatch, path string) bool {
+func (s *clipboardFileStore) finishPasteUpload(batch *clipboardPasteBatch, topPath string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pasting != batch {
 		return false
 	}
 	batch.uploading = false
-	if batch.ctx.Err() != nil || path == "" {
+	if batch.ctx.Err() != nil || topPath == "" {
 		return false
 	}
-	batch.paths = append(batch.paths, path)
+	batch.count++
+	if batch.topSeen == nil {
+		batch.topSeen = make(map[string]struct{})
+	}
+	if _, exists := batch.topSeen[topPath]; !exists {
+		batch.topSeen[topPath] = struct{}{}
+		batch.paths = append(batch.paths, topPath)
+	}
 	return true
 }
 
@@ -130,8 +143,8 @@ func (s *clipboardFileStore) takePastedBatch(id string, count int) ([]string, er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	batch := s.pasting
-	if batch == nil || batch.id != id || batch.uploading || len(batch.paths) == 0 ||
-		(count != 0 && len(batch.paths) != count) {
+	if batch == nil || batch.id != id || batch.uploading || batch.count == 0 || len(batch.paths) == 0 ||
+		(count != 0 && batch.count != count) {
 		return nil, errors.New("这批文件尚未传完或已失效，请重新粘贴")
 	}
 	s.pasting = nil
@@ -153,37 +166,42 @@ func (s *clipboardFileStore) discardPastedBatch(id string) {
 
 func (batch *clipboardPasteBatch) discard() {
 	batch.cancel()
+	if batch.rootDir != "" {
+		_ = os.RemoveAll(batch.rootDir)
+	}
 	for _, path := range batch.paths {
-		_ = os.Remove(path)
+		_ = os.RemoveAll(path)
 		_ = os.Remove(filepath.Dir(path))
 	}
 }
 
 func prepareClipboardCopy(ctx context.Context, paths []string) (*clipboardCopiedBatch, error) {
+	entries, err := transfer.ExpandClipboardPaths(ctx, paths)
+	if err != nil {
+		return nil, err
+	}
 	batch := &clipboardCopiedBatch{
 		id:       rand.Text(),
-		files:    make(map[string]copiedClipboardFile, len(paths)),
-		manifest: make([]clipboardFileMeta, 0, len(paths)),
+		files:    make(map[string]copiedClipboardFile, len(entries)),
+		manifest: make([]clipboardFileMeta, 0, len(entries)),
 	}
-	for _, p := range paths {
+	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		info, err := os.Stat(p)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
 		id := rand.Text()
 		meta := clipboardFileMeta{
-			ID:   id,
-			Name: filepath.Base(p),
-			Size: info.Size(),
+			ID:      id,
+			Name:    entry.Name,
+			RelPath: entry.RelPath,
+			IsDir:   entry.IsDir,
+			Size:    entry.Size,
 		}
 		batch.manifest = append(batch.manifest, meta)
-		batch.files[id] = copiedClipboardFile{meta: meta, path: p}
+		batch.files[id] = copiedClipboardFile{meta: meta, path: entry.Path}
 	}
 	if len(batch.manifest) == 0 {
-		return nil, errors.New("未找到可复制的普通文件")
+		return nil, errors.New("未找到可复制的文件或文件夹")
 	}
 	return batch, nil
 }
@@ -287,6 +305,18 @@ func (h *host) clipboardUpload(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	var relPath string
+	if rawRel := r.Header.Get(transfer.RelPathHeader); rawRel != "" {
+		relPath, err = transfer.ParseRelPath(rawRel)
+		if err != nil {
+			signaling.Error(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	isDir := r.Header.Get(transfer.EntryKindHeader) == "dir"
+	if isDir && relPath == "" {
+		relPath = name
+	}
 	batchID := r.Header.Get(transfer.ClipboardBatchHeader)
 	if batchID != "" && !validClipboardID(batchID) {
 		signaling.Error(w, http.StatusBadRequest, "剪贴板传输批次无效")
@@ -316,42 +346,97 @@ func (h *host) clipboardUpload(w http.ResponseWriter, r *http.Request) {
 	defer stop()
 	defer interruptFileIO(streamCtx, controller.SetReadDeadline)()
 
-	dir, fileMode, err := clipboardPasteDir()
-	if err != nil {
-		signaling.Error(w, http.StatusInternalServerError, "无法创建剪贴板文件暂存目录")
-		return
+	var (
+		dir      string
+		fileMode os.FileMode
+		dirMode  os.FileMode = 0o700
+		ownedDir bool
+		target   string
+		topPath  string
+	)
+	if batch != nil && relPath != "" {
+		if batch.rootDir == "" {
+			rootDir, mode, dErr := clipboardPasteDir()
+			if dErr != nil {
+				signaling.Error(w, http.StatusInternalServerError, "无法创建剪贴板文件暂存目录")
+				return
+			}
+			batch.rootDir = rootDir
+			batch.fileMode = mode
+		}
+		dir = batch.rootDir
+		fileMode = batch.fileMode
+		if fileMode&0o044 != 0 {
+			dirMode = 0o755
+		}
+		target = filepath.Join(dir, filepath.FromSlash(relPath))
+		topPath = filepath.Join(dir, transfer.TopLevelSegment(relPath))
+	} else {
+		dir, fileMode, err = clipboardPasteDir()
+		if err != nil {
+			signaling.Error(w, http.StatusInternalServerError, "无法创建剪贴板文件暂存目录")
+			return
+		}
+		ownedDir = true
+		if fileMode&0o044 != 0 {
+			dirMode = 0o755
+		}
+		if relPath != "" {
+			target = filepath.Join(dir, filepath.FromSlash(relPath))
+			topPath = filepath.Join(dir, transfer.TopLevelSegment(relPath))
+		} else {
+			target = filepath.Join(dir, name)
+			topPath = target
+		}
 	}
 	keep := false
 	defer func() {
 		if !keep {
-			_ = os.RemoveAll(dir)
+			if ownedDir {
+				_ = os.RemoveAll(dir)
+			} else if target != "" && !isDir {
+				_ = os.Remove(target)
+			}
 		}
 	}()
-	if spaceErr := transfer.EnsureFreeSpace(dir, r.ContentLength); spaceErr != nil {
-		signaling.Error(w, http.StatusInsufficientStorage, spaceErr.Error())
-		return
-	}
-	target := filepath.Join(dir, name)
-	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
-	if err != nil {
-		signaling.Error(w, http.StatusInternalServerError, "无法保存剪贴板文件")
-		return
-	}
-	written, copyErr := io.CopyN(file, track(r.Body), r.ContentLength)
-	if copyErr == nil {
-		copyErr = file.Sync()
-	}
-	closeErr := file.Close()
-	if err := errors.Join(copyErr, closeErr, streamCtx.Err(), r.Context().Err()); err != nil {
-		signaling.Error(w, http.StatusBadRequest, "剪贴板文件传输未完成，请检查连接与磁盘空间")
-		return
+
+	var written int64
+	if isDir {
+		if err := os.MkdirAll(target, dirMode); err != nil {
+			signaling.Error(w, http.StatusInternalServerError, "无法创建剪贴板文件夹")
+			return
+		}
+	} else {
+		if spaceErr := transfer.EnsureFreeSpace(dir, r.ContentLength); spaceErr != nil {
+			signaling.Error(w, http.StatusInsufficientStorage, spaceErr.Error())
+			return
+		}
+		if err := os.MkdirAll(filepath.Dir(target), dirMode); err != nil {
+			signaling.Error(w, http.StatusInternalServerError, "无法创建剪贴板子目录")
+			return
+		}
+		file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
+		if err != nil {
+			signaling.Error(w, http.StatusInternalServerError, "无法保存剪贴板文件")
+			return
+		}
+		var copyErr error
+		written, copyErr = io.CopyN(file, track(r.Body), r.ContentLength)
+		if copyErr == nil {
+			copyErr = file.Sync()
+		}
+		closeErr := file.Close()
+		if err := errors.Join(copyErr, closeErr, streamCtx.Err(), r.Context().Err()); err != nil {
+			signaling.Error(w, http.StatusBadRequest, "剪贴板文件传输未完成，请检查连接与磁盘空间")
+			return
+		}
 	}
 	_ = controller.SetWriteDeadline(time.Now().Add(20 * time.Second))
 	var id string
 	if batch == nil {
-		id = s.clipFiles.addPasted(target)
+		id = s.clipFiles.addPasted(topPath)
 	} else {
-		stored := s.clipFiles.finishPasteUpload(batch, target)
+		stored := s.clipFiles.finishPasteUpload(batch, topPath)
 		batch = nil
 		if !stored {
 			signaling.Error(w, http.StatusConflict, "剪贴板文件传输已取消")
@@ -361,9 +446,11 @@ func (h *host) clipboardUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	keep = true
 	signaling.JSON(w, http.StatusOK, clipboardFileMeta{
-		ID:   id,
-		Name: name,
-		Size: written,
+		ID:      id,
+		Name:    name,
+		RelPath: relPath,
+		IsDir:   isDir,
+		Size:    written,
 	})
 }
 
