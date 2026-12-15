@@ -5,7 +5,10 @@ import unittest
 
 from playwright.sync_api import expect, sync_playwright
 
-from test_key_release import ORIGIN, serve_viewer
+if __package__:
+    from .test_key_release import ORIGIN, serve_viewer
+else:
+    from test_key_release import ORIGIN, serve_viewer
 
 
 CLIPBOARD_TEST_SETUP = """
@@ -13,29 +16,87 @@ CLIPBOARD_TEST_SETUP = """
         readyState: "open",
         send(data) { window.clipboardCommands.push(JSON.parse(data)); },
     };
-    const clipboardTestSession = { id: "remote-session", invite: "remote-invite" };
+    const clipboardTestSession = { id: "remote-session", invite: "remote-invite", name: "工作站 A" };
+    const clipboardOtherChannel = { ...clipboardTestChannel };
     window.clipboardCommands = [];
-    window.lanremoteClipboard = (action) => action === "has-files" ? "1" : "71";
+    window.clipboardSeq = "71";
+    window.lanremoteClipboard = (action) => action === "has-files" ? "1" : window.clipboardSeq;
     window.clipboardSelect = (selected) => {
         attachClipboard(selected ? clipboardTestChannel : null, clipboardTestSession);
     };
     window.clipboardSelect(true);
+    workspace.hidden = true;
     remote.hidden = false;
     readyClipboard(clipboardTestChannel);
     window.clipboardReceive = (message) => {
         clipboardMessage(clipboardTestChannel, message, JSON.stringify(message));
     };
-    window.clipboardReceive({
+    const capabilities = {
         type: "capabilities", clipboard: true, clipboardFiles: true, clipboardFileBatches: true,
-    });
+        clipboardFolders: true,
+    };
+    window.clipboardReceive(capabilities);
+    window.enableDirect = () => {
+        clipboardTestSession.name = "eagle";
+        window.clipboardReceive({ ...capabilities, clipboardDirect: true });
+    };
+    window.otherReceive = (message) => clipboardMessage(clipboardOtherChannel, message, JSON.stringify(message));
+    window.selectDirectTarget = (overrides = {}) => {
+        attachClipboard(clipboardOtherChannel, { id:"session-b", invite:"invite-b", name:"pc2" });
+        readyClipboard(clipboardOtherChannel);
+        window.otherReceive({ ...capabilities, clipboardDirect:true, ...overrides });
+    };
+    window.otherDisconnect = () => detachClipboard(clipboardOtherChannel);
+    window.claimFocus = () => clipboardFocusGained();
+    window.loseFocus = () => clipboardFocusLost();
+    window.pasteShortcut = () => clipboardShortcut({code:"KeyV", ctrlKey:true});
+    window.pasteWithFallback = () => { void performClipboard("paste", () => window.nativePaste = true); };
+    window.fileRequests = [];
+    window.selectOther = () => {
+        attachClipboard(clipboardOtherChannel, { ...clipboardTestSession, id: "session-b", name: "工作站 B" });
+        readyClipboard(clipboardOtherChannel);
+        clipboardMessage(clipboardOtherChannel, capabilities);
+    };
     window.clipboardStart = (direction) => { void performClipboard(direction); };
+    window.clipboardReading = clipboardReading;
+    window.hasPriorityTransfers = async () => (await import("./clipboard.js")).clipboardTransfers();
+    window.clipboardInput = async () => (await import("./clipboard.js")).noteClipboardInput(clipboardTestChannel);
     window.clipboardDisconnect = () => detachClipboard(clipboardTestChannel);
+    window.qualityRequests = [];
+    window.sampleClipboardQuality = async (video) => {
+        if (active !== clipboardTestSession) {
+            active = Object.assign(clipboardTestSession, {
+                key: "clipboard-telemetry", hasFrame: true, picture: document.createElement("div"),
+                video: document.createElement("video"), peer: {}, control: clipboardTestChannel,
+            });
+            sessions.set(active.key, active);
+            screen.focus();
+            captured = true;
+        }
+        active.peer.getStats = async () => new Map([
+            ["v", video],
+            ["transport", { type: "transport", selectedCandidatePairId: "pair" }],
+            ["pair", { currentRoundTripTime: 0.035 }],
+        ]);
+        await updateStats(active);
+    };
     const originalFetch = window.fetch;
     window.fetch = (url, options) => {
         if (!url.startsWith("/api/host/clipboard/")) return originalFetch(url, options);
+        if (url === "/api/host/clipboard/quality") {
+            qualityRequests.push({ method: options.method, headers: options.headers, body: JSON.parse(options.body) });
+            return Promise.resolve(new Response(null, { status: 204 }));
+        }
         window.clipboardRequest = {
             url, headers: options.headers, body: JSON.parse(options.body),
         };
+        window.fileRequests.push(window.clipboardRequest);
+        if (window.clipboardError) {
+            return Promise.resolve(Response.json({ error: window.clipboardError }, { status: 409 }));
+        }
+        if (window.clipboardRequest.body.probe) {
+            return Promise.resolve(Response.json(window.probeResult || { count: 128, seq: Number(window.clipboardSeq) }));
+        }
         const stream = new ReadableStream({
             start(controller) {
                 options.signal.addEventListener("abort", () => {
@@ -70,65 +131,551 @@ class ClipboardFileProgressTest(unittest.TestCase):
         self.page.goto(ORIGIN + "/#desktop=test-key")
         self.page.wait_for_function("typeof window.clipboardStart === 'function'")
         self.transfer = self.page.locator("#clipboard-file-feedback")
+        self.card = self.transfer.locator(".clipboard-transfer")
+        self.stage = self.card.locator(".transfer-stage")
+        self.meter = self.card.get_by_role("progressbar")
+        self.stats = self.card.locator(".transfer-stats")
+        self.action = self.card.locator(".transfer-action")
+        self.priority = self.card.get_by_role("button", name="优先远控")
+        self.full_speed = self.card.get_by_role("button", name="全速复制")
+
+    def event(self, **event):
+        self.page.evaluate(r"(e) => clipboardChunk(JSON.stringify(e) + '\n', e.done === true)", event)
+
+    def prompt_download(self, count=1, folders=1):
+        self.page.evaluate("clipboardStart('copy')")
+        command = self.page.evaluate("clipboardCommands.at(-1)")
+        self.assertEqual(command["type"], "clipboard-copy")
+        self.assertTrue(command["fileBatches"])
+        self.assertTrue(command["folders"])
+        self.page.evaluate(
+            """(e) => clipboardReceive({type:"clipboard-result", fileBatch:"remote-batch", ...e})""",
+            dict(id=command["id"], fileCount=count, folders=folders, name="项目文件"),
+        )
+        expect(self.priority).to_be_visible()
+        expect(self.card.locator(".transfer-name")).to_have_text("项目文件")
+        self.assertTrue(self.page.evaluate("typeof clipboardRequest === 'undefined'"))
+
+    def start_download(self, count=1, folders=1):
+        self.prompt_download(count, folders)
+        self.full_speed.click()
+        self.page.wait_for_function("typeof window.clipboardChunk === 'function'")
+        request = self.page.evaluate("clipboardRequest")
+        self.assertEqual(request["body"]["fileBatch"], "remote-batch")
+        self.assertEqual(request["body"]["expectedCount"], count)
+        self.assertEqual(request["body"]["expectedSeq"], 71)
+        self.assertTrue(request["body"]["fullSpeed"])
+        self.assertFalse(self.page.evaluate("hasPriorityTransfers()"))
+
+    def start_upload(self):
+        self.page.evaluate("clipboardStart('paste')")
+        expect(self.priority).to_be_visible()
+        expect(self.card.locator(".transfer-warning")).to_contain_text("可能占满带宽，导致远控画面暂停")
+        self.assertTrue(self.page.evaluate("clipboardRequest.body.probe"))
+        self.assertFalse(self.page.evaluate("hasPriorityTransfers()"))
+        self.priority.click()
+        self.page.wait_for_function("typeof window.clipboardChunk === 'function'")
+        self.assertTrue(self.page.evaluate("hasPriorityTransfers()"))
+        self.assertFalse(self.page.evaluate("clipboardRequest.body.fullSpeed"))
+        self.assertEqual(self.page.evaluate("clipboardRequest.body.expectedSeq"), 71)
+
+    def select_remote(self, early=False):
+        self.page.evaluate("enableDirect(); clipboardStart('copy')")
+        request = self.page.evaluate("clipboardCommands.at(-1)")
+        self.assertTrue(request["folders"])
+        if early:
+            self.page.evaluate("selectDirectTarget(); clipboardStart('paste')")
+            self.assertFalse(self.page.evaluate("clipboardReading()"))
+        self.page.evaluate("""id => clipboardReceive({type:"clipboard-result", id,
+            fileBatch:"source-batch", fileCount:1, folders:1, name:"工程项目"})""", request["id"])
+        if not early:
+            expect(self.transfer).to_be_hidden()
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
+
+    def start_direct(self, early=False, full=False, anchor=False):
+        self.select_remote(early=early)
+        if not early:
+            self.page.evaluate("selectDirectTarget({clipboardAnchor:true}); claimFocus()" if anchor else "selectDirectTarget()")
+            expect(self.card.locator(".transfer-note")).to_contain_text("pc2")
+            self.assertEqual(self.page.evaluate("pasteShortcut()"), "paste")
+            self.page.evaluate("clipboardStart('paste')")
+        expect(self.stage).to_have_text("选择传输速度")
+        expect(self.card.locator(".transfer-route")).to_have_text("eagle → pc2 局域网直传")
+        expect(self.card.locator(".transfer-path")).to_contain_text("不经过主控，不占主控硬盘")
+        expect(self.card.locator(".transfer-path")).to_contain_text("暂存")
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
+        (self.full_speed if full else self.priority).click()
+        self.page.wait_for_function("typeof clipboardChunk === 'function'")
+        requests = self.page.evaluate("fileRequests")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0]["url"], "/api/host/clipboard/direct-files")
+        self.assertEqual(requests[0]["headers"]["X-LanRemote-Desktop"], "test-key")
+        self.assertEqual(requests[0]["body"], dict(invite="invite-b", session="session-b",
+            sourceInvite="remote-invite", sourceSession="remote-session", fileBatch="source-batch",
+            expectedCount=1, fullSpeed=full))
+        self.assertEqual(self.page.evaluate("hasPriorityTransfers()"), not full)
+
+    def test_direct_keeps_anchor_progress_and_pastes_only_destination_batch(self):
+        self.start_direct(anchor=True)
+        self.event(completed=0, total=1, folders=1, filesDone=1, filesTotal=9, bytes=512, totalBytes=1024)
+        expect(self.stage).to_have_text("正在直传")
+        expect(self.meter).to_have_js_property("value", 0.5)
+        self.event(done=True, batch="destination-batch", count=1, folders=1, filesTotal=9)
+        expect(self.stage).to_have_text("正在请求粘贴")
+        commands = self.page.evaluate("clipboardCommands")
+        self.assertEqual([c["type"] for c in commands], ["clipboard-copy", "clipboard-snapshot", "clipboard-paste-files"])
+        paste = commands[-1]
+        self.assertEqual(paste["anchor"], commands[1]["id"])
+        self.assertNotIn("clipboardOnly", paste)
+        self.assertEqual(paste["fileBatch"], "destination-batch")
+        self.assertEqual(paste["fileCount"], 1)
+        self.page.evaluate("id => otherReceive({type:'clipboard-result',id})", paste["id"])
+        expect(self.stage).to_have_text("已发送粘贴请求")
+        self.assertFalse(self.page.evaluate("hasPriorityTransfers()"))
+        self.assertEqual(self.page.evaluate("pasteShortcut()"), "")
+        self.assertEqual(len(self.page.evaluate("fileRequests")), 1)
+
+    def test_direct_early_paste_and_switch_stage_on_destination(self):
+        self.start_direct(early=True, full=True)
+        self.page.evaluate("clipboardSelect(true)")
+        expect(self.transfer).to_be_hidden()
+        self.event(done=True, batch="target", count=1)
+        self.page.wait_for_function("clipboardCommands.length === 2")
+        paste = self.page.evaluate("clipboardCommands.at(-1)")
+        self.assertTrue(paste["clipboardOnly"])
+        self.page.evaluate("id => otherReceive({type:'clipboard-result',id,clipboardOnly:true})", paste["id"])
+        self.page.evaluate("selectDirectTarget()")
+        expect(self.stage).to_have_text("已复制到对方剪贴板")
+        expect(self.card.locator(".transfer-note")).to_contain_text("Ctrl+V")
+
+    def test_direct_fails_closed_without_upload_or_stale_paste(self):
+        self.start_direct()
+        self.event(error="来源文件已更改")
+        expect(self.stage).to_have_text("复制失败")
+        expect(self.card.locator(".transfer-note")).to_contain_text("未改用主控中转")
+        self.page.evaluate("pasteWithFallback()")
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("请重新复制")
+        self.assertTrue(self.page.evaluate("!window.nativePaste"))
+        self.assertEqual(len(self.page.evaluate("fileRequests")), 1)
+        self.assertEqual(len(self.page.evaluate("clipboardCommands")), 1)
+
+    def test_direct_cancel_confirmation_does_not_reuse_reference(self):
+        self.select_remote()
+        self.page.evaluate("selectDirectTarget(); clipboardStart('paste')")
+        expect(self.priority).to_be_visible()
+        self.action.click()
+        expect(self.stage).to_have_text("已取消传输")
+        self.page.evaluate("clipboardStart('paste')")
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("请重新复制")
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
+
+    def test_direct_source_disconnect_stops_transfer(self):
+        self.start_direct()
+        self.page.evaluate("clipboardDisconnect()")
+        expect(self.stage).to_have_text("复制失败")
+        self.assertTrue(self.page.evaluate("clipboardAborted"))
+        self.assertFalse(self.page.evaluate("hasPriorityTransfers()"))
+        self.assertEqual(len(self.page.evaluate("clipboardCommands")), 1)
+
+    def test_direct_target_disconnect_stops_transfer(self):
+        self.start_direct()
+        self.page.evaluate("otherDisconnect(); clipboardSelect(true)")
+        expect(self.transfer).to_be_hidden()
+        self.assertTrue(self.page.evaluate("clipboardAborted"))
+        self.assertFalse(self.page.evaluate("hasPriorityTransfers()"))
+        self.assertEqual(len(self.page.evaluate("clipboardCommands")), 1)
+
+    def test_direct_same_host_paste_and_explicit_controller_download(self):
+        self.select_remote()
+        self.page.evaluate("pasteWithFallback()")
+        self.page.wait_for_function("window.nativePaste === true")
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
+        # A normal local paste stays silent. The explicit controller download
+        # action is offered after switching to another remote device.
+        self.page.evaluate("selectOther()")
+        self.card.get_by_role("button", name="复制到主控").click()
+        expect(self.stage).to_have_text("复制到主控")
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
+        self.priority.click()
+        self.page.wait_for_function("fileRequests.length === 1")
+        self.assertEqual(self.page.evaluate("clipboardRequest.url"), "/api/host/clipboard/pull-files")
+        self.assertEqual(self.page.evaluate("clipboardRequest.body.session"), "remote-session")
+        self.event(done=True, count=1, folders=1, seq=72)
+        expect(self.stage).to_have_text("已复制到本机剪贴板")
+
+    def test_direct_legacy_target_needs_explicit_controller_relay(self):
+        self.select_remote()
+        self.page.evaluate("selectDirectTarget({clipboardFolders:false}); clipboardStart('paste')")
+        expect(self.card.locator(".transfer-note")).to_contain_text("只能经主控中转，会占用主控磁盘")
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("不支持局域网直传")
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
+        self.card.get_by_role("button", name="复制到主控").click()
+        expect(self.stage).to_have_text("复制到主控")
+        self.priority.click()
+        self.page.wait_for_function("fileRequests.length === 1")
+        self.assertEqual(self.page.evaluate("clipboardRequest.url"), "/api/host/clipboard/pull-files")
+        self.assertEqual(self.page.evaluate("clipboardRequest.body.session"), "remote-session")
+
+    def test_direct_rejects_clipboard_change_and_replaced_selection(self):
+        self.select_remote()
+        self.page.evaluate("selectDirectTarget(); clipboardStart('paste')")
+        expect(self.priority).to_be_visible()
+        self.page.evaluate("clipboardSeq = '72'")
+        self.full_speed.click()
+        expect(self.stage).to_have_text("已跳过复制")
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
+
+    def test_direct_lost_focus_only_stages_after_completion(self):
+        self.start_direct()
+        self.page.evaluate("loseFocus()")
+        expect(self.card.locator(".transfer-note")).to_contain_text("请手动粘贴")
+        self.event(done=True, count=1, batch="target-batch")
+        expect(self.stage).to_have_text("正在请求粘贴")
+        self.assertTrue(self.page.evaluate("clipboardCommands.at(-1).clipboardOnly"))
+
+    def test_direct_malformed_batch_never_pastes_or_retries(self):
+        self.start_direct()
+        self.event(done=True, count=2, batch="target-batch")
+        expect(self.stage).to_have_text("复制失败")
+        expect(self.card.locator(".transfer-note")).to_contain_text("结果不完整")
+        self.assertEqual(len(self.page.evaluate("clipboardCommands")), 1)
+        self.assertEqual(len(self.page.evaluate("fileRequests")), 1)
+
+    def test_direct_new_source_copy_invalidates_previous_confirmation(self):
+        self.select_remote()
+        self.page.evaluate("selectDirectTarget(); clipboardStart('paste')")
+        expect(self.priority).to_be_visible()
+        self.page.evaluate("clipboardSelect(true); clipboardStart('copy')")
+        self.page.evaluate("""clipboardReceive({type:"clipboard-result", id:clipboardCommands.at(-1).id,
+            fileBatch:"new-batch", fileCount:1, folders:1, name:"新文件夹"})""")
+        self.page.evaluate("selectDirectTarget(); clipboardStart('paste')")
+        expect(self.card.locator(".transfer-name")).to_have_text("新文件夹")
+        self.priority.click()
+        self.page.wait_for_function("fileRequests.length === 1")
+        self.assertEqual(self.page.evaluate("clipboardRequest.body.fileBatch"), "new-batch")
+
+    def test_direct_local_copy_replaces_selection_before_switch(self):
+        self.select_remote()
+        self.page.evaluate("clipboardSeq = '72'; selectDirectTarget()")
+        expect(self.transfer).to_be_hidden()
+        self.page.evaluate("clipboardStart('paste')")
+        expect(self.priority).to_be_visible()
+        self.assertTrue(self.page.evaluate("clipboardRequest.body.probe"))
+        self.assertEqual(self.page.evaluate("clipboardRequest.url"), "/api/host/clipboard/paste-files")
+
+    def test_direct_source_closed_before_paste_discards_selection(self):
+        self.select_remote()
+        self.page.evaluate("selectDirectTarget(); clipboardDisconnect(); pasteWithFallback()")
+        expect(self.transfer).to_be_hidden()
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("请重新复制")
+        self.assertTrue(self.page.evaluate("!window.nativePaste"))
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
 
     def test_upload_progress_and_batch_paste(self):
-        self.page.evaluate("clipboardStart('paste')")
-        expect(self.transfer).to_have_text("正在上传…")
+        self.start_upload()
+        expect(self.stage).to_have_text("正在准备")
+        expect(self.card.locator(".transfer-route")).to_have_text("本机 → 工作站 A")
+        expect(self.meter).to_be_visible()
         self.page.wait_for_function("typeof window.clipboardChunk === 'function'")
         request = self.page.evaluate("clipboardRequest")
         self.assertEqual(request["headers"]["Accept"], "application/x-ndjson")
         self.assertTrue(request["body"]["useBatch"])
+        self.assertTrue(request["body"]["folders"])
         self.page.evaluate("""() => {
             clipboardChunk('{"completed":0,"total":128}\\n{"completed":64,', false);
             clipboardChunk('"total":128}\\n', false);
         }""")
-        expect(self.transfer).to_have_text("正在上传 64/128 个文件")
+        expect(self.stage).to_have_text("正在上传")
+        expect(self.stats).to_have_text("64/128 个文件")
+        expect(self.meter).to_have_js_property("value", 0.5)
         self.page.evaluate("clipboardSelect(false)")
         expect(self.transfer).to_be_hidden()
         self.page.evaluate("clipboardSelect(true)")
-        expect(self.transfer).to_have_text("正在上传 64/128 个文件")
+        expect(self.stats).to_have_text("64/128 个文件")
         self.page.evaluate("""() => {
             clipboardChunk('{"done":true,"batch":"uploaded-batch","count":128,"seq":71}\\n', true);
         }""")
-        expect(self.transfer).to_have_text("正在写入对方剪贴板…")
+        expect(self.stage).to_have_text("正在请求粘贴")
+        self.assertFalse(self.page.evaluate("hasPriorityTransfers()"))
+        expect(self.action).to_be_hidden()
         command = self.page.evaluate("clipboardCommands.at(-1)")
         self.assertEqual(command["type"], "clipboard-paste-files")
         self.assertEqual(command["fileBatch"], "uploaded-batch")
         self.assertEqual(command["fileCount"], 128)
         self.assertNotIn("files", command)
         self.page.evaluate("(id) => clipboardReceive({type:'clipboard-result',id})", command["id"])
-        expect(self.transfer).to_have_text("已粘贴 128 个文件到对方电脑")
+        expect(self.stage).to_have_text("已发送粘贴请求")
+        expect(self.stats).to_have_text("128 个文件")
         expect(self.page.locator("#clipboard-feedback")).to_be_hidden()
+        self.action.click()
+        expect(self.transfer).to_be_hidden()
 
     def test_download_does_not_report_success_for_missing_final_event(self):
-        self.page.evaluate("clipboardStart('copy')")
-        command = self.page.evaluate("clipboardCommands.at(-1)")
-        self.assertEqual(command["type"], "clipboard-copy")
-        self.assertTrue(command["fileBatches"])
-        self.page.evaluate(
-            """(id) => clipboardReceive({
-                type: "clipboard-result", id, fileBatch: "remote-batch", fileCount: 37,
-            })""",
-            command["id"],
-        )
-        expect(self.transfer).to_have_text("正在下载 0/37 个文件")
-        self.page.wait_for_function("typeof window.clipboardChunk === 'function'")
-        request = self.page.evaluate("clipboardRequest")
-        self.assertEqual(request["body"]["fileBatch"], "remote-batch")
-        self.assertEqual(request["body"]["expectedSeq"], 71)
+        self.start_download(37, 0)
+        expect(self.stage).to_have_text("正在下载")
+        expect(self.stats).to_have_text("0/37 个文件")
         self.page.evaluate("""() => {
             clipboardChunk('{"completed":11,"total":37}\\n', false);
         }""")
-        expect(self.transfer).to_have_text("正在下载 11/37 个文件")
+        expect(self.stats).to_have_text("11/37 个文件")
         self.page.evaluate("clipboardChunk('', true)")
-        expect(self.transfer).to_have_text("文件传输未完成，请重试")
-        expect(self.transfer).to_have_attribute("data-error", "true")
+        expect(self.transfer).to_contain_text("文件传输未完成，请重试")
+        expect(self.card).to_have_attribute("data-state", "error")
+        self.action.click()
+        expect(self.transfer).to_be_hidden()
 
     def test_disconnect_aborts_upload_and_clears_status(self):
-        self.page.evaluate("clipboardStart('paste')")
-        self.page.wait_for_function("typeof window.clipboardChunk === 'function'")
+        self.start_upload()
         expect(self.transfer).to_be_visible()
         self.page.evaluate("clipboardDisconnect()")
         expect(self.transfer).to_be_hidden()
         self.assertTrue(self.page.evaluate("clipboardAborted"))
+        self.assertFalse(self.page.evaluate("hasPriorityTransfers()"))
         self.assertEqual(self.page.evaluate("clipboardCommands"), [])
+
+    def test_nested_folder_byte_progress_and_cancel_upload(self):
+        self.page.set_viewport_size({"width": 350, "height": 460})
+        self.page.evaluate("window.probeResult = {count:1, folders:1, seq:71, name:'工程资料'}")
+        self.start_upload()
+        name = "工程资料" * 30
+        self.event(scanning=True, folders=1, name=name, completed=0, total=1)
+        expect(self.stage).to_have_text("正在准备")
+        expect(self.meter).to_have_js_property("position", -1)
+        self.event(folders=1, completed=0, total=1, filesDone=1, filesTotal=22, bytes=512, totalBytes=2048)
+        expect(self.stage).to_have_text("正在上传")
+        expect(self.stats).to_have_text("1 个文件夹 · 1/22 个文件 · 512 B / 2 KiB")
+        expect(self.meter).to_have_js_property("value", 0.25)
+        expect(self.card.locator(".transfer-name")).to_have_text(name)
+        expect(self.card.locator(".transfer-percent")).to_have_text("25%")
+        expect(self.action).to_be_in_viewport()
+        self.assertFalse(self.page.evaluate("clipboardReading()"))
+        self.page.locator("#screen").focus()
+        self.action.click()
+        expect(self.page.locator("#screen")).to_be_focused()
+        expect(self.stage).to_have_text("已取消传输")
+        self.assertTrue(self.page.evaluate("clipboardAborted"))
+        self.assertFalse(self.page.evaluate("hasPriorityTransfers()"))
+        self.assertFalse(self.page.evaluate("clipboardReading()"))
+        self.assertEqual(self.page.evaluate("clipboardCommands"), [])
+
+    def test_download_empty_folder_and_paste_in_second_session(self):
+        self.start_download()
+        expect(self.card.locator(".transfer-route")).to_have_text("工作站 A → 本机")
+        self.event(name="空文件夹", completed=0, total=1, folders=1, filesTotal=0)
+        self.page.evaluate("selectOther(); clipboardStart('paste')")
+        expect(self.transfer).to_be_hidden()
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("请等复制完成")
+        self.assertEqual(self.page.evaluate("clipboardRequest.url"), "/api/host/clipboard/pull-files")
+        self.assertFalse(self.page.evaluate("clipboardReading()"))
+        self.page.evaluate("clipboardSeq = '72'")
+        self.event(done=True, count=1, folders=1, filesTotal=0, seq=72)
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("已从工作站 A")
+        expect(self.priority).to_be_visible()
+        expect(self.card.locator(".transfer-route")).to_have_text("本机 → 工作站 B")
+        self.assertEqual(self.page.evaluate("clipboardRequest.body.session"), "session-b")
+        self.page.evaluate("clipboardSelect(true)")
+        expect(self.stage).to_have_text("已复制到本机剪贴板")
+        expect(self.stats).to_have_text("1 个文件夹 · 0 个文件")
+        expect(self.card.locator(".transfer-note")).to_contain_text("Ctrl+V")
+
+    def test_waiting_paste_skips_stale_clipboard_on_failed_download(self):
+        self.start_download()
+        self.page.evaluate("selectOther(); clipboardStart('paste')")
+        self.event(done=True, skipped=True)
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("已取消粘贴")
+        self.assertEqual(self.page.evaluate("clipboardRequest.url"), "/api/host/clipboard/pull-files")
+        self.assertEqual(len(self.page.evaluate("clipboardCommands")), 1)
+        expect(self.transfer).to_be_hidden()
+
+    def test_switching_while_waiting_for_manifest_requires_original_confirmation(self):
+        self.page.evaluate("clipboardStart('copy'); selectOther(); clipboardStart('paste')")
+        self.page.evaluate("""clipboardReceive({type:"clipboard-result", id:clipboardCommands[0].id,
+                            fileBatch:"remote-batch", fileCount:1, folders:1})""")
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("请先回到工作站 A")
+        self.assertFalse(self.page.evaluate("clipboardReading()"))
+        self.assertTrue(self.page.evaluate("typeof clipboardRequest === 'undefined'"))
+        self.page.evaluate("clipboardSelect(true)")
+        expect(self.priority).to_be_visible()
+
+    def test_skipped_download_keeps_newer_clipboard(self):
+        self.start_download()
+        self.event(done=True, skipped=True)
+        expect(self.stage).to_have_text("已跳过复制")
+        expect(self.card.locator(".transfer-note")).to_contain_text("本机剪贴板已有新内容")
+        expect(self.meter).to_be_hidden()
+        self.action.click()
+        expect(self.transfer).to_be_hidden()
+
+    def test_legacy_host_preserves_file_batch_support_without_folders(self):
+        self.page.evaluate("""() => {
+            clipboardReceive({type:'capabilities',clipboard:true,clipboardFiles:true,clipboardFileBatches:true});
+            window.clipboardError = '请更新对方的邻桌后重试';
+            clipboardStart('paste');
+        }""")
+        expect(self.stage).to_have_text("复制失败")
+        expect(self.transfer).to_contain_text("请更新对方的邻桌")
+        body = self.page.evaluate("clipboardRequest.body")
+        self.assertTrue(body["useBatch"])
+        self.assertNotIn("folders", body)
+        self.action.click()
+        self.page.evaluate("clipboardStart('copy')")
+        command = self.page.evaluate("clipboardCommands.at(-1)")
+        self.assertTrue(command["fileBatches"])
+        self.assertNotIn("folders", command)
+        self.page.evaluate(
+            """id => clipboardReceive({type:'clipboard-result',id,error:'暂不支持直接复制粘贴文件夹，请选择文件'})""",
+            command["id"],
+        )
+        expect(self.transfer).to_contain_text("对方版本不支持复制文件夹")
+
+    def test_error_before_remote_manifest_is_dismissible(self):
+        self.page.evaluate("""() => {
+            clipboardStart("copy");
+            clipboardReceive({type:"clipboard-result",id:clipboardCommands.at(-1).id,fileError:true,error:"项目不可读"});
+        }""")
+        expect(self.stage).to_have_text("复制失败")
+        expect(self.transfer).to_contain_text("项目不可读")
+        expect(self.action).to_have_text("关闭")
+
+    def test_folder_upload_full_speed_after_input_only_stages_clipboard(self):
+        self.page.evaluate("""() => {
+            window.__linzhuoPlatform = "windows";
+            clipboardReceive({type:"capabilities", clipboard:true, clipboardFiles:true,
+                clipboardFileBatches:true, clipboardFolders:true, hostOS:"darwin"});
+            window.probeResult = {count:1,folders:1,name:'项目文件',seq:71};
+            clipboardStart('paste');
+        }""")
+        expect(self.priority).to_be_visible()
+        expect(self.stats).to_have_text("1 个文件夹")
+        self.assertFalse(self.page.evaluate("clipboardReading()"))
+        self.page.evaluate("clipboardInput()")
+        self.full_speed.click()
+        self.page.wait_for_function("typeof window.clipboardChunk === 'function'")
+        self.assertTrue(self.page.evaluate("clipboardRequest.body.fullSpeed"))
+        expect(self.card.locator(".transfer-note")).to_have_text("全速复制 · 完成后请手动粘贴")
+        self.event(done=True, count=1, folders=1, filesTotal=22, batch="one-folder")
+        self.page.wait_for_function("clipboardCommands.length === 1")
+        command = self.page.evaluate("clipboardCommands[0]")
+        self.assertTrue(command["clipboardOnly"])
+        self.assertEqual(command["fileCount"], 1)
+        self.page.evaluate("""id => clipboardReceive({type:"clipboard-result",id,clipboardOnly:true})""", command["id"])
+        expect(self.stage).to_have_text("已复制到对方剪贴板")
+        expect(self.stats).to_have_text("1 个文件夹 · 22 个文件")
+        expect(self.card.locator(".transfer-note")).to_contain_text("Win+V")
+
+    def test_switch_while_uploading_prevents_paste_into_unattended_session(self):
+        self.start_upload()
+        self.page.evaluate("selectOther()")
+        expect(self.transfer).to_be_hidden()
+        self.assertTrue(self.page.evaluate("hasPriorityTransfers()"))
+        self.event(done=True, batch="uploaded", count=128)
+        self.page.wait_for_function("clipboardCommands.length === 1")
+        self.assertTrue(self.page.evaluate("clipboardCommands[0].clipboardOnly"))
+        self.assertFalse(self.page.evaluate("hasPriorityTransfers()"))
+
+    def test_cancel_download_confirmation_sends_no_request(self):
+        self.prompt_download()
+        self.action.click()
+        expect(self.stage).to_have_text("已取消传输")
+        self.assertTrue(self.page.evaluate("typeof clipboardRequest === 'undefined'"))
+
+    def test_confirmation_remains_on_original_session_and_blocks_click_through(self):
+        self.prompt_download()
+        self.assertTrue(self.card.evaluate("""card => {
+            const box = card.getBoundingClientRect();
+            return card.contains(document.elementFromPoint(box.left + 6, box.top + 30));
+        }"""))
+        self.page.evaluate("selectOther(); clipboardStart('paste')")
+        expect(self.transfer).to_be_hidden()
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("请先回到工作站 A")
+        self.page.evaluate("clipboardSelect(true)")
+        expect(self.priority).to_be_visible()
+        self.page.evaluate("clipboardSeq = '72'; window.dispatchEvent(new Event('focus'))")
+        expect(self.stage).to_have_text("已跳过复制")
+        self.assertTrue(self.page.evaluate("typeof clipboardRequest === 'undefined'"))
+
+    def test_legacy_host_does_not_paste_after_input(self):
+        self.page.evaluate("""() => {
+            clipboardReceive({type:"capabilities", clipboard:true, clipboardFiles:true, clipboardFileBatches:true});
+        }""")
+        self.start_upload()
+        self.page.evaluate("clipboardInput()")
+        expect(self.stage).to_have_text("已跳过复制")
+        expect(self.card.locator(".transfer-note")).to_contain_text("对方版本不支持后台复制")
+        self.assertTrue(self.page.evaluate("clipboardAborted"))
+        self.assertEqual(self.page.evaluate("clipboardCommands"), [])
+
+    def test_new_selection_while_confirming_cancels_upload(self):
+        self.page.evaluate("clipboardStart('paste')")
+        expect(self.priority).to_be_visible()
+        self.page.evaluate("clipboardSeq = '72'")
+        self.priority.click()
+        expect(self.stage).to_have_text("已跳过复制")
+        self.assertTrue(self.page.evaluate("clipboardRequest.body.probe"))
+        self.assertTrue(self.page.evaluate("typeof window.clipboardChunk === 'undefined'"))
+        self.assertFalse(self.page.evaluate("hasPriorityTransfers()"))
+
+    def test_new_selection_while_confirming_cancels_download(self):
+        self.prompt_download()
+        self.page.evaluate("clipboardSeq = '72'")
+        self.full_speed.click()
+        expect(self.stage).to_have_text("已跳过复制")
+        self.assertTrue(self.page.evaluate("typeof clipboardRequest === 'undefined'"))
+
+    def test_large_text_preserves_chunked_transfer(self):
+        self.page.evaluate("""() => {
+            window.lanremoteClipboard = action => ({seq:"71","has-files":"0",read:"a".repeat(4194304)})[action];
+            clipboardStart('paste');
+        }""")
+        self.page.wait_for_function("clipboardCommands.length > 1")
+        self.assertTrue(self.page.evaluate("""() => clipboardCommands.every((c, i) =>
+            c.type === 'clipboard-paste-chunk' && c.id === clipboardCommands[0].id &&
+            c.seq === i && c.total === clipboardCommands.length)"""))
+        self.assertEqual(self.page.evaluate("clipboardCommands.reduce((n, c) => n + c.data.length, 0)"), 4194304)
+        expect(self.transfer).to_be_hidden()
+
+    def test_plain_text_does_not_need_confirmation(self):
+        self.page.evaluate("""() => {
+            window.lanremoteClipboard = action => ({seq:"71","has-files":"0",read:"示例文字"})[action];
+            clipboardStart('paste');
+        }""")
+        self.page.wait_for_function("clipboardCommands.length === 1")
+        self.assertEqual(self.page.evaluate("clipboardCommands[0].text"), "示例文字")
+        self.assertTrue(self.page.evaluate("typeof clipboardRequest === 'undefined'"))
+        expect(self.transfer).to_be_hidden()
+
+    def test_priority_uses_stats_deltas_and_keyboard_input_prevents_automatic_paste(self):
+        video = dict(type="inbound-rtp", kind="video", id="v", ssrc=9, timestamp=1000,
+                     packetsReceived=1000, packetsLost=80, framesDecoded=250, framesDropped=5,
+                     freezeCount=8, jitterBufferEmittedCount=100, jitterBufferDelay=12,
+                     jitterBufferMinimumDelay=2)
+
+        def sample(**counters):
+            video.update(counters)
+            self.page.evaluate("sampleClipboardQuality", video)
+            return self.page.evaluate("qualityRequests")
+
+        self.start_upload()
+        self.assertEqual(sample(), [])
+        requests = sample(timestamp=2000, packetsReceived=1220, packetsLost=83, framesDecoded=270,
+                          framesDropped=6, jitterBufferEmittedCount=160, jitterBufferDelay=21,
+                          jitterBufferMinimumDelay=5)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0]["method"], "POST")
+        self.assertEqual(requests[0]["headers"]["X-LanRemote-Desktop"], "test-key")
+        self.assertEqual(requests[0]["body"], dict(rttMs=35, bufferMs=100, received=220,
+                                                   lost=3, dropped=True, stalled=False))
+        requests = sample(timestamp=3000, packetsReceived=1280, packetsLost=82)
+        self.assertEqual(requests[1]["body"], dict(rttMs=35, bufferMs=-1, received=60,
+                                                   lost=0, dropped=False, stalled=True))
+        self.page.keyboard.press("j")
+        keys = self.page.evaluate("clipboardCommands.filter(command => command.type === 'key')")
+        self.assertEqual([(key["code"], key["down"]) for key in keys], [("KeyJ", True), ("KeyJ", False)])
+        self.event(done=True, count=128, batch="uploaded")
+        expect(self.stage).to_have_text("正在请求粘贴")
+        command = self.page.evaluate("clipboardCommands.at(-1)")
+        self.assertEqual(command["type"], "clipboard-paste-files")
+        self.assertTrue(command["clipboardOnly"])
+        self.page.evaluate("id => clipboardReceive({type:'clipboard-result',id,clipboardOnly:true})", command["id"])
+        expect(self.stage).to_have_text("已复制到对方剪贴板")
+        self.assertEqual(sample(timestamp=4000, packetsReceived=1400), requests)

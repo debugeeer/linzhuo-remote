@@ -20,6 +20,7 @@ import (
 	"lanremote/internal/capture"
 	"lanremote/internal/input"
 	"lanremote/internal/netinfo"
+	"lanremote/internal/transfer"
 )
 
 type session struct {
@@ -54,6 +55,7 @@ type session struct {
 	uploadMu        sync.Mutex
 	shared          fileShare
 	clipFiles       clipboardFileStore
+	directPace      transfer.ClipboardPacer
 	clipMu          sync.Mutex
 	clipSnapshots   map[string]uint64
 	clipSnapOrder      []string
@@ -94,6 +96,8 @@ const playoutDelayURI = "http://www.webrtc.org/experiments/rtp-hdrext/playout-de
 var playoutDelayZero = []byte{0, 0, 0}
 
 type viewerVideoStats struct {
+	received uint64
+	lost int64
 	at      time.Time
 	fps     int
 	rttMs   int
@@ -281,6 +285,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				Clipboard            bool   `json:"clipboard"`
 				ClipboardFiles       bool   `json:"clipboardFiles"`
 				ClipboardFileBatches bool   `json:"clipboardFileBatches,omitempty"`
+				ClipboardFolders     bool   `json:"clipboardFolders,omitempty"`
+				ClipboardDirect      bool   `json:"clipboardDirect,omitempty"`
 				ClipboardAnchor      bool   `json:"clipboardAnchor,omitempty"`
 				PositionedWheel      bool   `json:"positionedWheel"`
 				Files                bool   `json:"files"`
@@ -294,7 +300,14 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				LiveQuality          bool   `json:"liveQuality"`
 				ServiceMode          bool   `json:"serviceMode,omitempty"`
 				BackgroundPause      bool   `json:"backgroundPause,omitempty"`
-			}{"capabilities", clipboardEnabled, clipboardFilesEnabled, clipboardFilesEnabled, clipboardEnabled && hasSeqClipboard, true, s.host.options.approvals, s.host.options.approvals, s.audioTrack != nil, micAvailable, micDevice, micProblem, string(s.effectiveLink()), runtime.GOOS, true, capture.IsRunningAsSystem(), true}
+			}{
+				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
+				ClipboardFiles: clipboardFilesEnabled, ClipboardFileBatches: clipboardFilesEnabled, ClipboardFolders: clipboardFilesEnabled,
+				ClipboardDirect: clipboardFilesEnabled && !s.host.options.restrictedHost,
+				PositionedWheel: true, Files: s.host.options.approvals, FileReceive: s.host.options.approvals,
+				Audio: s.audioTrack != nil, Mic: micAvailable, MicDevice: micDevice, MicProblem: micProblem,
+				HostLink: string(s.effectiveLink()), HostOS: runtime.GOOS, LiveQuality: true, ServiceMode: capture.IsRunningAsSystem(), BackgroundPause: true,
+			}
 			payload, _ := json.Marshal(capabilities)
 			_ = channel.SendText(string(payload))
 			s.controlDC.Store(channel)
@@ -525,10 +538,13 @@ func (s *session) handleTelemetry(msgType string, data []byte) bool {
 	if json.Unmarshal(data, &t) != nil {
 		return true
 	}
-	s.viewerStats.Store(&viewerVideoStats{
+	viewer := &viewerVideoStats{
+		received: t.RxPkts, lost: t.Lost,
 		at: now, fps: min(max(t.FPS, 0), 240), rttMs: t.RTTMs, decMs: t.DecMs,
 		decoded: t.Decoded, freezes: t.Freezes, dropped: t.Dropped, hidden: t.Hidden || t.Paused,
-	})
+	}
+	previous := s.viewerStats.Swap(viewer)
+	s.observeDirectClipboard(previous, viewer, t.JBMs)
 	if t.Link != "" && len(t.Link) <= 16 {
 		s.viewerLink.Store(t.Link)
 	}
@@ -1336,6 +1352,7 @@ func (s *session) sendCaptureError() {
 func (s *session) close() {
 	s.cancel()
 	s.cancelClipboardCopy()
+	s.clipFiles.discardPastedBatch("")
 	s.stopAudio()
 	s.stopMic()
 	s.restoreAudioRouting()

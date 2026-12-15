@@ -105,7 +105,7 @@ func TestClipboardHTTPSStreamsAboveFormerLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyResult := clipboardResult{}
-	s.setCopiedFiles(s.ctx, &copyResult, paths, false, 0)
+	s.setCopiedFiles(s.ctx, &copyResult, paths, clipboardCopyOptions{}, 0)
 	if copyResult.Error != "" || len(copyResult.Files) != 1 {
 		t.Fatalf("clipboard copy metadata = %+v", copyResult)
 	}
@@ -227,7 +227,7 @@ func TestClipboardDownloadCancellationInterruptsWrite(t *testing.T) {
 		t.Fatalf("create source: truncate %v, close %v", err, closeErr)
 	}
 	copyResult := clipboardResult{}
-	s.setCopiedFiles(s.ctx, &copyResult, []string{path}, false, 0)
+	s.setCopiedFiles(s.ctx, &copyResult, []string{path}, clipboardCopyOptions{}, 0)
 	if copyResult.Error != "" || len(copyResult.Files) != 1 {
 		t.Fatalf("clipboard copy metadata = %+v", copyResult)
 	}
@@ -276,7 +276,7 @@ func TestClipboardManifestExceedsControlMessageLimit(t *testing.T) {
 	}
 	const count = 1200
 	result := clipboardResult{Type: "clipboard-result", ID: "copy-request"}
-	s.setCopiedFiles(s.ctx, &result, slices.Repeat([]string{path}, count), true, 0)
+	s.setCopiedFiles(s.ctx, &result, slices.Repeat([]string{path}, count), clipboardCopyOptions{FileBatches: true}, 0)
 	if result.Error != "" || result.FileCount != count || result.FileBatch == "" || len(result.Files) != 0 {
 		t.Fatalf("copy result = %+v", result)
 	}
@@ -413,13 +413,13 @@ func TestSupersededClipboardCopyCannotReplaceManifest(t *testing.T) {
 	}
 	s.clipCopyGeneration = 2
 	result := clipboardResult{}
-	if !s.setCopiedFiles(s.ctx, &result, []string{current}, true, 2) || result.FileBatch == "" {
+	if !s.setCopiedFiles(s.ctx, &result, []string{current}, clipboardCopyOptions{FileBatches: true}, 2) || result.FileBatch == "" {
 		t.Fatalf("failed to publish current batch: %+v", result)
 	}
-	if s.setCopiedFiles(s.ctx, &clipboardResult{}, []string{old}, true, 1) {
+	if s.setCopiedFiles(s.ctx, &clipboardResult{}, []string{old}, clipboardCopyOptions{FileBatches: true}, 1) {
 		t.Fatal("superseded copy registered a manifest")
 	}
-	if manifest := s.clipFiles.copiedManifest(result.FileBatch); len(manifest) != 1 || manifest[0].Name != "current.txt" {
+	if manifest, err := s.clipFiles.copiedManifest(s.ctx, result.FileBatch); err != nil || len(manifest) != 1 || manifest[0].Name != "current.txt" {
 		t.Fatalf("active manifest = %+v", manifest)
 	}
 }

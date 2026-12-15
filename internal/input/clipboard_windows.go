@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -15,13 +14,13 @@ import (
 )
 
 const (
-	cfUnicodeText  = 13
-	cfHDrop        = 15
-	gmemMoveable   = 0x0002
+	cfUnicodeText     = 13
+	cfHDrop           = 15
+	gmemMoveable      = 0x0002
 	hwndMessage       = ^uintptr(2) // HWND(-3)
 	clipboardRetry    = 15 * time.Millisecond
 	clipboardWait     = 700 * time.Millisecond
-	clipboardCopyWait = 700 * time.Millisecond
+	clipboardCopyWait = 1500 * time.Millisecond
 	clipboardSettle   = 120 * time.Millisecond
 	vkControl         = 0x11
 	vkLeftControl     = 0xa2
@@ -61,12 +60,12 @@ var (
 	globalUnlock             = clipboardKernel.NewProc("GlobalUnlock")
 	moveMemory               = clipboardKernel.NewProc("RtlMoveMemory")
 
-	clipboardOwnerClass     = [...]uint16{'S', 'T', 'A', 'T', 'I', 'C', 0}
-	clipboardGate           = make(chan struct{}, 1)
-	errClipboardNoText      = errors.New("the Windows clipboard contains no plain text")
-	errClipboardNoFiles     = errors.New("the Windows clipboard contains no files")
-	errClipboardFoldersOnly = errors.New("暂不支持直接复制粘贴文件夹，请选择文件")
-	clipboardModifiers    = [...]struct {
+	clipboardOwnerClass  = [...]uint16{'S', 'T', 'A', 'T', 'I', 'C', 0}
+	clipboardGate        = make(chan struct{}, 1)
+	errClipboardNoText   = errors.New("the Windows clipboard contains no plain text")
+	errClipboardNoFiles  = errors.New("the Windows clipboard contains no files")
+	errClipboardFileList = errors.New("剪贴板文件列表无效，请重新复制")
+	clipboardModifiers   = [...]struct {
 		code string
 		vk   uint16
 	}{
@@ -179,7 +178,7 @@ func (c *Controller) ClipboardCopy(ctx context.Context) (string, error) {
 	return text, err
 }
 
-// ClipboardReadFiles reads regular file paths currently in the Windows CF_HDROP clipboard.
+// ClipboardReadFiles reads file and folder paths from Windows CF_HDROP.
 // Returns nil, nil when the clipboard does not contain files.
 func (*Controller) ClipboardReadFiles(ctx context.Context) ([]string, error) {
 	if err := acquireWinClipboard(ctx); err != nil {
@@ -242,6 +241,29 @@ func (c *Controller) ClipboardCopyAny(ctx context.Context) (string, []string, er
 		return "", nil, err
 	}
 	return c.ClipboardWaitCopy(ctx, before)
+}
+
+// ClipboardProbe checks whether the Windows clipboard changed since knownSeq
+// without injecting any keystroke, returning files or plain text if changed.
+func (c *Controller) ClipboardProbe(ctx context.Context, knownSeq uint64) (uint64, string, []string, bool, error) {
+	cur := c.ClipboardSeq()
+	if cur == 0 || (knownSeq != 0 && cur == knownSeq) {
+		return cur, "", nil, false, nil
+	}
+	files, text, empty, err := readWinClipboardSnapshot(ctx)
+	if err != nil {
+		return cur, "", nil, false, err
+	}
+	if len(files) > 0 {
+		return cur, "", files, true, nil
+	}
+	if text != "" {
+		return cur, text, nil, true, nil
+	}
+	if empty {
+		return cur, "", nil, false, nil
+	}
+	return cur, "", nil, false, nil
 }
 
 // ClipboardBeginCopy captures the current Windows clipboard sequence number and sends Ctrl+C.
@@ -641,7 +663,7 @@ func readWinDropFiles(ctx context.Context) ([]byte, error) {
 	size, _, _ := globalSize.Call(handle)
 	headerSize := unsafe.Sizeof(dropFilesHeader{})
 	if size < headerSize+4 || size > uintptr(^uint(0)>>1) {
-		return nil, errClipboardNoFiles
+		return nil, errClipboardFileList
 	}
 	ptr, _, err := globalLock.Call(handle)
 	if ptr == 0 {
@@ -657,16 +679,18 @@ func readWinDropFiles(ctx context.Context) ([]byte, error) {
 func decodeWinDropFiles(ctx context.Context, raw []byte) ([]string, error) {
 	headerSize := unsafe.Sizeof(dropFilesHeader{})
 	if uintptr(len(raw)) < headerSize+4 {
-		return nil, errClipboardNoFiles
+		return nil, errClipboardFileList
 	}
 	header := *(*dropFilesHeader)(unsafe.Pointer(&raw[0]))
 	if offset := uintptr(header.pFiles); offset < headerSize || offset > uintptr(len(raw))-4 || offset%2 != 0 || header.fWide == 0 {
-		return nil, errClipboardNoFiles
+		return nil, errClipboardFileList
 	}
 	unitBytes := raw[header.pFiles:]
 	unitCount := len(unitBytes) / 2
 	units := unsafe.Slice((*uint16)(unsafe.Pointer(&unitBytes[0])), unitCount)
 
+	// Keep the whole selection, in order. The transfer layer checks each
+	// source after the clipboard is released, including folders and missing items.
 	var files []string
 	start := 0
 	for i := 0; i < len(units); i++ {
@@ -674,23 +698,24 @@ func decodeWinDropFiles(ctx context.Context, raw []byte) ([]string, error) {
 			continue
 		}
 		if i == start {
-			break
+			if len(files) == 0 {
+				return nil, errClipboardNoFiles
+			}
+			return files, nil
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if !validClipboardUTF16(units[start:i]) {
+			return nil, errClipboardFileList
+		}
 		path := string(utf16.Decode(units[start:i]))
+		if !filepath.IsAbs(path) {
+			return nil, errClipboardFileList
+		}
+		files = append(files, filepath.Clean(path))
 		start = i + 1
-		info, statErr := os.Stat(path)
-		if statErr != nil {
-			continue
-		}
-		if info.IsDir() || info.Mode().IsRegular() {
-			files = append(files, path)
-		}
 	}
-	if len(files) == 0 {
-		return nil, errClipboardNoFiles
-	}
-	return files, nil
+	// A missing second NUL can mean a truncated list. Never return a prefix.
+	return nil, errClipboardFileList
 }

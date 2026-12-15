@@ -5,7 +5,7 @@ import { connectDiscoveredDevice, desktopKey, initializeDesktop, rememberOwnerLi
 import { logClient } from "./logs.js";
 import {
   attachClipboard, clipboardFocusGained, clipboardFocusLost, clipboardMessage,
-  clipboardReading, clipboardShortcut, detachClipboard, noteRemoteClipboardWrite,
+  clipboardReading, clipboardShortcut, clipboardTransfers, detachClipboard, noteClipboardInput, noteRemoteClipboardWrite,
   performClipboard, readyClipboard,
 } from "./clipboard.js";
 import { attachFiles, updateFiles } from "./files.js";
@@ -1019,6 +1019,20 @@ function jitterDelayMs(current, previous, field) {
   return emitted > 0 && delay >= 0 ? Math.round(delay * 1000 / emitted) : -1;
 }
 
+// Only the visible desktop sets the shared clipboard bandwidth budget.
+// Keep at most one loopback request in flight, independent of WebRTC input.
+let clipboardQualityPending = false;
+function reportClipboardQuality(sample) {
+  if (!desktopKey || clipboardQualityPending || !clipboardTransfers()) return;
+  clipboardQualityPending = true;
+  void fetch("/api/host/clipboard/quality", {
+    method: "POST",
+    signal: timeoutSignal(2000),
+    headers: { "Content-Type": "application/json", "X-LanRemote-Desktop": desktopKey },
+    body: JSON.stringify(sample),
+  }).catch(() => {}).finally(() => { clipboardQualityPending = false; });
+}
+
 async function updateStats(session) {
   if (session.bgPaused || session.statsPending) {
     return;
@@ -1145,6 +1159,16 @@ async function updateStats(session) {
     stats.textContent = session.statsText;
     stats.hidden = !session.statsText;
     syncTelemetry(session);
+    if (session.hasFrame && !document.hidden && prev && dt > 0 && dt <= 5) {
+      reportClipboardQuality({
+        rttMs,
+        bufferMs: jbMs < 0 ? -1 : Math.max(0, jbMs - Math.max(0, jbMinMs)),
+        received: dPkts,
+        lost: Math.max(0, pktsLost - (prev.packetsLost ?? pktsLost)),
+        dropped: dropped > (prev.framesDropped ?? dropped),
+        stalled: Boolean(stalled || freezes > (prev.freezeCount ?? freezes)),
+      });
+    }
     if (stalled && cursorHidden) {
       setCursorHidden(false);
     }
@@ -1636,6 +1660,10 @@ function send(channel, message) {
   }
   try {
     channel.send(JSON.stringify(message));
+    if (message.type === "wheel" || message.type === "sas" ||
+        (message.down && (message.type === "key" || message.type === "button"))) {
+      noteClipboardInput(channel);
+    }
     return true;
   } catch {
     return false;

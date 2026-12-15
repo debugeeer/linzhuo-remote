@@ -60,7 +60,11 @@ func TestClipboardFilesAboveFormerLimit(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(fmt.Sprintf(`{"id":"accepted","size":%d}`, size))),
 		}, nil
 	})}
-	if id, err := uploadLocalClipboardFile(r, upload, invite, "session", source, ""); err != nil || id != "accepted" {
+	src, err := transfer.InspectClipboardSource(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := uploadLocalClipboardFile(r, upload, invite, "session", src, "", nil); err != nil || id != "accepted" {
 		t.Fatalf("upload returned %q, %v", id, err)
 	}
 
@@ -77,7 +81,7 @@ func TestClipboardFilesAboveFormerLimit(t *testing.T) {
 		}, nil
 	})}
 	target := filepath.Join(dir, "download.bin")
-	if err := downloadRemoteClipboardFile(r, download, invite, "session", clipboardFileItem{ID: "file", Size: size}, target); err != nil {
+	if err := downloadRemoteClipboardFile(r, download, invite, "session", clipboardFileItem{ID: "file", Size: size}, target, nil); err != nil {
 		t.Fatal(err)
 	}
 	out, err := os.Open(target)
@@ -147,7 +151,7 @@ func TestClipboardDownloadRemovesTruncatedFile(t *testing.T) {
 		}, nil
 	})}
 	target := filepath.Join(t.TempDir(), "download.bin")
-	if err := downloadRemoteClipboardFile(r, client, invite, "session", clipboardFileItem{ID: "file", Size: 20}, target); err == nil {
+	if err := downloadRemoteClipboardFile(r, client, invite, "session", clipboardFileItem{ID: "file", Size: 20}, target, nil); err == nil {
 		t.Fatal("accepted truncated download")
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {

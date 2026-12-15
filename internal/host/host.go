@@ -235,6 +235,9 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 		routes.HandleFunc("DELETE "+ClipboardUploadPath, h.clipboardDiscardBatch)
 		routes.HandleFunc("GET "+ClipboardDownloadPath, h.clipboardDownload)
 		routes.HandleFunc("GET "+ClipboardManifestPath, h.clipboardManifest)
+		routes.HandleFunc("POST "+ClipboardGrantPath, h.clipboardGrant)
+		routes.HandleFunc("GET "+ClipboardStreamPath, h.clipboardStream)
+		routes.HandleFunc("POST "+ClipboardDirectPath, h.clipboardDirect)
 	}
 	server := signaling.Server(listeners.requirePeer(routes))
 	if options.approvals || options.confirmRequests {

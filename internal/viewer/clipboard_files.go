@@ -5,13 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"lanremote/internal/host"
@@ -21,32 +20,46 @@ import (
 	"lanremote/internal/transfer"
 )
 
-type clipboardFileItem struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	RelPath string `json:"relPath,omitempty"`
-	IsDir   bool   `json:"isDir,omitempty"`
-	Size    int64  `json:"size"`
-}
+type clipboardFileItem = transfer.ClipboardItem
 
 // Clipboard transfers report file counts as they finish. Legacy shells can
 // still request an ordinary single JSON response.
 type clipboardBatchReply struct {
-	w      http.ResponseWriter
-	stream bool
-	sent   bool
+	w          http.ResponseWriter
+	stream     bool
+	sent       bool
+	state      clipboardProgress
+	nextUpdate time.Time
 }
 
-type clipboardBatchResult struct {
-	Done    bool     `json:"done,omitempty"`
-	Empty   bool     `json:"empty,omitempty"`
-	Skipped bool     `json:"skipped,omitempty"`
-	Error   string   `json:"error,omitempty"`
-	Batch   string   `json:"batch,omitempty"`
-	Files   []string `json:"files,omitempty"`
-	Count   int      `json:"count"`
-	Seq     uint64   `json:"seq"`
+type clipboardProgress transfer.ClipboardProgress
+
+func (p *clipboardProgress) include(item clipboardFileItem) error {
+	if item.RelPath != "" || item.IsDir {
+		if _, err := transfer.ValidateRelPath(item.RelPath); err != nil || item.Folder || (item.IsDir && item.Size != 0) {
+			return errors.New("远端剪贴板文件夹路径无效")
+		}
+		if item.IsDir {
+			return nil
+		}
+	}
+	files := 1
+	if item.Folder {
+		p.Folders++
+		files = item.Files
+		if item.WireSize <= item.Size || files < 0 {
+			return errors.New("文件夹清单无效，请重新复制")
+		}
+	}
+	if item.Size < 0 || item.Size > math.MaxInt64-p.TotalBytes || files > math.MaxInt-p.FilesTotal {
+		return errors.New("剪贴板文件大小或数量无效")
+	}
+	p.FilesTotal += files
+	p.TotalBytes += item.Size
+	return nil
 }
+
+type clipboardBatchResult = transfer.ClipboardBatchResult
 
 func (reply *clipboardBatchReply) event(value any) error {
 	if !reply.sent {
@@ -66,10 +79,33 @@ func (reply *clipboardBatchReply) progress(completed, total int) error {
 	if !reply.stream {
 		return nil
 	}
-	return reply.event(struct {
-		Completed int `json:"completed"`
-		Total     int `json:"total"`
-	}{completed, total})
+	reply.state.Completed, reply.state.Total = completed, total
+	reply.nextUpdate = time.Now().Add(150 * time.Millisecond)
+	return reply.event(reply.state)
+}
+
+func (reply *clipboardBatchReply) advance(bytes int64, files int) error {
+	reply.state.Bytes += bytes
+	reply.state.FilesDone += files
+	if !reply.stream || time.Now().Before(reply.nextUpdate) {
+		return nil
+	}
+	return reply.progress(reply.state.Completed, reply.state.Total)
+}
+
+func (reply *clipboardBatchReply) startItem(i, total int, item clipboardFileItem) error {
+	reply.state.Name = item.Name
+	return reply.progress(i, total)
+}
+
+func (reply *clipboardBatchReply) endItem(i, total int, item clipboardFileItem) error {
+	if !item.Folder && !item.IsDir {
+		reply.state.FilesDone++
+	}
+	if i+1 == total {
+		return reply.progress(total, total)
+	}
+	return nil
 }
 
 func (reply *clipboardBatchReply) finish(result clipboardBatchResult) error {
@@ -91,9 +127,13 @@ func (reply *clipboardBatchReply) fail(status int, message string) {
 
 func (d *desktopEndpoints) clipboardPasteFiles(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Invite   string `json:"invite"`
-		Session  string `json:"session"`
-		UseBatch bool   `json:"useBatch,omitempty"`
+		Invite      string `json:"invite"`
+		Session     string `json:"session"`
+		UseBatch    bool   `json:"useBatch,omitempty"`
+		Folders     bool   `json:"folders,omitempty"`
+		Probe       bool   `json:"probe,omitempty"`
+		FullSpeed   *bool  `json:"fullSpeed"`
+		ExpectedSeq uint64 `json:"expectedSeq,omitempty"`
 	}
 	if err := signaling.ReadJSON(w, r, &req); err != nil || req.Session == "" || len(req.Session) > 128 {
 		signaling.Error(w, http.StatusBadRequest, "远控会话信息无效")
@@ -109,30 +149,35 @@ func (d *desktopEndpoints) clipboardPasteFiles(w http.ResponseWriter, r *http.Re
 		signaling.Error(w, http.StatusInternalServerError, "无法读取本机剪贴板")
 		return
 	}
+	defer device.Close()
+	seq := device.ClipboardSeq()
 	paths, err := device.ClipboardReadFiles(r.Context())
 	if err != nil {
 		signaling.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if seq != device.ClipboardSeq() || (req.ExpectedSeq != 0 && seq != req.ExpectedSeq) {
+		signaling.Error(w, http.StatusConflict, "本机剪贴板已变化，请重新选择要复制的文件或文件夹")
+		return
+	}
+	// A probe only reads local metadata. It must never upload a payload or
+	// start a remote batch before a transfer mode has been explicitly chosen.
+	if req.Probe || req.FullSpeed == nil {
+		sources, folders, err := inspectClipboardSelection(r.Context(), paths, req.UseBatch && req.Folders)
+		if err != nil {
+			signaling.Error(w, http.StatusConflict, err.Error())
+			return
+		}
+		result := clipboardBatchResult{Count: len(paths), Empty: len(paths) == 0, Seq: seq, Folders: folders}
+		if len(sources) > 0 {
+			result.Name = sources[0].Item.Name
+		}
+		signaling.JSON(w, http.StatusOK, result)
+		return
+	}
 	reply := clipboardBatchReply{w: w, stream: r.Header.Get("Accept") == "application/x-ndjson"}
 	if len(paths) == 0 {
 		_ = reply.finish(clipboardBatchResult{Empty: true})
-		return
-	}
-	entries, err := transfer.ExpandClipboardPaths(r.Context(), paths)
-	if err != nil {
-		signaling.Error(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	hasFolder := false
-	for _, entry := range entries {
-		if entry.IsDir || strings.Contains(entry.RelPath, "/") {
-			hasFolder = true
-			break
-		}
-	}
-	if hasFolder && !req.UseBatch {
-		signaling.Error(w, http.StatusBadRequest, "对方邻桌版本过旧，请升级后再直接复制粘贴文件夹")
 		return
 	}
 
@@ -141,8 +186,14 @@ func (d *desktopEndpoints) clipboardPasteFiles(w http.ResponseWriter, r *http.Re
 		signaling.Error(w, http.StatusServiceUnavailable, "无法启动剪贴板文件传输")
 		return
 	}
-	client := peerClient(invite, 0)
-	var result clipboardBatchResult
+	sources, err := reply.prepareUpload(r.Context(), paths, req.UseBatch && req.Folders)
+	if err != nil {
+		reply.fail(http.StatusConflict, err.Error())
+		return
+	}
+	client, release := d.clipboardClient(invite, *req.FullSpeed)
+	defer release()
+	result := clipboardBatchResult{Folders: reply.state.Folders, FilesTotal: reply.state.FilesTotal}
 	if req.UseBatch {
 		result.Batch = rand.Text()
 		defer func() {
@@ -151,13 +202,13 @@ func (d *desktopEndpoints) clipboardPasteFiles(w http.ResponseWriter, r *http.Re
 			}
 		}()
 	} else {
-		result.Files = make([]string, 0, len(entries))
+		result.Files = make([]string, 0, len(paths))
 	}
-	if reply.progress(0, len(entries)) != nil {
-		return
-	}
-	for i, entry := range entries {
-		id, uploadErr := uploadLocalClipboardEntry(r, client, invite, req.Session, entry, result.Batch)
+	for i, src := range sources {
+		if reply.startItem(i, len(paths), src.Item) != nil {
+			return
+		}
+		id, uploadErr := uploadLocalClipboardFile(r, client, invite, req.Session, src, result.Batch, reply.advance)
 		if uploadErr != nil {
 			reply.fail(http.StatusBadGateway, uploadErr.Error())
 			return
@@ -165,65 +216,90 @@ func (d *desktopEndpoints) clipboardPasteFiles(w http.ResponseWriter, r *http.Re
 		if !req.UseBatch {
 			result.Files = append(result.Files, id)
 		}
-		if reply.progress(i+1, len(entries)) != nil {
+		if reply.endItem(i, len(paths), src.Item) != nil {
 			return
 		}
 	}
-	result.Count, result.Seq = len(entries), device.ClipboardSeq()
+	result.Count, result.Seq = len(paths), seq
 	if r.Context().Err() == nil && reply.finish(result) == nil {
 		result.Batch = ""
 	}
 }
 
-func uploadLocalClipboardFile(r *http.Request, client *http.Client, invite pairing.Invite, sessionID, path, batch string) (string, error) {
-	return uploadLocalClipboardEntry(r, client, invite, sessionID, transfer.ClipboardEntry{
-		Path: path,
-		Name: filepath.Base(path),
-	}, batch)
+const clipboardFolderUnsupported = "对方的邻桌版本不支持文件夹，请更新对方电脑的邻桌后重新粘贴"
+
+// Validate the entire selection before sending anything. An old host must
+// never receive just the loose files from a mixed selection.
+func inspectClipboardSelection(ctx context.Context, paths []string, allowFolders bool) ([]transfer.ClipboardSource, int, error) {
+	sources := make([]transfer.ClipboardSource, len(paths))
+	folders := 0
+	for i, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		src, err := transfer.InspectClipboardSource(path)
+		if err != nil {
+			return nil, 0, err
+		}
+		if src.Item.Folder {
+			if !allowFolders {
+				return nil, 0, errors.New(clipboardFolderUnsupported)
+			}
+			folders++
+		}
+		sources[i] = src
+	}
+	return sources, folders, nil
 }
 
-func uploadLocalClipboardEntry(r *http.Request, client *http.Client, invite pairing.Invite, sessionID string, entry transfer.ClipboardEntry, batch string) (string, error) {
-	encodedName := url.PathEscape(entry.Name)
-	if _, err := transfer.ParseName(encodedName); err != nil {
-		return "", err
+func (reply *clipboardBatchReply) prepareUpload(ctx context.Context, paths []string, allowFolders bool) ([]transfer.ClipboardSource, error) {
+	sources, folders, err := inspectClipboardSelection(ctx, paths, allowFolders)
+	if err != nil {
+		return nil, err
 	}
+	reply.state.Folders = folders
+	var totals clipboardProgress
+	for i := range sources {
+		src := &sources[i]
+		if src.Item.Folder {
+			reply.state.Scanning, reply.state.Name = true, src.Item.Name
+			if err := reply.progress(0, len(paths)); err != nil {
+				return nil, err
+			}
+			if err := src.Prepare(ctx); err != nil {
+				return nil, err
+			}
+		}
+		if err := totals.include(src.Item); err != nil {
+			return nil, err
+		}
+	}
+	reply.state = totals
+	return sources, nil
+}
+
+func uploadLocalClipboardFile(r *http.Request, client *http.Client, invite pairing.Invite, sessionID string, src transfer.ClipboardSource, batch string, progress func(int64, int) error) (string, error) {
 	streamCtx, track, stop := transfer.WithActivityTimeout(r.Context())
 	defer stop()
-
-	var (
-		body io.Reader = http.NoBody
-		size int64
-	)
-	if !entry.IsDir {
-		file, err := os.Open(entry.Path)
-		if err != nil {
-			return "", fmt.Errorf("无法读取本机文件 %s", entry.Name)
-		}
-		defer file.Close()
-		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			return "", fmt.Errorf("无法读取本机文件 %s", entry.Name)
-		}
-		size = info.Size()
-		if size > 0 {
-			body = track(io.NewSectionReader(file, 0, size))
-		}
+	reader, err := src.Open(streamCtx, progress)
+	if err != nil {
+		return "", err
+	}
+	defer reader.Close()
+	item := src.Item
+	var body io.Reader = http.NoBody
+	if item.ContentLength() > 0 {
+		body = track(reader)
 	}
 	req, err := http.NewRequestWithContext(streamCtx, http.MethodPost, "https://"+invite.Authority()+host.ClipboardUploadPath, body)
 	if err != nil {
 		return "", errors.New("被控端地址无效")
 	}
-	req.ContentLength = size
+	req.ContentLength = item.ContentLength()
 	req.Header.Set("Authorization", "Bearer "+invite.Token)
-	req.Header.Set("Content-Type", fileContentType)
+	req.Header.Set("Content-Type", item.ContentType())
 	req.Header.Set(transfer.SessionHeader, sessionID)
-	req.Header.Set(transfer.NameHeader, encodedName)
-	if entry.RelPath != "" {
-		req.Header.Set(transfer.RelPathHeader, transfer.EncodeRelPath(entry.RelPath))
-	}
-	if entry.IsDir {
-		req.Header.Set(transfer.EntryKindHeader, "dir")
-	}
+	req.Header.Set(transfer.NameHeader, url.PathEscape(item.Name))
 	if batch != "" {
 		req.Header.Set(transfer.ClipboardBatchHeader, batch)
 	}
@@ -247,7 +323,8 @@ func uploadLocalClipboardEntry(r *http.Request, client *http.Client, invite pair
 		return "", errors.New("对方未能接收剪贴板文件")
 	}
 	var meta clipboardFileItem
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&meta); err != nil || meta.ID == "" || meta.Size != size {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&meta); err != nil || meta.ID == "" || meta.Size != item.Size ||
+		meta.Folder != item.Folder || (item.Folder && (meta.Files != item.Files || meta.WireSize != item.WireSize || meta.Name != item.Name)) {
 		return "", errors.New("对方返回的文件响应无效")
 	}
 	return meta.ID, nil
@@ -270,14 +347,16 @@ func discardClipboardBatch(parent context.Context, client *http.Client, invite p
 
 func (d *desktopEndpoints) clipboardPullFiles(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Invite      string              `json:"invite"`
-		Session     string              `json:"session"`
-		Files       []clipboardFileItem `json:"files"`
-		FileBatch   string              `json:"fileBatch,omitempty"`
-		ExpectedSeq uint64              `json:"expectedSeq,omitempty"`
+		Invite        string              `json:"invite"`
+		Session       string              `json:"session"`
+		Files         []clipboardFileItem `json:"files"`
+		FileBatch     string              `json:"fileBatch,omitempty"`
+		ExpectedCount int                 `json:"expectedCount,omitempty"`
+		FullSpeed     *bool               `json:"fullSpeed"`
+		ExpectedSeq   uint64              `json:"expectedSeq,omitempty"`
 	}
 	if err := signaling.ReadJSON(w, r, &req); err != nil || req.Session == "" || len(req.Session) > 128 ||
-		len(req.FileBatch) > 128 || (req.FileBatch == "") == (len(req.Files) == 0) {
+		req.FullSpeed == nil || req.ExpectedCount < 0 || len(req.FileBatch) > 128 || (req.FileBatch == "") == (len(req.Files) == 0) {
 		signaling.Error(w, http.StatusBadRequest, "剪贴板文件请求无效")
 		return
 	}
@@ -291,29 +370,51 @@ func (d *desktopEndpoints) clipboardPullFiles(w http.ResponseWriter, r *http.Req
 		signaling.Error(w, http.StatusInternalServerError, "无法访问本机剪贴板")
 		return
 	}
+	defer device.Close()
 	controller := http.NewResponseController(w)
 	if err := controller.SetWriteDeadline(time.Time{}); err != nil {
 		signaling.Error(w, http.StatusServiceUnavailable, "无法启动剪贴板文件传输")
 		return
 	}
-	client := peerClient(invite, 0)
+	if req.ExpectedSeq != 0 && device.ClipboardSeq() != req.ExpectedSeq {
+		signaling.JSON(w, http.StatusOK, clipboardBatchResult{Skipped: true, Seq: device.ClipboardSeq()})
+		return
+	}
+	client, release := d.clipboardClient(invite, *req.FullSpeed)
+	defer release()
+	reply := clipboardBatchReply{w: w, stream: r.Header.Get("Accept") == "application/x-ndjson"}
 	items := req.Files
 	if req.FileBatch != "" {
+		reply.state.Scanning = true
+		if reply.progress(0, req.ExpectedCount) != nil {
+			return
+		}
 		items, err = fetchClipboardManifest(r, client, invite, req.Session, req.FileBatch)
 		if err != nil {
-			signaling.Error(w, http.StatusBadGateway, err.Error())
+			reply.fail(http.StatusBadGateway, err.Error())
+			return
+		}
+		reply.state.Scanning = false
+	}
+	if req.ExpectedCount > 0 && len(items) != req.ExpectedCount {
+		reply.fail(http.StatusConflict, "远端剪贴板清单不完整，请重新复制")
+		return
+	}
+	for _, item := range items {
+		if _, err := transfer.ParseName(url.PathEscape(item.Name)); err != nil || item.ID == "" || len(item.ID) > 128 ||
+			(item.Folder && req.FileBatch == "") || reply.state.include(item) != nil {
+			reply.fail(http.StatusBadRequest, "远端剪贴板文件或文件夹信息无效，请重新复制")
 			return
 		}
 	}
-	reply := clipboardBatchReply{w: w, stream: r.Header.Get("Accept") == "application/x-ndjson"}
 	cache, err := os.UserCacheDir()
 	if err != nil {
-		signaling.Error(w, http.StatusInternalServerError, "无法定位本机缓存目录")
+		reply.fail(http.StatusInternalServerError, "无法定位本机缓存目录")
 		return
 	}
 	batchDir := filepath.Join(cache, "Linzhuo", "ClipboardPull", rand.Text())
 	if err := os.MkdirAll(batchDir, 0o700); err != nil {
-		signaling.Error(w, http.StatusInternalServerError, "无法创建本机剪贴板缓存目录")
+		reply.fail(http.StatusInternalServerError, "无法创建本机剪贴板缓存目录")
 		return
 	}
 	keep := false
@@ -323,70 +424,52 @@ func (d *desktopEndpoints) clipboardPullFiles(w http.ResponseWriter, r *http.Req
 		}
 	}()
 
-	localPaths := make([]string, 0, len(items))
-	topSeen := make(map[string]struct{}, len(items))
-	addTopPath := func(p string) {
-		if _, ok := topSeen[p]; !ok {
-			topSeen[p] = struct{}{}
-			localPaths = append(localPaths, p)
-		}
-	}
-	if reply.progress(0, len(items)) != nil {
+	if err := transfer.EnsureFreeSpace(batchDir, reply.state.TotalBytes); err != nil {
+		reply.fail(http.StatusInsufficientStorage, err.Error())
 		return
 	}
+	localPaths := make([]string, 0, len(items))
+	legacyRoots := make(map[string]bool)
 	for i, item := range items {
-		safeName, err := transfer.ParseName(url.PathEscape(item.Name))
-		if err != nil || item.Size < 0 || item.ID == "" || len(item.ID) > 128 {
-			reply.fail(http.StatusBadRequest, "远端剪贴板文件信息无效")
+		if reply.startItem(i, len(items), item) != nil {
 			return
 		}
+		var target string
 		if item.RelPath != "" {
-			relPath, relErr := transfer.ValidateRelPath(item.RelPath)
-			if relErr != nil {
-				reply.fail(http.StatusBadRequest, "远端剪贴板文件夹路径无效")
-				return
-			}
-			target := filepath.Join(batchDir, filepath.FromSlash(relPath))
-			topPath := filepath.Join(batchDir, transfer.TopLevelSegment(relPath))
+			// 1.0.22 expands a directory into files and empty directories.
+			// All relative paths were validated by include before creating anything.
+			root := transfer.TopLevelSegment(item.RelPath)
+			target = filepath.Join(batchDir, "legacy", filepath.FromSlash(item.RelPath))
+			dir := filepath.Dir(target)
 			if item.IsDir {
-				if err := os.MkdirAll(target, 0o700); err != nil {
-					reply.fail(http.StatusInternalServerError, "无法创建本机剪贴板缓存目录")
-					return
-				}
-			} else {
-				if spaceErr := transfer.EnsureFreeSpace(batchDir, item.Size); spaceErr != nil {
-					reply.fail(http.StatusInsufficientStorage, spaceErr.Error())
-					return
-				}
-				if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-					reply.fail(http.StatusInternalServerError, "无法创建本机剪贴板缓存目录")
-					return
-				}
-				if err := downloadRemoteClipboardFile(r, client, invite, req.Session, item, target); err != nil {
-					reply.fail(http.StatusBadGateway, err.Error())
-					return
-				}
+				dir = target
 			}
-			addTopPath(topPath)
-		} else {
-			if spaceErr := transfer.EnsureFreeSpace(batchDir, item.Size); spaceErr != nil {
-				reply.fail(http.StatusInsufficientStorage, spaceErr.Error())
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				reply.fail(http.StatusInternalServerError, "无法创建本机剪贴板缓存目录")
 				return
 			}
+			if !legacyRoots[root] {
+				legacyRoots[root] = true
+				localPaths = append(localPaths, filepath.Join(batchDir, "legacy", root))
+				reply.state.Folders++
+			}
+		} else {
 			// Files copied from different directories may share a basename.
 			dir, err := os.MkdirTemp(batchDir, "file-")
 			if err != nil {
 				reply.fail(http.StatusInternalServerError, "无法创建本机剪贴板缓存目录")
 				return
 			}
-			target := filepath.Join(dir, safeName)
-			if err := downloadRemoteClipboardFile(r, client, invite, req.Session, item, target); err != nil {
+			target = filepath.Join(dir, item.Name)
+			localPaths = append(localPaths, target)
+		}
+		if !item.IsDir {
+			if err := downloadRemoteClipboardFile(r, client, invite, req.Session, item, target, reply.advance); err != nil {
 				reply.fail(http.StatusBadGateway, err.Error())
 				return
 			}
-			addTopPath(target)
 		}
-		if reply.progress(i+1, len(items)) != nil {
+		if reply.endItem(i, len(items), item) != nil {
 			return
 		}
 	}
@@ -402,7 +485,7 @@ func (d *desktopEndpoints) clipboardPullFiles(w http.ResponseWriter, r *http.Req
 		return
 	}
 	keep = true
-	_ = reply.finish(clipboardBatchResult{Count: len(localPaths), Seq: device.ClipboardSeq()})
+	_ = reply.finish(clipboardBatchResult{Count: len(localPaths), Seq: device.ClipboardSeq(), Folders: reply.state.Folders, FilesTotal: reply.state.FilesTotal})
 }
 
 func fetchClipboardManifest(r *http.Request, client *http.Client, invite pairing.Invite, session, batch string) ([]clipboardFileItem, error) {
@@ -424,6 +507,12 @@ func fetchClipboardManifest(r *http.Request, client *http.Client, invite pairing
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		var failure struct {
+			Error string `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&failure) == nil && failure.Error != "" {
+			return nil, errors.New(failure.Error)
+		}
 		return nil, errors.New("远端剪贴板文件列表已失效，请重新复制")
 	}
 	invalid := errors.New("远端剪贴板文件列表无效或传输中断")
@@ -448,7 +537,7 @@ func fetchClipboardManifest(r *http.Request, client *http.Client, invite pairing
 	return files, nil
 }
 
-func downloadRemoteClipboardFile(r *http.Request, client *http.Client, invite pairing.Invite, sessionID string, item clipboardFileItem, target string) error {
+func downloadRemoteClipboardFile(r *http.Request, client *http.Client, invite pairing.Invite, sessionID string, item clipboardFileItem, target string, progress func(int64, int) error) error {
 	endpoint := "https://" + invite.Authority() + host.ClipboardDownloadPath + "?id=" + url.QueryEscape(item.ID)
 	streamCtx, track, stop := transfer.WithActivityTimeout(r.Context())
 	defer stop()
@@ -477,21 +566,16 @@ func downloadRemoteClipboardFile(r *http.Request, client *http.Client, invite pa
 		}
 		return errors.New("无法下载远端剪贴板文件")
 	}
-	if resp.ContentLength != item.Size || resp.Header.Get("Content-Type") != fileContentType {
+	if resp.ContentLength != item.ContentLength() || resp.Header.Get("Content-Type") != item.ContentType() {
 		return errors.New("远端剪贴板文件信息已变化，请重新复制")
 	}
-	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	written, files, err := transfer.ReceiveClipboard(streamCtx, target, 0o600, track(resp.Body), resp.ContentLength, item.Folder, progress)
 	if err != nil {
-		return errors.New("无法在本机保存剪贴板文件")
+		return err
 	}
-	_, copyErr := io.CopyN(out, track(resp.Body), item.Size)
-	if copyErr == nil {
-		copyErr = out.Sync()
-	}
-	closeErr := out.Close()
-	if err := errors.Join(copyErr, closeErr, streamCtx.Err()); err != nil {
-		_ = os.Remove(target)
-		return errors.New("剪贴板文件下载未完成，请检查连接与磁盘空间")
+	if written != item.Size || (item.Folder && files != item.Files) {
+		_ = os.RemoveAll(target)
+		return errors.New("接收的文件与清单不一致，请重新复制")
 	}
 	return nil
 }

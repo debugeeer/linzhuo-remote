@@ -124,6 +124,28 @@ func (c *Controller) ClipboardCopy(ctx context.Context) (string, error) {
 	return text, err
 }
 
+// ClipboardProbe checks whether NSPasteboard changed since knownSeq without
+// injecting any keystroke, returning files or plain text if changed.
+func (c *Controller) ClipboardProbe(ctx context.Context, knownSeq uint64) (uint64, string, []string, bool, error) {
+	cur := c.ClipboardSeq()
+	if cur == 0 || (knownSeq != 0 && cur == knownSeq) {
+		return cur, "", nil, false, nil
+	}
+	if err := acquireMacClipboard(ctx); err != nil {
+		return cur, "", nil, false, err
+	}
+	defer releaseMacClipboard()
+	files, ferr := filterMacClipboardFiles(macPasteboardReadFiles(ctx))
+	if ferr == nil && len(files) > 0 {
+		return cur, "", files, true, nil
+	}
+	text, hasText, terr := macPasteboardReadText(ctx)
+	if terr == nil && hasText && text != "" {
+		return cur, text, nil, true, nil
+	}
+	return cur, "", nil, false, nil
+}
+
 // ClipboardReadFiles reads regular file paths currently in NSPasteboard.
 func (*Controller) ClipboardReadFiles(ctx context.Context) ([]string, error) {
 	if err := acquireMacClipboard(ctx); err != nil {

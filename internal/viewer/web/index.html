@@ -402,10 +402,44 @@
         </div>
 
         <div id="clipboard-feedback" class="toast-feedback" role="status" hidden></div>
-        <div id="clipboard-file-feedback" class="toast-feedback toast-clipboard-center" role="status" data-viewer-ui hidden>
-          <span id="clipboard-file-feedback-text" class="toast-clipboard-text"></span>
-          <button id="clipboard-file-feedback-close" class="toast-clipboard-close" type="button" title="关闭提示" aria-label="关闭提示">×</button>
-        </div>
+        <div id="clipboard-file-feedback" class="clipboard-transfers" data-viewer-ui hidden></div>
+        <template id="clipboard-selection">
+          <section class="clipboard-transfer clipboard-selection" aria-label="已选择远端文件">
+            <div class="transfer-heading">
+              <strong class="transfer-stage" role="status"></strong>
+              <button type="button" class="transfer-action">取消</button>
+            </div>
+            <bdi class="transfer-name" hidden></bdi>
+            <div class="transfer-stats"></div>
+            <div class="transfer-note"></div>
+            <button class="transfer-local" type="button">复制到主控</button>
+          </section>
+        </template>
+        <template id="clipboard-transfer">
+          <section class="clipboard-transfer" aria-label="跨设备复制">
+            <div class="transfer-heading">
+              <strong class="transfer-stage" role="status"></strong>
+              <span class="transfer-route"></span>
+              <button type="button" class="transfer-action">取消</button>
+            </div>
+            <bdi class="transfer-name" hidden></bdi>
+            <div class="transfer-meter">
+              <progress aria-label="文件传输进度"></progress>
+              <span class="transfer-rate" hidden></span>
+              <strong class="transfer-percent"></strong>
+            </div>
+            <div class="transfer-stats" hidden></div>
+            <div class="transfer-path" hidden></div>
+            <div class="transfer-note" hidden></div>
+            <div class="transfer-options" hidden>
+              <div class="transfer-warning">全速复制可能占满带宽，导致远控画面暂停</div>
+              <div class="transfer-choices">
+                <button type="button" class="transfer-priority">优先远控</button>
+                <button type="button" class="transfer-full-speed">全速复制</button>
+              </div>
+            </div>
+          </section>
+        </template>
         <div id="switch-feedback" class="switch-toast" role="status" hidden></div>
         <button id="audio-handoff" class="audio-handoff" type="button" data-viewer-ui hidden
                 title="点击将远程声音输出切换到当前正在控制的设备">

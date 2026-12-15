@@ -73,19 +73,26 @@ func decodeWinClipboard(units []uint16) (string, error) {
 		return "", errClipboardInvalid
 	}
 	units = units[:end]
-	for i := 0; i < len(units); i++ {
-		unit := units[i]
-		if unit < 0xd800 || unit > 0xdfff {
-			continue
-		}
-		if unit >= 0xdc00 || i+1 >= len(units) || units[i+1] < 0xdc00 || units[i+1] > 0xdfff {
-			return "", errClipboardInvalid
-		}
-		i++
+	if !validClipboardUTF16(units) {
+		return "", errClipboardInvalid
 	}
 	text := clipboardNewlines.Replace(string(utf16.Decode(units)))
 	if len(text) > MaxClipboardBytes {
 		return "", errClipboardTooLarge
 	}
 	return text, nil
+}
+
+func validClipboardUTF16(units []uint16) bool {
+	for i := 0; i < len(units); i++ {
+		unit := units[i]
+		if unit < 0xd800 || unit > 0xdfff {
+			continue
+		}
+		if unit >= 0xdc00 || i+1 >= len(units) || units[i+1] < 0xdc00 || units[i+1] > 0xdfff {
+			return false
+		}
+		i++
+	}
+	return true
 }

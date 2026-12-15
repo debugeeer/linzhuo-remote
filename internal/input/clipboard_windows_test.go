@@ -23,6 +23,21 @@ func TestWindowsClipboardSymbols(t *testing.T) {
 	}
 }
 
+func TestWindowsSendInputABI(t *testing.T) {
+	// WinUser.h: INPUT aligns its union and ULONG_PTR to the pointer size.
+	var packet winInput
+	var key winKeyboardInput
+	wantSize, wantUnion, wantMouseExtra, wantKeyExtra := uintptr(28), uintptr(4), uintptr(20), uintptr(12)
+	if unsafe.Sizeof(uintptr(0)) == 8 {
+		wantSize, wantUnion, wantMouseExtra, wantKeyExtra = 40, 8, 24, 16
+	}
+	if unsafe.Sizeof(packet) != wantSize || unsafe.Offsetof(packet.data) != wantUnion ||
+		unsafe.Offsetof(packet.data.extraInfo) != wantMouseExtra || unsafe.Offsetof(key.extraInfo) != wantKeyExtra {
+		t.Fatalf("unexpected INPUT layout: size=%d union=%d mouseExtra=%d keyExtra=%d",
+			unsafe.Sizeof(packet), unsafe.Offsetof(packet.data), unsafe.Offsetof(packet.data.extraInfo), unsafe.Offsetof(key.extraInfo))
+	}
+}
+
 func TestClipboardChordKeepsHeldControl(t *testing.T) {
 	for _, ctrlHeld := range []bool{true, false} {
 		packets := winClipboardChord(vkC, ctrlHeld)
@@ -126,4 +141,47 @@ func TestWinDropFilesRoundTripAboveFormerCountLimit(t *testing.T) {
 	if err != nil || !slices.Equal(got, paths) {
 		t.Fatalf("decoded %d of %d clipboard paths: %v", len(got), len(paths), err)
 	}
+}
+
+func TestWinDropFilesKeepFoldersAndMixedSelection(t *testing.T) {
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "资料 📁")
+	file := filepath.Join(dir, "说明.txt")
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, paths := range [][]string{
+		{folder},
+		{file, folder, filepath.Join(dir, "已移动")},
+	} {
+		raw, err := encodeWinDropFiles(paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := decodeWinDropFiles(context.Background(), raw)
+		if err != nil || !slices.Equal(got, paths) {
+			t.Fatalf("clipboard selection = %q, %v, want %q", got, err, paths)
+		}
+	}
+}
+
+func TestWinDropFilesRejectPartialSelection(t *testing.T) {
+	raw, err := encodeWinDropFiles([]string{t.TempDir(), t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertInvalid := func(data []byte) {
+		t.Helper()
+		if got, err := decodeWinDropFiles(context.Background(), data); err != errClipboardFileList || got != nil {
+			t.Fatalf("expected invalid list, got %q, %v", got, err)
+		}
+	}
+	assertInvalid(raw[:len(raw)-2])
+	assertInvalid(raw[:len(raw)-6])
+	// A lone high surrogate must not be replaced by U+FFFD in the source path.
+	raw[len(raw)-6], raw[len(raw)-5] = 0, 0xd8
+	assertInvalid(raw)
 }

@@ -26,23 +26,15 @@ const (
 	ClipboardManifestPath = "/files/clipboard/manifest"
 )
 
-type clipboardFileMeta struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	RelPath string `json:"relPath,omitempty"`
-	IsDir   bool   `json:"isDir,omitempty"`
-	Size    int64  `json:"size"`
-}
-
-type copiedClipboardFile struct {
-	meta clipboardFileMeta
-	path string
-}
+type clipboardFileMeta = transfer.ClipboardItem
 
 type clipboardCopiedBatch struct {
 	id       string
-	files    map[string]copiedClipboardFile
+	files    map[string]transfer.ClipboardSource
 	manifest []clipboardFileMeta
+	folders  int
+	scanning bool
+	prepared bool
 }
 
 type clipboardPasteBatch struct {
@@ -62,6 +54,7 @@ type clipboardFileStore struct {
 	pasted  map[string]string
 	pasting *clipboardPasteBatch
 	copied  *clipboardCopiedBatch
+	direct  *clipboardStreamGrant
 }
 
 func (s *clipboardFileStore) addPasted(path string) string {
@@ -120,10 +113,14 @@ func (s *clipboardFileStore) beginPasteUpload(ctx context.Context, id string) (*
 
 func (s *clipboardFileStore) finishPasteUpload(batch *clipboardPasteBatch, topPath string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.pasting != batch {
+		s.mu.Unlock()
+		// A discard during upload leaves cleanup to this handler, once all
+		// staging file handles have closed (required on Windows).
+		batch.discard()
 		return false
 	}
+	defer s.mu.Unlock()
 	batch.uploading = false
 	if batch.ctx.Err() != nil || topPath == "" {
 		return false
@@ -160,7 +157,12 @@ func (s *clipboardFileStore) discardPastedBatch(id string) {
 		return
 	}
 	s.pasting = nil
+	uploading := batch.uploading
 	s.mu.Unlock()
+	if uploading {
+		batch.cancel()
+		return
+	}
 	batch.discard()
 }
 
@@ -175,14 +177,14 @@ func (batch *clipboardPasteBatch) discard() {
 	}
 }
 
-func prepareClipboardCopy(ctx context.Context, paths []string) (*clipboardCopiedBatch, error) {
+func prepareLegacyClipboardCopy(ctx context.Context, paths []string) (*clipboardCopiedBatch, error) {
 	entries, err := transfer.ExpandClipboardPaths(ctx, paths)
 	if err != nil {
 		return nil, err
 	}
 	batch := &clipboardCopiedBatch{
 		id:       rand.Text(),
-		files:    make(map[string]copiedClipboardFile, len(entries)),
+		files:    make(map[string]transfer.ClipboardSource, len(entries)),
 		manifest: make([]clipboardFileMeta, 0, len(entries)),
 	}
 	for _, entry := range entries {
@@ -198,7 +200,49 @@ func prepareClipboardCopy(ctx context.Context, paths []string) (*clipboardCopied
 			Size:    entry.Size,
 		}
 		batch.manifest = append(batch.manifest, meta)
-		batch.files[id] = copiedClipboardFile{meta: meta, path: entry.Path}
+		if !entry.IsDir {
+			source, err := transfer.InspectClipboardSource(entry.Path)
+			if err != nil {
+				return nil, err
+			}
+			if source.Item.Folder || source.Item.Size != entry.Size {
+				return nil, errors.New("文件状态已变化，请重新复制")
+			}
+			source.Item = meta
+			batch.files[id] = source
+		}
+	}
+	if len(batch.manifest) == 0 {
+		return nil, errors.New("未找到可复制的文件或文件夹")
+	}
+	return batch, nil
+}
+
+func prepareClipboardCopy(ctx context.Context, paths []string, folders bool) (*clipboardCopiedBatch, error) {
+	// 1.0.22 viewers expect separate file and empty-directory entries.
+	if !folders {
+		return prepareLegacyClipboardCopy(ctx, paths)
+	}
+	batch := &clipboardCopiedBatch{
+		id:       rand.Text(),
+		files:    make(map[string]transfer.ClipboardSource, len(paths)),
+		manifest: make([]clipboardFileMeta, 0, len(paths)),
+	}
+	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		source, err := transfer.InspectClipboardSource(p)
+		if err != nil {
+			return nil, err
+		}
+		id := rand.Text()
+		source.Item.ID = id
+		if source.Item.Folder {
+			batch.folders++
+		}
+		batch.manifest = append(batch.manifest, source.Item)
+		batch.files[id] = source
 	}
 	if len(batch.manifest) == 0 {
 		return nil, errors.New("未找到可复制的文件或文件夹")
@@ -208,24 +252,63 @@ func prepareClipboardCopy(ctx context.Context, paths []string) (*clipboardCopied
 
 func (s *clipboardFileStore) setCopied(batch *clipboardCopiedBatch) {
 	s.mu.Lock()
+	if s.direct != nil && s.direct.cancel != nil {
+		s.direct.cancel()
+	}
+	s.direct = nil
 	s.copied = batch
 	s.mu.Unlock()
 }
 
-func (s *clipboardFileStore) copiedManifest(id string) []clipboardFileMeta {
+// Scan on the HTTPS request, outside both the clipboard lock and the
+// control channel. Never publish a partial or superseded directory plan.
+func (s *clipboardFileStore) copiedManifest(ctx context.Context, id string) ([]clipboardFileMeta, error) {
+	s.mu.Lock()
+	batch := s.copied
+	if batch == nil || id != batch.id {
+		s.mu.Unlock()
+		return nil, nil
+	}
+	if batch.folders == 0 || batch.prepared {
+		s.mu.Unlock()
+		return batch.manifest, nil
+	}
+	if batch.scanning {
+		s.mu.Unlock()
+		return nil, errors.New("正在读取文件夹清单，请稍后重试")
+	}
+	batch.scanning = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		batch.scanning = false
+		s.mu.Unlock()
+	}()
+
+	files := make(map[string]transfer.ClipboardSource, len(batch.files))
+	manifest := make([]clipboardFileMeta, 0, len(batch.manifest))
+	for _, item := range batch.manifest {
+		src := batch.files[item.ID]
+		if err := src.Prepare(ctx); err != nil {
+			return nil, err
+		}
+		files[item.ID] = src
+		manifest = append(manifest, src.Item)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.copied == nil || id != s.copied.id {
-		return nil
+	if s.copied != batch || ctx.Err() != nil {
+		return nil, nil
 	}
-	return s.copied.manifest
+	batch.manifest, batch.files, batch.prepared = manifest, files, true
+	return manifest, nil
 }
 
-func (s *clipboardFileStore) getCopied(id string) (copiedClipboardFile, bool) {
+func (s *clipboardFileStore) getCopied(id string) (transfer.ClipboardSource, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.copied == nil {
-		return copiedClipboardFile{}, false
+		return transfer.ClipboardSource{}, false
 	}
 	entry, ok := s.copied.files[id]
 	return entry, ok
@@ -296,7 +379,8 @@ func (h *host) clipboardUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	contentType, _, typeErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if typeErr != nil || contentType != sharedMediaType {
+	folder := contentType == transfer.FolderContentType
+	if typeErr != nil || (!folder && contentType != sharedMediaType) {
 		signaling.Error(w, http.StatusUnsupportedMediaType, "剪贴板文件传输请求格式无效")
 		return
 	}
@@ -318,6 +402,10 @@ func (h *host) clipboardUpload(w http.ResponseWriter, r *http.Request) {
 		relPath = name
 	}
 	batchID := r.Header.Get(transfer.ClipboardBatchHeader)
+	if folder && (batchID == "" || relPath != "" || isDir) {
+		signaling.Error(w, http.StatusBadRequest, "剪贴板文件夹传输格式无效")
+		return
+	}
 	if batchID != "" && !validClipboardID(batchID) {
 		signaling.Error(w, http.StatusBadRequest, "剪贴板传输批次无效")
 		return
@@ -389,18 +477,19 @@ func (h *host) clipboardUpload(w http.ResponseWriter, r *http.Request) {
 			topPath = target
 		}
 	}
-	keep := false
+	keep, created := false, false
 	defer func() {
 		if !keep {
 			if ownedDir {
 				_ = os.RemoveAll(dir)
-			} else if target != "" && !isDir {
+			} else if created {
 				_ = os.Remove(target)
 			}
 		}
 	}()
 
 	var written int64
+	var count int
 	if isDir {
 		if err := os.MkdirAll(target, dirMode); err != nil {
 			signaling.Error(w, http.StatusInternalServerError, "无法创建剪贴板文件夹")
@@ -415,21 +504,15 @@ func (h *host) clipboardUpload(w http.ResponseWriter, r *http.Request) {
 			signaling.Error(w, http.StatusInternalServerError, "无法创建剪贴板子目录")
 			return
 		}
-		file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
+		written, count, err = transfer.ReceiveClipboard(streamCtx, target, fileMode, track(r.Body), r.ContentLength, folder, nil)
 		if err != nil {
-			signaling.Error(w, http.StatusInternalServerError, "无法保存剪贴板文件")
+			signaling.Error(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		var copyErr error
-		written, copyErr = io.CopyN(file, track(r.Body), r.ContentLength)
-		if copyErr == nil {
-			copyErr = file.Sync()
-		}
-		closeErr := file.Close()
-		if err := errors.Join(copyErr, closeErr, streamCtx.Err(), r.Context().Err()); err != nil {
-			signaling.Error(w, http.StatusBadRequest, "剪贴板文件传输未完成，请检查连接与磁盘空间")
-			return
-		}
+		created = true
+	}
+	if streamCtx.Err() != nil || r.Context().Err() != nil {
+		return
 	}
 	_ = controller.SetWriteDeadline(time.Now().Add(20 * time.Second))
 	var id string
@@ -445,13 +528,11 @@ func (h *host) clipboardUpload(w http.ResponseWriter, r *http.Request) {
 		id = rand.Text()
 	}
 	keep = true
-	signaling.JSON(w, http.StatusOK, clipboardFileMeta{
-		ID:      id,
-		Name:    name,
-		RelPath: relPath,
-		IsDir:   isDir,
-		Size:    written,
-	})
+	meta := clipboardFileMeta{ID: id, Name: name, Size: written, RelPath: relPath, IsDir: isDir}
+	if folder {
+		meta.Folder, meta.Files, meta.WireSize = true, count, r.ContentLength
+	}
+	signaling.JSON(w, http.StatusOK, meta)
 }
 
 func (h *host) clipboardDiscardBatch(w http.ResponseWriter, r *http.Request) {
@@ -474,11 +555,6 @@ func (h *host) clipboardManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.URL.Query().Get("batch")
-	manifest := s.clipFiles.copiedManifest(id)
-	if len(manifest) == 0 {
-		signaling.Error(w, http.StatusNotFound, "这批剪贴板文件已过期，请重新复制")
-		return
-	}
 	controller := http.NewResponseController(w)
 	now := time.Now()
 	if err := controller.SetWriteDeadline(now.Add(transfer.Timeout)); err != nil {
@@ -486,6 +562,19 @@ func (h *host) clipboardManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer interruptFileIO(s.ctx, controller.SetWriteDeadline)()
+	ctx, cancel := context.WithTimeout(r.Context(), transfer.Timeout)
+	defer cancel()
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	manifest, err := s.clipFiles.copiedManifest(ctx, id)
+	if err != nil {
+		signaling.Error(w, http.StatusConflict, err.Error())
+		return
+	}
+	if len(manifest) == 0 {
+		signaling.Error(w, http.StatusNotFound, "这批剪贴板文件已过期，请重新复制")
+		return
+	}
 	refreshAt := now.Add(time.Second)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -526,17 +615,6 @@ func (h *host) clipboardDownload(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusNotFound, "剪贴板文件已过期，请重新复制")
 		return
 	}
-	file, err := os.Open(entry.path)
-	if err != nil {
-		signaling.Error(w, http.StatusNotFound, "无法读取被控端剪贴板文件")
-		return
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != entry.meta.Size {
-		signaling.Error(w, http.StatusBadRequest, "文件状态已变化，请重新复制")
-		return
-	}
 	controller := http.NewResponseController(w)
 	if controller.SetWriteDeadline(time.Time{}) != nil {
 		signaling.Error(w, http.StatusServiceUnavailable, "无法发送剪贴板文件")
@@ -545,9 +623,15 @@ func (h *host) clipboardDownload(w http.ResponseWriter, r *http.Request) {
 	streamCtx, track, stop := transfer.WithActivityTimeout(s.ctx)
 	defer stop()
 	defer interruptFileIO(streamCtx, controller.SetWriteDeadline)()
+	reader, err := entry.Open(streamCtx, nil)
+	if err != nil {
+		signaling.Error(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer reader.Close()
 
-	w.Header().Set("Content-Type", sharedMediaType)
-	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	w.Header().Set("Content-Type", entry.Item.ContentType())
+	w.Header().Set("Content-Length", strconv.FormatInt(entry.Item.ContentLength(), 10))
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.CopyN(w, track(file), info.Size())
+	_, _ = io.CopyN(w, track(reader), entry.Item.ContentLength())
 }

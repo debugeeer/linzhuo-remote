@@ -13,6 +13,7 @@ import (
 	"lanremote/internal/diag"
 	"lanremote/internal/host"
 	"lanremote/internal/signaling"
+	"lanremote/internal/transfer"
 )
 
 // DesktopOptions configures optional platform integrations for StartDesktopWithOptions.
@@ -66,9 +67,10 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 }
 
 type desktopEndpoints struct {
-	key          string
-	host         *host.Desktop
-	linuxDesktop bool
+	clipboardPace transfer.ClipboardPacer
+	key           string
+	host          *host.Desktop
+	linuxDesktop  bool
 }
 
 func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
@@ -96,6 +98,8 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 	routes.HandleFunc("POST /api/host/files/share", d.authorized(origin, d.host.ShareFile))
 	routes.HandleFunc("POST /api/host/clipboard/paste-files", d.authorized(origin, d.clipboardPasteFiles))
 	routes.HandleFunc("POST /api/host/clipboard/pull-files", d.authorized(origin, d.clipboardPullFiles))
+	routes.HandleFunc("POST /api/host/clipboard/quality", d.authorized(origin, d.clipboardQuality))
+	routes.HandleFunc("POST /api/host/clipboard/direct-files", d.authorized(origin, d.clipboardDirectFiles))
 	routes.HandleFunc("GET /api/host/sync-update", d.authorized(origin, d.syncUpdateStatus))
 	routes.HandleFunc("POST /api/host/sync-update", d.authorized(origin, d.syncUpdateTrigger))
 	routes.HandleFunc("POST /api/host/mic/install", d.authorized(origin, d.installVirtualMic))
