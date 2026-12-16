@@ -559,6 +559,9 @@ function receiveResult(context, message) {
       resolve(message);
       return;
     }
+    if (typeof message.seq === "number" && message.seq > 0) {
+      context.baselineSeq = message.seq;
+    }
     if (typeof message.error === "string" && message.error) {
       finishPaste(context, pasteJob, message.error, true);
       return;
@@ -583,6 +586,9 @@ function receiveResult(context, message) {
     readJob.posted = false;
     clearTimeout(readJob.timer);
     context.readJob = null;
+    if (typeof message.seq === "number" && message.seq > 0) {
+      context.baselineSeq = message.seq;
+    }
     if (typeof message.error === "string" && message.error) {
       readJob.reject(new Error(message.error));
     } else if (typeof message.text === "string") {
@@ -791,10 +797,82 @@ function probeRemoteClipboard(context, seqOnly = false) {
   });
 }
 
+function syncRemoteOnLeave(ctx) {
+  if (!ctx || !ctx.supported || !ctx.ready || !ctx.anchorSupported ||
+      ctx.channel.readyState !== "open" || ctx.baselineSeq === null ||
+      ctx.copyJob || ctx.pasteJob) {
+    return;
+  }
+  const promise = (async () => {
+    const seqBefore = await readLocalSeq();
+    ctx.localSeqAtLeave = seqBefore;
+    const probed = await probeRemoteClipboard(ctx, false);
+    if (!probed || probed.unchanged || probed.error) {
+      return;
+    }
+    if (desktopKey && ctx.session?.id && typeof probed.fileBatch === "string" && probed.fileBatch &&
+        Number.isSafeInteger(probed.fileCount) && probed.fileCount > 0) {
+      const currentSeq = await readLocalSeq();
+      if (seqBefore !== null && currentSeq !== null && currentSeq !== seqBefore) {
+        return;
+      }
+      const element = selectionTemplate.content.firstElementChild.cloneNode(true);
+      const selection = {
+        source: ctx,
+        sourceSession: ctx.session.id,
+        sourceInvite: ctx.session.invite,
+        sourceName: ctx.session.name || "来源电脑",
+        fileBatch: probed.fileBatch,
+        count: probed.fileCount,
+        folders: probed.folders,
+        name: probed.name,
+        seqPromise: Promise.resolve(seqBefore),
+        element,
+      };
+      selectedRemote = selection;
+      invalidSelection = null;
+      logClient("clipboard", `检测到离开设备时剪贴板新文件 count=${selection.count} folders=${selection.folders || 0}`, ctx.session?.name || "");
+      return;
+    }
+    if (typeof probed.text === "string" && probed.text) {
+      const currentSeq = await readLocalSeq();
+      if (seqBefore !== null && currentSeq !== null && currentSeq !== seqBefore) {
+        return;
+      }
+      if (hasNativeBridge()) {
+        await window.lanremoteClipboard("write", probed.text, desktopKey).catch(() => {});
+        const afterSeq = await readLocalSeq();
+        if (afterSeq !== null) {
+          ctx.consumedLocalSeq = afterSeq;
+          ctx.anchoredLocalSeq = afterSeq;
+          ctx.hasPendingLocalPaste = false;
+          ctx.anchorId = "";
+          ctx.localSeqAtLeave = afterSeq;
+        }
+      } else {
+        await navigator.clipboard.writeText(probed.text).catch(() => {});
+        ctx.consumedLocalText = probed.text;
+      }
+      if (selectedRemote) forgetSelection();
+      if (clipboard && clipboard !== ctx) {
+        clipboard.needsLocalCheck = true;
+        clipboard.hasPendingLocalPaste = true;
+      }
+      logClient("clipboard", `检测到离开设备时剪贴板新文本 len=${probed.text.length}`, ctx.session?.name || "");
+    }
+  })().finally(() => {
+    if (ctx.leaveProbePromise === promise) {
+      ctx.leaveProbePromise = null;
+    }
+  });
+  ctx.leaveProbePromise = promise;
+}
+
 export function attachClipboard(channel, session = null) {
   if (clipboard && clipboard.channel !== channel) {
     noteClipboardInput(clipboard.channel);
     previousRemote = clipboard;
+    syncRemoteOnLeave(previousRemote);
   }
   if (!channel) {
     if (clipboard) {
@@ -825,6 +903,8 @@ export function attachClipboard(channel, session = null) {
       copyJob: null,
       probeJob: null,
       baselineSeq: null,
+      leaveProbePromise: null,
+      localSeqAtLeave: null,
       consumedLocalSeq: null,
       anchoredLocalSeq: null,
       anchorId: "",
@@ -923,8 +1003,13 @@ export function readyClipboard(channel, ready = true) {
       pending.reject(new Error("远程连接已断开"));
     }
     if (ctx.copyJob) finishCopy(ctx, ctx.copyJob, "连接中断，复制已取消", true);
-  } else if (ctx === clipboard && ctx.captured && ctx.supported && ctx.needsLocalCheck) {
-    clipboardFocusGained();
+  } else {
+    if (ctx === clipboard && ctx.captured && ctx.supported && ctx.needsLocalCheck) {
+      clipboardFocusGained();
+    }
+    if (ctx.anchorSupported && ctx.baselineSeq === null) {
+      void probeRemoteClipboard(ctx, true);
+    }
   }
 }
 
@@ -999,6 +1084,7 @@ export function clipboardFocusLost() {
   ctx.captured = false;
   ctx.needsLocalCheck = true;
   if (ctx.pasteJob?.direct) noteClipboardInput(ctx.channel);
+  syncRemoteOnLeave(ctx);
 }
 
 export function noteRemoteClipboardWrite() {
@@ -1356,6 +1442,13 @@ async function performPaste(context, onRemotePasteFallback) {
   }
   job.timer = setTimeout(() => finishPaste(context, job, "剪贴板操作超时，请重试", true), 6000);
 
+  if (previousRemote && previousRemote !== context && previousRemote.leaveProbePromise) {
+    await previousRemote.leaveProbePromise;
+    if (!currentPasteJob(context, job)) {
+      return;
+    }
+  }
+
   if (context.localCheckPromise) {
     await context.localCheckPromise;
     if (!currentPasteJob(context, job)) {
@@ -1372,7 +1465,7 @@ async function performPaste(context, onRemotePasteFallback) {
     return;
   }
   job.localSeq = localSeq;
-  const selection = copied?.selection || selectedAtStart;
+  const selection = copied?.selection || selectedRemote || selectedAtStart;
   if (selection && selection !== selectedRemote) {
     finishPaste(context, job, "选择已更改，请重新粘贴");
     return;
@@ -1414,7 +1507,8 @@ async function performPaste(context, onRemotePasteFallback) {
 
   if (!selection && !job.direct && previousRemote && previousRemote !== context &&
       previousRemote.ready && previousRemote.anchorSupported && previousRemote.channel.readyState === "open" &&
-      previousRemote.baselineSeq !== null && (localSeq === null || localSeq === context.consumedLocalSeq)) {
+      previousRemote.baselineSeq !== null &&
+      (localSeq === null || localSeq === context.consumedLocalSeq || localSeq === previousRemote.localSeqAtLeave)) {
     const probed = await probeRemoteClipboard(previousRemote, false);
     if (!currentPasteJob(context, job)) return;
     if (probed && !probed.unchanged && !probed.error) {
@@ -1463,9 +1557,11 @@ async function performPaste(context, onRemotePasteFallback) {
     return;
   }
 
-  const anchor = context.anchorSupported && (localSeq === null || localSeq === context.anchoredLocalSeq)
-    ? context.anchorId
-    : "";
+  const anchor = typeof job.probedText === "string"
+    ? ""
+    : (context.anchorSupported && (localSeq === null || localSeq === context.anchoredLocalSeq)
+      ? context.anchorId
+      : "");
 
   const request = { type: "clipboard-paste", id: job.id };
   if (anchor) {
@@ -1497,7 +1593,7 @@ async function performPaste(context, onRemotePasteFallback) {
       finishPaste(context, job, error?.message || "局域网直传失败", true);
       return;
     }
-  } else if (desktopKey && context.session?.id && await localHasFiles(context.filesSupported)) {
+  } else if (typeof job.probedText !== "string" && desktopKey && context.session?.id && await localHasFiles(context.filesSupported)) {
     if (!currentPasteJob(context, job)) {
       return;
     }

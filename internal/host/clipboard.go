@@ -455,6 +455,9 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			break
 		}
 		err = device.ClipboardPaste(ctx, *request.Text)
+		if err == nil && hasSeq {
+			result.Seq = seqDev.ClipboardSeq()
+		}
 	case "clipboard-paste-files":
 		s.cancelClipboardCopy()
 		if !allowFiles {
@@ -516,6 +519,9 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			result.ClipboardOnly = err == nil
 		} else {
 			err = fileDev.ClipboardPasteFiles(ctx, paths)
+		}
+		if err == nil && hasSeq {
+			result.Seq = seqDev.ClipboardSeq()
 		}
 	case "clipboard-copy":
 		s.cancelClipboardCopy()
