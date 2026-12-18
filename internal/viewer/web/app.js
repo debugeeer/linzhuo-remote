@@ -820,6 +820,7 @@ function syncSessionVisibility() {
       if (s.bgPaused) {
         s.bgPaused = false;
         applyLowLatencyReceiverHints(s.videoReceiver);
+        applyLowLatencyReceiverHints(s.audioReceiver);
         send(s.control, { type: "visibility", hidden: false });
         logClient("visibility", "resumed after background pause", s.name);
       }
@@ -1105,6 +1106,11 @@ async function updateStats(session) {
 
   const proto = (localCand?.protocol || "udp").toUpperCase();
   const rttMs = Number.isFinite(pair?.currentRoundTripTime) ? Math.round(pair.currentRoundTripTime * 1000) : -1;
+  if (session.audioReceiver && audioJbMs >= 80 && rttMs >= 0 && rttMs <= 25 &&
+      (!session.lastAudioHintAt || now - session.lastAudioHintAt >= 10000)) {
+    session.lastAudioHintAt = now;
+    applyLowLatencyReceiverHints(session.audioReceiver);
+  }
   const res = session.video.videoWidth && session.video.videoHeight
     ? `${session.video.videoWidth}×${session.video.videoHeight}`
     : "等待画面";
@@ -1287,6 +1293,7 @@ function monitorSession(session) {
       applyLowLatencyReceiverHints(event.receiver);
     }
     if (event.track.kind === "audio") {
+      session.audioReceiver = event.receiver || null;
       receiveAudio(session, event.track, event.receiver);
     } else if (event.track.kind === "video") {
       session.videoReceiver = event.receiver || null;

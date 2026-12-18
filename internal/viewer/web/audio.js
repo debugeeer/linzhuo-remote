@@ -224,6 +224,22 @@ function send(context, enabled) {
   return sendControl(context, enabled ? "audio-start" : "audio-stop");
 }
 
+function applyLowLatencyAudioHints(receiver) {
+  if (!receiver) {
+    return;
+  }
+  try {
+    if ("playoutDelayHint" in receiver) {
+      receiver.playoutDelayHint = 0;
+    }
+    if ("jitterBufferTarget" in receiver) {
+      receiver.jitterBufferTarget = 0;
+    }
+  } catch {
+    // Ignore unsupported low-latency receiver hints.
+  }
+}
+
 function pausePlayer(context) {
   context.player.muted = true;
   context.player.pause();
@@ -256,6 +272,7 @@ function setSessionAudio(context, enabled, userInitiated = false) {
   }
   if (context.enabled === enabled) {
     if (enabled) {
+      applyLowLatencyAudioHints(context.audioReceiver);
       context.player.muted = false;
       playPlayer(context);
     }
@@ -278,6 +295,7 @@ function setSessionAudio(context, enabled, userInitiated = false) {
   context.enabled = enabled;
   context.revision++;
   if (enabled) {
+    applyLowLatencyAudioHints(context.audioReceiver);
     context.player.muted = false;
     playPlayer(context);
   } else {
@@ -733,6 +751,7 @@ export function receiveAudio(session, track, receiver = null) {
   }
   if (receiver) {
     ctx.audioReceiver = receiver;
+    applyLowLatencyAudioHints(receiver);
   }
   ctx.player.srcObject = new MediaStream([track]);
   track.addEventListener?.("unmute", () => {

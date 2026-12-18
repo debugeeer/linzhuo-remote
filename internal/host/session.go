@@ -1002,10 +1002,7 @@ func (s *session) run(config capture.Config) {
 		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 			now := time.Now()
 			wired := s.effectiveLink() == netinfo.Wired && !s.usesPacedLink()
-			smooth := config.Width >= 2560 || config.Height >= 1440
-			if report := s.viewerBuffer.Load(); report.fresh(now) && report.smooth {
-				smooth = true
-			}
+			smooth := shouldUseSmoothWiFiPacing(config.Width, config.Height, s.viewerBuffer.Load(), now, false, -1)
 			congested := !wired && now.Before(congestedUntil)
 			pacer.configureLink(wired, smooth, congested)
 		}
@@ -1125,9 +1122,7 @@ func (s *session) run(config capture.Config) {
 				}
 				if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 					report := s.viewerBuffer.Load()
-					smooth := (report.fresh(now) && report.smooth) ||
-						config.Width >= 2560 || config.Height >= 1440 ||
-						curNack > prevNack
+					smooth := shouldUseSmoothWiFiPacing(config.Width, config.Height, report, now, curNack > prevNack, rttMs)
 					wired := s.effectiveLink() == netinfo.Wired && !s.usesPacedLink()
 					if !wired && (curNack > prevNack || loss >= 0.03 || rttMs >= 200) {
 						congestedUntil = now.Add(8 * time.Second)

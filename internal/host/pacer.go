@@ -79,6 +79,18 @@ func nextBufferPacing(prev *bufferPacingReport, now time.Time, actual, minimum i
 	return &bufferPacingReport{at: now, ms: delay, smooth: smooth}
 }
 
+// shouldUseSmoothWiFiPacing enables fine-grained 4-packet/ms pacing only when
+// 4K IDR bursts need proactive protection or the viewer reports active loss,
+// high RTT, or sustained jitter-buffer inflation. Healthy 2.5K/1080p Wi-Fi
+// stays on the standard Wi-Fi pacer (25-packet initial burst) so normal
+// P-frames leave immediately without inflating WebRTC's jitterBufferMinimumDelay.
+func shouldUseSmoothWiFiPacing(width, height int, report *bufferPacingReport, now time.Time, hasNack bool, rttMs int) bool {
+	return (report.fresh(now) && report.smooth) ||
+		width >= 3840 || height >= 2160 ||
+		hasNack ||
+		rttMs >= 80
+}
+
 func (p *burstPacer) close() {
 	if p.timer != nil {
 		p.timer.Stop()

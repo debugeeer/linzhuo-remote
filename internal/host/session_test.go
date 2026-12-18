@@ -204,6 +204,32 @@ func TestWiFiBurstPacingUsesFreshBufferReports(t *testing.T) {
 	}
 }
 
+func TestShouldUseSmoothWiFiPacing(t *testing.T) {
+	now := time.Now()
+	cleanReport := &bufferPacingReport{at: now, ms: 4, smooth: false}
+	smoothReport := &bufferPacingReport{at: now, ms: 90, smooth: true}
+	staleReport := &bufferPacingReport{at: now.Add(-15 * time.Second), ms: 90, smooth: true}
+
+	if shouldUseSmoothWiFiPacing(2560, 1440, cleanReport, now, false, 4) {
+		t.Fatal("healthy 2.5K Wi-Fi should use normal Wi-Fi pacing instead of firstBurst=4")
+	}
+	if !shouldUseSmoothWiFiPacing(3840, 2160, cleanReport, now, false, 4) {
+		t.Fatal("4K Wi-Fi should keep proactive smooth pacing")
+	}
+	if !shouldUseSmoothWiFiPacing(2560, 1440, cleanReport, now, true, 4) {
+		t.Fatal("active NACKs on 2.5K Wi-Fi must engage smooth pacing")
+	}
+	if !shouldUseSmoothWiFiPacing(2560, 1440, cleanReport, now, false, 85) {
+		t.Fatal("high RTT (>=80ms) on 2.5K Wi-Fi must engage smooth pacing")
+	}
+	if !shouldUseSmoothWiFiPacing(2560, 1440, smoothReport, now, false, 4) {
+		t.Fatal("fresh smooth buffer report must engage smooth pacing")
+	}
+	if shouldUseSmoothWiFiPacing(2560, 1440, staleReport, now, false, 4) {
+		t.Fatal("expired buffer report should not keep 2.5K Wi-Fi pinned in smooth pacing")
+	}
+}
+
 func TestSessionLogsViewerTelemetry(t *testing.T) {
 	var buf bytes.Buffer
 	s := &session{host: &host{logger: log.New(&buf, "", 0)}, ctx: context.Background()}
