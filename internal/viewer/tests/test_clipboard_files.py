@@ -269,6 +269,68 @@ class ClipboardFileProgressTest(unittest.TestCase):
         expect(self.page.locator("#clipboard-feedback")).to_contain_text("请重新复制")
         self.assertEqual(self.page.evaluate("fileRequests"), [])
 
+    def test_direct_cancel_does_not_permanently_lock_target_local_paste(self):
+        self.select_remote()
+        self.page.evaluate("selectDirectTarget(); clipboardStart('paste')")
+        expect(self.priority).to_be_visible()
+        self.action.click()
+        expect(self.stage).to_have_text("已取消传输")
+        # First Ctrl+V with no new copy fails closed once to avoid stale/wrong paste.
+        self.page.evaluate("window.nativePaste = false; pasteWithFallback()")
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("请重新复制")
+        self.assertFalse(self.page.evaluate("window.nativePaste"))
+        # Subsequent Ctrl+V on target PC must never remain permanently locked out.
+        self.assertEqual(self.page.evaluate("pasteShortcut()"), "")
+        self.page.evaluate("window.nativePaste = false; pasteWithFallback()")
+        self.page.wait_for_function("window.nativePaste === true")
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
+
+    def test_direct_cancel_allows_immediate_paste_after_target_right_click_copy(self):
+        self.select_remote()
+        self.page.evaluate("""() => {
+            selectDirectTarget({ clipboardAnchor: true });
+            const initProbe = clipboardCommands.findLast(c => c.type === 'clipboard-probe' && c.seqOnly);
+            if (initProbe) otherReceive({ type: 'clipboard-result', id: initProbe.id, seq: 10, unchanged: true });
+            clipboardStart('paste');
+        }""")
+        self.page.wait_for_function("clipboardCommands.filter(c => c.type === 'clipboard-probe' && c.seqOnly).length >= 2")
+        self.page.evaluate("""() => {
+            const p = clipboardCommands.findLast(c => c.type === 'clipboard-probe' && c.seqOnly);
+            otherReceive({ type: 'clipboard-result', id: p.id, seq: 10, unchanged: true });
+        }""")
+        expect(self.priority).to_be_visible()
+        self.action.click()
+        expect(self.stage).to_have_text("已取消传输")
+        # User copies inside pc2 via right-click/app Copy button (remote seq 10 -> 11; controller seq stays 71).
+        self.page.evaluate("window.nativePaste = false; pasteWithFallback()")
+        self.page.wait_for_function("clipboardCommands.filter(c => c.type === 'clipboard-probe' && c.seqOnly).length >= 3")
+        self.page.evaluate("""() => {
+            const p = clipboardCommands.findLast(c => c.type === 'clipboard-probe' && c.seqOnly);
+            otherReceive({ type: 'clipboard-result', id: p.id, seq: 11, unchanged: true });
+        }""")
+        self.page.wait_for_function("window.nativePaste === true")
+        expect(self.page.locator("#clipboard-feedback")).to_be_hidden()
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
+
+    def test_target_right_click_copy_wins_over_stale_remote_file_selection(self):
+        self.select_remote()
+        self.page.evaluate("""() => {
+            selectDirectTarget({ clipboardAnchor: true });
+            const initProbe = clipboardCommands.findLast(c => c.type === 'clipboard-probe' && c.seqOnly);
+            if (initProbe) otherReceive({ type: 'clipboard-result', id: initProbe.id, seq: 20, unchanged: true });
+            window.nativePaste = false;
+            pasteWithFallback();
+        }""")
+        self.page.wait_for_function("clipboardCommands.filter(c => c.type === 'clipboard-probe' && c.seqOnly).length >= 2")
+        self.page.evaluate("""() => {
+            const p = clipboardCommands.findLast(c => c.type === 'clipboard-probe' && c.seqOnly);
+            otherReceive({ type: 'clipboard-result', id: p.id, seq: 21, unchanged: true });
+        }""")
+        self.page.wait_for_function("window.nativePaste === true")
+        expect(self.transfer).to_be_hidden()
+        expect(self.page.locator("#clipboard-feedback")).to_be_hidden()
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
+
     def test_direct_source_disconnect_stops_transfer(self):
         self.start_direct()
         self.page.evaluate("clipboardDisconnect()")

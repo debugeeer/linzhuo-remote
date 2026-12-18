@@ -103,15 +103,20 @@ function showSelection(context, selection) {
   return element;
 }
 
-function invalidateSelection({ sourceSession, seqPromise }) {
-  invalidSelection = { sourceSession, seqPromise };
+function invalidateSelection({ sourceSession, seqPromise }, targetContext = null) {
+  invalidSelection = {
+    sourceSession,
+    seqPromise,
+    targetSession: targetContext?.session?.id || "",
+    targetBaselineSeq: targetContext?.baselineSeq ?? null,
+  };
 }
 
 function forgetSelection(reason = "") {
   const selection = selectedRemote;
   selectedRemote = null;
   if (reason && selection) {
-    invalidateSelection(selection);
+    invalidateSelection(selection, clipboard);
     if (clipboard) showMessage(reason, true);
   }
   renderFileFeedback(clipboard);
@@ -479,7 +484,7 @@ function finishPaste(context, job, message = "", failed = false, state = failed 
     if (confirmingDirect === context) confirmingDirect = null;
     if (source.directTarget === context) source.directTarget = null;
     if (failed || state === "cancelled" || state === "skipped") {
-      invalidateSelection(job.direct);
+      invalidateSelection(job.direct, context);
       message = (message ? message + "。" : "") + "未改用主控中转，请从来源电脑重新复制。";
     }
   }
@@ -500,7 +505,7 @@ function finishCopy(context, job, message = "", failed = false, state = failed ?
   context.copyJob = null;
   if (pendingCopy === context) pendingCopy = null;
   if (job.origin && !job.written) {
-    invalidateSelection(job.origin);
+    invalidateSelection(job.origin, clipboard);
   }
   job.resolveDone(job.written);
   if (job.fileCard || job.fileData) {
@@ -807,6 +812,9 @@ function syncRemoteOnLeave(ctx) {
     const seqBefore = await readLocalSeq();
     ctx.localSeqAtLeave = seqBefore;
     const probed = await probeRemoteClipboard(ctx, false);
+    if (probed) {
+      ctx.leaveProbed = true;
+    }
     if (!probed || probed.unchanged || probed.error) {
       return;
     }
@@ -854,6 +862,7 @@ function syncRemoteOnLeave(ctx) {
         ctx.consumedLocalText = probed.text;
       }
       if (selectedRemote) forgetSelection();
+      invalidSelection = null;
       if (clipboard && clipboard !== ctx) {
         clipboard.needsLocalCheck = true;
         clipboard.hasPendingLocalPaste = true;
@@ -872,6 +881,7 @@ export function attachClipboard(channel, session = null) {
   if (clipboard && clipboard.channel !== channel) {
     noteClipboardInput(clipboard.channel);
     previousRemote = clipboard;
+    previousRemote.leaveProbed = false;
     syncRemoteOnLeave(previousRemote);
   }
   if (!channel) {
@@ -904,6 +914,7 @@ export function attachClipboard(channel, session = null) {
       probeJob: null,
       baselineSeq: null,
       leaveProbePromise: null,
+      leaveProbed: false,
       localSeqAtLeave: null,
       consumedLocalSeq: null,
       anchoredLocalSeq: null,
@@ -927,7 +938,7 @@ export function attachClipboard(channel, session = null) {
   }
   renderFileFeedback(ctx);
   void verifySelection();
-  if (ctx.baselineSeq === null && ctx.ready && ctx.anchorSupported) {
+  if (ctx.ready && ctx.anchorSupported && !ctx.copyJob && !ctx.pasteJob && !ctx.probeJob) {
     void probeRemoteClipboard(ctx, true);
   }
 }
@@ -1084,6 +1095,7 @@ export function clipboardFocusLost() {
   ctx.captured = false;
   ctx.needsLocalCheck = true;
   if (ctx.pasteJob?.direct) noteClipboardInput(ctx.channel);
+  ctx.leaveProbed = false;
   syncRemoteOnLeave(ctx);
 }
 
@@ -1204,7 +1216,8 @@ export function clipboardShortcut(event) {
     if ((selectedRemote && selectedRemote.source !== clipboard) ||
         (invalidSelection && invalidSelection.sourceSession !== clipboard.session?.id)) return "paste";
     if (previousRemote && previousRemote !== clipboard && previousRemote.ready &&
-        previousRemote.anchorSupported && previousRemote.channel.readyState === "open") {
+        previousRemote.anchorSupported && previousRemote.channel.readyState === "open" &&
+        (previousRemote.leaveProbePromise || !previousRemote.leaveProbed)) {
       return "paste";
     }
     // Only intercept Ctrl+V / Cmd+V for cross-device sync when there is a pending
@@ -1473,11 +1486,38 @@ async function performPaste(context, onRemotePasteFallback) {
   if (invalidAtStart && invalidAtStart.sourceSession !== context.session?.id && !selection) {
     const expected = await invalidAtStart.seqPromise;
     if (!currentPasteJob(context, job)) return;
-    if (!localSeq || localSeq === expected || invalidAtStart !== invalidSelection) {
+    const localChanged = Boolean(localSeq && expected && localSeq !== expected);
+    if (localChanged && invalidAtStart === invalidSelection) {
+      invalidSelection = null;
+    } else {
+      // If the user copied something newer inside this remote PC (right-click,
+      // app Copy button, Ctrl+Shift+C, etc.), clear the stale failure guard
+      // and paste this device's own clipboard immediately.
+      if (context.anchorSupported && context.baselineSeq !== null && context.channel.readyState === "open") {
+        const knownTargetSeq = invalidAtStart.targetSession === context.session?.id && invalidAtStart.targetBaselineSeq !== null
+          ? invalidAtStart.targetBaselineSeq
+          : context.baselineSeq;
+        const probed = await probeRemoteClipboard(context, true);
+        if (!currentPasteJob(context, job)) return;
+        if (probed && typeof probed.seq === "number" && probed.seq > 0 && probed.seq !== knownTargetSeq) {
+          if (invalidAtStart === invalidSelection) invalidSelection = null;
+          consumeLocalPaste(context, localSeq);
+          job.reading = false;
+          if (typeof onRemotePasteFallback === "function") {
+            onRemotePasteFallback(context.channel);
+          }
+          finishPaste(context, job, "");
+          return;
+        }
+      }
+      // Fail closed once after a cancelled/failed cross-device transfer so we
+      // never silently paste stale controller content, then release the guard
+      // so subsequent local Ctrl+V on this PC is never permanently blocked.
+      if (invalidAtStart === invalidSelection) invalidSelection = null;
+      consumeLocalPaste(context, localSeq);
       finishPaste(context, job, "上次传输已取消或失效，请重新复制后再粘贴");
       return;
     }
-    invalidSelection = null;
   }
   if (selection && selection.source !== context) {
     const expected = await selection.seqPromise;
@@ -1486,6 +1526,23 @@ async function performPaste(context, onRemotePasteFallback) {
       if (selection === selectedRemote) forgetSelection("主控剪贴板已更改");
       finishPaste(context, job, "剪贴板已更改，请重新粘贴");
       return;
+    }
+    // Honor a newer copy made inside the target PC (e.g. right-click Copy or
+    // app Copy button) instead of hijacking Ctrl+V with an older remote file.
+    if (context.anchorSupported && context.baselineSeq !== null && context.channel.readyState === "open") {
+      const knownTargetSeq = context.baselineSeq;
+      const probed = await probeRemoteClipboard(context, true);
+      if (!currentPasteJob(context, job)) return;
+      if (probed && typeof probed.seq === "number" && probed.seq > 0 && probed.seq !== knownTargetSeq) {
+        if (selection === selectedRemote) forgetSelection();
+        consumeLocalPaste(context, localSeq);
+        job.reading = false;
+        if (typeof onRemotePasteFallback === "function") {
+          onRemotePasteFallback(context.channel);
+        }
+        finishPaste(context, job, "");
+        return;
+      }
     }
     if (!context.direct || !context.session?.id) {
       logClient("clipboard", "目标设备不支持局域网直传，等待用户选择主控中转", context.session?.name || "");
@@ -1507,11 +1564,15 @@ async function performPaste(context, onRemotePasteFallback) {
 
   if (!selection && !job.direct && previousRemote && previousRemote !== context &&
       previousRemote.ready && previousRemote.anchorSupported && previousRemote.channel.readyState === "open" &&
-      previousRemote.baselineSeq !== null &&
+      previousRemote.baselineSeq !== null && !previousRemote.leaveProbed &&
       (localSeq === null || localSeq === context.consumedLocalSeq || localSeq === previousRemote.localSeqAtLeave)) {
     const probed = await probeRemoteClipboard(previousRemote, false);
     if (!currentPasteJob(context, job)) return;
+    if (probed) {
+      previousRemote.leaveProbed = true;
+    }
     if (probed && !probed.unchanged && !probed.error) {
+      invalidSelection = null;
       if (desktopKey && context.direct && context.session?.id && previousRemote.direct && previousRemote.session?.id &&
           typeof probed.fileBatch === "string" && probed.fileBatch && Number.isSafeInteger(probed.fileCount) && probed.fileCount > 0) {
         const directSel = {
