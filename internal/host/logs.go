@@ -94,6 +94,7 @@ func (h *host) nodeReport(mode string, linesLimit int) diag.NodeReport {
 	return diag.NodeReport{
 		Device:      name,
 		Version:     update.BuildVersion,
+		BuildID:     update.BuildID,
 		OS:          runtime.GOOS,
 		Arch:        runtime.GOARCH,
 		PID:         os.Getpid(),

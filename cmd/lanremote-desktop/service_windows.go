@@ -1014,8 +1014,8 @@ func runServiceAgent() error {
 	defer closeLog()
 	prepareConsoleCapture()
 
-	log.Printf("=== Linzhuo %s 无人值守系统代理启动 (pid=%d, display=%s) ===",
-		update.BuildVersion, os.Getpid(), capture.DesktopDiagnostics().Format())
+	log.Printf("=== Linzhuo %s 无人值守系统代理启动 (pid=%d, build=%s logIO=async display=%s) ===",
+		update.BuildVersion, os.Getpid(), update.BuildID, capture.DesktopDiagnostics().Format())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1067,22 +1067,15 @@ func initServiceLog(filename string) func() {
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		return func() {}
 	}
-	if info, err := os.Stat(logPath); err == nil && info.Size() > 2<<20 {
-		_ = os.Remove(logPath + ".old")
-		_ = os.Rename(logPath, logPath+".old")
-	}
-	file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return func() {}
-	}
 	if filename == "linzhuo.log" {
 		diag.SetLogFile(logPath)
 	}
-	sink := serviceLogWriter{diag.CaptureWriter(file)}
+	disk := newDesktopLogWriter(&rotatingLog{path: logPath, mode: 0o644})
+	sink := serviceLogWriter{diag.CaptureWriter(disk)}
 	log.SetOutput(sink)
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	slog.SetDefault(slog.New(slog.NewTextHandler(sink, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	return func() { _ = file.Close() }
+	return func() { disk.drain(logDrainTimeout) }
 }
 
 // serviceUpdater enables LAN synchronized updates (GET/POST /update) on

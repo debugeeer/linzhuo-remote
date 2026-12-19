@@ -2,6 +2,37 @@ package capture
 
 import "testing"
 
+func TestBackgroundFrameLimitKeepsForegroundTarget(t *testing.T) {
+	updates := NewFrameRateUpdates(60)
+	updates.SetLimit(8)
+	if got := updates.currentOr(30); got != 30 {
+		t.Fatalf("replacement backend should open at foreground target, got %d", got)
+	}
+	var applied int
+	stop := updates.bind(func(fps int) { applied = fps })
+	if applied != 8 {
+		t.Fatalf("expected background limit at bind, got %d", applied)
+	}
+	updates.SetLimit(0)
+	if applied != 30 {
+		t.Fatalf("lost initial adaptive rate on resume: %d", applied)
+	}
+	updates.SetLimit(8)
+	if !updates.TrySet(60) || applied != 8 {
+		t.Fatal("adaptive change overrode background cap")
+	}
+	stop()
+	if updates.currentOr(30) != 60 {
+		t.Fatal("temporary cap leaked into replacement backend")
+	}
+	stop = updates.bind(func(fps int) { applied = fps })
+	defer stop()
+	updates.SetLimit(0)
+	if applied != 60 {
+		t.Fatalf("resume lost updated foreground rate: %d", applied)
+	}
+}
+
 func TestFrameRateUpdatesOnlyChangeActiveBackend(t *testing.T) {
 	updates := NewFrameRateUpdates(60)
 	if updates.TrySet(30) {

@@ -24,71 +24,74 @@ import (
 )
 
 type session struct {
-	host            *host
-	id              string
-	ctx             context.Context
-	cancel          context.CancelFunc
-	done            chan struct{}
-	pc              *webrtc.PeerConnection
-	track           *webrtc.TrackLocalStaticRTP
-	audioTrack      *webrtc.TrackLocalStaticRTP
-	audioMu         sync.Mutex
-	audioRun        *sessionAudio
-	audioClock      audioRTPClock
-	micOpMu         sync.Mutex
-	micWantMu       sync.Mutex
-	micWant         bool
-	micChannel      *webrtc.DataChannel
-	micQuickExits   int
-	micSinkMu       sync.RWMutex
-	micSink         micSink
-	micPkts         atomic.Uint64
-	routingMu       sync.Mutex
-	routingDone     bool
-	unroute         func()
-	connected       chan struct{}
-	control         chan *webrtc.DataChannel
-	channelMu       sync.Mutex
-	controlSeen     bool
-	pointerSeen     bool
-	eventMu         sync.Mutex
-	uploadMu        sync.Mutex
-	shared          fileShare
-	clipFiles       clipboardFileStore
-	directPace      transfer.ClipboardPacer
-	clipMu          sync.Mutex
-	clipSnapshots   map[string]uint64
+	host               *host
+	id                 string
+	ctx                context.Context
+	cancel             context.CancelFunc
+	done               chan struct{}
+	pc                 *webrtc.PeerConnection
+	track              *webrtc.TrackLocalStaticRTP
+	audioTrack         *webrtc.TrackLocalStaticRTP
+	audioMu            sync.Mutex
+	audioRun           *sessionAudio
+	audioClock         audioRTPClock
+	micOpMu            sync.Mutex
+	micWantMu          sync.Mutex
+	micWant            bool
+	micChannel         *webrtc.DataChannel
+	micQuickExits      int
+	micSinkMu          sync.RWMutex
+	micSink            micSink
+	micPkts            atomic.Uint64
+	routingMu          sync.Mutex
+	routingDone        bool
+	unroute            func()
+	connected          chan struct{}
+	control            chan *webrtc.DataChannel
+	channelMu          sync.Mutex
+	controlSeen        bool
+	pointerSeen        bool
+	eventMu            sync.Mutex
+	recoveryTimer      *time.Timer // protected by eventMu; non-nil suspends input
+	uploadMu           sync.Mutex
+	shared             fileShare
+	clipFiles          clipboardFileStore
+	directPace         transfer.ClipboardPacer
+	clipMu             sync.Mutex
+	clipSnapshots      map[string]uint64
 	clipSnapOrder      []string
 	clipCopyStop       context.CancelFunc
 	clipCopyGeneration uint64
 	clipIncoming       *clipboardChunkAssembly
-	lastMotion      uint64
-	lastControl     uint64
-	pendingMove     *positionedEvent
-	inputError      bool
-	problem         string
-	token           string
-	source          netip.Addr
-	link            netinfo.Link
-	rtcpStats       videoRTCPStats
-	lastTelemetry   atomic.Int64
-	controlDC       atomic.Pointer[webrtc.DataChannel]
-	viewerStats     atomic.Pointer[viewerVideoStats]
-	viewerBuffer    atomic.Pointer[bufferPacingReport]
-	viewerLink      atomic.Value
-	viewerW         int
-	viewerH         int
-	preset          string
-	h264Profile     string
-	qualityMu       sync.Mutex
-	qualityReq      string
-	bgPaused        bool
-	bgCanceled      bool
-	bgWake          chan struct{}
-	keyFrameReq     chan struct{}
-	captureCancel   context.CancelFunc
-	playoutDelayExt uint8
-	rtpBuf          []byte
+	lastMotion         uint64
+	lastControl        uint64
+	pendingMove        *positionedEvent
+	inputError         bool
+	problem            string
+	token              string
+	source             netip.Addr
+	link               netinfo.Link
+	rtcpStats          videoRTCPStats
+	lastTelemetry      atomic.Int64
+	controlDC          atomic.Pointer[webrtc.DataChannel]
+	viewerStats        atomic.Pointer[viewerVideoStats]
+	viewerBuffer       atomic.Pointer[bufferPacingReport]
+	viewerLink         atomic.Value
+	viewerW            int
+	viewerH            int
+	preset             string
+	h264Profile        string
+	qualityMu          sync.Mutex
+	qualityReq         string
+	bgPaused           bool
+	bgCanceled         bool
+	bgWake             chan struct{}
+	bgStandby          atomic.Bool
+	bgFrameGate        *capture.FrameRateUpdates // protected by qualityMu
+	keyFrameReq        chan struct{}
+	captureCancel      context.CancelFunc
+	playoutDelayExt    uint8
+	rtpBuf             []byte
 }
 
 const playoutDelayURI = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay"
@@ -97,15 +100,15 @@ var playoutDelayZero = []byte{0, 0, 0}
 
 type viewerVideoStats struct {
 	received uint64
-	lost int64
-	at      time.Time
-	fps     int
-	rttMs   int
-	decMs   int
-	decoded uint64
-	freezes uint64
-	dropped uint64
-	hidden  bool
+	lost     int64
+	at       time.Time
+	fps      int
+	rttMs    int
+	decMs    int
+	decoded  uint64
+	freezes  uint64
+	dropped  uint64
+	hidden   bool
 }
 
 // hasSignificantViewerDrops filters out isolated 1-3 frame display VSync or
@@ -199,14 +202,8 @@ func (s *session) negotiate(parent context.Context, offer webrtc.SessionDescript
 		return empty, err
 	}
 	s.pc = pc
-	var connected sync.Once
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-		switch state {
-		case webrtc.PeerConnectionStateConnected:
-			connected.Do(func() { close(s.connected) })
-		case webrtc.PeerConnectionStateDisconnected, webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
-			s.cancel()
-		}
+		s.observeConnection(state)
 	})
 	pc.OnDataChannel(s.handleChannel)
 	pc.OnTrack(s.handleRemoteTrack)
@@ -300,6 +297,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				LiveQuality          bool   `json:"liveQuality"`
 				ServiceMode          bool   `json:"serviceMode,omitempty"`
 				BackgroundPause      bool   `json:"backgroundPause,omitempty"`
+				BackgroundMode       string `json:"backgroundMode,omitempty"`
 			}{
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
 				ClipboardFiles: clipboardFilesEnabled, ClipboardFileBatches: clipboardFilesEnabled, ClipboardFolders: clipboardFilesEnabled,
@@ -307,6 +305,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				PositionedWheel: true, Files: s.host.options.approvals, FileReceive: s.host.options.approvals,
 				Audio: s.audioTrack != nil, Mic: micAvailable, MicDevice: micDevice, MicProblem: micProblem,
 				HostLink: string(s.effectiveLink()), HostOS: runtime.GOOS, LiveQuality: true, ServiceMode: capture.IsRunningAsSystem(), BackgroundPause: true,
+				BackgroundMode: backgroundMode(runtime.GOOS),
 			}
 			payload, _ := json.Marshal(capabilities)
 			_ = channel.SendText(string(payload))
@@ -319,13 +318,14 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 		channel.OnClose(s.cancel)
 	}
 	channel.OnMessage(func(message webrtc.DataChannelMessage) {
-		if !message.IsString {
+		if !message.IsString || s.ctx.Err() != nil {
 			return
 		}
 		pointer := channel.Label() == "pointer"
 		if !pointer {
 			var header controlMessage
 			if json.Unmarshal(message.Data, &header) != nil ||
+				(strings.HasPrefix(header.Type, "clipboard-") && s.pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected) ||
 				s.handleClipboard(channel, clipboard, header, message.Data) ||
 				s.handleAudio(channel, header.Type, len(message.Data)) ||
 				s.handleMic(channel, header.Type, len(message.Data)) ||
@@ -366,6 +366,10 @@ func (s *session) requestSAS(serviceMode bool) sasResult {
 	}
 	s.eventMu.Lock()
 	defer s.eventMu.Unlock()
+	if s.recoveryTimer != nil {
+		result.Message = "连接中断，正在等待恢复"
+		return result
+	}
 	if s.ctx.Err() != nil {
 		result.Message = "连接已结束，请重新连接后再试"
 		return result
@@ -624,6 +628,19 @@ func (s *session) handleQuality(msgType string, data []byte) bool {
 	return true
 }
 
+const backgroundEncodeFPS = 8
+
+func backgroundMode(platform string) string {
+	switch platform {
+	case "windows":
+		return "quick-pause"
+	case "darwin":
+		return "native-fps"
+	default:
+		return ""
+	}
+}
+
 func (s *session) handleVisibility(msgType string, data []byte) bool {
 	if msgType != "visibility" {
 		return false
@@ -632,12 +649,26 @@ func (s *session) handleVisibility(msgType string, data []byte) bool {
 		return true
 	}
 	var req struct {
-		Hidden bool `json:"hidden"`
+		Hidden  bool `json:"hidden"`
+		Standby bool `json:"standby"`
 	}
 	if json.Unmarshal(data, &req) != nil {
 		return true
 	}
 	s.qualityMu.Lock()
+	// Standby never tears down the video source. On Windows this freezes
+	// adaptation only: a fixed-rate FFmpeg restart would stall the next switch.
+	s.bgStandby.Store(req.Hidden)
+	if req.Hidden && req.Standby {
+		if !s.bgPaused {
+			s.bgFrameGate.SetLimit(backgroundEncodeFPS)
+		}
+		s.qualityMu.Unlock()
+		return true
+	}
+	if !req.Hidden {
+		s.bgFrameGate.SetLimit(0)
+	}
 	if s.bgPaused == req.Hidden {
 		s.qualityMu.Unlock()
 		return true
@@ -746,7 +777,7 @@ func (s *session) handleInput(event positionedEvent, pointer bool) {
 		s.eventMu.Lock()
 	}
 	defer s.eventMu.Unlock()
-	if s.ctx.Err() != nil {
+	if s.ctx.Err() != nil || s.recoveryTimer != nil {
 		return
 	}
 	if event.X != nil {
@@ -998,6 +1029,12 @@ func (s *session) run(config capture.Config) {
 		if runtime.GOOS == "darwin" {
 			attemptConfig.BitrateUpdates = capture.NewBitrateUpdates()
 			attemptConfig.FrameRateUpdates = capture.NewFrameRateUpdates(baseConfig.FPS)
+			s.qualityMu.Lock()
+			s.bgFrameGate = attemptConfig.FrameRateUpdates
+			if s.bgStandby.Load() {
+				s.bgFrameGate.SetLimit(backgroundEncodeFPS)
+			}
+			s.qualityMu.Unlock()
 		}
 		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 			now := time.Now()
@@ -1006,8 +1043,20 @@ func (s *session) run(config capture.Config) {
 			congested := !wired && now.Before(congestedUntil)
 			pacer.configureLink(wired, smooth, congested)
 		}
+		standbySample := false
 		adapt := func(sample adaptSample) {
 			if nextAdaptCfg != nil {
+				return
+			}
+			// Deliberately reduced FPS is not overload. Time spent hidden
+			// also must not count toward a clean-window bitrate upgrade.
+			if s.bgStandby.Load() {
+				standbySample = true
+				return
+			}
+			if standbySample {
+				standbySample = false
+				controller.resetOnResume(sample.now)
 				return
 			}
 			prevLevel := controller.level
@@ -1101,6 +1150,7 @@ func (s *session) run(config capture.Config) {
 				curFIR := s.rtcpStats.fir.Load()
 				curRR := s.rtcpStats.rrCount.Load()
 				viewer := s.viewerStats.Load()
+				repeatedViewer := viewer != nil && viewer == prevViewer
 				rttMs, decMs, viewerFPS := -1, -1, 0
 				var stalled, viewerDropped bool
 				if viewer != nil && !viewer.hidden && now.Sub(viewer.at) <= 6*time.Second {
@@ -1151,20 +1201,21 @@ func (s *session) run(config capture.Config) {
 					maxPerf = 1
 				}
 				adapt(adaptSample{
-					now:           now,
-					loss:          loss,
-					winPkts:       winPkts,
-					actualKbps:    actualKbps,
-					capKbps:       config.BitrateKbps,
-					actualFPS:     actualFPS,
-					targetFPS:     config.FPS,
-					rttMs:         rttMs,
-					decMs:         decMs,
-					viewerFPS:     viewerFPS,
-					viewerDropped: viewerDropped,
-					stalled:       stalled,
-					allowPerf:     allowPerf,
-					maxPerf:       maxPerf,
+					now:            now,
+					loss:           loss,
+					winPkts:        winPkts,
+					actualKbps:     actualKbps,
+					capKbps:        config.BitrateKbps,
+					actualFPS:      actualFPS,
+					targetFPS:      config.FPS,
+					rttMs:          rttMs,
+					repeatedViewer: repeatedViewer,
+					decMs:          decMs,
+					viewerFPS:      viewerFPS,
+					viewerDropped:  viewerDropped,
+					stalled:        stalled,
+					allowPerf:      allowPerf,
+					maxPerf:        maxPerf,
 				})
 				lastLog = now
 				winPkts, winBytes, winFrames, winGaps = 0, 0, 0, 0
@@ -1178,6 +1229,7 @@ func (s *session) run(config capture.Config) {
 		cancelCapture()
 		s.qualityMu.Lock()
 		s.captureCancel = nil
+		s.bgFrameGate = nil
 		pendingPreset := s.qualityReq
 		s.qualityReq = ""
 		pausedNow := s.bgPaused
@@ -1352,6 +1404,7 @@ func (s *session) close() {
 	s.stopMic()
 	s.restoreAudioRouting()
 	s.eventMu.Lock()
+	s.stopRecoveryLocked()
 	s.host.input.ReleaseAll()
 	s.eventMu.Unlock()
 	if s.pc != nil {

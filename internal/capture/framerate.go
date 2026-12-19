@@ -7,7 +7,8 @@ import "sync"
 type FrameRateUpdates struct {
 	maxFPS int
 	mu     sync.Mutex
-	fps    int
+	fps    int // foreground target; never pass a temporary limit to FFmpeg
+	limit  int
 	apply  func(int)
 }
 
@@ -26,9 +27,38 @@ func (r *FrameRateUpdates) TrySet(fps int) bool {
 	if r.apply == nil {
 		return false
 	}
-	r.apply(fps)
 	r.fps = fps
+	r.apply(r.effectiveFPS())
 	return true
+}
+
+// SetLimit caps a native backend before encoding, without dropping encoded
+// frames or changing the target retained for a replacement backend. Zero
+// restores the current foreground rate. A fixed-rate encoder is left alone.
+func (r *FrameRateUpdates) SetLimit(fps int) {
+	if r == nil || fps < 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.limit == fps {
+		return
+	}
+	r.limit = fps
+	if r.apply != nil {
+		r.apply(r.effectiveFPS())
+	}
+}
+
+func (r *FrameRateUpdates) effectiveFPS() int {
+	fps := r.fps
+	if fps == 0 {
+		fps = r.maxFPS
+	}
+	if r.limit > 0 {
+		return min(fps, r.limit)
+	}
+	return fps
 }
 
 func (r *FrameRateUpdates) currentOr(initialFPS int) int {
@@ -38,7 +68,7 @@ func (r *FrameRateUpdates) currentOr(initialFPS int) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.fps == 0 {
-		return initialFPS
+		r.fps = initialFPS
 	}
 	return r.fps
 }
@@ -49,6 +79,9 @@ func (r *FrameRateUpdates) bind(apply func(int)) func() {
 	}
 	r.mu.Lock()
 	r.apply = apply
+	if r.limit > 0 {
+		apply(r.effectiveFPS())
+	}
 	r.mu.Unlock()
 	return func() {
 		r.mu.Lock()

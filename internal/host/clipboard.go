@@ -16,7 +16,6 @@ import (
 
 const (
 	clipboardMessageLimit = 60 << 10
-	clipboardChunkBytes   = 32 << 10
 	maxClipboardChunks    = 256
 	maxClipboardSnapshots = 16
 )
@@ -112,30 +111,31 @@ func (s *session) cancelClipboardCopy() {
 	}
 }
 
+type clipboardResultChunk struct {
+	Type         string `json:"type"`
+	ID           string `json:"id"`
+	Seq          int    `json:"seq"`
+	Total        int    `json:"total"`
+	Data         string `json:"data"`
+	ClipboardSeq uint64 `json:"clipboardSeq,omitempty"`
+}
+
 func (s *session) sendClipboardResult(channel *webrtc.DataChannel, result clipboardResult) {
 	if s.ctx.Err() != nil {
 		return
 	}
-	payload := encodeClipboardResult(result)
-	if len(payload) <= clipboardMessageLimit {
-		_ = channel.SendText(payload)
-		return
+	if result.Text != nil && !utf8.ValidString(*result.Text) {
+		result.Text, result.Error = nil, "剪贴板文本含有不完整的 Unicode 字符。"
+	}
+	// Avoid allocating a multi-MiB escaped copy just to discover it won't fit.
+	if result.Text == nil || len(*result.Text) <= clipboardMessageLimit {
+		if payload := encodeClipboardResult(result); len(payload) <= clipboardMessageLimit {
+			_ = channel.SendText(payload)
+			return
+		}
 	}
 	if result.Text != nil && len(result.Files) == 0 && len(*result.Text) <= input.MaxClipboardBytes {
-		chunks := splitUTF8Chunks(*result.Text, clipboardChunkBytes)
-		total := len(chunks)
-		for i, chunk := range chunks {
-			msg, _ := json.Marshal(struct {
-				Type  string `json:"type"`
-				ID    string `json:"id"`
-				Seq   int    `json:"seq"`
-				Total int    `json:"total"`
-				Data  string `json:"data"`
-			}{Type: "clipboard-result-chunk", ID: result.ID, Seq: i, Total: total, Data: chunk})
-			if err := channel.SendText(string(msg)); err != nil {
-				return
-			}
-		}
+		sendClipboardTextChunks(channel.SendText, result)
 		return
 	}
 	if len(result.Files) > 0 {
@@ -146,27 +146,47 @@ func (s *session) sendClipboardResult(channel *webrtc.DataChannel, result clipbo
 	_ = channel.SendText(encodeClipboardResult(result))
 }
 
+func sendClipboardTextChunks(send func(string) error, result clipboardResult) {
+	frame := clipboardResultChunk{
+		Type: "clipboard-result-chunk", ID: result.ID, ClipboardSeq: result.Seq,
+		Seq: maxClipboardChunks - 1, Total: maxClipboardChunks,
+	}
+	// Budget the widest envelope, including the JSON encoder's newline.
+	budget := clipboardMessageLimit - len(encodeClipboardResult(frame))
+	chunks := splitUTF8Chunks(*result.Text, budget)
+	if len(chunks) > maxClipboardChunks {
+		result.Text, result.Error = nil, "文本转义后超过 256 片，请分次复制。"
+		_ = send(encodeClipboardResult(result))
+		return
+	}
+	frame.Total = len(chunks)
+	for i, chunk := range chunks {
+		frame.Seq, frame.Data = i, chunk
+		if err := send(encodeClipboardResult(frame)); err != nil {
+			return
+		}
+	}
+}
+
+// Count JSON string bytes (HTML escaping disabled), never splitting a rune.
 func splitUTF8Chunks(text string, maxBytes int) []string {
-	if len(text) == 0 {
-		return []string{""}
-	}
 	var out []string
-	for len(text) > 0 {
-		if len(text) <= maxBytes {
-			out = append(out, text)
-			break
+	start, used := 0, 0
+	for i, r := range text {
+		n := utf8.RuneLen(r)
+		switch {
+		case r == '"' || r == '\\' || r == '\b' || r == '\t' || r == '\n' || r == '\f' || r == '\r':
+			n = 2
+		case r < 0x20 || r == '\u2028' || r == '\u2029':
+			n = 6
 		}
-		cut := maxBytes
-		for cut > 0 && !utf8.RuneStart(text[cut]) {
-			cut--
+		if used > 0 && used+n > maxBytes {
+			out = append(out, text[start:i])
+			start, used = i, 0
 		}
-		if cut == 0 {
-			_, cut = utf8.DecodeRuneInString(text)
-		}
-		out = append(out, text[:cut])
-		text = text[cut:]
+		used += n
 	}
-	return out
+	return append(out, text[start:])
 }
 
 // Pion runs the reliable control channel's callbacks in message order. Keep
@@ -395,7 +415,7 @@ func (s *session) startAsyncClipboardCopy(channel *webrtc.DataChannel, device as
 	}()
 }
 
-func encodeClipboardResult(result clipboardResult) string {
+func encodeClipboardResult(result any) string {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetEscapeHTML(false)

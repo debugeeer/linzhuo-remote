@@ -53,30 +53,31 @@ type PeerInfo struct {
 
 // NodeReport is the diagnostic payload returned by GET /logs on any LAN node.
 type NodeReport struct {
-	Device      string     `json:"device"`
-	Version     string     `json:"version"`
-	OS          string     `json:"os"`
-	Arch        string     `json:"arch"`
-	PID         int        `json:"pid"`
+	Device      string                      `json:"device"`
+	Version     string                      `json:"version"`
+	BuildID     string                      `json:"buildId,omitempty"`
+	OS          string                      `json:"os"`
+	Arch        string                      `json:"arch"`
+	PID         int                         `json:"pid"`
 	Address     string                      `json:"address,omitempty"`
 	Link        string                      `json:"link,omitempty"`
 	Network     *netinfo.NetworkDiagnostics `json:"network,omitempty"`
 	State       string                      `json:"state,omitempty"`
-	ActivePeer  string     `json:"activePeer,omitempty"`
-	Display     string     `json:"display,omitempty"`
-	VDD         string     `json:"vdd,omitempty"`
-	ServiceMode bool       `json:"serviceMode,omitempty"`
-	MicDevice   string     `json:"micDevice,omitempty"`
-	MicProblem  string     `json:"micProblem,omitempty"`
-	UptimeSec   int64      `json:"uptimeSec"`
-	Now         string     `json:"now"`
-	LogPath     string     `json:"logPath,omitempty"`
-	Mode        string     `json:"mode"`
-	TotalLines  int        `json:"totalLines"`
-	Peers       []PeerInfo `json:"peers,omitempty"`
-	Lines       []string   `json:"lines"`
-	Local       bool       `json:"local,omitempty"`
-	Error       string     `json:"error,omitempty"`
+	ActivePeer  string                      `json:"activePeer,omitempty"`
+	Display     string                      `json:"display,omitempty"`
+	VDD         string                      `json:"vdd,omitempty"`
+	ServiceMode bool                        `json:"serviceMode,omitempty"`
+	MicDevice   string                      `json:"micDevice,omitempty"`
+	MicProblem  string                      `json:"micProblem,omitempty"`
+	UptimeSec   int64                       `json:"uptimeSec"`
+	Now         string                      `json:"now"`
+	LogPath     string                      `json:"logPath,omitempty"`
+	Mode        string                      `json:"mode"`
+	TotalLines  int                         `json:"totalLines"`
+	Peers       []PeerInfo                  `json:"peers,omitempty"`
+	Lines       []string                    `json:"lines"`
+	Local       bool                        `json:"local,omitempty"`
+	Error       string                      `json:"error,omitempty"`
 }
 
 // PeersSnapshot is written locally by a running desktop instance so CLI tools
@@ -254,10 +255,46 @@ func NormalizeLimit(limit int) int {
 	return limit
 }
 
-// ReadLines reads sanitized recent log lines from the configured log file
-// (falling back to the in-memory ring buffer when no file is set).
+// ReadLines is for the running process. A slow disk can be many records
+// behind the live ring. Keep pre-launch history, never duplicate its tail.
 func ReadLines(mode string, limit int) ([]string, int) {
-	return ReadLinesFromFile(LogFile(), mode, limit)
+	path := LogFile()
+	live := ring.snapshot()
+	if path != "" && len(live) < ringCapacity &&
+		(NormalizeMode(mode) != "raw" || len(live) < NormalizeLimit(limit)) {
+		disk, _ := readFileTailLines(path, maxReadBytes)
+		// Snapshot again since the worker may have flushed during the read.
+		live = withLiveTail(disk, ring.snapshot())
+	}
+	for i, remaining := len(live)-1, maxReadBytes; i >= 0; i-- {
+		remaining -= len(live[i]) + 1
+		if remaining < 0 {
+			live = live[i+1:]
+			break
+		}
+	}
+	return FilterLines(live, mode, limit), len(live)
+}
+
+func withLiveTail(disk, live []string) []string {
+	if len(live) == 0 {
+		return disk
+	}
+	// The first timestamped startup record marks the current run. If a
+	// rotation has already discarded it, look for the newest flushed record.
+	for i := len(disk) - 1; i >= 0; i-- {
+		if disk[i] == live[0] {
+			return append(disk[:i], live...)
+		}
+	}
+	if len(disk) > 0 {
+		for j := len(live) - 1; j >= 0; j-- {
+			if disk[len(disk)-1] == live[j] {
+				return append(disk, live[j+1:]...)
+			}
+		}
+	}
+	return append(disk, live...)
 }
 
 // ReadLinesFromFile reads sanitized recent log lines from path (or the

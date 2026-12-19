@@ -104,20 +104,21 @@ var bitrateLevels = []float64{1.0, 0.75, 0.55, 0.4, 0.28, 0.18, 0.12}
 // adaptSample captures one ~2s observation window across network, host encoder,
 // and viewer decoder dimensions.
 type adaptSample struct {
-	now           time.Time
-	loss          float64 // 0..1 packet loss ratio
-	winPkts       uint64  // RTP packets sent in this window
-	actualKbps    float64 // actual average sent bitrate in this window (kbps)
-	capKbps       int     // currently configured bitrate cap (kbps)
-	actualFPS     float64 // actual captured/sent FPS in this window
-	targetFPS     int     // currently configured target FPS
-	rttMs         int     // viewer-reported WebRTC RTT in ms (-1 if unknown)
-	decMs         int     // viewer-reported average decode time per frame in ms (-1 if unknown)
-	viewerFPS     int     // viewer-reported decoded frames per second (0 if unavailable)
-	viewerDropped bool    // viewer framesDropped incremented in this window
-	stalled       bool    // viewer freezeCount incremented in this window
-	allowPerf     bool    // true in auto mode: allow automatic FPS/resolution downscaling
-	maxPerf       int     // maximum perfLevel available for the current preset (0..2)
+	now            time.Time
+	loss           float64 // 0..1 packet loss ratio
+	winPkts        uint64  // RTP packets sent in this window
+	actualKbps     float64 // actual average sent bitrate in this window (kbps)
+	capKbps        int     // currently configured bitrate cap (kbps)
+	actualFPS      float64 // actual captured/sent FPS in this window
+	targetFPS      int     // currently configured target FPS
+	rttMs          int     // viewer-reported WebRTC RTT in ms (-1 if unknown)
+	repeatedViewer bool    // same telemetry as the preceding sender window
+	decMs          int     // viewer-reported average decode time per frame in ms (-1 if unknown)
+	viewerFPS      int     // viewer-reported decoded frames per second (0 if unavailable)
+	viewerDropped  bool    // viewer framesDropped incremented in this window
+	stalled        bool    // viewer freezeCount incremented in this window
+	allowPerf      bool    // true in auto mode: allow automatic FPS/resolution downscaling
+	maxPerf        int     // maximum perfLevel available for the current preset (0..2)
 }
 
 // bitrateController monitors network loss/RTT alongside host capture FPS and
@@ -191,25 +192,32 @@ func (c *bitrateController) observeSample(s adaptSample) (bitrateLevel, perfLeve
 	minTrafficKbps := max(800.0, float64(s.capKbps)*0.25)
 	lowTraffic := s.winPkts < 180 || (s.actualKbps > 0 && s.actualKbps < minTrafficKbps)
 
-	var netBad, netSevere, netCollapse bool
+	var lossBad, latencyBad, netSevere, netCollapse bool
 	if lowTraffic {
-		netBad = (s.loss >= 0.25 && s.winPkts >= 80) || (s.rttMs >= 100 && s.winPkts >= 60)
+		lossBad = s.loss >= 0.25 && s.winPkts >= 80
+		latencyBad = s.rttMs >= 100 && s.winPkts >= 60
 		netSevere = s.loss >= 0.35 && s.winPkts >= 120
 	} else {
-		netBad = s.loss >= 0.04 || (s.stalled && s.loss >= 0.02) || s.rttMs >= 65
+		lossBad = s.loss >= 0.04 || (s.stalled && s.loss >= 0.02)
+		latencyBad = s.rttMs >= 65
 		netSevere = s.loss >= 0.12 && s.winPkts >= 220
 	}
 	netCollapse = (s.rttMs >= 500 && s.loss >= 0.10 && s.winPkts >= 80) ||
 		(s.rttMs >= 1000 && s.loss >= 0.05 && s.winPkts >= 60) ||
 		(s.loss >= 0.25 && s.winPkts >= 80 && s.viewerFPS == 0)
 
-	if !netBad {
+	if !lossBad && !latencyBad {
 		c.badWindows = 0
 		if (s.loss >= 0.015 && s.winPkts >= 80) || s.rttMs >= 40 {
 			c.cleanSince = s.now
 		}
 	} else {
-		c.badWindows++
+		// Receiver telemetry arrives more slowly than the sender's 2s loop.
+		// Re-reading one RTT spike must not cause a multi-second FFmpeg
+		// restart. Keep the streak, but count fresh RTCP loss independently.
+		if lossBad || !s.repeatedViewer {
+			c.badWindows++
+		}
 		c.cleanSince = s.now
 	}
 
@@ -229,10 +237,10 @@ func (c *bitrateController) observeSample(s adaptSample) (bitrateLevel, perfLeve
 		viewerOverload = (s.targetFPS >= 45 && s.decMs >= 18) ||
 			(s.targetFPS > 0 && s.targetFPS < 45 && s.decMs >= 38) ||
 			(s.viewerDropped && s.loss < 0.01) || decoderBehind
-		if hostOverload || viewerOverload {
+		if hostOverload || (viewerOverload && !s.repeatedViewer) {
 			c.perfBadWindows++
 			c.perfCleanSince = s.now
-		} else {
+		} else if !viewerOverload {
 			if s.targetFPS >= 45 && s.decMs >= 15 {
 				// Borderline 60fps decode (15-17ms) should decay slowly rather
 				// than resetting a real 4K decode overload streak back to zero.

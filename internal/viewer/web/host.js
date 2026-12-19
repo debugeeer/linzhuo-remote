@@ -1,4 +1,5 @@
 import { hasOwn, timeoutSignal } from "./compat.js";
+import { pairingFingerprint } from "./connection-status.js";
 import { displayDeviceName, getDeviceAlias, onAliasesChange, setDeviceAlias } from "./aliases.js";
 import { initializeWake, updateWake } from "./wake.js";
 import { updateTargetShare } from "./file-inbox.js";
@@ -1209,10 +1210,17 @@ function endOutgoing() {
   updateButtons();
 }
 
-export function reconnectNearby(id) {
+export function reconnectNearby(id, presetOverride = "") {
   const device = devices.find(d => d.id === id);
   if (!device || !connectHandler || connectionRequest || viewerActive) return false;
-  void requestDevice(device, connectHandler, true);
+  const connect = desktopKey ? (invite, meta) => {
+    if (viewerActive) return;
+    if (pairingFingerprint(invite) !== id) {
+      throw new Error("连接目标已变化，请从附近设备重新选择。");
+    }
+    return connectHandler(invite, { ...meta, presetOverride });
+  } : connectHandler;
+  void requestDevice(device, connect, true);
   return true;
 }
 

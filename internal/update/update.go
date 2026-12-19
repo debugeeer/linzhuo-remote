@@ -26,7 +26,9 @@ import (
 
 var (
 	// BuildVersion and PublicKey are provided at build time for published releases.
-	BuildVersion       = "0.0.0-dev"
+	BuildVersion = "0.0.0-dev"
+	// BuildID identifies a local trial without changing semantic version ordering.
+	BuildID            string
 	ManifestURL        = "https://yl.zj-ai.cn/linzhuo/updates/windows-amd64.json"
 	ServiceManifestURL = "https://yl.zj-ai.cn/linzhuo/updates/windows-amd64-service.json"
 	PublicKey          string

@@ -1,7 +1,10 @@
 import { hasOwn, timeoutSignal } from "./compat.js";
-import { connectionProblem, pairingEndpoint, pairingFingerprint, reconnectDevice, waitForIce } from "./connection-status.js";
+import {
+  connectionProblem, manualReconnectTarget, offerManualReconnect, pairingEndpoint, pairingFingerprint,
+  reconnectDevice, startRecovery, stopRecovery, waitForIce,
+} from "./connection-status.js";
 import { displayDeviceName, onAliasesChange } from "./aliases.js";
-import { connectDiscoveredDevice, desktopKey, initializeDesktop, rememberOwnerLink, setViewerActive } from "./host.js";
+import { connectDiscoveredDevice, desktopKey, initializeDesktop, reconnectNearby, rememberOwnerLink, setViewerActive } from "./host.js";
 import { logClient } from "./logs.js";
 import {
   attachClipboard, clipboardFocusGained, clipboardFocusLost, clipboardMessage,
@@ -565,6 +568,7 @@ function markFrameReady(session) {
     session.hasFrame = true;
     delete session.picture.dataset.waiting;
     enableInputWhenReady(session);
+    syncSessionVisibility();
   } else if (active === session) {
     sizePicture();
   }
@@ -791,6 +795,8 @@ function showHome(message = "") {
 }
 
 const BG_PAUSE_DELAY_MS = 30000;
+const BG_QUICK_PAUSE_MS = 15000;
+const BG_NATIVE_LIMIT_MS = 8000;
 
 function applyLowLatencyReceiverHints(receiver) {
   if (!receiver) {
@@ -813,33 +819,44 @@ function syncSessionVisibility() {
   for (const s of sessions.values()) {
     const shouldBeHidden = s !== active || remote.hidden || pageHidden;
     if (!shouldBeHidden) {
-      if (s.bgPauseTimer) {
-        clearTimeout(s.bgPauseTimer);
-        s.bgPauseTimer = 0;
-      }
-      if (s.bgPaused) {
-        s.bgPaused = false;
+      clearTimeout(s.bgStandbyTimer);
+      clearTimeout(s.bgPauseTimer);
+      s.bgStandbyTimer = s.bgPauseTimer = 0;
+      if ((s.bgPaused || s.bgStandby) && s.recoveryTimer == null &&
+          send(s.control, { type: "visibility", hidden: false })) {
+        if (s.bgPaused) logClient("visibility", "resumed after background pause", s.name);
+        s.bgPaused = s.bgStandby = false;
         applyLowLatencyReceiverHints(s.videoReceiver);
         applyLowLatencyReceiverHints(s.audioReceiver);
-        send(s.control, { type: "visibility", hidden: false });
-        logClient("visibility", "resumed after background pause", s.name);
       }
       if (s.video?.paused && s.stream) {
         void s.video.play().catch(() => {});
       }
-    } else if (s.backgroundPauseSupported && !s.bgPaused && !s.bgPauseTimer && s.control?.readyState === "open") {
+    } else if (s.hasFrame && s.backgroundPauseSupported && !s.bgPaused && !s.bgPauseTimer &&
+        s.recoveryTimer == null && s.control?.readyState === "open") {
+      const stillHidden = () => sessions.get(s.key) === s && s.recoveryTimer == null &&
+        (s !== active || remote.hidden || document.visibilityState === "hidden");
+      const standby = () => {
+        s.bgStandbyTimer = 0;
+        if (stillHidden() && !s.bgPaused && !s.bgStandby) {
+          s.bgStandby = send(s.control, { type: "visibility", hidden: true, standby: true });
+        }
+      };
+      // Only negotiated peers understand standby. Older hosts would interpret
+      // hidden:true alone as an immediate pause and tear down their encoder.
+      const quickPause = s.backgroundMode === "quick-pause";
+      if (quickPause) {
+        standby(); // Freeze adaptation, but never restart FFmpeg on quick tab switches.
+      } else if (s.backgroundMode === "native-fps") {
+        s.bgStandbyTimer = setTimeout(standby, BG_NATIVE_LIMIT_MS);
+      }
       s.bgPauseTimer = setTimeout(() => {
         s.bgPauseTimer = 0;
-        if (!sessions.has(s.key)) {
-          return;
-        }
-        const stillHidden = s !== active || remote.hidden || document.visibilityState === "hidden";
-        if (stillHidden && !s.bgPaused && s.control?.readyState === "open") {
+        if (stillHidden() && !s.bgPaused && send(s.control, { type: "visibility", hidden: true })) {
           s.bgPaused = true;
-          send(s.control, { type: "visibility", hidden: true });
           logClient("visibility", "paused capture while hidden/minimized", s.name);
         }
-      }, BG_PAUSE_DELAY_MS);
+      }, quickPause ? BG_QUICK_PAUSE_MS : BG_PAUSE_DELAY_MS);
     }
   }
 }
@@ -929,8 +946,9 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
     attachInbox(null);
   }
   clearTimeout(session.setupTimer);
-  clearTimeout(session.recoveryTimer);
+  stopRecovery(session);
   clearTimeout(session.bgPauseTimer);
+  clearTimeout(session.bgStandbyTimer);
   clearInterval(session.statsTimer);
   session.abort.abort();
   session.peer.close();
@@ -977,8 +995,17 @@ export function disconnectActiveSession() {
   return true;
 }
 
+function endInterruptedSession(session, message) {
+  if (sessions.get(session.key) !== session) return;
+  const target = desktopKey && !phoneViewer() && active === session && sessions.size === 1
+    ? manualReconnectTarget(session) : null;
+  endSession(session, message);
+  if (target) offerManualReconnect(errorMessage, target, reconnectNearby);
+}
+
 function enableInputWhenReady(session) {
-  if (sessions.get(session.key) !== session || !session.hasFrame || session.control.readyState !== "open") {
+  if (sessions.get(session.key) !== session || session.recoveryTimer != null ||
+      !session.hasFrame || session.control.readyState !== "open") {
     return;
   }
   clearTimeout(session.setupTimer);
@@ -1242,9 +1269,10 @@ function monitorSession(session) {
       return;
     }
     logClient("webrtc", `connectionState=${session.peer.connectionState} ice=${session.peer.iceConnectionState}`, session.name);
-    clearTimeout(session.recoveryTimer);
     switch (session.peer.connectionState) {
       case "connected":
+        stopRecovery(session);
+        syncSessionVisibility();
         enterSetupStage(session, "media", "WebRTC 已连通，等待远程画面");
         if (session.hasFrame) {
           session.statusLabel = isMicActive(session) ? "已连接 · 语音已通" : "已连接";
@@ -1264,9 +1292,10 @@ function monitorSession(session) {
       case "disconnected":
         if (active === session) {
           releaseInput();
-          showStatus("连接中断，等待恢复");
+          showStatus("连接中断，等待恢复（最多 5 秒）");
         }
-        session.statusLabel = "连接中断，等待恢复";
+        session.lastControlSequence = 0;
+        session.statusLabel = "连接中断，等待恢复（最多 5 秒）";
         session.statusLive = false;
         readyClipboard(session.control, false);
         updateAudio(session, { ready: false });
@@ -1274,13 +1303,13 @@ function monitorSession(session) {
           updateFiles(session, { ready: false });
           updateInbox(session, { ready: false });
         }
-        session.recoveryTimer = setTimeout(() => endSession(session, `${session.name} 连接已中断`), 5000);
+        startRecovery(session, () => endInterruptedSession(session, `${session.name} 连接已中断`));
         break;
       case "failed":
-        endSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name}：${connectionProblem(session)}`);
+        endInterruptedSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name}：${connectionProblem(session)}`);
         break;
       case "closed":
-        endSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name} 远程连接已关闭`);
+        endInterruptedSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name} 远程连接已关闭`);
         break;
     }
   });
@@ -1312,7 +1341,7 @@ function monitorSession(session) {
   session.control.addEventListener("close", () => {
     logClient("webrtc", `control DataChannel closed updating=${Boolean(session.updating)}`, session.name, session.updating ? "info" : "warn");
     const problem = session.setupStage === "media" ? "WebRTC 控制通道在会话就绪前关闭。" : connectionProblem(session);
-    endSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name}：${problem}`);
+    endInterruptedSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name}：${problem}`);
   });
   session.control.addEventListener("message", (event) => {
     if (!sessions.has(session.key) || typeof event.data !== "string" || event.data.length > 60 * 1024) {
@@ -1395,6 +1424,7 @@ function monitorSession(session) {
           session.liveQualitySupported = message.liveQuality === true;
           session.serviceMode = message.serviceMode === true;
           session.backgroundPauseSupported = message.backgroundPause === true;
+          session.backgroundMode = message.backgroundMode;
           session.positionedWheel = message.positionedWheel === true;
           session.filesSupported = message.files === true;
           session.fileReceiveSupported = message.fileReceive === true;
@@ -1516,6 +1546,9 @@ async function connect(invite, preset, meta = {}) {
     liveQualitySupported: false,
     serviceMode: false,
     backgroundPauseSupported: false,
+    backgroundMode: "",
+    bgStandby: false,
+    bgStandbyTimer: 0,
     bgPaused: false,
     bgPauseTimer: 0,
     bitrateLevel: 0,

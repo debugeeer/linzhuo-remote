@@ -234,22 +234,15 @@ func initDesktopLog(cache, webviewVersion string) func() {
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 		return func() {}
 	}
-	if info, err := os.Stat(logPath); err == nil && info.Size() > 2<<20 {
-		_ = os.Remove(logPath + ".old")
-		_ = os.Rename(logPath, logPath+".old")
-	}
-	file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return func() {}
-	}
 	diag.SetLogFile(logPath)
-	sink := diag.CaptureWriter(file)
+	disk := newDesktopLogWriter(&rotatingLog{path: logPath, mode: 0o600})
+	sink := diag.CaptureWriter(disk)
 	log.SetOutput(sink)
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	slog.SetDefault(slog.New(slog.NewTextHandler(sink, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	log.Printf("=== Linzhuo %s 启动 (pid=%d webview2=%s) ===", update.BuildVersion, os.Getpid(), webviewVersion)
+	log.Printf("=== Linzhuo %s 启动 (pid=%d webview2=%s logIO=async build=%s) ===", update.BuildVersion, os.Getpid(), webviewVersion, update.BuildID)
 	return func() {
 		log.Printf("=== Linzhuo 退出 (pid=%d) ===", os.Getpid())
-		_ = file.Close()
+		disk.drain(logDrainTimeout)
 	}
 }

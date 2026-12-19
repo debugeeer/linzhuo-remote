@@ -54,7 +54,6 @@ if (!(Test-Path -LiteralPath $language -PathType Leaf)) {
 $archLabel = if ($Arch -eq '386') { 'x86' } else { 'x64' }
 $output = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $innerDir = Join-Path $output ".inno-inner-$Version-$archLabel"
-New-Item -ItemType Directory -Path $innerDir -Force | Out-Null
 $script = Join-Path $PSScriptRoot 'linzhuo-setup.iss'
 $bootstrapDir = Join-Path $repo 'cmd/linzhuo-setup-bootstrap'
 $payloadDir = Join-Path $bootstrapDir 'payload'
@@ -62,7 +61,11 @@ $payloadFile = Join-Path $payloadDir 'setup-inner.exe'
 $rsrcPrefix = Join-Path $bootstrapDir 'rsrc'
 $rsrcFile = $rsrcPrefix + "_windows_$Arch.syso"
 $finalExe = Join-Path $output "Linzhuo-$Version-windows-$archLabel-setup.exe"
+if ((Test-Path -LiteralPath $payloadDir) -or (Test-Path -LiteralPath $rsrcFile)) {
+    throw "Bootstrap build workspace is already in use. Check $bootstrapDir before retrying."
+}
 $savedOS, $savedArch, $savedCGO = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
+New-Item -ItemType Directory -Path $innerDir | Out-Null
 try {
     $appHash = (Get-FileHash -LiteralPath $app.FullName -Algorithm SHA256).Hash
     & $compiler "/O$innerDir" "/DAppVersion=$Version" "/DAppArch=$archLabel" "/DAppHash=$appHash" "/DPackageDir=$package" "/DChineseMessages=$language" $script

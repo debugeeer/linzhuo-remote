@@ -18,6 +18,7 @@ CLIPBOARD_TEST_SETUP = """
     };
     const clipboardTestSession = { id: "remote-session", invite: "remote-invite", name: "工作站 A" };
     const clipboardOtherChannel = { ...clipboardTestChannel };
+    const clipboardRelayChannel = { ...clipboardTestChannel };
     window.clipboardCommands = [];
     window.clipboardSeq = "71";
     window.lanremoteClipboard = (action) => action === "has-files" ? "1" : window.clipboardSeq;
@@ -56,6 +57,11 @@ CLIPBOARD_TEST_SETUP = """
         attachClipboard(clipboardOtherChannel, { ...clipboardTestSession, id: "session-b", name: "工作站 B" });
         readyClipboard(clipboardOtherChannel);
         clipboardMessage(clipboardOtherChannel, capabilities);
+    };
+    window.selectRelayTarget = () => {
+        attachClipboard(clipboardRelayChannel, { id: "session-c", invite: "invite-c", name: "工作站 C" });
+        readyClipboard(clipboardRelayChannel);
+        clipboardMessage(clipboardRelayChannel, { ...capabilities, clipboardDirect: true });
     };
     window.clipboardStart = (direction) => { void performClipboard(direction); };
     window.clipboardReading = clipboardReading;
@@ -152,6 +158,13 @@ class ClipboardFileProgressTest(unittest.TestCase):
             """(e) => clipboardReceive({type:"clipboard-result", fileBatch:"remote-batch", ...e})""",
             dict(id=command["id"], fileCount=count, folders=folders, name="项目文件"),
         )
+        expect(self.transfer).to_be_hidden()
+        self.page.evaluate("selectRelayTarget()")
+        expect(self.transfer).to_be_hidden()
+        self.page.evaluate("clipboardStart('paste')")
+        expect(self.card.locator(".transfer-note")).to_contain_text("来源设备不支持局域网直传")
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
+        self.card.get_by_role("button", name="复制到主控").click()
         expect(self.priority).to_be_visible()
         expect(self.card.locator(".transfer-name")).to_have_text("项目文件")
         self.assertTrue(self.page.evaluate("typeof clipboardRequest === 'undefined'"))
@@ -196,9 +209,20 @@ class ClipboardFileProgressTest(unittest.TestCase):
         self.select_remote(early=early)
         if not early:
             self.page.evaluate("selectDirectTarget({clipboardAnchor:true}); claimFocus()" if anchor else "selectDirectTarget()")
-            expect(self.card.locator(".transfer-note")).to_contain_text("pc2")
+            expect(self.transfer).to_be_hidden()
+            if anchor:
+                self.page.evaluate("""() => {
+                    const p = clipboardCommands.findLast(c => c.type === "clipboard-probe" && c.seqOnly);
+                    otherReceive({type:"clipboard-result", id:p.id, seq:10, unchanged:true});
+                }""")
             self.assertEqual(self.page.evaluate("pasteShortcut()"), "paste")
             self.page.evaluate("clipboardStart('paste')")
+            if anchor:
+                self.page.wait_for_function("clipboardCommands.filter(c => c.type === 'clipboard-probe' && c.seqOnly).length === 2")
+                self.page.evaluate("""() => {
+                    const p = clipboardCommands.findLast(c => c.type === "clipboard-probe" && c.seqOnly);
+                    otherReceive({type:"clipboard-result", id:p.id, seq:10, unchanged:true});
+                }""")
         expect(self.stage).to_have_text("选择传输速度")
         expect(self.card.locator(".transfer-route")).to_have_text("eagle → pc2 局域网直传")
         expect(self.card.locator(".transfer-path")).to_contain_text("不经过主控，不占主控硬盘")
@@ -223,9 +247,11 @@ class ClipboardFileProgressTest(unittest.TestCase):
         self.event(done=True, batch="destination-batch", count=1, folders=1, filesTotal=9)
         expect(self.stage).to_have_text("正在请求粘贴")
         commands = self.page.evaluate("clipboardCommands")
-        self.assertEqual([c["type"] for c in commands], ["clipboard-copy", "clipboard-snapshot", "clipboard-paste-files"])
+        self.assertEqual([c["type"] for c in commands], [
+            "clipboard-copy", "clipboard-probe", "clipboard-snapshot", "clipboard-probe", "clipboard-paste-files",
+        ])
         paste = commands[-1]
-        self.assertEqual(paste["anchor"], commands[1]["id"])
+        self.assertEqual(paste["anchor"], commands[2]["id"])
         self.assertNotIn("clipboardOnly", paste)
         self.assertEqual(paste["fileBatch"], "destination-batch")
         self.assertEqual(paste["fileCount"], 1)
@@ -352,9 +378,12 @@ class ClipboardFileProgressTest(unittest.TestCase):
         self.page.evaluate("pasteWithFallback()")
         self.page.wait_for_function("window.nativePaste === true")
         self.assertEqual(self.page.evaluate("fileRequests"), [])
-        # A normal local paste stays silent. The explicit controller download
-        # action is offered after switching to another remote device.
+        # A tab switch stays silent. Pasting on the incompatible destination
+        # offers a controller relay but never starts it automatically.
         self.page.evaluate("selectOther()")
+        expect(self.transfer).to_be_hidden()
+        self.page.evaluate("clipboardStart('paste')")
+        expect(self.card.locator(".transfer-note")).to_contain_text("不支持局域网直传")
         self.card.get_by_role("button", name="复制到主控").click()
         expect(self.stage).to_have_text("复制到主控")
         self.assertEqual(self.page.evaluate("fileRequests"), [])
@@ -535,7 +564,7 @@ class ClipboardFileProgressTest(unittest.TestCase):
         expect(self.priority).to_be_visible()
         expect(self.card.locator(".transfer-route")).to_have_text("本机 → 工作站 B")
         self.assertEqual(self.page.evaluate("clipboardRequest.body.session"), "session-b")
-        self.page.evaluate("clipboardSelect(true)")
+        self.page.evaluate("selectRelayTarget()")
         expect(self.stage).to_have_text("已复制到本机剪贴板")
         expect(self.stats).to_have_text("1 个文件夹 · 0 个文件")
         expect(self.card.locator(".transfer-note")).to_contain_text("Ctrl+V")
@@ -549,14 +578,19 @@ class ClipboardFileProgressTest(unittest.TestCase):
         self.assertEqual(len(self.page.evaluate("clipboardCommands")), 1)
         expect(self.transfer).to_be_hidden()
 
-    def test_switching_while_waiting_for_manifest_requires_original_confirmation(self):
+    def test_switching_while_waiting_for_manifest_requires_explicit_relay(self):
         self.page.evaluate("clipboardStart('copy'); selectOther(); clipboardStart('paste')")
         self.page.evaluate("""clipboardReceive({type:"clipboard-result", id:clipboardCommands[0].id,
                             fileBatch:"remote-batch", fileCount:1, folders:1})""")
-        expect(self.page.locator("#clipboard-feedback")).to_contain_text("请先回到工作站 A")
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("不支持局域网直传")
         self.assertFalse(self.page.evaluate("clipboardReading()"))
         self.assertTrue(self.page.evaluate("typeof clipboardRequest === 'undefined'"))
+        self.card.get_by_role("button", name="复制到主控").click()
+        expect(self.priority).to_be_visible()
+        self.assertEqual(self.page.evaluate("fileRequests"), [])
         self.page.evaluate("clipboardSelect(true)")
+        expect(self.transfer).to_be_hidden()
+        self.page.evaluate("selectOther()")
         expect(self.priority).to_be_visible()
 
     def test_skipped_download_keeps_newer_clipboard(self):
@@ -649,8 +683,8 @@ class ClipboardFileProgressTest(unittest.TestCase):
         }"""))
         self.page.evaluate("selectOther(); clipboardStart('paste')")
         expect(self.transfer).to_be_hidden()
-        expect(self.page.locator("#clipboard-feedback")).to_contain_text("请先回到工作站 A")
-        self.page.evaluate("clipboardSelect(true)")
+        expect(self.page.locator("#clipboard-feedback")).to_contain_text("请先回到工作站 C")
+        self.page.evaluate("selectRelayTarget()")
         expect(self.priority).to_be_visible()
         self.page.evaluate("clipboardSeq = '72'; window.dispatchEvent(new Event('focus'))")
         expect(self.stage).to_have_text("已跳过复制")
