@@ -42,8 +42,9 @@ type Config struct {
 	FrameRateUpdates *FrameRateUpdates
 	KeyFrameRequests <-chan struct{}
 	VirtualTarget    DisplayModeSpec
-	VDDAttached    bool
-	nativeSize     bool
+	VDDAttached      bool
+	HideCursor       bool
+	nativeSize       bool
 	useDXGIAdapter bool
 	dxgiAdapter    int
 	dxgiOutput     int

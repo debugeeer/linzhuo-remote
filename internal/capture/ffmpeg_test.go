@@ -124,3 +124,16 @@ func TestDarwinScreenPermissionDeniedDetection(t *testing.T) {
 		t.Error("timeout should not be treated as TCC denial")
 	}
 }
+
+func TestFFmpegHideCursorOption(t *testing.T) {
+	cfg := Config{Display: "0", Width: 2560, Height: 1440, FPS: 60, BitrateKbps: 10000, HideCursor: true, nativeSize: true}
+	nvenc := encoderSettings{name: "h264_nvenc", gpuFrames: true}
+	dda := strings.Join(ffmpegArgs("windows", cfg, nvenc, "127.0.0.1:50000"), " ")
+	if !strings.Contains(dda, "ddagrab=output_idx=0:framerate=60:draw_mouse=0,setsar=1") {
+		t.Errorf("expected draw_mouse=0 for ddagrab when HideCursor=true: %s", dda)
+	}
+	gdi := strings.Join(ffmpegArgs("windows", cfg, encoderSettings{name: "h264_nvenc", useGDI: true}, "127.0.0.1:50000"), " ")
+	if !strings.Contains(gdi, "-draw_mouse 0") {
+		t.Errorf("expected -draw_mouse 0 for gdigrab when HideCursor=true: %s", gdi)
+	}
+}

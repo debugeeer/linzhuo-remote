@@ -1158,6 +1158,21 @@ body[data-fullscreen="native"] .incoming { z-index: 30; }
 .picture[data-waiting="true"] { width: 100%; height: 100%; opacity: 0; pointer-events: none; }
 .screen[data-hide-cursor="true"],
 .picture[data-hide-cursor="true"] { cursor: none; }
+.picture[data-remote-cursor="default"] { cursor: default; }
+.picture[data-remote-cursor="pointer"] { cursor: pointer; }
+.picture[data-remote-cursor="text"] { cursor: text; }
+.picture[data-remote-cursor="wait"] { cursor: wait; }
+.picture[data-remote-cursor="progress"] { cursor: progress; }
+.picture[data-remote-cursor="crosshair"] { cursor: crosshair; }
+.picture[data-remote-cursor="move"] { cursor: move; }
+.picture[data-remote-cursor="ew-resize"] { cursor: ew-resize; }
+.picture[data-remote-cursor="ns-resize"] { cursor: ns-resize; }
+.picture[data-remote-cursor="nwse-resize"] { cursor: nwse-resize; }
+.picture[data-remote-cursor="nesw-resize"] { cursor: nesw-resize; }
+.picture[data-remote-cursor="n-resize"] { cursor: n-resize; }
+.picture[data-remote-cursor="not-allowed"] { cursor: not-allowed; }
+.picture[data-remote-cursor="help"] { cursor: help; }
+.picture[data-remote-cursor="none"] { cursor: none; }
 .picture video { display: block; width: 100%; height: 100%; object-fit: fill; -webkit-user-select: none; user-select: none; pointer-events: none; }
 
 .hud-switcher {

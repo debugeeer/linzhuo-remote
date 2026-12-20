@@ -17,14 +17,54 @@ window.messages = [];
 const background = {key: "A", name: "A", backgroundPauseSupported: true,
     backgroundMode: "native-fps", hasFrame: true,
     control: {readyState: "open", send: value => window.messages.push(JSON.parse(value))}};
+const sibling = {key: "B", name: "B", backgroundPauseSupported: true,
+    backgroundMode: "quick-pause", hasFrame: true,
+    control: {readyState: "open", send: () => {}}};
 sessions.set("A", background);
 remote.hidden = false;
 window.setFrameReady = value => { background.hasFrame = value; };
 window.replaceSession = () => sessions.set("A", {key: "A"});
-window.switchTab = (visible, mode = "native-fps") => {
+window.switchTab = (visible, mode = "native-fps", toSibling = false) => {
     background.backgroundMode = mode;
-    active = visible ? background : null;
+    if (toSibling) {
+        sessions.set("B", sibling);
+    } else {
+        sessions.delete("B");
+    }
+    active = visible ? background : (toSibling ? sibling : null);
     syncSessionVisibility();
+};
+window.testLocalCursor = () => {
+    const pic = document.createElement("div");
+    pic.className = "picture";
+    screenStage.append(pic);
+    const curSession = {
+        key: "C", name: "C", hasFrame: true,
+        peer: {connectionState: "connected"},
+        control: {readyState: "open", send: () => {}},
+        pointer: {readyState: "open", bufferedAmount: 0, send: () => {}},
+        picture: pic,
+        localCursorSupported: true,
+        remoteCursor: {shape: "default"},
+    };
+    sessions.set("C", curSession);
+    active = curSession;
+    captureInput();
+    const initialHidden = screen.dataset.hideCursor;
+    const initialShape = pic.dataset.remoteCursor;
+    curSession.remoteCursor = normalizeRemoteCursor({type: "cursor", shape: "text"});
+    applyRemoteCursor(curSession);
+    const textComputed = getComputedStyle(pic).cursor;
+    const png1x1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    curSession.remoteCursor = normalizeRemoteCursor({type: "cursor", shape: "custom", data: png1x1, hotX: 4, hotY: 5});
+    applyRemoteCursor(curSession);
+    const customStyle = pic.style.cursor;
+    releaseInput();
+    const releasedStyle = pic.style.cursor;
+    const releasedAttr = pic.dataset.remoteCursor || "";
+    sessions.delete("C");
+    pic.remove();
+    return {initialHidden, initialShape, textComputed, customStyle, releasedStyle, releasedAttr};
 };
 """
 
@@ -71,6 +111,34 @@ class BackgroundTest(unittest.TestCase):
             page.clock.fast_forward(15000)
             page.evaluate("switchTab(true, 'quick-pause')")
             self.assertEqual(page.evaluate("messages"), [lower, pause, resume])
+            # Switching to another active remote tab holds the sibling stream warm for 3 minutes
+            # so switching back within 3 minutes avoids a 0.5s FFmpeg restart, while leaving to Home
+            # shortens the timer back to 15 seconds.
+            page.evaluate("messages.length = 0; switchTab(false, 'quick-pause', true)")
+            self.assertEqual(page.evaluate("messages"), [lower])
+            page.clock.fast_forward(120000)
+            self.assertEqual(page.evaluate("messages"), [lower])
+            page.evaluate("switchTab(true, 'quick-pause', true)")
+            self.assertEqual(page.evaluate("messages"), [lower, resume])
+            page.evaluate("messages.length = 0; switchTab(false, 'quick-pause', true)")
+            page.clock.fast_forward(179999)
+            self.assertEqual(page.evaluate("messages"), [lower])
+            page.clock.fast_forward(1)
+            page.evaluate("switchTab(true, 'quick-pause', true)")
+            self.assertEqual(page.evaluate("messages"), [lower, pause, resume])
+            page.evaluate("messages.length = 0; switchTab(false, 'quick-pause', true)")
+            page.clock.fast_forward(5000)
+            page.evaluate("switchTab(false, 'quick-pause', false)")
+            page.clock.fast_forward(15000)
+            self.assertEqual(page.evaluate("messages"), [lower, pause])
+            page.evaluate("switchTab(true, 'quick-pause', false)")
+            cursor_res = page.evaluate("testLocalCursor()")
+            self.assertEqual(cursor_res["initialHidden"], "false")
+            self.assertEqual(cursor_res["initialShape"], "default")
+            self.assertEqual(cursor_res["textComputed"], "text")
+            self.assertIn("4 5", cursor_res["customStyle"])
+            self.assertEqual(cursor_res["releasedStyle"], "")
+            self.assertEqual(cursor_res["releasedAttr"], "")
             page.evaluate("messages.length = 0; setFrameReady(false); switchTab(false, 'quick-pause')")
             page.clock.fast_forward(15000)
             self.assertEqual(page.evaluate("messages"), [])

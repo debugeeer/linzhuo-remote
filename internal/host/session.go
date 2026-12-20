@@ -89,6 +89,8 @@ type session struct {
 	bgStandby          atomic.Bool
 	bgFrameGate        *capture.FrameRateUpdates // protected by qualityMu
 	keyFrameReq        chan struct{}
+	localCursor        bool
+	cursorWake         chan struct{}
 	captureCancel      context.CancelFunc
 	playoutDelayExt    uint8
 	rtpBuf             []byte
@@ -298,6 +300,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				ServiceMode          bool   `json:"serviceMode,omitempty"`
 				BackgroundPause      bool   `json:"backgroundPause,omitempty"`
 				BackgroundMode       string `json:"backgroundMode,omitempty"`
+				LocalCursor          bool   `json:"localCursor,omitempty"`
 			}{
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
 				ClipboardFiles: clipboardFilesEnabled, ClipboardFileBatches: clipboardFilesEnabled, ClipboardFolders: clipboardFilesEnabled,
@@ -305,11 +308,12 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				PositionedWheel: true, Files: s.host.options.approvals, FileReceive: s.host.options.approvals,
 				Audio: s.audioTrack != nil, Mic: micAvailable, MicDevice: micDevice, MicProblem: micProblem,
 				HostLink: string(s.effectiveLink()), HostOS: runtime.GOOS, LiveQuality: true, ServiceMode: capture.IsRunningAsSystem(), BackgroundPause: true,
-				BackgroundMode: backgroundMode(runtime.GOOS),
+				BackgroundMode: backgroundMode(runtime.GOOS), LocalCursor: s.localCursor,
 			}
 			payload, _ := json.Marshal(capabilities)
 			_ = channel.SendText(string(payload))
 			s.controlDC.Store(channel)
+			s.nudgeCursor()
 			select {
 			case s.control <- channel:
 			default:
@@ -593,7 +597,9 @@ func (s *session) usesPacedLink() bool {
 }
 
 func (s *session) profile(preset string) (capture.Config, error) {
-	return s.host.profileForLink(preset, s.effectiveLink())
+	cfg, err := s.host.profileForLink(preset, s.effectiveLink())
+	cfg.HideCursor = s.localCursor
+	return cfg, err
 }
 
 func isValidPreset(preset string) bool {
@@ -824,6 +830,9 @@ func (s *session) applyPositioned(event positionedEvent) {
 	if err == nil {
 		err = s.host.input.Apply(event.Event)
 	}
+	if err == nil && (event.Type == "move" || event.Type == "button" || event.Type == "wheel") {
+		s.nudgeCursor()
+	}
 	if err != nil && !s.inputError {
 		s.host.logger.Printf("键鼠输入失败: %v", err)
 		s.inputError = true
@@ -853,6 +862,10 @@ func (s *session) run(config capture.Config) {
 	}
 	if s.host.options.onSession != nil {
 		s.host.options.onSession(true, "")
+	}
+	config.HideCursor = s.localCursor
+	if s.localCursor {
+		go s.watchCursor()
 	}
 
 	// If LinzhuoService is running on an idle Console Winlogon session while the

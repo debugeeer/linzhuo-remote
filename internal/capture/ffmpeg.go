@@ -100,9 +100,13 @@ func ffmpegArgs(platform string, config Config, encoder encoderSettings, addr st
 	}
 
 	args := []string{"-hide_banner", "-loglevel", "warning", "-nostdin"}
+	drawMouse := "1"
+	if config.HideCursor {
+		drawMouse = "0"
+	}
 	if platform == "windows" {
 		if encoder.useGDI {
-			args = append(args, "-filter_threads", "4", "-f", "gdigrab", "-framerate", fps, "-draw_mouse", "1", "-i", "desktop", "-vf", scale)
+			args = append(args, "-filter_threads", "4", "-f", "gdigrab", "-framerate", fps, "-draw_mouse", drawMouse, "-i", "desktop", "-vf", scale)
 		} else {
 			outputIdx := config.Display
 			if config.useDXGIAdapter {
@@ -112,7 +116,7 @@ func ffmpegArgs(platform string, config Config, encoder encoderSettings, addr st
 				args = append(args, "-init_hw_device", fmt.Sprintf("d3d11va=dda:%d", config.dxgiAdapter), "-filter_hw_device", "dda")
 				outputIdx = strconv.Itoa(config.dxgiOutput)
 			}
-			graph := "ddagrab=output_idx=" + outputIdx + ":framerate=" + fps + ":draw_mouse=1"
+			graph := "ddagrab=output_idx=" + outputIdx + ":framerate=" + fps + ":draw_mouse=" + drawMouse
 			switch {
 			case encoder.gpuFrames:
 				if !config.nativeSize {
@@ -131,7 +135,7 @@ func ffmpegArgs(platform string, config Config, encoder encoderSettings, addr st
 		}
 	} else if platform == "linux" {
 		args = append(args, "-filter_threads", "4", "-f", "x11grab", "-framerate", fps,
-			"-video_size", config.x11Size, "-draw_mouse", "1", "-i", config.Display, "-map", "0:v:0", "-vf", scale)
+			"-video_size", config.x11Size, "-draw_mouse", drawMouse, "-i", config.Display, "-map", "0:v:0", "-vf", scale)
 	} else {
 		pixFmt := "nv12"
 		if encoder.avfCompat {
@@ -142,7 +146,7 @@ func ffmpegArgs(platform string, config Config, encoder encoderSettings, addr st
 		args = append(args,
 			"-filter_threads", "4",
 			"-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0",
-			"-f", "avfoundation", "-framerate", fps, "-capture_cursor", "1", "-pixel_format", pixFmt,
+			"-f", "avfoundation", "-framerate", fps, "-capture_cursor", drawMouse, "-pixel_format", pixFmt,
 			"-i", "Capture screen "+config.Display+":none", "-map", "0:v:0", "-vf", scale)
 	}
 	profile := config.H264Profile

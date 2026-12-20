@@ -1,0 +1,192 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pion/webrtc/v4"
+
+	"lanremote/internal/capture"
+	"lanremote/internal/input"
+)
+
+type fakeCursorInput struct {
+	testInput
+	mu        sync.Mutex
+	supported bool
+	current   input.CursorState
+}
+
+func (f *fakeCursorInput) CursorSupported() bool {
+	return f.supported
+}
+
+func (f *fakeCursorInput) ReadCursor() (input.CursorState, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.current.Shape == "" {
+		return input.CursorState{}, false
+	}
+	return f.current, true
+}
+
+func (f *fakeCursorInput) setCursor(state input.CursorState) {
+	f.mu.Lock()
+	f.current = state
+	f.mu.Unlock()
+}
+
+func TestLocalCursorProfilePreservationAndStreaming(t *testing.T) {
+	fake := &fakeCursorInput{
+		testInput: testInput{released: make(chan struct{}, 1)},
+		supported: true,
+		current:   input.CursorState{Key: 10, Shape: "default"},
+	}
+	h := &host{
+		input:  fake,
+		logger: log.New(io.Discard, "", 0),
+		rtx:    newRTXSeqFactory(),
+	}
+	if !h.cursorSupported() {
+		t.Fatal("expected host.cursorSupported() to report true")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &session{
+		host:        h,
+		ctx:         ctx,
+		cancel:      cancel,
+		done:        make(chan struct{}),
+		connected:   make(chan struct{}),
+		control:     make(chan *webrtc.DataChannel, 1),
+		bgWake:      make(chan struct{}, 1),
+		localCursor: true,
+		cursorWake:  make(chan struct{}, 1),
+	}
+	cfg, err := s.profile("wired")
+	if err != nil {
+		t.Fatalf("s.profile(wired) failed: %v", err)
+	}
+	if !cfg.HideCursor {
+		t.Fatal("expected s.profile to preserve HideCursor=true when localCursor is negotiated")
+	}
+
+	// Spin up an in-memory WebRTC PeerConnection pair to exercise real control DataChannel cursor pushes.
+	viewerPC, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatalf("viewer NewPeerConnection: %v", err)
+	}
+	defer viewerPC.Close()
+	hostPC, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatalf("host NewPeerConnection: %v", err)
+	}
+	defer hostPC.Close()
+
+	cursorMsgs := make(chan cursorMessage, 16)
+	gotLocalCursorCap := make(chan bool, 1)
+	controlDC, err := viewerPC.CreateDataChannel("control", nil)
+	if err != nil {
+		t.Fatalf("CreateDataChannel: %v", err)
+	}
+	controlDC.OnMessage(func(msg webrtc.DataChannelMessage) {
+		var raw map[string]any
+		if json.Unmarshal(msg.Data, &raw) != nil {
+			return
+		}
+		switch raw["type"] {
+		case "capabilities":
+			gotLocalCursorCap <- raw["localCursor"] == true
+		case "cursor":
+			var cm cursorMessage
+			if json.Unmarshal(msg.Data, &cm) == nil {
+				cursorMsgs <- cm
+			}
+		}
+	})
+	hostPC.OnDataChannel(s.handleChannel)
+
+	offer, err := viewerPC.CreateOffer(nil)
+	if err != nil {
+		t.Fatalf("CreateOffer: %v", err)
+	}
+	gatherViewer := webrtc.GatheringCompletePromise(viewerPC)
+	if err := viewerPC.SetLocalDescription(offer); err != nil {
+		t.Fatalf("viewer SetLocalDescription: %v", err)
+	}
+	<-gatherViewer
+	if err := hostPC.SetRemoteDescription(*viewerPC.LocalDescription()); err != nil {
+		t.Fatalf("host SetRemoteDescription: %v", err)
+	}
+	answer, err := hostPC.CreateAnswer(nil)
+	if err != nil {
+		t.Fatalf("CreateAnswer: %v", err)
+	}
+	gatherHost := webrtc.GatheringCompletePromise(hostPC)
+	if err := hostPC.SetLocalDescription(answer); err != nil {
+		t.Fatalf("host SetLocalDescription: %v", err)
+	}
+	<-gatherHost
+	if err := viewerPC.SetRemoteDescription(*hostPC.LocalDescription()); err != nil {
+		t.Fatalf("viewer SetRemoteDescription: %v", err)
+	}
+
+	select {
+	case ok := <-gotLocalCursorCap:
+		if !ok {
+			t.Fatal("expected capabilities message to include localCursor=true")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for capabilities message")
+	}
+
+	// Verify capture receives HideCursor=true and watchCursor streams live cursor updates.
+	h.capture = func(video context.Context, gotCfg capture.Config, _ func([]byte) error) error {
+		if !gotCfg.HideCursor {
+			t.Errorf("expected capture Config.HideCursor=true, got false")
+		}
+		<-video.Done()
+		return video.Err()
+	}
+	close(s.connected)
+	go s.run(cfg)
+
+	wantShape := func(expected string) {
+		t.Helper()
+		select {
+		case msg := <-cursorMsgs:
+			if msg.Shape != expected {
+				t.Fatalf("expected cursor shape %q, got %+v", expected, msg)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for cursor shape %q", expected)
+		}
+	}
+
+	wantShape("default")
+
+	fake.setCursor(input.CursorState{Key: 20, Shape: "text"})
+	s.nudgeCursor()
+	wantShape("text")
+
+	// Single transient "none" sample followed immediately by "pointer" must not emit "none".
+	fake.setCursor(input.CursorState{Key: 1, Shape: "none"})
+	s.nudgeCursor()
+	time.Sleep(12 * time.Millisecond)
+	fake.setCursor(input.CursorState{Key: 30, Shape: "pointer"})
+	s.nudgeCursor()
+	wantShape("pointer")
+
+	cancel()
+	select {
+	case <-s.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("session did not shut down")
+	}
+}

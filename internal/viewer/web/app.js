@@ -111,8 +111,10 @@ let captured = false;
 let cursorHidden = false;
 let fullscreenFocusGuardUntil = 0;
 let focusGuardTimer = 0;
+const MOVE_INTERVAL_MS = 2;
 let telemetryVisible = false;
 let moveTimer = 0;
+let moveFrame = 0;
 let lastMoveSent = 0;
 let pendingMove = null;
 let dragPointer = null;
@@ -485,11 +487,55 @@ function setNativeKeyboardHook(enabled) {
   }
 }
 
+const REMOTE_CURSOR_SHAPES = new Set([
+  "default", "pointer", "text", "wait", "progress", "crosshair", "move",
+  "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "n-resize",
+  "not-allowed", "help", "none",
+]);
+
+function normalizeRemoteCursor(message) {
+  const shape = typeof message?.shape === "string" ? message.shape : "";
+  if (shape === "custom") {
+    const data = typeof message?.data === "string" ? message.data : "";
+    if (/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data) && data.length <= 36000) {
+      const hotX = Math.min(64, Math.max(0, Math.round(Number(message.hotX) || 0)));
+      const hotY = Math.min(64, Math.max(0, Math.round(Number(message.hotY) || 0)));
+      return { shape: "custom", data, hotX, hotY };
+    }
+    return { shape: "default" };
+  }
+  return { shape: REMOTE_CURSOR_SHAPES.has(shape) ? shape : "default" };
+}
+
+function applyRemoteCursor(session) {
+  const pic = session?.picture;
+  if (!pic) {
+    return;
+  }
+  if (!session.localCursorSupported || session !== active || !captured || session.telemetryWarn) {
+    delete pic.dataset.remoteCursor;
+    pic.style.cursor = "";
+    return;
+  }
+  const cur = session.remoteCursor || { shape: "default" };
+  if (cur.shape === "custom" && cur.data) {
+    delete pic.dataset.remoteCursor;
+    pic.style.cursor = `url("${cur.data}") ${cur.hotX} ${cur.hotY}, default`;
+  } else {
+    pic.style.cursor = "";
+    pic.dataset.remoteCursor = REMOTE_CURSOR_SHAPES.has(cur.shape) ? cur.shape : "default";
+  }
+}
+
 function setCursorHidden(hidden) {
-  cursorHidden = Boolean(hidden && captured && !active?.telemetryWarn);
+  const useLocal = Boolean(active?.localCursorSupported);
+  cursorHidden = Boolean(!useLocal && hidden && captured && !active?.telemetryWarn);
   screen.dataset.hideCursor = String(cursorHidden);
   if (active?.picture) {
     active.picture.dataset.hideCursor = String(cursorHidden);
+  }
+  if (active) {
+    applyRemoteCursor(active);
   }
 }
 
@@ -796,6 +842,7 @@ function showHome(message = "") {
 
 const BG_PAUSE_DELAY_MS = 30000;
 const BG_QUICK_PAUSE_MS = 15000;
+const BG_TAB_SWITCH_PAUSE_MS = 180000;
 const BG_NATIVE_LIMIT_MS = 8000;
 
 function applyLowLatencyReceiverHints(receiver) {
@@ -818,10 +865,12 @@ function syncSessionVisibility() {
   const pageHidden = document.visibilityState === "hidden";
   for (const s of sessions.values()) {
     const shouldBeHidden = s !== active || remote.hidden || pageHidden;
+    const viewingOtherSession = !pageHidden && !remote.hidden && active !== null && active !== s;
     if (!shouldBeHidden) {
       clearTimeout(s.bgStandbyTimer);
       clearTimeout(s.bgPauseTimer);
       s.bgStandbyTimer = s.bgPauseTimer = 0;
+      s.bgTabHold = false;
       if ((s.bgPaused || s.bgStandby) && s.recoveryTimer == null &&
           send(s.control, { type: "visibility", hidden: false })) {
         if (s.bgPaused) logClient("visibility", "resumed after background pause", s.name);
@@ -832,8 +881,13 @@ function syncSessionVisibility() {
       if (s.video?.paused && s.stream) {
         void s.video.play().catch(() => {});
       }
-    } else if (s.hasFrame && s.backgroundPauseSupported && !s.bgPaused && !s.bgPauseTimer &&
+    } else if (s.hasFrame && s.backgroundPauseSupported && !s.bgPaused &&
         s.recoveryTimer == null && s.control?.readyState === "open") {
+      if (s.bgPauseTimer && !(s.bgTabHold && !viewingOtherSession)) {
+        continue;
+      }
+      clearTimeout(s.bgPauseTimer);
+      s.bgPauseTimer = 0;
       const stillHidden = () => sessions.get(s.key) === s && s.recoveryTimer == null &&
         (s !== active || remote.hidden || document.visibilityState === "hidden");
       const standby = () => {
@@ -845,18 +899,25 @@ function syncSessionVisibility() {
       // Only negotiated peers understand standby. Older hosts would interpret
       // hidden:true alone as an immediate pause and tear down their encoder.
       const quickPause = s.backgroundMode === "quick-pause";
-      if (quickPause) {
-        standby(); // Freeze adaptation, but never restart FFmpeg on quick tab switches.
-      } else if (s.backgroundMode === "native-fps") {
-        s.bgStandbyTimer = setTimeout(standby, BG_NATIVE_LIMIT_MS);
+      if (!s.bgStandby && !s.bgStandbyTimer) {
+        if (quickPause) {
+          standby(); // Freeze adaptation, but never restart FFmpeg on quick tab switches.
+        } else if (s.backgroundMode === "native-fps") {
+          s.bgStandbyTimer = setTimeout(standby, BG_NATIVE_LIMIT_MS);
+        }
       }
+      const pauseDelay = viewingOtherSession && (quickPause || s.backgroundMode === "native-fps")
+        ? BG_TAB_SWITCH_PAUSE_MS
+        : (quickPause ? BG_QUICK_PAUSE_MS : BG_PAUSE_DELAY_MS);
+      s.bgTabHold = Boolean(viewingOtherSession && pauseDelay === BG_TAB_SWITCH_PAUSE_MS);
       s.bgPauseTimer = setTimeout(() => {
         s.bgPauseTimer = 0;
+        s.bgTabHold = false;
         if (stillHidden() && !s.bgPaused && send(s.control, { type: "visibility", hidden: true })) {
           s.bgPaused = true;
           logClient("visibility", "paused capture while hidden/minimized", s.name);
         }
-      }, quickPause ? BG_QUICK_PAUSE_MS : BG_PAUSE_DELAY_MS);
+      }, pauseDelay);
     }
   }
 }
@@ -1202,8 +1263,14 @@ async function updateStats(session) {
         stalled: Boolean(stalled || freezes > (prev.freezeCount ?? freezes)),
       });
     }
-    if (stalled && cursorHidden) {
-      setCursorHidden(false);
+    if (stalled) {
+      if (cursorHidden) {
+        setCursorHidden(false);
+      } else if (session.localCursorSupported) {
+        applyRemoteCursor(session);
+      }
+    } else if (session.localCursorSupported) {
+      applyRemoteCursor(session);
     }
   }
 
@@ -1383,6 +1450,11 @@ function monitorSession(session) {
         if (active === session) {
           renderQualityHud(session);
         }
+      } else if (message.type === "cursor") {
+        session.remoteCursor = normalizeRemoteCursor(message);
+        if (active === session) {
+          applyRemoteCursor(session);
+        }
       } else if (message.type === "net-hint") {
         const hint = typeof message.message === "string" ? message.message.trim() : "";
         if (hint) {
@@ -1425,6 +1497,7 @@ function monitorSession(session) {
           session.serviceMode = message.serviceMode === true;
           session.backgroundPauseSupported = message.backgroundPause === true;
           session.backgroundMode = message.backgroundMode;
+          session.localCursorSupported = message.localCursor === true && !phoneViewer();
           session.positionedWheel = message.positionedWheel === true;
           session.filesSupported = message.files === true;
           session.fileReceiveSupported = message.fileReceive === true;
@@ -1547,10 +1620,13 @@ async function connect(invite, preset, meta = {}) {
     serviceMode: false,
     backgroundPauseSupported: false,
     backgroundMode: "",
+    localCursorSupported: false,
+    remoteCursor: { shape: "default" },
     bgStandby: false,
     bgStandbyTimer: 0,
     bgPaused: false,
     bgPauseTimer: 0,
+    bgTabHold: false,
     bitrateLevel: 0,
     perfLevel: 0,
     rawName: deriveName(invite, meta.rawName || meta.name),
@@ -1653,6 +1729,7 @@ async function connect(invite, preset, meta = {}) {
         offer: peer.localDescription,
         viewerWidth,
         viewerHeight,
+        localCursor: !phoneViewer(),
       }),
     });
     enterSetupStage(session, "signaling", `正在交换配对信令（${session.endpoint || "被控端"}）`);
@@ -1795,11 +1872,20 @@ function sendPosition(type, position, fields = {}, reliable = false) {
 function discardMove() {
   clearTimeout(moveTimer);
   moveTimer = 0;
+  if (moveFrame) {
+    cancelAnimationFrame(moveFrame);
+    moveFrame = 0;
+  }
   pendingMove = null;
 }
 
 function flushPendingMove() {
+  clearTimeout(moveTimer);
   moveTimer = 0;
+  if (moveFrame) {
+    cancelAnimationFrame(moveFrame);
+    moveFrame = 0;
+  }
   if (!pendingMove || !captured) {
     pendingMove = null;
     return;
@@ -2151,7 +2237,7 @@ window.addEventListener("pointermove", (event) => {
     return;
   }
   pendingMove = getPosition(event, dragging);
-  if (pendingMove && !cursorHidden && !active?.telemetryWarn && event.pointerType === "mouse") {
+  if (pendingMove && !cursorHidden && !active?.localCursorSupported && !active?.telemetryWarn && event.pointerType === "mouse") {
     setCursorHidden(true);
   }
   if (dragging && pendingMove) {
@@ -2168,11 +2254,14 @@ window.addEventListener("pointermove", (event) => {
   if (pendingMove) {
     const now = performance.now();
     const elapsed = now - lastMoveSent;
-    if (elapsed >= 6) {
-      clearTimeout(moveTimer);
+    if (elapsed >= MOVE_INTERVAL_MS) {
       flushPendingMove();
-    } else if (!moveTimer) {
-      moveTimer = setTimeout(flushPendingMove, Math.max(1, Math.ceil(6 - elapsed)));
+    } else if (!moveFrame && !moveTimer) {
+      if (typeof requestAnimationFrame === "function" && !document.hidden) {
+        moveFrame = requestAnimationFrame(flushPendingMove);
+      } else {
+        moveTimer = setTimeout(flushPendingMove, Math.max(1, Math.ceil(MOVE_INTERVAL_MS - elapsed)));
+      }
     }
   }
 });

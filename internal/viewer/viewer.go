@@ -55,6 +55,7 @@ func localServer(port uint16, desktop *desktopEndpoints) (*http.Server, *net.TCP
 			Invite       string `json:"invite"`
 			ViewerWidth  int    `json:"viewerWidth,omitempty"`
 			ViewerHeight int    `json:"viewerHeight,omitempty"`
+			LocalCursor  bool   `json:"localCursor,omitempty"`
 			signaling.Offer
 		}
 		if err := signaling.ReadJSON(w, r, &request); err != nil {
@@ -66,6 +67,12 @@ func localServer(port uint16, desktop *desktopEndpoints) (*http.Server, *net.TCP
 			headers = map[string]string{
 				"X-Linzhuo-Screen": fmt.Sprintf("%dx%d", request.ViewerWidth, request.ViewerHeight),
 			}
+		}
+		if request.LocalCursor {
+			if headers == nil {
+				headers = make(map[string]string, 1)
+			}
+			headers["X-Linzhuo-Cursor"] = "local"
 		}
 		forwardWithHeaders(w, r, request.Invite, "/connect", request.Offer, headers)
 	})

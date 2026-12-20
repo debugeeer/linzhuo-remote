@@ -377,10 +377,12 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	viewerW, viewerH := parseScreenHeader(r.Header.Get("X-Linzhuo-Screen"))
+	wantLocalCursor := strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Linzhuo-Cursor")), "local") && h.cursorSupported()
+	config.HideCursor = wantLocalCursor
 	ctx, cancel := context.WithCancel(h.ctx)
 	s := &session{host: h, id: rand.Text(), ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		connected: make(chan struct{}), control: make(chan *webrtc.DataChannel, 1), bgWake: make(chan struct{}, 1),
-		keyFrameReq: make(chan struct{}, 1),
+		keyFrameReq: make(chan struct{}, 1), localCursor: wantLocalCursor, cursorWake: make(chan struct{}, 1),
 		source: source, token: token, preset: request.Preset, viewerW: viewerW, viewerH: viewerH, link: link}
 	h.mu.Lock()
 	if h.ctx.Err() != nil {
