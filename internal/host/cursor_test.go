@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -193,10 +194,14 @@ func TestLocalCursorProfilePreservationAndStreaming(t *testing.T) {
 
 type uipiBlockingInput struct {
 	testInput
+	err error
 }
 
 func (u *uipiBlockingInput) Apply(ev input.Event) error {
 	if ev.Type == "button" && ev.Down {
+		if u.err != nil {
+			return u.err
+		}
 		return input.ErrUIPIBlocked
 	}
 	return u.testInput.Apply(ev)
@@ -296,5 +301,18 @@ func TestUIPIBlockedInputNotifiesViewerWithThrottle(t *testing.T) {
 	case dup := <-uipiNotices:
 		t.Fatalf("expected throttled UIPI notice, got duplicate: %q", dup)
 	case <-time.After(120 * time.Millisecond):
+	}
+
+	// Self-protected security suite click after throttle reset sends specific self-protection guidance.
+	s.lastUIPINotice = time.Time{}
+	h.input.(*uipiBlockingInput).err = input.SelfProtectedError{App: "腾讯电脑管家", Accepted: true}
+	s.handleInput(positionedEvent{Event: input.Event{Type: "button", Button: 2, Down: true}, Seq: 3, X: &x, Y: &y}, false)
+	select {
+	case got := <-uipiNotices:
+		if !strings.Contains(got, "腾讯电脑管家") || !strings.Contains(got, "自保护") {
+			t.Fatalf("expected Tencent PC Manager self-protection notice, got: %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for self-protection notice")
 	}
 }

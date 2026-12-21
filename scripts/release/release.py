@@ -40,7 +40,7 @@ def render(v):
     latest = max(old.values(), key=version)
     previous = re.compile(r"(?<![0-9.])(?:" + "|".join(map(re.escape, old.values())) + r")(?![0-9]|\.[0-9])")
     for name in ("website/index.html", "website/mirror/index.html", "website/platforms.js",
-                 "scripts/build-windows.ps1", "scripts/build-macos.sh", "README.md"):
+                 "scripts/build-macos.sh", "README.md"):
         path = Path(name)
         data = path.read_text(encoding="utf8")
         require(previous.search(data), name)

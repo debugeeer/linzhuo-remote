@@ -105,6 +105,8 @@ const RECONNECT_KEY = "linzhuo.autoReconnect.v1";
 const sessions = new Map(); // key -> session
 let active = null; // currently visible remote session (null = home device list)
 let pendingReconnects = loadSavedReconnects();
+let lastDiscoveredDevices = [];
+let reconnectRetryTimer = 0;
 let viewerShortcuts = loadShortcuts();
 let switchToastTimer = 0;
 let captured = false;
@@ -286,6 +288,13 @@ function saveSessionsForAutoReconnect() {
   }
 }
 
+function prepareForUpdateRestart() {
+  saveSessionsForAutoReconnect();
+  for (const session of [...sessions.values()]) {
+    endSession(session, "", false);
+  }
+}
+
 function queueHostUpdatingReconnect(session, nextVersion, customMessage) {
   session.updating = true;
   const label = nextVersion ? `v${nextVersion}` : "新版本";
@@ -320,7 +329,12 @@ function queueHostUpdatingReconnect(session, nextVersion, customMessage) {
 
 function processPendingReconnects(discovered) {
   if (window.linzhuoPhoneHost?.nearby) return;
+  if (Array.isArray(discovered)) {
+    lastDiscoveredDevices = discovered;
+  }
   if (pendingReconnects.length === 0) {
+    clearTimeout(reconnectRetryTimer);
+    reconnectRetryTimer = 0;
     return;
   }
   const now = Date.now();
@@ -333,7 +347,7 @@ function processPendingReconnects(discovered) {
     if (entry.trying) {
       continue;
     }
-    const dev = reconnectDevice(entry, discovered);
+    const dev = reconnectDevice(entry, lastDiscoveredDevices);
     if (!dev || sessions.has(dev.id)) {
       continue;
     }
@@ -349,6 +363,12 @@ function processPendingReconnects(discovered) {
         persistPendingReconnects();
       } else {
         entry.trying = false;
+        if (entry.expiresAt > Date.now() && !reconnectRetryTimer) {
+          reconnectRetryTimer = setTimeout(() => {
+            reconnectRetryTimer = 0;
+            processPendingReconnects(lastDiscoveredDevices);
+          }, 2500);
+        }
       }
     })();
   }
@@ -2726,7 +2746,7 @@ if (presetTrigger && presetMenu) {
   window.addEventListener("blur", () => setPresetMenuOpen(false));
 }
 
-window.linzhuoSaveSessionsForUpdate = saveSessionsForAutoReconnect;
+window.linzhuoSaveSessionsForUpdate = prepareForUpdateRestart;
 
 initializeDesktop(
   (invite, meta) => connect(invite, meta?.presetOverride || presetField.value, meta),
@@ -2738,6 +2758,6 @@ initializeDesktop(
   },
   {
     onDevicesUpdated: processPendingReconnects,
-    onBeforeLocalRestart: saveSessionsForAutoReconnect,
+    onBeforeLocalRestart: prepareForUpdateRestart,
   },
 );

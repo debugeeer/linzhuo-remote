@@ -59,6 +59,7 @@ type nativeInput struct {
 	setThreadDesktop  *syscall.LazyProc
 	closeDesktop      *syscall.LazyProc
 	getCurrentThread  *syscall.LazyProc
+	setLastError      *syscall.LazyProc
 	sendSAS           *syscall.LazyProc
 	wheelX, wheelY    float64
 }
@@ -78,6 +79,7 @@ func openNativeInput() (nativeInput, error) {
 		setThreadDesktop: u32.NewProc("SetThreadDesktop"),
 		closeDesktop:     u32.NewProc("CloseDesktop"),
 		getCurrentThread: k32.NewProc("GetCurrentThreadId"),
+		setLastError:     k32.NewProc("SetLastError"),
 		sendSAS:          sas.NewProc("SendSAS"),
 	}, nil
 }
@@ -91,8 +93,10 @@ func (n *nativeInput) button(event Event, position bool) error {
 	if err := n.send(packets...); err != nil {
 		return err
 	}
-	if event.Down && isCursorOverHigherIntegrityWindow() {
-		return uipiAcceptedError{}
+	if event.Down {
+		if err := inspectCursorTargetInputBlock(true); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -121,12 +125,20 @@ func winPointer(event Event) winMouseInput {
 	}
 }
 
-func (n *nativeInput) key(event Event, _ bool) error {
+func (n *nativeInput) key(event Event, repeat bool) error {
 	packet, err := winKeyPacket(event.Code, event.Down)
 	if err != nil {
 		return err
 	}
-	return n.send(packet)
+	if err := n.send(packet); err != nil {
+		return err
+	}
+	if event.Down && !repeat {
+		if err := inspectForegroundInputBlock(true); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func winKeyPacket(code string, down bool) (winInput, error) {
@@ -258,8 +270,20 @@ func (n *nativeInput) sendBatch(packets []winInput) (int, error) {
 		}()
 	}
 
+	// Reset thread LastError before SendInput because UIPI-rejected SendInput calls
+	// do not always update LastError on Windows 10/11, otherwise leaving stale errors
+	// from earlier Win32 calls on the locked OS thread.
+	if n.setLastError != nil && n.setLastError.Find() == nil {
+		_, _, _ = n.setLastError.Call(0)
+	}
 	sent, _, err := n.sendInput.Call(uintptr(len(packets)), uintptr(unsafe.Pointer(&packets[0])), unsafe.Sizeof(packets[0]))
 	if sent != uintptr(len(packets)) {
+		if blockErr := inspectForegroundInputBlock(false); blockErr != nil {
+			return int(sent), blockErr
+		}
+		if blockErr := inspectCursorTargetInputBlock(false); blockErr != nil {
+			return int(sent), blockErr
+		}
 		if err == syscall.Errno(0) || errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
 			if canHitUIPIWall() {
 				return int(sent), fmt.Errorf("%w: SendInput posted %d of %d events", ErrUIPIBlocked, sent, len(packets))

@@ -11,6 +11,27 @@ import (
 // blocked input from a non-elevated desktop host to an elevated/system window.
 var ErrUIPIBlocked = errors.New("Windows 拦截了对高权限窗口的输入（需开启系统级远控服务）")
 
+// ErrSelfProtectedInput indicates that a security/antivirus suite's kernel
+// self-protection driver rejected synthetic SendInput targeting its own UI.
+var ErrSelfProtectedInput = errors.New("安全软件开启了内核自保护，拦截了对自身窗口的远控模拟输入")
+
+// SelfProtectedError identifies the self-protecting security software whose
+// window or tray menu rejected simulated remote input.
+type SelfProtectedError struct {
+	App      string
+	Accepted bool
+}
+
+func (e SelfProtectedError) Error() string {
+	if e.App != "" {
+		return "安全软件（" + e.App + "）开启了内核自保护，拦截了对自身窗口的远控模拟输入"
+	}
+	return ErrSelfProtectedInput.Error()
+}
+
+func (SelfProtectedError) Unwrap() error           { return ErrSelfProtectedInput }
+func (e SelfProtectedError) uipiInputAccepted() bool { return e.Accepted }
+
 type uipiAccepted interface {
 	uipiInputAccepted() bool
 }
@@ -91,6 +112,14 @@ func (c *Controller) Apply(event Event) error {
 			return nil
 		}
 		if err := c.native.key(event, held && event.Down); err != nil {
+			var acc uipiAccepted
+			if errors.As(err, &acc) && acc.uipiInputAccepted() {
+				if event.Down {
+					c.keys[event.Code] = true
+				} else {
+					delete(c.keys, event.Code)
+				}
+			}
 			return err
 		}
 		if event.Down {

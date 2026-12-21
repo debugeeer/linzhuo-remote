@@ -835,6 +835,11 @@ func (s *session) applyPositioned(event positionedEvent) {
 		s.nudgeCursor()
 	}
 	if err != nil {
+		var selfProt input.SelfProtectedError
+		if errors.As(err, &selfProt) {
+			s.notifySelfProtectedBlocked(selfProt.App)
+			return
+		}
 		if errors.Is(err, input.ErrUIPIBlocked) {
 			s.notifyUIPIBlocked()
 			return
@@ -848,16 +853,34 @@ func (s *session) applyPositioned(event positionedEvent) {
 	}
 }
 
-const uipiBlockedHint = "该弹窗或窗口具有管理员权限，Windows 拦截了普通模式的远控操作。请在被控电脑「设置 → Windows 锁屏与无人值守」开启系统服务（开启后即可控制所有高权限弹窗）。"
+const uipiBlockedHint = "该弹窗或窗口具有管理员权限，Windows 拦截了普通模式的远控操作。请在被控电脑「设置 → Windows 系统级远控与无人值守」开启系统级远控服务（开启后即可控制所有管理员窗口与弹窗）。"
+
+func selfProtectedBlockedHint(app string) string {
+	if app == "" {
+		app = "该安全软件"
+	}
+	return fmt.Sprintf("当前点击的是「%s」受内核自保护的窗口或菜单，安全软件会主动拦截所有远控模拟点击。如需操作或退出它，请先在该软件设置中关闭「自保护」，或直接在被控电脑本机操作。", app)
+}
 
 func (s *session) notifyUIPIBlocked() {
+	s.pushInputBlockNotice(uipiBlockedHint, "[input] 远控操作命中高权限窗口被 Windows UIPI 拦截，已提示主控端开启系统服务")
+}
+
+func (s *session) notifySelfProtectedBlocked(app string) {
+	s.pushInputBlockNotice(
+		selfProtectedBlockedHint(app),
+		fmt.Sprintf("[input] 远控操作命中安全软件自保护窗口 (%s)，已提示主控端", app),
+	)
+}
+
+func (s *session) pushInputBlockNotice(hint, logLine string) {
 	now := time.Now()
 	if !s.lastUIPINotice.IsZero() && now.Sub(s.lastUIPINotice) < 8*time.Second {
 		return
 	}
 	s.lastUIPINotice = now
-	if s.host != nil && s.host.logger != nil {
-		s.host.logger.Printf("[input] 远控操作命中高权限窗口被 Windows UIPI 拦截，已提示主控端开启系统服务")
+	if s.host != nil && s.host.logger != nil && logLine != "" {
+		s.host.logger.Printf("%s", logLine)
 	}
 	channel := s.controlDC.Load()
 	if channel == nil || channel.ReadyState() != webrtc.DataChannelStateOpen {
@@ -866,7 +889,7 @@ func (s *session) notifyUIPIBlocked() {
 	payload, _ := json.Marshal(struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
-	}{"uipi-blocked", uipiBlockedHint})
+	}{"uipi-blocked", hint})
 	_ = channel.SendText(string(payload))
 }
 

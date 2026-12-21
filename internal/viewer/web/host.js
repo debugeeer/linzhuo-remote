@@ -1040,7 +1040,7 @@ function render() {
     }
     if (headlessSetupSvcBtn) {
       headlessSetupSvcBtn.hidden = svcRunning;
-      headlessSetupSvcBtn.textContent = svcInstalled ? "启动并修复服务" : "开启无人值守服务";
+      headlessSetupSvcBtn.textContent = svcInstalled ? "启动并修复服务" : "开启系统级远控服务（推荐）";
     }
     if (headlessSetupAllBtn) {
       headlessSetupAllBtn.hidden = svcRunning || vddInstalled;

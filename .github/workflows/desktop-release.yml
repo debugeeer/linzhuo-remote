@@ -138,6 +138,6 @@ jobs:
           python3 scripts/release/release.py render
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add README.md scripts/build-windows.ps1 scripts/build-macos.sh website/index.html website/mirror/index.html website/platforms.js
+          git add README.md scripts/build-macos.sh website/index.html website/mirror/index.html website/platforms.js
           git commit -m "Record desktop v$VERSION download links"
           git push origin HEAD:refs/heads/main

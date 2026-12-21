@@ -399,6 +399,28 @@ func (u *desktopUpdater) restart(grace time.Duration) {
 		}
 	}
 	u.mu.Lock()
+	if u.ctx.Err() != nil || u.stage == nil {
+		u.mu.Unlock()
+		return
+	}
+	u.mu.Unlock()
+
+	// Save active remote sessions for auto-reconnect and dispatch clean /disconnect
+	// requests BEFORE launching setup.exe or closing the window so remote hosts
+	// release their active session slot immediately without a 409 conflict on relaunch.
+	prepDone := make(chan struct{})
+	u.window.Dispatch(func() {
+		u.window.Eval("window.linzhuoSaveSessionsForUpdate?.()")
+		time.AfterFunc(180*time.Millisecond, func() { close(prepDone) })
+	})
+	select {
+	case <-u.ctx.Done():
+		return
+	case <-prepDone:
+	case <-time.After(600 * time.Millisecond):
+	}
+
+	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.ctx.Err() != nil || u.stage == nil {
 		return
@@ -414,12 +436,7 @@ func (u *desktopUpdater) restart(grace time.Duration) {
 	// Keep the staged installer on disk until Inno Setup finishes; CleanupOldStages will remove it on next launch.
 	u.stage = nil
 	hwnd := uintptr(u.window.Window())
-	u.window.Dispatch(func() {
-		u.window.Eval("window.linzhuoSaveSessionsForUpdate?.()")
-		time.AfterFunc(80*time.Millisecond, func() {
-			u.window.Dispatch(func() { quitApp(hwnd) })
-		})
-	})
+	u.window.Dispatch(func() { quitApp(hwnd) })
 }
 
 func (u *desktopUpdater) close() {

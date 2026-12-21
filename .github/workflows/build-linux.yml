@@ -29,8 +29,8 @@ jobs:
           go-version-file: go.mod
       - name: Install desktop test dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y dbus-daemon xvfb xauth xclip ffmpeg pulseaudio pulseaudio-utils \
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --fix-missing dbus-daemon xvfb xauth xclip ffmpeg pulseaudio pulseaudio-utils \
             gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base \
             gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly
       - name: Exercise virtual X11, audio, portal protocol and media encoders
@@ -82,8 +82,8 @@ jobs:
       - name: Install DEB and verify Wayland media dependencies on Ubuntu 26.04
         if: matrix.arch == 'amd64'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --install-recommends ./dist/*.deb
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --fix-missing --install-recommends ./dist/*.deb
           lanremote --help
           python3 -I -c "import ctypes; ctypes.CDLL('libei.so.1')"
           for element in pipewiresrc videoconvert videoscale videorate x264enc rtph264pay udpsink; do
