@@ -1023,7 +1023,7 @@ function render() {
           ? "旧版服务未登记机主。请由机主在本机授权修复一次，再将新配对链接复制到主控端。"
           : "服务已在监听，当前账号暂时读不到配对链接。请使用开启服务的机主账号登录。";
       } else {
-        headlessStatus.textContent = "已配对设备可在锁屏时连接。机主解锁桌面后，还可以确认同一局域网的单次连接申请。";
+        headlessStatus.textContent = "系统级服务已运行，支持控制所有管理员权限弹窗（如升级提示、安装器、任务管理器）、UAC 确认与锁屏界面。";
       }
       if (status.serviceVersion && status.appVersion && status.serviceVersion !== status.appVersion) {
         headlessStatus.textContent += `（桌面端 v${status.appVersion}，服务 v${status.serviceVersion}）`;
@@ -1033,7 +1033,7 @@ function render() {
       headlessBadge.dataset.state = svcInstalled ? "warn" : "checking";
       headlessStatus.textContent = svcInstalled
         ? "服务已安装。升级期间会短暂停止，若一直未恢复，可由机主启动并修复服务。"
-        : "首次开启需要管理员授权。开启后，系统服务会在开机和升级后自动启动。";
+        : "首次开启需要管理员授权。开启后支持远控点击管理员权限弹窗（软件升级弹窗、安装向导、任务管理器）、UAC 与锁屏，并随开机自动启动。";
     }
     if (vddInstalled) {
       headlessStatus.textContent += " 虚拟显示器已安装。";

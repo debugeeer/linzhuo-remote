@@ -67,6 +67,7 @@ type session struct {
 	lastControl        uint64
 	pendingMove        *positionedEvent
 	inputError         bool
+	lastUIPINotice     time.Time
 	problem            string
 	token              string
 	source             netip.Addr
@@ -833,10 +834,40 @@ func (s *session) applyPositioned(event positionedEvent) {
 	if err == nil && (event.Type == "move" || event.Type == "button" || event.Type == "wheel") {
 		s.nudgeCursor()
 	}
-	if err != nil && !s.inputError {
-		s.host.logger.Printf("键鼠输入失败: %v", err)
-		s.inputError = true
+	if err != nil {
+		if errors.Is(err, input.ErrUIPIBlocked) {
+			s.notifyUIPIBlocked()
+			return
+		}
+		if !s.inputError {
+			if s.host != nil && s.host.logger != nil {
+				s.host.logger.Printf("键鼠输入失败: %v", err)
+			}
+			s.inputError = true
+		}
 	}
+}
+
+const uipiBlockedHint = "该弹窗或窗口具有管理员权限，Windows 拦截了普通模式的远控操作。请在被控电脑「设置 → Windows 锁屏与无人值守」开启系统服务（开启后即可控制所有高权限弹窗）。"
+
+func (s *session) notifyUIPIBlocked() {
+	now := time.Now()
+	if !s.lastUIPINotice.IsZero() && now.Sub(s.lastUIPINotice) < 8*time.Second {
+		return
+	}
+	s.lastUIPINotice = now
+	if s.host != nil && s.host.logger != nil {
+		s.host.logger.Printf("[input] 远控操作命中高权限窗口被 Windows UIPI 拦截，已提示主控端开启系统服务")
+	}
+	channel := s.controlDC.Load()
+	if channel == nil || channel.ReadyState() != webrtc.DataChannelStateOpen {
+		return
+	}
+	payload, _ := json.Marshal(struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}{"uipi-blocked", uipiBlockedHint})
+	_ = channel.SendText(string(payload))
 }
 
 // The host starts waiting before the HTTP answer reaches the viewer, which

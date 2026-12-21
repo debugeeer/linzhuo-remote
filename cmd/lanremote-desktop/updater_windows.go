@@ -414,7 +414,12 @@ func (u *desktopUpdater) restart(grace time.Duration) {
 	// Keep the staged installer on disk until Inno Setup finishes; CleanupOldStages will remove it on next launch.
 	u.stage = nil
 	hwnd := uintptr(u.window.Window())
-	u.window.Dispatch(func() { quitApp(hwnd) })
+	u.window.Dispatch(func() {
+		u.window.Eval("window.linzhuoSaveSessionsForUpdate?.()")
+		time.AfterFunc(80*time.Millisecond, func() {
+			u.window.Dispatch(func() { quitApp(hwnd) })
+		})
+	})
 }
 
 func (u *desktopUpdater) close() {

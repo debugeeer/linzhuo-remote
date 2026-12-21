@@ -88,7 +88,13 @@ func (n *nativeInput) move(event Event, _ int) error {
 
 func (n *nativeInput) button(event Event, position bool) error {
 	packets := winButtonPackets(event, position)
-	return n.send(packets...)
+	if err := n.send(packets...); err != nil {
+		return err
+	}
+	if event.Down && isCursorOverHigherIntegrityWindow() {
+		return uipiAcceptedError{}
+	}
+	return nil
 }
 
 func winButtonPackets(event Event, position bool) []winInput {
@@ -254,7 +260,10 @@ func (n *nativeInput) sendBatch(packets []winInput) (int, error) {
 
 	sent, _, err := n.sendInput.Call(uintptr(len(packets)), uintptr(unsafe.Pointer(&packets[0])), unsafe.Sizeof(packets[0]))
 	if sent != uintptr(len(packets)) {
-		if err == syscall.Errno(0) {
+		if err == syscall.Errno(0) || errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
+			if canHitUIPIWall() {
+				return int(sent), fmt.Errorf("%w: SendInput posted %d of %d events", ErrUIPIBlocked, sent, len(packets))
+			}
 			return int(sent), fmt.Errorf("SendInput posted %d of %d events; Windows may block input to a higher-privilege window", sent, len(packets))
 		}
 		return int(sent), fmt.Errorf("SendInput posted %d of %d events: %w", sent, len(packets), err)

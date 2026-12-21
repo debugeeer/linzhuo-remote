@@ -46,11 +46,13 @@ Name: "zhcn"; MessagesFile: "{#ChineseMessages}"
 [CustomMessages]
 zhcn.LaunchLinzhuo=打开邻桌 Linzhuo
 zhcn.AutoStartLinzhuo=开机自动启动邻桌（后台驻留系统托盘）
+zhcn.InstallService=启用系统级远控服务（支持控制管理员弹窗、安装向导、UAC 与锁屏，推荐）
 zhcn.RefreshService=同步升级已启用的无人值守服务，保留原机主和配对（需要管理员授权）
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 Name: "autostart"; Description: "{cm:AutoStartLinzhuo}"
+Name: "installservice"; Description: "{cm:InstallService}"; Check: CanOfferInstallService
 Name: "refreshservice"; Description: "{cm:RefreshService}"; Check: HasAutomaticService
 
 [Files]
@@ -111,28 +113,74 @@ begin
     (StartType = 2);
 end;
 
+function HasServiceRegistered: Boolean;
+var
+  StartType: Cardinal;
+begin
+  Result := RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Services\LinzhuoService', 'Start', StartType) and
+    (StartType = 2);
+end;
+
+function CanOfferInstallService: Boolean;
+begin
+  Result := not WizardSilent and not HasServiceRegistered;
+end;
+
+function HasInstallServiceArg: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/INSTALLSERVICE') = 0 then
+      Result := True;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
   OldMS, OldLS, NewMS, NewLS: Cardinal;
   App, Service: String;
+  WantNewService, WantRefreshService: Boolean;
 begin
   if CurStep <> ssPostInstall then Exit;
-  if not HasAutomaticService or not WizardIsTaskSelected('refreshservice') then Exit;
+  WantNewService := (not HasServiceRegistered) and ((not WizardSilent and WizardIsTaskSelected('installservice')) or HasInstallServiceArg);
+  WantRefreshService := HasServiceRegistered and ((not WizardSilent and WizardIsTaskSelected('refreshservice')) or HasInstallServiceArg);
+  if (not WantNewService) and (not WantRefreshService) then Exit;
+
   App := ExpandConstant('{app}\Linzhuo.exe');
+  if CompareText(GetSHA256OfFile(App), '{#AppHash}') <> 0 then
+  begin
+    if not WizardSilent then
+      MsgBox('桌面程序与本次安装包不一致，已跳过系统服务配置。', mbInformation, MB_OK);
+    Exit;
+  end;
+
+  if WantNewService then
+  begin
+    if not WizardSilent then
+      WizardForm.StatusLabel.Caption := '正在启用系统级远控服务（支持控制管理员弹窗与锁屏）…';
+    if not ShellExec('runas', App, '--install-default-service', ExpandConstant('{app}'),
+         SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    begin
+      if not WizardSilent then
+        MsgBox('桌面端已安装，但未完成管理员服务授权。当前仍可使用普通远控，如需控制管理员弹窗或锁屏，可随时在「设置 → Windows 锁屏与无人值守」开启服务。', mbInformation, MB_OK);
+    end;
+    Exit;
+  end;
+
   Service := ExpandConstant('{commonpf}\LinzhuoService\Linzhuo.exe');
   if not GetVersionNumbers(App, NewMS, NewLS) then Exit;
   if GetVersionNumbers(Service, OldMS, OldLS) and
      ((OldMS > NewMS) or ((OldMS = NewMS) and (OldLS >= NewLS))) then Exit;
-  if CompareText(GetSHA256OfFile(App), '{#AppHash}') <> 0 then
-  begin
-    MsgBox('桌面程序与本次安装包不一致，已跳过无人值守服务升级。', mbInformation, MB_OK);
-    Exit;
-  end;
-  WizardForm.StatusLabel.Caption := '正在同步升级无人值守服务…';
+  if not WizardSilent then
+    WizardForm.StatusLabel.Caption := '正在同步升级无人值守服务…';
   if not ShellExec('runas', App, '--refresh-installed-service', ExpandConstant('{app}'),
        SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    MsgBox('桌面端已安装，无人值守服务未能同步升级。请在邻桌的无人值守设置中查看服务状态。', mbInformation, MB_OK);
+  begin
+    if not WizardSilent then
+      MsgBox('桌面端已安装，无人值守服务未能同步升级。请在邻桌的无人值守设置中查看服务状态。', mbInformation, MB_OK);
+  end;
 end;
 
 // Silent updates relaunch the app; /NOLAUNCH lets scripted installs skip it.

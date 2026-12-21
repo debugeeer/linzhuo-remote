@@ -190,3 +190,111 @@ func TestLocalCursorProfilePreservationAndStreaming(t *testing.T) {
 		t.Fatal("session did not shut down")
 	}
 }
+
+type uipiBlockingInput struct {
+	testInput
+}
+
+func (u *uipiBlockingInput) Apply(ev input.Event) error {
+	if ev.Type == "button" && ev.Down {
+		return input.ErrUIPIBlocked
+	}
+	return u.testInput.Apply(ev)
+}
+
+func TestUIPIBlockedInputNotifiesViewerWithThrottle(t *testing.T) {
+	h := &host{
+		input:  &uipiBlockingInput{testInput: testInput{released: make(chan struct{}, 1)}},
+		logger: log.New(io.Discard, "", 0),
+		rtx:    newRTXSeqFactory(),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &session{
+		host:      h,
+		ctx:       ctx,
+		cancel:    cancel,
+		done:      make(chan struct{}),
+		connected: make(chan struct{}),
+		control:   make(chan *webrtc.DataChannel, 1),
+		bgWake:    make(chan struct{}, 1),
+	}
+
+	viewerPC, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer viewerPC.Close()
+	hostPC, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hostPC.Close()
+
+	uipiNotices := make(chan string, 8)
+	readyCh := make(chan struct{}, 1)
+	controlDC, err := viewerPC.CreateDataChannel("control", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlDC.OnMessage(func(msg webrtc.DataChannelMessage) {
+		var raw map[string]any
+		if json.Unmarshal(msg.Data, &raw) != nil {
+			return
+		}
+		if raw["type"] == "capabilities" {
+			select {
+			case readyCh <- struct{}{}:
+			default:
+			}
+		} else if raw["type"] == "uipi-blocked" {
+			if m, ok := raw["message"].(string); ok {
+				uipiNotices <- m
+			}
+		}
+	})
+	hostPC.OnDataChannel(s.handleChannel)
+
+	offer, err := viewerPC.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g1 := webrtc.GatheringCompletePromise(viewerPC)
+	_ = viewerPC.SetLocalDescription(offer)
+	<-g1
+	_ = hostPC.SetRemoteDescription(*viewerPC.LocalDescription())
+	ans, err := hostPC.CreateAnswer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g2 := webrtc.GatheringCompletePromise(hostPC)
+	_ = hostPC.SetLocalDescription(ans)
+	<-g2
+	_ = viewerPC.SetRemoteDescription(*hostPC.LocalDescription())
+
+	select {
+	case <-readyCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for control DataChannel capabilities")
+	}
+
+	x, y := 0.85, 0.85
+	s.handleInput(positionedEvent{Event: input.Event{Type: "button", Button: 0, Down: true}, Seq: 1, X: &x, Y: &y}, false)
+	s.handleInput(positionedEvent{Event: input.Event{Type: "button", Button: 0, Down: true}, Seq: 2, X: &x, Y: &y}, false)
+
+	select {
+	case got := <-uipiNotices:
+		if got == "" {
+			t.Fatal("expected non-empty UIPI hint message")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for uipi-blocked message")
+	}
+
+	// Second click within 8s throttle window must not send a duplicate notice.
+	select {
+	case dup := <-uipiNotices:
+		t.Fatalf("expected throttled UIPI notice, got duplicate: %q", dup)
+	case <-time.After(120 * time.Millisecond):
+	}
+}

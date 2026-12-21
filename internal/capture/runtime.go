@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -111,6 +112,22 @@ func InstallFFmpeg(ctx context.Context, onProgress func(RuntimeProgress)) (strin
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return "", err
+	}
+	// Under Windows LocalSystem (LinzhuoService), UserCacheDir points inside
+	// C:\Windows\system32\config\systemprofile, which is subject to WOW64
+	// redirection on 32-bit builds. Store shared service runtime under ProgramData.
+	if runtime.GOOS == "windows" && strings.Contains(strings.ToLower(cache), `\system32\`) {
+		progData := strings.TrimSpace(os.Getenv("ProgramData"))
+		if progData == "" {
+			progData = `C:\ProgramData`
+		}
+		serviceRuntimeDir := filepath.Join(progData, "Linzhuo", "runtime", subdir)
+		if err := os.MkdirAll(serviceRuntimeDir, 0o755); err == nil {
+			ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
+			defer cancel()
+			client := &http.Client{CheckRedirect: runtimeRedirect}
+			return installRuntime(ctx, client, serviceRuntimeDir, spec, onProgress)
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()

@@ -1450,6 +1450,14 @@ function monitorSession(session) {
         if (active === session) {
           renderQualityHud(session);
         }
+      } else if (message.type === "uipi-blocked" && typeof message.message === "string") {
+        const hint = message.message.trim();
+        if (hint) {
+          logClient("input", `UIPI blocked: ${hint}`, session.name, "warn");
+          if (active === session) {
+            showSwitchToast(hint, true, 8500);
+          }
+        }
       } else if (message.type === "cursor") {
         session.remoteCursor = normalizeRemoteCursor(message);
         if (active === session) {
@@ -2717,6 +2725,8 @@ if (presetTrigger && presetMenu) {
   });
   window.addEventListener("blur", () => setPresetMenuOpen(false));
 }
+
+window.linzhuoSaveSessionsForUpdate = saveSessionsForAutoReconnect;
 
 initializeDesktop(
   (invite, meta) => connect(invite, meta?.presetOverride || presetField.value, meta),

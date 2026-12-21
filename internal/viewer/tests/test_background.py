@@ -66,6 +66,28 @@ window.testLocalCursor = () => {
     pic.remove();
     return {initialHidden, initialShape, textComputed, customStyle, releasedStyle, releasedAttr};
 };
+window.testUIPIBlockedToast = () => {
+    const control = Object.assign(new EventTarget(), {readyState: "open", send: () => {}, close: () => {}});
+    const peer = Object.assign(new EventTarget(), {connectionState: "connected", close: () => {}});
+    const uipiSession = {
+        key: "U", name: "eagle", hasFrame: true,
+        peer, control,
+        pointer: {readyState: "open", bufferedAmount: 0, send: () => {}},
+    };
+    sessions.set("U", uipiSession);
+    active = uipiSession;
+    monitorSession(uipiSession);
+    const notice = "被控端当前以普通桌面权限运行，Windows 拦截了对高权限弹窗的点击";
+    control.dispatchEvent(new MessageEvent("message", {
+        data: JSON.stringify({type: "uipi-blocked", message: notice}),
+    }));
+    const shown = !switchFeedback.hidden;
+    const isError = switchFeedback.dataset.error || "";
+    const text = switchFeedback.textContent || "";
+    sessions.delete("U");
+    return {shown, isError, text};
+};
+window.isSwitchToastHidden = () => switchFeedback.hidden;
 """
 
 
@@ -139,6 +161,13 @@ class BackgroundTest(unittest.TestCase):
             self.assertIn("4 5", cursor_res["customStyle"])
             self.assertEqual(cursor_res["releasedStyle"], "")
             self.assertEqual(cursor_res["releasedAttr"], "")
+            uipi_res = page.evaluate("testUIPIBlockedToast()")
+            self.assertTrue(uipi_res["shown"])
+            self.assertEqual(uipi_res["isError"], "true")
+            self.assertIn("高权限弹窗", uipi_res["text"])
+            page.clock.fast_forward(8500)
+            self.assertTrue(page.evaluate("isSwitchToastHidden()"))
+            page.evaluate("switchTab(true, 'quick-pause', false)")
             page.evaluate("messages.length = 0; setFrameReady(false); switchTab(false, 'quick-pause')")
             page.clock.fast_forward(15000)
             self.assertEqual(page.evaluate("messages"), [])

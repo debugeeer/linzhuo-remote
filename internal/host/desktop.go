@@ -1128,6 +1128,12 @@ func desktopAddress(ctx context.Context, scope pairing.NetworkScope) (netip.Addr
 	return choice.Addr, nil
 }
 
+// LocateExistingFFmpeg returns an already-installed or cached FFmpeg binary
+// path if one is available on this machine, or "" otherwise.
+func LocateExistingFFmpeg() string {
+	return locateExistingFFmpeg()
+}
+
 func locateExistingFFmpeg() string {
 	name := "ffmpeg"
 	if runtime.GOOS == "windows" {
@@ -1140,8 +1146,14 @@ func locateExistingFFmpeg() string {
 		}
 	}
 	if serviceDir := diag.ServiceDataDir(); serviceDir != "" {
-		if path, err := exec.LookPath(filepath.Join(serviceDir, "runtime", name)); err == nil {
-			return path
+		for _, sub := range []string{
+			filepath.Join(serviceDir, "runtime", name),
+			filepath.Join(serviceDir, "runtime", "ffmpeg-9.1", name),
+			filepath.Join(serviceDir, "runtime", "ffmpeg-8.1.4-win32", name),
+		} {
+			if path, err := exec.LookPath(sub); err == nil {
+				return path
+			}
 		}
 		if data, err := os.ReadFile(filepath.Join(serviceDir, "config.json")); err == nil {
 			var cfg struct {

@@ -7,6 +7,14 @@ import (
 	"sync"
 )
 
+// ErrUIPIBlocked indicates that Windows User Interface Privilege Isolation
+// blocked input from a non-elevated desktop host to an elevated/system window.
+var ErrUIPIBlocked = errors.New("Windows 拦截了对高权限窗口的输入（需开启系统级远控服务）")
+
+type uipiAccepted interface {
+	uipiInputAccepted() bool
+}
+
 // Event describes a browser input event. Move and button coordinates range
 // from 0 to 1 across the primary display. Wheel deltas are in CSS pixels.
 type Event struct {
@@ -70,6 +78,10 @@ func (c *Controller) Apply(event Event) error {
 			return nil
 		}
 		if err := c.native.button(event, true); err != nil {
+			var acc uipiAccepted
+			if errors.As(err, &acc) && acc.uipiInputAccepted() {
+				c.buttons[event.Button] = event.Down
+			}
 			return err
 		}
 		c.buttons[event.Button] = event.Down

@@ -98,6 +98,8 @@ func maybeRunSpecialMode(args []string) (handled bool, err error) {
 		return true, runApplyServiceUpdate(args[1:])
 	case "--refresh-installed-service":
 		return true, refreshInstalledService()
+	case "--install-default-service":
+		return true, runInstallDefaultService()
 	default:
 		return false, nil
 	}
@@ -376,7 +378,14 @@ func runElevatedSetupHeadless(args []string) error {
 				_ = host.SaveServiceNetworkSettings(netCfg)
 			}
 		}
-		setupErr = installAndStartLinzhuoService(*ffmpegPath)
+		if ch := update.LoadChannel(); ch != "" {
+			_ = update.SaveServiceChannel(ch)
+		}
+		ff := *ffmpegPath
+		if ff == "" {
+			ff = host.LocateExistingFFmpeg()
+		}
+		setupErr = installAndStartLinzhuoService(ff)
 	}
 	if setupErr != nil {
 		log.Printf("[setup-headless] 执行失败: %v", setupErr)
@@ -385,6 +394,28 @@ func runElevatedSetupHeadless(args []string) error {
 	}
 	writeResultFile(*resultPath, setupErr)
 	return setupErr
+}
+
+// runInstallDefaultService registers and starts LinzhuoService during default
+// Windows package installation so remote control works across elevated popups,
+// installers, Task Manager, UAC, and the Lock Screen out of the box.
+func runInstallDefaultService() error {
+	closeLog := initServiceLog("linzhuo.log")
+	defer closeLog()
+	if customName := host.LoadUserDeviceName(); customName != "" {
+		_ = host.SaveServiceDeviceName(customName)
+	}
+	_ = host.SaveServiceNetworkSettings(host.LoadUserNetworkSettings())
+	if ch := update.LoadChannel(); ch != "" {
+		_ = update.SaveServiceChannel(ch)
+	}
+	err := installAndStartLinzhuoService(host.LocateExistingFFmpeg())
+	if err != nil {
+		log.Printf("[install-default-service] 注册系统服务失败: %v", err)
+	} else {
+		log.Printf("[install-default-service] 系统服务已启用并启动")
+	}
+	return err
 }
 
 func runElevatedUninstallService(args []string) error {
