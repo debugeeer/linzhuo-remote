@@ -37,8 +37,8 @@ HARNESS_HTML = """<!doctype html>
     <span id="audio-handoff-text"></span>
   </button>
   <script type="module">
-    import { attachAudio, updateAudio, isMicActive, setVoiceInput } from "/audio.js";
-    window.__audio = { attachAudio, updateAudio, isMicActive, setVoiceInput };
+    import { attachAudio, updateAudio, isMicActive, setVoiceInput, toggleVoiceInput, micError } from "/audio.js";
+    window.__audio = { attachAudio, updateAudio, isMicActive, setVoiceInput, toggleVoiceInput, micError };
     window.__ready = true;
   </script>
 </body>
@@ -199,6 +199,110 @@ class MicPermissionTests(unittest.TestCase):
                 msg = page.locator("#audio-feedback").text_content()
                 self.assertIn("隐私与安全性", msg)
                 self.assertNotIn("Windows", msg)
+                ctx.close()
+            finally:
+                browser.close()
+
+    def test_feedback_shutdown_with_stalled_replace_track_recovers_on_reenable(self):
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                ctx, page = self._open_page(browser, "Win32")
+                page.evaluate("""() => {
+                    window.__linzhuoMicTimeouts = { hintMs: 80, openMs: 2000, replaceMs: 120 };
+                    const session = {
+                      key: "s1",
+                      name: "eagle",
+                      control: {
+                        readyState: "open",
+                        send(raw) { window.__micState.sent.push(JSON.parse(raw)); },
+                      },
+                    };
+                    const sender = {
+                      replaceTrack(track) {
+                        window.__micState.replaced.push(track ? track.readyState : null);
+                        if (track === null) {
+                          // Simulate a wedged WebView2 replaceTrack(null) promise.
+                          return new Promise(() => {});
+                        }
+                        return Promise.resolve();
+                      },
+                    };
+                    window.__session = session;
+                    window.__audio.attachAudio(session);
+                    window.__audio.updateAudio(session, {
+                      ready: true,
+                      supported: false,
+                      micSupported: true,
+                      micSender: sender,
+                    });
+                }""")
+                page.evaluate("window.__micState.resolvePending()")
+                page.wait_for_function("window.__audio.isMicActive(window.__session) === true")
+
+                # Trigger host howling shutdown whose detach replaceTrack(null) stalls.
+                page.evaluate("window.__audio.micError(window.__session, '检测到啸叫回声', 'feedback')")
+                page.wait_for_function("window.__micState.stoppedCount === 1", timeout=3000)
+
+                # Re-enable voice input; micQueue must NOT be wedged and must re-send mic-start.
+                page.evaluate("window.__audio.toggleVoiceInput()")
+                page.wait_for_function("window.__micState.calls === 2", timeout=3000)
+                page.evaluate("window.__micState.resolvePending()")
+                page.wait_for_function("window.__audio.isMicActive(window.__session) === true", timeout=3000)
+
+                sent = page.evaluate("window.__micState.sent")
+                self.assertEqual(sent.count({"type": "mic-start"}), 2)
+                ctx.close()
+            finally:
+                browser.close()
+
+    def test_replace_track_failure_releases_mic_and_retries_cleanly(self):
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                ctx, page = self._open_page(browser, "Win32")
+                page.evaluate("""() => {
+                    window.__linzhuoMicTimeouts = { hintMs: 80, openMs: 2000, replaceMs: 200 };
+                    let failFirst = true;
+                    const session = {
+                      key: "s1",
+                      name: "eagle",
+                      control: {
+                        readyState: "open",
+                        send(raw) { window.__micState.sent.push(JSON.parse(raw)); },
+                      },
+                    };
+                    const sender = {
+                      replaceTrack(track) {
+                        window.__micState.replaced.push(track ? track.readyState : null);
+                        if (track && failFirst) {
+                          failFirst = false;
+                          return Promise.reject(new Error("InvalidStateError"));
+                        }
+                        return Promise.resolve();
+                      },
+                    };
+                    window.__session = session;
+                    window.__audio.attachAudio(session);
+                    window.__audio.updateAudio(session, {
+                      ready: true,
+                      supported: false,
+                      micSupported: true,
+                      micSender: sender,
+                    });
+                }""")
+                page.evaluate("window.__micState.resolvePending()")
+                page.wait_for_function("window.__micState.stoppedCount === 1", timeout=3000)
+                self.assertFalse(page.evaluate("window.__audio.isMicActive(window.__session)"))
+
+                # Toggle retries immediately because micPausedError was set cleanly.
+                page.evaluate("window.__audio.toggleVoiceInput()")
+                page.wait_for_function("window.__micState.calls === 2", timeout=3000)
+                page.evaluate("window.__micState.resolvePending()")
+                page.wait_for_function("window.__audio.isMicActive(window.__session) === true", timeout=3000)
+
+                sent = page.evaluate("window.__micState.sent")
+                self.assertEqual(sent.count({"type": "mic-start"}), 1)
                 ctx.close()
             finally:
                 browser.close()

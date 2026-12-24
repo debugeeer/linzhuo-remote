@@ -30,6 +30,7 @@ let stateListener = null;
 // the user turns it off (Ctrl+Alt+M) or no session is shown.
 const MIC_PROMPT_HINT_DELAY_MS = 2200;
 const MIC_OPEN_TIMEOUT_MS = 30000;
+const MIC_REPLACE_TIMEOUT_MS = 4000;
 let voiceEnabled = loadVoicePreference();
 let micUserDisabled = !voiceEnabled;
 let micTimedOut = false;
@@ -395,10 +396,30 @@ function micTimeoutConfig() {
   const overrides = typeof window !== "undefined" ? window.__linzhuoMicTimeouts : null;
   const openMs = Number(overrides?.openMs);
   const hintMs = Number(overrides?.hintMs);
+  const replaceMs = Number(overrides?.replaceMs);
   return {
     openMs: Number.isFinite(openMs) && openMs > 0 ? openMs : MIC_OPEN_TIMEOUT_MS,
     hintMs: Number.isFinite(hintMs) && hintMs > 0 ? hintMs : MIC_PROMPT_HINT_DELAY_MS,
+    replaceMs: Number.isFinite(replaceMs) && replaceMs > 0 ? replaceMs : MIC_REPLACE_TIMEOUT_MS,
   };
+}
+
+async function replaceMicTrack(sender, track) {
+  if (!sender?.replaceTrack) {
+    throw new Error("missing micSender");
+  }
+  const { replaceMs } = micTimeoutConfig();
+  let timer = 0;
+  try {
+    await Promise.race([
+      Promise.resolve().then(() => sender.replaceTrack(track)),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`replaceTrack timed out after ${replaceMs}ms`)), replaceMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function openSourceMic() {
@@ -498,7 +519,11 @@ async function openSourceMic() {
   if (!track) {
     throw new Error("未检测到本机麦克风，无法向对方输入语音");
   }
-  return adoptSourceMicTrack(track);
+  const adopted = adoptSourceMicTrack(track);
+  if (!adopted) {
+    throw new Error("本机麦克风采集已中断，请重试");
+  }
+  return adopted;
 }
 
 function releaseSourceMic() {
@@ -520,10 +545,13 @@ async function detachMic(ctx) {
     sendControl(ctx, "mic-stop");
     ctx.micEnabled = false;
   }
-  try {
-    await ctx.micSender?.replaceTrack(null);
-  } catch {
-    // The peer may already be closed.
+  if (ctx.micSender) {
+    try {
+      await replaceMicTrack(ctx.micSender, null);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error || "unknown");
+      logClient("mic", `detach replaceTrack(null) failed: ${detail}`, ctx.session?.name || "", "warn");
+    }
   }
   if (micOwner === ctx) {
     micOwner = null;
@@ -541,7 +569,8 @@ async function syncMicOnce() {
     notify();
     return;
   }
-  if (micOwner === target && target.micEnabled && sourceMicTrack?.readyState === "live") {
+  const senderMatches = !("track" in target.micSender) || target.micSender.track === sourceMicTrack;
+  if (micOwner === target && target.micEnabled && sourceMicTrack?.readyState === "live" && senderMatches) {
     return;
   }
   let track;
@@ -563,21 +592,35 @@ async function syncMicOnce() {
     return;
   }
   try {
-    await target.micSender.replaceTrack(track);
-  } catch {
-    show("当前连接无法发送麦克风语音，请重新连接后再试");
+    await replaceMicTrack(target.micSender, track);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error || "unknown");
+    logClient("mic", `replaceTrack failed: ${detail}`, target.session?.name || "", "error");
+    target.micPausedError = true;
+    releaseSourceMic();
+    show("当前连接无法发送麦克风语音，请重试或重新连接");
+    notify(target.session);
     return;
   }
   track.enabled = true;
-  micOwner = target;
-  if (!target.micEnabled && sendControl(target, "mic-start")) {
+  if (!target.micEnabled) {
+    if (!sendControl(target, "mic-start")) {
+      logClient("mic", "mic-start skipped: control channel not open", target.session?.name || "", "warn");
+      notify(target.session);
+      return;
+    }
     target.micEnabled = true;
+    logClient("mic", "mic-start sent", target.session?.name || "");
   }
+  micOwner = target;
   notify(target.session);
 }
 
 function requestMicSync() {
-  micQueue = micQueue.then(syncMicOnce).catch(() => {});
+  micQueue = micQueue.then(syncMicOnce).catch((error) => {
+    const detail = error instanceof Error ? error.message : String(error || "unknown");
+    logClient("mic", `syncMicOnce unexpected error: ${detail}`, activeAudio?.session?.name || "", "error");
+  });
   return micQueue;
 }
 
@@ -593,6 +636,11 @@ export function setVoiceInput(enabled) {
   if (voiceEnabled && activeAudio) {
     activeAudio.micPausedError = false;
   }
+  logClient(
+    "mic",
+    `toggle enabled=${voiceEnabled} ready=${Boolean(activeAudio?.ready)} supported=${Boolean(activeAudio?.micSupported)} hidden=${Boolean(document.hidden)}`,
+    activeAudio?.session?.name || "",
+  );
   if (voiceEnabled && activeAudio?.ready && !activeAudio.micSupported) {
     show(activeAudio.micProblem || "对方电脑暂未安装虚拟麦克风：请在对方电脑的「设置与更新」点「一键安装虚拟麦克风」（主控电脑无需安装）");
   } else if (activeAudio?.ready) {
