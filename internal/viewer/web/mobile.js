@@ -14,7 +14,7 @@ import {
   triggerRemoteSas,
   typeAsciiText,
 } from "./app.js";
-import { pasteTypedText, readRemoteClipboardText } from "./clipboard.js";
+import { pasteTypedText, readRemoteClipboardText, writeRemoteClipboardText } from "./clipboard.js";
 
 const POINTER_STORAGE_KEY = "linzhuo.mobile.pointerStyle.v1";
 
@@ -45,17 +45,18 @@ export function initMobileRemoteControls(options = {}) {
   let collapsed = false;
   let tipTimer = 0;
 
-  // Top bar utility buttons (Zoom reset, Rotate, Collapse, Disconnect)
+  // Floating zoom reset pill inside #screen so zooming never crowds the top HUD bar
   const zoomBtn = document.createElement("button");
   zoomBtn.type = "button";
   zoomBtn.id = "mobile-zoom-reset";
-  zoomBtn.className = "hud-btn mobile-hud-chip";
+  zoomBtn.className = "mobile-zoom-pill";
+  zoomBtn.setAttribute("data-viewer-ui", "");
   zoomBtn.hidden = true;
   zoomBtn.addEventListener("click", () => {
     resetViewportZoom(true);
     showTip("已还原 100% 画面");
   });
-  hud.append(zoomBtn);
+  screen.append(zoomBtn);
 
   let rotateBtn = null;
   if (typeof onSetOrientation === "function") {
@@ -135,6 +136,7 @@ export function initMobileRemoteControls(options = {}) {
       <input id="mobile-live-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off"
              spellcheck="false" enterkeyhint="send" placeholder="输入文字发送，空输入框按退格/回车直发远端…">
       <button id="mobile-live-send" type="button" class="kbd-key kbd-key-accent">发送</button>
+      <button id="mobile-live-copy" type="button" class="kbd-key" title="仅写入电脑剪贴板，不自动按 Ctrl+V，适合微信等敏感窗口" hidden>仅复制</button>
       <button id="mobile-clip-pull" type="button" class="kbd-key" hidden>取剪贴板</button>
       <button id="mobile-kbd-close" type="button" class="kbd-key" aria-label="收起键盘">收起</button>
     </div>
@@ -249,12 +251,14 @@ export function initMobileRemoteControls(options = {}) {
   dialog.setAttribute("aria-labelledby", "phone-text-title");
   dialog.innerHTML = `
     <form>
-      <label id="phone-text-title" for="phone-text">粘贴文字到电脑</label>
-      <textarea id="phone-text" rows="2" required autofocus placeholder="输入要粘贴的文字"></textarea>
+      <label id="phone-text-title" for="phone-text">发送文字到电脑</label>
+      <textarea id="phone-text" rows="2" required autofocus placeholder="输入要发送的文字"></textarea>
+      <p class="phone-text-hint">在微信等风控敏感窗口建议点「仅复制」，再到输入框右键粘贴。</p>
       <p role="alert" hidden></p>
       <div class="phone-actions">
-        <button type="button" class="btn-ghost">取消</button>
-        <button type="submit" class="btn-primary">发送</button>
+        <button type="button" class="btn-ghost" data-dialog-action="cancel">取消</button>
+        <button type="button" class="btn-subtle" data-dialog-action="copy-only">仅复制</button>
+        <button type="submit" class="btn-primary">发送粘贴</button>
       </div>
     </form>`;
   document.body.append(dialog);
@@ -276,7 +280,25 @@ export function initMobileRemoteControls(options = {}) {
     notifyBackState();
   });
   dialog.addEventListener("close", notifyBackState);
-  dialog.querySelector("button").addEventListener("click", () => closeTextDialog());
+  dialog.querySelector('[data-dialog-action="cancel"]').addEventListener("click", () => closeTextDialog());
+  dialog.querySelector('[data-dialog-action="copy-only"]').addEventListener("click", () => {
+    textError.hidden = true;
+    const val = textField.value;
+    if (!val) {
+      textError.textContent = "请先输入文字";
+      textError.hidden = false;
+      return;
+    }
+    try {
+      writeRemoteClipboardText(val);
+      textField.value = "";
+      closeTextDialog();
+      showTip("已复制到电脑剪贴板，可右键粘贴");
+    } catch (error) {
+      textError.textContent = error.message;
+      textError.hidden = false;
+    }
+  });
   dialog.querySelector("form").addEventListener("submit", event => {
     event.preventDefault();
     try {
@@ -292,6 +314,7 @@ export function initMobileRemoteControls(options = {}) {
   // Wire Keyboard Drawer Controls
   const liveInput = drawer.querySelector("#mobile-live-input");
   const liveSendBtn = drawer.querySelector("#mobile-live-send");
+  const liveCopyBtn = drawer.querySelector("#mobile-live-copy");
   const clipPullBtn = drawer.querySelector("#mobile-clip-pull");
   const kbdCloseBtn = drawer.querySelector("#mobile-kbd-close");
   const metaKeyBtn = drawer.querySelector("#mobile-meta-key");
@@ -347,6 +370,21 @@ export function initMobileRemoteControls(options = {}) {
   liveSendBtn.addEventListener("click", () => {
     sendTextFromLiveInput();
     liveInput.focus();
+  });
+
+  liveCopyBtn.addEventListener("click", () => {
+    const val = liveInput.value;
+    if (!val) {
+      showTip("请先输入文字");
+      return;
+    }
+    try {
+      writeRemoteClipboardText(val);
+      liveInput.value = "";
+      showTip("已复制到电脑剪贴板，可右键粘贴");
+    } catch (err) {
+      showTip(err instanceof Error ? err.message : "写入电脑剪贴板失败", true);
+    }
   });
 
   liveInput.addEventListener("keydown", event => {
@@ -511,6 +549,7 @@ export function initMobileRemoteControls(options = {}) {
       sasComboBtn.hidden = info.viewOnly || !win;
       taskMgrBtn.hidden = info.viewOnly || mac;
       clipPullBtn.hidden = !info.clipboardSupported;
+      liveCopyBtn.hidden = !info.clipboardSupported;
       if (info.viewOnly && drawerOpen) setDrawerOpen(false);
     }
     notifyBackState();

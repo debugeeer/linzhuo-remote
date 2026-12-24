@@ -18,6 +18,73 @@ body[data-platform="ios"] .topbar-actions {
   display: none;
 }
 
+/* Refined iOS Home Screen Cards */
+body[data-platform="ios"] .stage-body {
+  padding: 14px 16px 28px;
+}
+
+body[data-platform="ios"] .cli-manual-host .settings-block,
+body[data-platform="ios"] #nearby .empty-devices {
+  border-radius: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+}
+
+body[data-platform="ios"] #nearby .device-card {
+  border-radius: 14px;
+}
+
+body[data-platform="ios"] .cli-manual-host input:not([type="checkbox"]) {
+  border-radius: 10px;
+}
+
+body[data-platform="ios"] .cli-manual-host button {
+  border-radius: 10px;
+}
+
+/* Full-bleed immersive remote desktop: canvas stretches edge-to-edge while chrome respects notch/home bar */
+body[data-platform="ios"] #remote {
+  position: fixed;
+  inset: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body[data-platform="ios"] #remote-hud {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 5px);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 10px);
+  padding-right: 8px;
+}
+
+body[data-platform="ios"] .phone-tools {
+  padding-left: calc(env(safe-area-inset-left, 0px) + 8px);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 10px);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 5px);
+}
+
+body[data-platform="ios"] .mobile-kbd-drawer {
+  padding-left: calc(env(safe-area-inset-left, 0px) + 10px);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 10px);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+}
+
+@media (min-width: 560px) and (orientation: landscape) {
+  body[data-platform="ios"] #remote-hud {
+    padding-top: 5px;
+  }
+
+  body[data-platform="ios"] .phone-tools {
+    padding-top: 5px;
+    padding-left: 8px;
+    padding-bottom: 5px;
+    padding-right: calc(env(safe-area-inset-right, 0px) + 10px);
+  }
+
+  body[data-platform="ios"] .mobile-zoom-pill {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+  }
+}
+
 body[data-platform="ios"] #remote,
 body[data-platform="ios"] #screen,
 body[data-platform="ios"] #remote-hud,
@@ -26,16 +93,6 @@ body[data-platform="ios"] .mobile-kbd-drawer button {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
-}
-
-body[data-platform="ios"] #remote {
-  position: fixed;
-  inset: 0;
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-right: env(safe-area-inset-right, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  padding-left: env(safe-area-inset-left, 0px);
-  box-sizing: border-box;
 }
 
 body[data-platform="ios"] .ios-diag-actions {
@@ -66,8 +123,8 @@ body[data-platform="ios"] .ios-saved-item {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 11px 13px;
+  border-radius: 12px;
   background: rgba(148, 163, 184, 0.08);
   border: 1px solid rgba(148, 163, 184, 0.16);
 }
@@ -93,6 +150,7 @@ body[data-platform="ios"] .ios-saved-dot {
 
 body[data-platform="ios"] .ios-saved-dot[data-online="online"] {
   background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
 }
 
 body[data-platform="ios"] .ios-saved-dot[data-online="checking"] {
@@ -100,7 +158,7 @@ body[data-platform="ios"] .ios-saved-dot[data-online="checking"] {
 }
 
 body[data-platform="ios"] .ios-saved-name {
-  font-size: 14px;
+  font-size: 14.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -108,13 +166,16 @@ body[data-platform="ios"] .ios-saved-name {
 
 body[data-platform="ios"] .ios-saved-badge {
   font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
   color: var(--muted);
   flex-shrink: 0;
 }
 
 body[data-platform="ios"] .ios-saved-addr {
   display: block;
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 12px;
   color: var(--muted);
   overflow-wrap: anywhere;

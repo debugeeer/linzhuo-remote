@@ -978,6 +978,29 @@ export function pasteTypedText(text) {
   }
 }
 
+// Writes plain text to the remote computer's clipboard WITHOUT synthesizing Ctrl+V.
+// Useful in sensitive apps (such as WeChat PC) where automated Ctrl+V injection can trigger security checks.
+export function writeRemoteClipboardText(text) {
+  const context = clipboard;
+  if (!context?.supported || !context.ready || context.channel.readyState !== "open") {
+    throw new Error("远程电脑尚未准备好接收剪贴板。");
+  }
+  if (context.pasteJob) throw new Error("正在等待上次剪贴板操作完成。");
+  const id = randomUUID();
+  const encoded = JSON.stringify({ type: "clipboard-write", id, text });
+  if (encoder.encode(encoded).byteLength > sizeLimit) throw new Error("单次文字上限为 60 KiB。");
+  const job = { id, posted: false, localText: null, localSeq: null };
+  context.pasteJob = job;
+  try {
+    context.channel.send(encoded);
+    job.posted = true;
+    job.timer = setTimeout(() => finishPaste(context, job, "写入电脑剪贴板超时（请更新电脑端邻桌后重试）", true), 6000);
+  } catch {
+    finishPaste(context, job);
+    throw new Error("发送失败，请重新连接电脑。");
+  }
+}
+
 function performCopy(context) {
   if (context.pasteJob?.reading) return;
   noteClipboardInput(context.channel);

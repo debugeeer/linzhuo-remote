@@ -1163,7 +1163,8 @@ body[data-fullscreen="native"] .incoming { z-index: 30; }
   width: 22px;
   height: 22px;
   pointer-events: none;
-  transform: translate(-11px, -11px);
+  /* Align the SVG arrow tip (4,3 in 24x24 viewBox -> 3.67px, 2.75px) to the exact click coordinate. */
+  transform: translate(-3.7px, -2.8px);
   filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.72));
 }
 .virtual-cursor::before {
@@ -1175,7 +1176,10 @@ body[data-fullscreen="native"] .incoming { z-index: 30; }
 .virtual-cursor[data-pulse="right"]::after {
   content: "";
   position: absolute;
-  inset: -8px;
+  left: -8px;
+  top: -9px;
+  width: 24px;
+  height: 24px;
   border-radius: 999px;
   border: 2px solid #7aa6ff;
   animation: cursorRightPulse 340ms ease-out forwards;

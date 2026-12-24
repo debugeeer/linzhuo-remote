@@ -16,7 +16,7 @@ on:
         description: "iOS version (X.Y.Z)"
         required: true
         type: string
-        default: "0.1.0"
+        default: "0.1.1"
       build_number:
         description: "CFBundleVersion build number"
         required: false
@@ -32,7 +32,7 @@ jobs:
   build-ios:
     runs-on: macos-15
     env:
-      VERSION: ${{ inputs.version || '0.1.0' }}
+      VERSION: ${{ inputs.version || '0.1.1' }}
       BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
       BUNDLE_ID: ${{ inputs.bundle_id || 'cn.zj-ai.linzhuo' }}
     steps:
