@@ -622,7 +622,7 @@ function receiveResult(context, message) {
     probeJob.posted = false;
     clearTimeout(probeJob.timer);
     context.probeJob = null;
-    if (typeof message.seq === "number" && message.seq > 0) {
+    if (probeJob.seqOnly && typeof message.seq === "number" && message.seq > 0) {
       context.baselineSeq = message.seq;
     }
     probeJob.resolve(message);
@@ -641,7 +641,9 @@ function receiveResult(context, message) {
     } else if (typeof message.error === "string" && message.error) {
       const legacy = !context.folders && message.error.includes("暂不支持直接复制粘贴文件夹");
       if (message.fileError || legacy) copyJob.fileData = {};
-      finishCopy(context, copyJob, legacy ? "对方版本不支持复制文件夹，请更新对方的邻桌后重试" : message.error, true);
+      const errText = legacy ? "对方版本不支持复制文件夹，请更新对方的邻桌后重试" : message.error;
+      logClient("clipboard", `远端复制失败: ${errText}`, context.session?.name || "", "warn");
+      finishCopy(context, copyJob, errText, true);
     } else if (desktopKey && context.session?.id && typeof message.fileBatch === "string" && message.fileBatch) {
       rememberSelection(context, copyJob, message);
     } else if (desktopKey && context.session?.id && Array.isArray(message.files) && message.files.length > 0) {
@@ -776,19 +778,22 @@ function checkRemoteAnchor(context, job, anchor) {
   });
 }
 
+function cancelProbeJob(context) {
+  if (!context?.probeJob) return;
+  clearTimeout(context.probeJob.timer);
+  const old = context.probeJob;
+  context.probeJob = null;
+  old.resolve(null);
+}
+
 function probeRemoteClipboard(context, seqOnly = false) {
   if (!context?.supported || !context.ready || !context.anchorSupported || context.channel.readyState !== "open") {
     return Promise.resolve(null);
   }
-  if (context.probeJob) {
-    clearTimeout(context.probeJob.timer);
-    const old = context.probeJob;
-    context.probeJob = null;
-    old.resolve(null);
-  }
+  cancelProbeJob(context);
   const id = randomUUID();
   return new Promise((resolve) => {
-    const job = { id, posted: false, resolve, timer: 0 };
+    const job = { id, seqOnly, posted: false, resolve, timer: 0 };
     context.probeJob = job;
     job.timer = setTimeout(() => {
       if (context.probeJob === job) {
@@ -824,6 +829,7 @@ function syncRemoteOnLeave(ctx) {
     return;
   }
   const generation = ++leaveGeneration;
+  cancelProbeJob(ctx);
   const current = () => generation === leaveGeneration && ctx.ready && contexts.get(ctx.channel) === ctx;
   const promise = (async () => {
     const seqBefore = await readLocalSeq();
@@ -832,9 +838,16 @@ function syncRemoteOnLeave(ctx) {
     const probed = await probeRemoteClipboard(ctx, false);
     if (!current()) return;
     if (probed) {
+      if (typeof probed.seq === "number" && probed.seq > 0) {
+        ctx.baselineSeq = probed.seq;
+      }
       ctx.leaveProbed = true;
     }
-    if (!probed || probed.unchanged || probed.error) {
+    if (!probed || probed.unchanged) {
+      return;
+    }
+    if (probed.error) {
+      logClient("clipboard", `离开设备剪贴板探测失败: ${probed.error}`, ctx.session?.name || "", "warn");
       return;
     }
     const currentSeq = await readLocalSeq();
@@ -1544,7 +1557,13 @@ async function performPaste(context, onRemotePasteFallback) {
       return;
     }
     if (probed) {
+      if (typeof probed.seq === "number" && probed.seq > 0) {
+        previousRemote.baselineSeq = probed.seq;
+      }
       previousRemote.leaveProbed = true;
+    }
+    if (probed?.error) {
+      logClient("clipboard", `粘贴前探测来源剪贴板失败: ${probed.error}`, previousRemote.session?.name || "", "warn");
     }
     if (probed && !probed.unchanged && !probed.error) {
       invalidSelection = null;

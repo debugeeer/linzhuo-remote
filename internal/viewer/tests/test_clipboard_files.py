@@ -901,3 +901,38 @@ class ClipboardFileProgressTest(unittest.TestCase):
         self.page.evaluate("id => clipboardReceive({type:'clipboard-result',id,clipboardOnly:true})", command["id"])
         expect(self.stage).to_have_text("已复制到对方剪贴板")
         self.assertEqual(sample(timestamp=4000, packetsReceived=1400), requests)
+
+    def test_overlapping_leave_probe_preserves_remote_file_selection(self):
+        # Simulate blur starting leave probe #1, then tab switch starting leave probe #2
+        # before probe #1's reply arrives. Probe #1 must not advance baselineSeq and
+        # cause probe #2 to receive unchanged:true.
+        self.page.evaluate("""() => {
+            window.lanremoteClipboard = async (action) => ({ seq: clipboardSeq, "has-files": "0", read: "" })[action];
+            clipboardReceive({ type: "capabilities", clipboard: true, clipboardAnchor: true,
+                clipboardFiles: true, clipboardFileBatches: true, clipboardFolders: true, clipboardDirect: true });
+            clipboardReceive({ type: "clipboard-result", id: clipboardCommands.at(-1).id, seq: 10, unchanged: true });
+            claimFocus();
+            loseFocus();
+        }""")
+        self.page.wait_for_function("clipboardCommands.some(c => c.type === 'clipboard-probe' && !c.seqOnly)")
+        self.page.evaluate("""() => {
+            const firstProbe = clipboardCommands.findLast(c => c.type === "clipboard-probe" && !c.seqOnly);
+            let releaseSecondSeq;
+            window.lanremoteClipboard = (action) => {
+                if (action === "seq") {
+                    return new Promise(resolve => { releaseSecondSeq = () => resolve(clipboardSeq); });
+                }
+                return Promise.resolve(action === "has-files" ? "0" : "");
+            };
+            selectDirectTarget({ clipboardAnchor: true, clipboardFiles: true, clipboardFileBatches: true, clipboardFolders: true, clipboardDirect: true });
+            clipboardReceive({ type: "clipboard-result", id: firstProbe.id, seq: 11, fileBatch: "stale-batch", fileCount: 1, folders: 0, name: "clip.mp4" });
+            releaseSecondSeq();
+        }""")
+        self.page.wait_for_function("clipboardCommands.filter(c => c.type === 'clipboard-probe' && !c.seqOnly).length === 2")
+        second_probe = self.page.evaluate("clipboardCommands.filter(c => c.type === 'clipboard-probe' && !c.seqOnly)[1]")
+        self.assertEqual(second_probe["knownSeq"], 10)
+        self.page.evaluate("""id => {
+            window.lanremoteClipboard = async (action) => ({ seq: clipboardSeq, "has-files": "0", read: "" })[action];
+            clipboardReceive({ type: "clipboard-result", id, seq: 11, fileBatch: "fresh-batch", fileCount: 1, folders: 0, name: "clip.mp4" });
+        }""", second_probe["id"])
+        self.assertEqual(self.page.evaluate("pasteShortcut()"), "paste")

@@ -14,7 +14,7 @@ import (
 func TestWindowsClipboardSymbols(t *testing.T) {
 	for _, procedure := range []*syscall.LazyProc{
 		openClipboard, closeClipboard, emptyClipboard, getClipboardData, setClipboardData, clipboardSequence,
-		countClipboardFormats, availableClipboardFormat, createClipboardWindow, destroyClipboardWindow, getAsyncKeyState,
+		countClipboardFormats, enumClipboardFormats, getClipboardFormatName, availableClipboardFormat, createClipboardWindow, destroyClipboardWindow, getAsyncKeyState,
 		globalAlloc, globalFree, globalSize, globalLock, globalUnlock, moveMemory,
 	} {
 		if err := procedure.Find(); err != nil {

@@ -55,6 +55,10 @@ type probeClipboardDevice interface {
 	ClipboardProbe(ctx context.Context, knownSeq uint64) (seq uint64, text string, files []string, changed bool, err error)
 }
 
+type formatSummaryClipboardDevice interface {
+	ClipboardFormatSummary(ctx context.Context) string
+}
+
 type clipboardResult struct {
 	Type          string              `json:"type"`
 	ID            string              `json:"id"`
@@ -314,10 +318,16 @@ func (s *session) setCopiedFiles(ctx context.Context, result *clipboardResult, f
 		return false
 	}
 	if err != nil {
+		if s.host != nil && s.host.logger != nil {
+			s.host.logger.Printf("[clipboard] 远端文件剪贴板校验失败 (count=%d): %v", len(files), err)
+		}
 		result.Error, result.FileError = err.Error(), true
 		return true
 	}
 	s.clipFiles.setCopied(batch)
+	if s.host != nil && s.host.logger != nil {
+		s.host.logger.Printf("[clipboard] 远端文件剪贴板已准备批次 count=%d folders=%d", len(batch.manifest), batch.folders)
+	}
 	if opts.FileBatches {
 		result.FileBatch, result.FileCount = batch.id, len(batch.manifest)
 		result.Folders = batch.folders
@@ -409,6 +419,15 @@ func (s *session) startAsyncClipboardCopy(channel *webrtc.DataChannel, device as
 				s.sendClipboardResult(channel, result)
 			}
 			return
+		}
+		if text == "" && s.host != nil && s.host.logger != nil {
+			formats := "unknown"
+			if fmtDev, ok := device.(formatSummaryClipboardDevice); ok {
+				fmtCtx, fmtCancel := context.WithTimeout(copyCtx, 300*time.Millisecond)
+				formats = fmtDev.ClipboardFormatSummary(fmtCtx)
+				fmtCancel()
+			}
+			s.host.logger.Printf("[clipboard] 远端 clipboard-copy 剪贴板已变化但无文件或文本 (before=%d after=%d allowFiles=%v formats=%s)", before, result.Seq, allowFiles, formats)
 		}
 		result.Text = &text
 		s.sendClipboardResult(channel, result)
@@ -572,7 +591,21 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 		}
 		seq, pText, pFiles, changed, pErr := probeDev.ClipboardProbe(ctx, request.KnownSeq)
 		result.Seq = seq
-		if pErr != nil || !changed {
+		if pErr != nil {
+			if s.host != nil && s.host.logger != nil {
+				s.host.logger.Printf("[clipboard] 远端 clipboard-probe 读取失败 (known=%d cur=%d): %v", request.KnownSeq, seq, pErr)
+			}
+			result.Unchanged = true
+			return
+		}
+		if !changed {
+			if seq != 0 && request.KnownSeq != 0 && seq != request.KnownSeq && s.host != nil && s.host.logger != nil {
+				formats := "unknown"
+				if fmtDev, ok := device.(formatSummaryClipboardDevice); ok {
+					formats = fmtDev.ClipboardFormatSummary(ctx)
+				}
+				s.host.logger.Printf("[clipboard] 远端 clipboard-probe 剪贴板已变化但无文件或文本 (known=%d cur=%d formats=%s)", request.KnownSeq, seq, formats)
+			}
 			result.Unchanged = true
 			return
 		}

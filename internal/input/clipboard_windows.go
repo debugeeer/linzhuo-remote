@@ -21,7 +21,7 @@ const (
 	clipboardRetry    = 15 * time.Millisecond
 	clipboardWait     = 700 * time.Millisecond
 	clipboardCopyWait = 1500 * time.Millisecond
-	clipboardSettle   = 120 * time.Millisecond
+	clipboardSettle   = 250 * time.Millisecond
 	vkControl         = 0x11
 	vkLeftControl     = 0xa2
 	vkC               = 0x43
@@ -49,6 +49,8 @@ var (
 	setClipboardData         = clipboardUser32.NewProc("SetClipboardData")
 	clipboardSequence        = clipboardUser32.NewProc("GetClipboardSequenceNumber")
 	countClipboardFormats    = clipboardUser32.NewProc("CountClipboardFormats")
+	enumClipboardFormats     = clipboardUser32.NewProc("EnumClipboardFormats")
+	getClipboardFormatName   = clipboardUser32.NewProc("GetClipboardFormatNameW")
 	availableClipboardFormat = clipboardUser32.NewProc("IsClipboardFormatAvailable")
 	createClipboardWindow    = clipboardUser32.NewProc("CreateWindowExW")
 	destroyClipboardWindow   = clipboardUser32.NewProc("DestroyWindow")
@@ -282,11 +284,11 @@ func (c *Controller) ClipboardWaitCopy(ctx context.Context, before uint64) (stri
 	defer deadline.Stop()
 	poll := time.NewTicker(clipboardRetry)
 	defer poll.Stop()
-	var emptySeenAt time.Time
+	var settleStart time.Time
 	for {
 		cur := clipboardSequenceNumber()
 		if cur != wantChangedFrom {
-			files, text, empty, err := readWinClipboardSnapshot(ctx)
+			files, text, _, err := readWinClipboardSnapshot(ctx)
 			if err != nil {
 				return "", nil, err
 			}
@@ -296,32 +298,33 @@ func (c *Controller) ClipboardWaitCopy(ctx context.Context, before uint64) (stri
 			if text != "" {
 				return text, nil, nil
 			}
-			if empty {
-				// Some apps (Chromium/Electron/Office) empty and close the clipboard before
-				// writing formats in a second OpenClipboard cycle. Give them a brief settle window.
-				if emptySeenAt.IsZero() {
-					emptySeenAt = time.Now()
-				}
-				if time.Since(emptySeenAt) < clipboardSettle {
-					wantChangedFrom = cur
-					select {
-					case <-ctx.Done():
-						return "", nil, ctx.Err()
-					case <-deadline.C:
-						return "", nil, nil
-					case <-poll.C:
-						continue
-					}
-				}
+			// Some apps (Explorer OleSetClipboard, Chromium/Electron, Office) empty the
+			// clipboard or write intermediate OLE/shell formats before CF_HDROP or
+			// CF_UNICODETEXT becomes available. Wait briefly for formats to settle
+			// before concluding this copy contains only non-text/non-file formats.
+			if settleStart.IsZero() {
+				settleStart = time.Now()
 			}
-			// Remote Ctrl+C succeeded with a non-text format (e.g. screenshot/image).
+			wantChangedFrom = cur
+		}
+		if !settleStart.IsZero() && time.Since(settleStart) >= clipboardSettle {
+			files, text, _, err := readWinClipboardSnapshot(ctx)
+			if err != nil {
+				return "", nil, err
+			}
+			if len(files) > 0 {
+				return "", files, nil
+			}
+			if text != "" {
+				return text, nil, nil
+			}
 			return "", nil, nil
 		}
 		select {
 		case <-ctx.Done():
 			return "", nil, ctx.Err()
 		case <-deadline.C:
-			if !emptySeenAt.IsZero() {
+			if !settleStart.IsZero() {
 				return "", nil, nil
 			}
 			return "", nil, ErrClipboardUnchanged
@@ -330,23 +333,96 @@ func (c *Controller) ClipboardWaitCopy(ctx context.Context, before uint64) (stri
 	}
 }
 
+// ClipboardFormatSummary returns a sanitized summary of currently available Windows
+// clipboard format IDs/names for diagnostics, without exposing clipboard contents.
+func (*Controller) ClipboardFormatSummary(ctx context.Context) string {
+	if err := acquireWinClipboard(ctx); err != nil {
+		return "busy"
+	}
+	defer releaseWinClipboard()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := waitOpenClipboard(ctx, 0); err != nil {
+		return "open-err"
+	}
+	defer closeClipboard.Call()
+	count, _, _ := countClipboardFormats.Call()
+	if count == 0 {
+		return "count=0"
+	}
+	var names []string
+	var fmtID uintptr
+	for len(names) < 8 {
+		next, _, _ := enumClipboardFormats.Call(fmtID)
+		if next == 0 {
+			break
+		}
+		fmtID = next
+		names = append(names, describeWinClipboardFormat(uint32(next)))
+	}
+	return fmt.Sprintf("count=%d [%s]", count, strings.Join(names, ","))
+}
+
+func describeWinClipboardFormat(id uint32) string {
+	switch id {
+	case 1:
+		return "CF_TEXT"
+	case 2:
+		return "CF_BITMAP"
+	case 7:
+		return "CF_OEMTEXT"
+	case 8:
+		return "CF_DIB"
+	case cfUnicodeText:
+		return "CF_UNICODETEXT"
+	case cfHDrop:
+		return "CF_HDROP"
+	case 16:
+		return "CF_LOCALE"
+	case 17:
+		return "CF_DIBV5"
+	}
+	var buf [64]uint16
+	n, _, _ := getClipboardFormatName.Call(uintptr(id), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n > 0 && n < uintptr(len(buf)) {
+		return string(utf16.Decode(buf[:n]))
+	}
+	return fmt.Sprintf("fmt#%d", id)
+}
+
 func readWinClipboardSnapshot(ctx context.Context) (files []string, text string, empty bool, err error) {
 	if err := acquireWinClipboard(ctx); err != nil {
 		return nil, "", false, err
 	}
 	defer releaseWinClipboard()
-	files, ferr := readWinClipboardFiles(ctx)
-	if ferr == nil && len(files) > 0 {
-		return files, "", false, nil
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := waitOpenClipboard(ctx, 0); err != nil {
+		return nil, "", false, err
+	}
+	defer closeClipboard.Call()
+	if err := ctx.Err(); err != nil {
+		return nil, "", false, err
+	}
+	rawDrop, ferr := readWinDropFilesLocked()
+	if ferr == nil {
+		files, ferr = decodeWinDropFiles(ctx, rawDrop)
+		if ferr == nil && len(files) > 0 {
+			return files, "", false, nil
+		}
 	}
 	if ferr != nil && !errors.Is(ferr, errClipboardNoFiles) {
 		return nil, "", false, ferr
 	}
-	text, terr := readWinClipboard(ctx)
+	units, terr := readWinClipboardUnitsLocked()
 	if errors.Is(terr, errClipboardNoText) {
 		count, _, _ := countClipboardFormats.Call()
 		return nil, "", count == 0, nil
 	}
+	if terr != nil {
+		return nil, "", false, terr
+	}
+	text, terr = decodeWinClipboard(units)
 	return nil, text, false, terr
 }
 
@@ -513,6 +589,10 @@ func readWinClipboardUnits(ctx context.Context) ([]uint16, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	return readWinClipboardUnitsLocked()
+}
+
+func readWinClipboardUnitsLocked() ([]uint16, error) {
 	if available, _, _ := availableClipboardFormat.Call(cfUnicodeText); available == 0 {
 		return nil, errClipboardNoText
 	}
@@ -653,6 +733,10 @@ func readWinDropFiles(ctx context.Context) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	return readWinDropFilesLocked()
+}
+
+func readWinDropFilesLocked() ([]byte, error) {
 	if available, _, _ := availableClipboardFormat.Call(cfHDrop); available == 0 {
 		return nil, errClipboardNoFiles
 	}

@@ -1491,7 +1491,7 @@ function monitorSession(session) {
             showSwitchToast(hint, false, 8000);
           }
         }
-      } else if (message.type === "capabilities" || message.type === "clipboard-result") {
+      } else if (message.type === "capabilities" || message.type === "clipboard-result" || message.type === "clipboard-result-chunk") {
         if (message.type === "capabilities") {
           // The phone shell has a signaling bridge, with no desktop clipboard or file endpoints.
           if (phoneViewer()) {
