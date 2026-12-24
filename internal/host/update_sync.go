@@ -244,6 +244,28 @@ func (d *Desktop) TriggerPeerUpdates(ctx context.Context, targetIDs []string, in
 	return d.syncPeerUpdates(ctx, targetIDs, http.MethodPost, install)
 }
 
+// LocalServiceInvite returns the locally running LocalSystem LinzhuoService
+// endpoint and owner-authorized invite when readable by the signed-in owner.
+func LocalServiceInvite() (name, address string, invite pairing.Invite, ok bool) {
+	snap, found := readServiceStatusSnapshot()
+	if !found || snap.Invite == "" {
+		return "", "", pairing.Invite{}, false
+	}
+	inv, err := pairing.Parse(snap.Invite)
+	if err != nil {
+		return "", "", pairing.Invite{}, false
+	}
+	addr := snap.Address
+	if addr == "" {
+		addr = inv.Authority()
+	}
+	label := snap.Name
+	if label == "" {
+		label = addr
+	}
+	return label, addr, inv, true
+}
+
 // TriggerLocalServiceUpdate asks the locally running LocalSystem LinzhuoService
 // (discovered via ProgramData\Linzhuo\service-status.json) to check, download,
 // verify, and install the latest signed release + refresh firewall rules with

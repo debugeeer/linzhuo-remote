@@ -219,6 +219,15 @@ func collectLANTargets(filter string, includeSelf bool) []lanTarget {
 	var out []lanTarget
 
 	// 1. Load owner-paired invites first (carries owner Bearer token, required for LinzhuoService).
+	if includeSelf {
+		if name, addr, inv, ok := host.LocalServiceInvite(); ok {
+			fp := hex.EncodeToString(inv.Fingerprint[:])
+			if _, exists := seen[fp]; !exists {
+				seen[fp] = len(out)
+				out = append(out, lanTarget{name: name, address: addr, invite: inv})
+			}
+		}
+	}
 	if cfgDir, err := os.UserConfigDir(); err == nil {
 		if raw, err := os.ReadFile(filepath.Join(cfgDir, "Linzhuo", "owner-invites.json")); err == nil {
 			var list []string
