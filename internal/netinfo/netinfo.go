@@ -151,12 +151,7 @@ func IsDirectLANPeer(local, remote netip.Addr) bool {
 	if local.IsLoopback() {
 		return remote.IsLoopback()
 	}
-	for _, nic := range Interfaces() {
-		if nic.directlyConnects(local, remote) {
-			return true
-		}
-	}
-	return false
+	return platformDirectLANPeer(local.Unmap(), remote.Unmap())
 }
 
 func (nic Interface) directlyConnects(local, peer netip.Addr) bool {

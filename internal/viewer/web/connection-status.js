@@ -1,3 +1,16 @@
+// The desktop and service update independently. A running desktop alone
+// doesn't tell us which request policy is installed on the service.
+export function unattendedNetworkNote(status) {
+  const version = /^(\d+)\.(\d+)\.(\d+)(?:\.\d+)?$/.exec(status.serviceVersion || "");
+  if (status.state === "starting" || !version) {
+    return "正在核对无人值守服务版本。关闭服务后可修改网络范围。";
+  }
+  if (+version[1] === 0 || (+version[1] === 1 && +version[2] === 0 && +version[3] < 18)) {
+    return "本机无人值守服务版本较旧，连接时可能需要确认。请在安装程序中勾选同步升级无人值守服务。";
+  }
+  return "允许范围内的同网段有线或 Wi-Fi 直连设备可直接控制本机，无需逐次确认。请只在可信网络开启。关闭服务后可修改网络范围。";
+}
+
 // The invitation carries a bearer token. Only use its endpoint in diagnostics.
 export function pairingEndpoint(invite) {
   try {

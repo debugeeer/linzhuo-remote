@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+func TestMissingDXGIStillTriesGDI(t *testing.T) {
+	missing := isNoDXGIOutputError(errors.New("FFmpeg: Failed to enumerate DXGI output 0"))
+	if !skipMissingOutput("windows", missing, false) || skipMissingOutput("windows", missing, true) {
+		t.Fatal("missing output must skip repeated ddagrab attempts and keep gdigrab")
+	}
+	if skipMissingOutput("windows", false, false) || skipMissingOutput("linux", missing, false) {
+		t.Fatal("other capture paths must remain available")
+	}
+}
+
 func TestChooseVirtualDisplayTarget(t *testing.T) {
 	// Wired + HW GPU + 2K controller -> native 2560x1440@60
 	got := ChooseVirtualDisplayTarget(2560, 1440, "wired", "wired", "nvidia")

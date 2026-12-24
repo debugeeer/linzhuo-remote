@@ -6,6 +6,42 @@ import (
 	"testing"
 )
 
+func TestWindowsGraphicsCaptureFallback(t *testing.T) {
+	cfg := Config{Display: "0", Width: 2560, Height: 1600, FPS: 60, BitrateKbps: 14000, nativeSize: true, HideCursor: true}
+	e := encoderSettings{name: "h264_nvenc", gpuFrames: true, useWGC: true}
+	if !isGraphicsCapture(ffmpegArgs("windows", cfg, e, "127.0.0.1:1234")) || isGraphicsCapture([]string{"-i", "gfxcapture=monitor_idx=0"}) || isGraphicsCapture([]string{"-filter_complex", "ddagrab=output_idx=0"}) {
+		t.Fatal("wrong capture backend")
+	}
+	args := strings.Join(ffmpegArgs("windows", cfg, e, "127.0.0.1:1234"), " ")
+	if !strings.Contains(args, "gfxcapture=monitor_idx=0:max_framerate=60:capture_cursor=0,setsar=1") || !strings.Contains(args, "-fps_mode passthrough") || strings.Contains(args, "ddagrab") || strings.Contains(args, "hwdownload") {
+		t.Fatal(args)
+	}
+}
+
+func TestGraphicsCaptureOrderAndScaling(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		for _, native := range []bool{true, false} {
+			dda := encoderSettings{name: "h264_nvenc", gpuFrames: native, cudaScale: !native}
+			order := withGraphicsCapture([]encoderSettings{dda, {useGDI: true}}, first)
+			if len(order) != 3 || order[0].useWGC != first || order[1].useWGC == first || !order[2].useGDI {
+				t.Fatalf("invalid order: %+v", order)
+			}
+			wgc, orig := order[0], order[1]
+			if !first {
+				wgc, orig = orig, wgc
+			}
+			if orig.cudaScale != dda.cudaScale || wgc.gpuFrames != native || wgc.cudaScale {
+				t.Fatalf("incompatible frame paths: %+v", order)
+			}
+			cfg := Config{Display: "0", Width: 1920, Height: 1080, FPS: 60, nativeSize: native}
+			args := strings.Join(ffmpegArgs("windows", cfg, wgc, "127.0.0.1:1234"), " ")
+			if !strings.Contains(args, "gfxcapture=") || strings.Contains(args, "min(1920/iw,1080/ih)") == native {
+				t.Fatal(args)
+			}
+		}
+	}
+}
+
 func TestLinuxCaptureUsesWholeXScreen(t *testing.T) {
 	cfg := Config{Display: ":7.1", x11Size: "2560x1440", Width: 1280, Height: 720, FPS: 30, BitrateKbps: 2000}
 	names := encoderOrder("linux", "auto")

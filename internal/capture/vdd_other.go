@@ -16,6 +16,10 @@ type VirtualDisplayLease struct {
 
 func (l *VirtualDisplayLease) Close() {}
 
+func BeginHeadlessSession(context.Context, DisplayModeSpec) (*VirtualDisplayLease, func(), bool) {
+	return nil, func() {}, false
+}
+
 func VDDStatus() (bool, string)                         { return false, "" }
 func NeedsVirtualDisplay() bool                         { return false }
 func HasOnlyParsecVirtualDisplay() bool                 { return false }

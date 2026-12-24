@@ -48,12 +48,19 @@ zhcn.LaunchLinzhuo=打开邻桌 Linzhuo
 zhcn.AutoStartLinzhuo=开机自动启动邻桌（后台驻留系统托盘）
 zhcn.InstallService=启用系统级远控服务（支持控制管理员弹窗、安装向导、UAC 与锁屏，推荐）
 zhcn.RefreshService=同步升级已启用的无人值守服务，保留原机主和配对（需要管理员授权）
+zhcn.InstallVDD=无屏支持（联网下载、校验并安装 Parsec 虚拟显示驱动，无需 Parsec 应用。自动恢复另行确认）
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 Name: "autostart"; Description: "{cm:AutoStartLinzhuo}"
-Name: "installservice"; Description: "{cm:InstallService}"; Check: CanOfferInstallService
-Name: "refreshservice"; Description: "{cm:RefreshService}"; Check: HasAutomaticService
+Name: "installservice"; Description: "{cm:InstallService}"; Check: CanOfferInstallService; Flags: checkablealone
+#if AppArch == "x64"
+Name: "installservice\vdd"; Description: "{cm:InstallVDD}"; Check: IsX64OS and CanOfferInstallService; Flags: unchecked checkedonce dontinheritcheck
+#endif
+Name: "refreshservice"; Description: "{cm:RefreshService}"; Check: HasAutomaticService; Flags: checkablealone
+#if AppArch == "x64"
+Name: "refreshservice\vdd"; Description: "{cm:InstallVDD}"; Check: IsX64OS and HasAutomaticService; Flags: unchecked checkedonce dontinheritcheck
+#endif
 
 [Files]
 Source: "{#PackageDir}\Linzhuo.exe"; DestDir: "{app}"; Flags: replacesameversion
@@ -63,6 +70,9 @@ Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}\licenses"; Flags: ignoreve
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\Linzhuo.exe"; WorkingDir: "{app}"
+#if AppArch == "x64"
+Name: "{group}\邻桌无屏自动恢复设置"; Filename: "{app}\Linzhuo.exe"; Parameters: "--headless-recovery-settings"; WorkingDir: "{app}"; Check: IsX64OS
+#endif
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Linzhuo.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Registry]
@@ -104,21 +114,23 @@ end;
 
 // Silent updates use the service's own signed release channel. An interactive
 // offline upgrade can update the existing service from this package as well.
-function HasAutomaticService: Boolean;
-var
-  StartType: Cardinal;
-begin
-  Result := not WizardSilent and
-    RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Services\LinzhuoService', 'Start', StartType) and
-    (StartType = 2);
-end;
-
-function HasServiceRegistered: Boolean;
+function ServiceStartsAutomatically: Boolean;
 var
   StartType: Cardinal;
 begin
   Result := RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Services\LinzhuoService', 'Start', StartType) and
     (StartType = 2);
+end;
+
+function HasAutomaticService: Boolean;
+begin
+  Result := not WizardSilent and ServiceStartsAutomatically;
+end;
+
+function HasServiceRegistered: Boolean;
+begin
+  { A manual or disabled service is not a fresh installation. }
+  Result := RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\LinzhuoService');
 end;
 
 function CanOfferInstallService: Boolean;
@@ -140,13 +152,20 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
   OldMS, OldLS, NewMS, NewLS: Cardinal;
-  App, Service: String;
-  WantNewService, WantRefreshService: Boolean;
+  App, Service, Action, Failure: String;
+  WantNewService, WantRefreshService, WantVDD: Boolean;
 begin
   if CurStep <> ssPostInstall then Exit;
   WantNewService := (not HasServiceRegistered) and ((not WizardSilent and WizardIsTaskSelected('installservice')) or HasInstallServiceArg);
-  WantRefreshService := HasServiceRegistered and ((not WizardSilent and WizardIsTaskSelected('refreshservice')) or HasInstallServiceArg);
+  WantRefreshService := ServiceStartsAutomatically and ((not WizardSilent and WizardIsTaskSelected('refreshservice')) or HasInstallServiceArg);
   if (not WantNewService) and (not WantRefreshService) then Exit;
+  WantVDD := False;
+#if AppArch == "x64"
+  { /INSTALLSERVICE alone and silent updates never opt in to a driver. }
+  WantVDD := not WizardSilent and IsX64OS and
+    ((WantNewService and WizardIsTaskSelected('installservice') and WizardIsTaskSelected('installservice\vdd')) or
+     (WantRefreshService and WizardIsTaskSelected('refreshservice') and WizardIsTaskSelected('refreshservice\vdd')));
+#endif
 
   App := ExpandConstant('{app}\Linzhuo.exe');
   if CompareText(GetSHA256OfFile(App), '{#AppHash}') <> 0 then
@@ -158,29 +177,42 @@ begin
 
   if WantNewService then
   begin
+    Action := '--install-default-service';
+    Failure := '桌面端已安装，但未完成管理员服务授权。当前仍可使用普通远控，如需控制管理员弹窗或锁屏，可随时在「设置 → 被控」开启服务。';
     if not WizardSilent then
       WizardForm.StatusLabel.Caption := '正在启用系统级远控服务（支持控制管理员弹窗与锁屏）…';
-    if not ShellExec('runas', App, '--install-default-service', ExpandConstant('{app}'),
-         SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+  end else begin
+    Service := ExpandConstant('{commonpf}\LinzhuoService\Linzhuo.exe');
+    if not GetVersionNumbers(App, NewMS, NewLS) then Exit;
+    Action := '--refresh-installed-service';
+    Failure := '桌面端已安装，无人值守服务未能同步升级。请在邻桌的无人值守设置中查看服务状态。';
+    if GetVersionNumbers(Service, OldMS, OldLS) and
+       ((OldMS > NewMS) or ((OldMS = NewMS) and (OldLS >= NewLS))) then
     begin
-      if not WizardSilent then
-        MsgBox('桌面端已安装，但未完成管理员服务授权。当前仍可使用普通远控，如需控制管理员弹窗或锁屏，可随时在「设置 → Windows 锁屏与无人值守」开启服务。', mbInformation, MB_OK);
+      if not WantVDD then Exit;
+      Action := '--keep-installed-service';
+      Failure := '未完成虚拟屏配置，已有无人值守服务保持不变。';
     end;
-    Exit;
-  end;
-
-  Service := ExpandConstant('{commonpf}\LinzhuoService\Linzhuo.exe');
-  if not GetVersionNumbers(App, NewMS, NewLS) then Exit;
-  if GetVersionNumbers(Service, OldMS, OldLS) and
-     ((OldMS > NewMS) or ((OldMS = NewMS) and (OldLS >= NewLS))) then Exit;
-  if not WizardSilent then
-    WizardForm.StatusLabel.Caption := '正在同步升级无人值守服务…';
-  if not ShellExec('runas', App, '--refresh-installed-service', ExpandConstant('{app}'),
-       SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-  begin
     if not WizardSilent then
-      MsgBox('桌面端已安装，无人值守服务未能同步升级。请在邻桌的无人值守设置中查看服务状态。', mbInformation, MB_OK);
+      WizardForm.StatusLabel.Caption := '正在同步升级无人值守服务…';
   end;
+  if WantVDD then
+  begin
+    Action := '--with-vdd ' + Action;
+    WizardForm.StatusLabel.Caption := '正在配置无人值守与无屏支持，已有虚拟显示驱动将保留…';
+  end;
+  if ShellExec('runas', App, Action, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+  begin
+    if Code = 0 then Exit;
+    if WantVDD and (Code = 3) then
+    begin
+      MsgBox('已检测到虚拟显示驱动。当前 NVIDIA 616.56 可能导致重启后虚拟屏无法启用、远控帧率降低。NVIDIA 在 616.86 中修复了这个问题。无需重装虚拟屏驱动。', mbInformation, MB_OK);
+      Exit;
+    end;
+    if WantVDD and (Code = 2) then
+      Failure := '无人值守服务已保留，但虚拟显示驱动尚不可用。请检查网络和服务运行状态，在「设置 → 被控」查看虚拟屏状态或重试安装。';
+  end;
+  if not WizardSilent then MsgBox(Failure, mbInformation, MB_OK);
 end;
 
 // Silent updates relaunch the app; /NOLAUNCH lets scripted installs skip it.

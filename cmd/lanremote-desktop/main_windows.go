@@ -35,6 +35,14 @@ func main() {
 	if handled, err := maybeRunSpecialMode(os.Args[1:]); handled {
 		if err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, err)
+			// The interactive Windows installer reports the optional driver
+			// separately from the already completed service action.
+			if errors.Is(err, errInstallerVDD) {
+				os.Exit(2)
+			}
+			if errors.Is(err, errVDDDriverWarning) {
+				os.Exit(3)
+			}
 			os.Exit(1)
 		}
 		return

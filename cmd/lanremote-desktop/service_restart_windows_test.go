@@ -188,6 +188,68 @@ func TestOfflineUpgradePreservesUserChoice(t *testing.T) {
 	}
 }
 
+func TestOfflineUpgradeRetriesTransientFileLock(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		failure                error
+		failures, wantAttempts int
+	}{
+		{"locked by old agent", windows.ERROR_SHARING_VIOLATION, 2, 3},
+		{"still in use", windows.ERROR_USER_MAPPED_FILE, 20, 15},
+		{"blocked by policy", windows.ERROR_ACCESS_DENIED, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &fakeUpdateService{state: svc.Running, startType: mgr.StartAutomatic}
+				attempts := 0
+				err := refreshAutomaticService(s, func() error {
+					if s.state != svc.Stopped {
+						t.Fatal("service still running")
+					}
+					attempts++
+					if attempts <= tc.failures {
+						return tc.failure
+					}
+					return nil
+				})
+				wantErr := tc.failures >= tc.wantAttempts
+				if attempts != tc.wantAttempts || (err != nil) != wantErr ||
+					s.starts != 1 || s.stops != 1 || s.state != svc.Running {
+					t.Fatalf("attempts=%d starts=%d stops=%d error=%v", attempts, s.starts, s.stops, err)
+				}
+			})
+		})
+	}
+}
+
+func TestServiceInstallPreservesExistingOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		repair                    bool
+		owner                     string
+		readErr                   error
+		wantRegistration, wantErr bool
+	}{
+		{"installation raced with existing service", false, "", nil, false, true},
+		{"existing owner even with another administrator", true, "S-1-5-21-1", nil, false, false},
+		{"explicit legacy claim", true, "", nil, true, false},
+		{"unreadable owner", true, "", windows.ERROR_ACCESS_DENIED, false, true},
+		{"missing registry key", true, "", windows.ERROR_FILE_NOT_FOUND, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			register, err := repairNeedsOwner(tc.repair, func() (string, error) {
+				if !tc.repair {
+					t.Fatal("unexpected attempt to claim an existing installation")
+				}
+				return tc.owner, tc.readErr
+			})
+			if register != tc.wantRegistration || (err != nil) != tc.wantErr {
+				t.Fatalf("register=%v err=%v", register, err)
+			}
+		})
+	}
+}
+
 func TestServiceUpdateVerifiesSCMState(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &fakeUpdateService{startStuck: true}

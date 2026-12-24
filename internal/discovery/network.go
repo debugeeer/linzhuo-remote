@@ -20,12 +20,19 @@ func onSubnet(address netip.Addr, subnets []subnet) bool {
 }
 
 func subnetFor(address netip.Addr, subnets []subnet) (subnet, bool) {
+	// A VPN may announce an entire private range as well as a more
+	// specific physical subnet. Enumeration order isn't route priority.
+	// This selects a discovery label only. The receiver checks the
+	// actual TCP endpoint independently before granting access.
+	var best subnet
+	found := false
 	for _, sub := range subnets {
-		if addressOnSubnet(address, sub) {
-			return sub, true
+		if addressOnSubnet(address, sub) && (!found || sub.network.Bits() > best.network.Bits() ||
+			(sub.network.Bits() == best.network.Bits() && linkPriority(sub.link) < linkPriority(best.link))) {
+			best, found = sub, true
 		}
 	}
-	return subnet{}, false
+	return best, found
 }
 
 func addressOnSubnet(address netip.Addr, subnet subnet) bool {

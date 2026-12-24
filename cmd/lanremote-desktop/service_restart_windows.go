@@ -150,6 +150,21 @@ func refreshInstalledService() (result error) {
 	})
 }
 
+// The old service agent and virus scanners can still hold the executable
+// briefly after SCM reports STOPPED. Keep the existing service stopped only
+// through a bounded retry, then restore it even if all attempts failed.
+func retryServiceReplacement(replace func() error) error {
+	for attempt := 1; ; attempt++ {
+		err := replace()
+		if attempt >= 15 || !(errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
+			errors.Is(err, windows.ERROR_LOCK_VIOLATION) ||
+			errors.Is(err, windows.ERROR_USER_MAPPED_FILE)) {
+			return err
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 func refreshAutomaticService(s serviceControl, replace func() error) error {
 	if err := checkAutomaticService(s); err != nil {
 		return err
@@ -161,11 +176,11 @@ func refreshAutomaticService(s serviceControl, replace func() error) error {
 	if st.State == svc.Stopped {
 		// Preserve a clean manual stop. A failed start should recover on
 		// upgrade, even if the old version could not run its own updater.
-		err = replace()
+		err = retryServiceReplacement(replace)
 		if st.Win32ExitCode != 0 {
 			err = errors.Join(err, restoreAutomaticService(s))
 		}
 		return err
 	}
-	return replaceRunningService(s, replace)
+	return replaceRunningService(s, func() error { return retryServiceReplacement(replace) })
 }

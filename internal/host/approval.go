@@ -139,7 +139,17 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 		directLANCheck = netinfo.IsDirectLANPeer
 	}
 	directLAN := directLANCheck(local.Addr(), source)
+	// A local proxy is not the remote controller. Never treat forwarding
+	// headers as proof of LAN membership or use their contents as an address.
+	if h.options.serviceMode && (local.Addr().IsLoopback() || source.IsLoopback() ||
+		local.Addr().Unmap() == source.Unmap() || r.Header.Get("Forwarded") != "" ||
+		r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "") {
+		directLAN = false
+	}
 	if h.options.requireInvite && !(h.options.serviceMode && directLAN) {
+		if h.options.serviceMode && h.logger != nil {
+			h.logger.Printf("[host] /request mode=owner-link local=%s peer=%s 未识别为物理局域网直连", local.Addr(), source)
+		}
 		signaling.Error(w, http.StatusForbidden, "此设备需要机主提供的配对链接")
 		return
 	}
@@ -187,7 +197,9 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 			fingerprint = requestDeviceFingerprint(r)
 		}
 	}
+	mode := "direct-lan"
 	if needsConfirm && !h.options.remembered.contains(fingerprint) {
+		mode = "confirmed"
 		pending := &pendingApproval{
 			info: ApprovalRequest{
 				ID:          requestID,
@@ -207,6 +219,9 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		if needsConfirm {
+			mode = "remembered"
+		}
 		var err error
 		token, err = h.issueGrant(requestID, source)
 		if err == nil {
@@ -222,7 +237,7 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 	invite.Address = local
 	invite.Token = token
 	if h.logger != nil {
-		h.logger.Printf("[host] /request 已签发一次性连接授权: 来自 %s(%s)", request.Name, source)
+		h.logger.Printf("[host] /request 已签发一次性连接授权: 来自 %s(%s) service=%t mode=%s local=%s", request.Name, source, h.options.serviceMode, mode, local.Addr())
 	}
 
 	signaling.JSON(w, http.StatusOK, struct {

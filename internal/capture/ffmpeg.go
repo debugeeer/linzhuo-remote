@@ -3,6 +3,7 @@ package capture
 import (
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 type encoderSettings struct {
@@ -10,10 +11,20 @@ type encoderSettings struct {
 	gpuFrames bool
 	cudaScale bool
 	useGDI    bool
+	useWGC    bool
 	useSCK    bool
 	useCGDS   bool
 	avfCompat bool
 	options   []string
+}
+
+func isGraphicsCapture(args []string) bool {
+	for i, arg := range args {
+		if arg == "-filter_complex" && i+1 < len(args) && strings.HasPrefix(args[i+1], "gfxcapture=") {
+			return true
+		}
+	}
+	return false
 }
 
 func encoderCandidates(platform string) map[string][]encoderSettings {
@@ -117,6 +128,9 @@ func ffmpegArgs(platform string, config Config, encoder encoderSettings, addr st
 				outputIdx = strconv.Itoa(config.dxgiOutput)
 			}
 			graph := "ddagrab=output_idx=" + outputIdx + ":framerate=" + fps + ":draw_mouse=" + drawMouse
+			if encoder.useWGC {
+				graph = "gfxcapture=monitor_idx=0:max_framerate=" + fps + ":capture_cursor=" + drawMouse
+			}
 			switch {
 			case encoder.gpuFrames:
 				if !config.nativeSize {

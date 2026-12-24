@@ -21,6 +21,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
@@ -94,15 +95,170 @@ func maybeRunSpecialMode(args []string) (handled bool, err error) {
 		return true, runElevatedSetupHeadless(args[1:])
 	case "--uninstall-service":
 		return true, runElevatedUninstallService(args[1:])
+	case "--headless-recovery-settings":
+		return true, openHeadlessRecoverySettings(args[1:])
 	case "--apply-service-update":
 		return true, runApplyServiceUpdate(args[1:])
 	case "--refresh-installed-service":
 		return true, refreshInstalledService()
 	case "--install-default-service":
 		return true, runInstallDefaultService()
+	case "--with-vdd":
+		err := runInstallerWithVDD(args[1:], runInstallDefaultService, refreshInstalledService, setupInstallerVDD)
+		if err == nil && capture.AffectedVirtualDisplayDriver(capture.DisplayDriverSummary()) {
+			return true, errVDDDriverWarning
+		}
+		return true, err
 	default:
 		return false, nil
 	}
+}
+
+var errInstallerVDD = errors.New("无人值守服务已保留，虚拟显示器尚不可用")
+var errVDDDriverWarning = errors.New("NVIDIA 616.56 存在虚拟屏兼容性问题")
+
+// Only the interactive installer uses this mode. Do the service work first
+// so a failed optional download cannot prevent unattended access.
+func runInstallerWithVDD(args []string, install, refresh, driver func() error) error {
+	if len(args) != 1 {
+		return errors.New("无屏支持需要选择系统服务操作")
+	}
+	var err error
+	switch args[0] {
+	case "--install-default-service":
+		err = install()
+	case "--refresh-installed-service":
+		err = refresh()
+	case "--keep-installed-service":
+		// Never downgrade a newer service or change its owner.
+	default:
+		return errors.New("无效的系统服务操作")
+	}
+	if err != nil {
+		return err
+	}
+	if err := driver(); err != nil {
+		return errors.Join(errInstallerVDD, err)
+	}
+	return nil
+}
+
+func setupInstallerVDD() (result error) {
+	closeLog := initServiceLog("linzhuo.log")
+	defer closeLog()
+	defer func() {
+		if result != nil {
+			log.Printf("[vdd-install] 保留无人值守服务，虚拟屏配置未完成: %v", result)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	return prepareServiceVDD(ctx)
+}
+
+func requireRunningAutomaticService() error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(linzhuoServiceName)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if err := checkAutomaticService(s); err != nil {
+		return err
+	}
+	st, err := s.Query()
+	if err != nil {
+		return err
+	}
+	if st.State != svc.Running {
+		return errors.New("请在邻桌「设置 → 被控」中启用无人值守服务后重试")
+	}
+	return nil
+}
+
+func prepareServiceVDD(ctx context.Context) error {
+	if err := requireRunningAutomaticService(); err != nil {
+		return err
+	}
+	// Installing a driver does not by itself authorize future recovery.
+	if capture.SupportsHeadlessRecovery() && !capture.HeadlessRecoveryEnabled() {
+		if _, err := askRecoveryChange(ctx, true, confirmRecovery, capture.SetHeadlessRecoveryEnabled); err != nil {
+			showError("未开启无屏自动恢复。不会更改无人值守服务。" + err.Error())
+		}
+	}
+	return capture.InstallMissingVDDElevated(ctx, serviceInstallDir())
+}
+
+const recoveryWarning = "是否允许邻桌在开机后或建立新连接时自动恢复无屏远控？\n\n" +
+	"开机检查发现缺少虚拟显示驱动时，邻桌会从自家 CDN 联网下载、校验并安装 Parsec 虚拟显示驱动，无需安装 Parsec 应用。\n\n" +
+	"仅在 NVIDIA 616.56 无屏输出故障且检测到 GPU 空闲时，邻桌可能重新初始化显卡，每次开机最多一次。此操作可能导致短暂黑屏、远控断开、图形或计算任务中断，并可能丢失未保存的工作。\n\n" +
+	"选择“否”将保持关闭。可在开始菜单的「邻桌无屏自动恢复设置」中更改。"
+
+func confirmRecovery(message string) bool {
+	const idYes = 6
+	text, _ := windows.UTF16PtrFromString(message)
+	title, _ := windows.UTF16PtrFromString("邻桌无屏自动恢复设置")
+	answer, err := windows.MessageBox(0, text, title, windows.MB_YESNO|windows.MB_DEFBUTTON2|windows.MB_ICONWARNING|windows.MB_SETFOREGROUND)
+	return err == nil && answer == idYes
+}
+
+func askRecoveryChange(ctx context.Context, enable bool, confirm func(string) bool, save func(bool) error) (bool, error) {
+	message := recoveryWarning
+	if !enable {
+		message = "本机已开启无屏自动恢复。是否关闭？\n\n关闭后，邻桌不会再自动补装虚拟屏或重新初始化显卡。已开始的操作将继续完成，已安装的驱动和无人值守服务会保留。"
+	}
+	if ctx.Err() != nil || !confirm(message) {
+		return false, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if err := save(enable); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// This is a local Start Menu entry only. There is no remote settings route
+// and no command-line switch that bypasses the administrator's confirmation.
+func openHeadlessRecoverySettings(args []string) error {
+	if !capture.SupportsHeadlessRecovery() {
+		return errors.New("无屏自动恢复仅支持 Windows x64")
+	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		if len(args) != 0 {
+			return windows.ERROR_ACCESS_DENIED
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return runSelfElevated(context.Background(), exe, []string{"--headless-recovery-settings", "--elevated"})
+	}
+	enable := !capture.HeadlessRecoveryEnabled()
+	if enable {
+		if err := requireRunningAutomaticService(); err != nil {
+			showError("请先在邻桌「设置 → 被控」中启用无人值守服务。\n" + err.Error())
+			return err
+		}
+	}
+	changed, err := askRecoveryChange(context.Background(), enable, confirmRecovery, capture.SetHeadlessRecoveryEnabled)
+	if err != nil {
+		showError("未能保存无屏自动恢复设置。" + err.Error())
+	} else if changed {
+		status := "已关闭本机无屏自动恢复。"
+		if enable {
+			status = "已开启本机无屏自动恢复。"
+		}
+		text, _ := windows.UTF16PtrFromString(status)
+		title, _ := windows.UTF16PtrFromString("邻桌无屏自动恢复设置")
+		_, _ = windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONINFORMATION|windows.MB_SETFOREGROUND)
+	}
+	return err
 }
 
 // A starting service reserves the listener too. The GUI uses the agent's
@@ -159,7 +315,11 @@ func (*winServiceBridge) SetupHeadless(ctx context.Context, installVDD, installS
 	args = append(args, "--setup-headless")
 
 	if installVDD {
-		if ok, _ := capture.VDDStatus(); !ok {
+		_, running := queryLinzhuoServiceStatus()
+		if capture.SupportsHeadlessRecovery() && (installService || running) {
+			// Keep the service even if the optional driver cannot be downloaded.
+			args = append(args, "--service-vdd")
+		} else if ok, _ := capture.VDDStatus(); !ok {
 			vddExe := filepath.Join(workDir, "parsec-vdd-setup.exe")
 			log.Printf("[headless] 正在下载微软 WHQL 签名虚拟显示器驱动...")
 			if err := capture.DownloadVerifiedVDD(ctx, vddExe); err != nil {
@@ -349,6 +509,7 @@ func runElevatedSetupHeadless(args []string) error {
 	fs := flag.NewFlagSet("setup-headless", flag.ContinueOnError)
 	vddExe := fs.String("vdd-exe", "", "verified Parsec VDD setup path")
 	seedVDDRes := fs.Bool("seed-vdd-res", false, "seed optimal VDD resolutions in registry")
+	serviceVDD := fs.Bool("service-vdd", false, "prepare optional virtual display after service setup")
 	installSvc := fs.Bool("install-service", false, "install and start LinzhuoService")
 	ffmpegPath := fs.String("ffmpeg", "", "existing ffmpeg.exe path")
 	deviceName := fs.String("device-name", "", "custom device name to sync to service")
@@ -369,28 +530,32 @@ func runElevatedSetupHeadless(args []string) error {
 		_ = capture.ConfigureVDDResolutions()
 	}
 	if setupErr == nil && *installSvc {
-		if *deviceName != "" {
-			_ = host.SaveServiceDeviceName(*deviceName)
-		}
-		if *networkScopeJSON != "" {
-			var netCfg host.DesktopNetworkSettings
-			if json.Unmarshal([]byte(*networkScopeJSON), &netCfg) == nil {
-				_ = host.SaveServiceNetworkSettings(netCfg)
-			}
-		}
-		if ch := update.LoadChannel(); ch != "" {
-			_ = update.SaveServiceChannel(ch)
-		}
 		ff := *ffmpegPath
 		if ff == "" {
 			ff = host.LocateExistingFFmpeg()
 		}
-		setupErr = installAndStartLinzhuoService(ff)
+		setupErr = installAndStartLinzhuoService(true, func() {
+			if *deviceName != "" {
+				_ = host.SaveServiceDeviceName(*deviceName)
+			}
+			if *networkScopeJSON != "" {
+				var netCfg host.DesktopNetworkSettings
+				if json.Unmarshal([]byte(*networkScopeJSON), &netCfg) == nil {
+					_ = host.SaveServiceNetworkSettings(netCfg)
+				}
+			}
+			initializeServiceDefaults(ff)
+		})
+	}
+	if setupErr == nil && *serviceVDD {
+		if err := prepareServiceVDD(ctx); err != nil {
+			setupErr = fmt.Errorf("无人值守服务已保留，虚拟屏尚未就绪。%w", err)
+		}
 	}
 	if setupErr != nil {
 		log.Printf("[setup-headless] 执行失败: %v", setupErr)
 	} else {
-		log.Printf("[setup-headless] 配置完成 (vdd=%v service=%v)", *vddExe != "" || *seedVDDRes, *installSvc)
+		log.Printf("[setup-headless] 配置完成 (vdd=%v service=%v)", *vddExe != "" || *seedVDDRes || *serviceVDD, *installSvc)
 	}
 	writeResultFile(*resultPath, setupErr)
 	return setupErr
@@ -402,14 +567,13 @@ func runElevatedSetupHeadless(args []string) error {
 func runInstallDefaultService() error {
 	closeLog := initServiceLog("linzhuo.log")
 	defer closeLog()
-	if customName := host.LoadUserDeviceName(); customName != "" {
-		_ = host.SaveServiceDeviceName(customName)
-	}
-	_ = host.SaveServiceNetworkSettings(host.LoadUserNetworkSettings())
-	if ch := update.LoadChannel(); ch != "" {
-		_ = update.SaveServiceChannel(ch)
-	}
-	err := installAndStartLinzhuoService(host.LocateExistingFFmpeg())
+	err := installAndStartLinzhuoService(false, func() {
+		if customName := host.LoadUserDeviceName(); customName != "" {
+			_ = host.SaveServiceDeviceName(customName)
+		}
+		_ = host.SaveServiceNetworkSettings(host.LoadUserNetworkSettings())
+		initializeServiceDefaults(host.LocateExistingFFmpeg())
+	})
 	if err != nil {
 		log.Printf("[install-default-service] 注册系统服务失败: %v", err)
 	} else {
@@ -432,12 +596,59 @@ func runElevatedUninstallService(args []string) error {
 		log.Printf("[uninstall-service] 执行失败: %v", err)
 	} else {
 		log.Printf("[uninstall-service] 无人值守服务已卸载")
+		if capture.HeadlessRecoveryEnabled() {
+			if clearErr := capture.SetHeadlessRecoveryEnabled(false); clearErr != nil {
+				err = fmt.Errorf("服务已卸载，未能关闭无屏自动恢复设置：%w", clearErr)
+				log.Printf("[uninstall-service] %v", err)
+			}
+		}
 	}
 	writeResultFile(*resultPath, err)
 	return err
 }
 
-func installAndStartLinzhuoService(ffmpegPath string) (result error) {
+func initializeServiceDefaults(ffmpegPath string) {
+	if ch := update.LoadChannel(); ch != "" {
+		_ = update.SaveServiceChannel(ch)
+	}
+	if dataDir := diag.ServiceDataDir(); dataDir != "" {
+		_ = os.MkdirAll(filepath.Join(dataDir, "logs"), 0o755)
+		if ffmpegPath != "" {
+			cfgBytes, _ := json.MarshalIndent(struct {
+				FFmpegPath string `json:"ffmpegPath"`
+			}{FFmpegPath: ffmpegPath}, "", "  ")
+			_ = os.WriteFile(filepath.Join(dataDir, "config.json"), cfgBytes, 0o644)
+		}
+	}
+}
+
+// Changing PairingOwnerSID rotates the service identity and invalidates saved
+// pairings. Only an explicit Settings repair may claim a legacy unowned service.
+func repairNeedsOwner(allowRepair bool, readOwner func() (string, error)) (bool, error) {
+	if !allowRepair {
+		return false, errors.New("无人值守服务已经注册，已保留原配置")
+	}
+	owner, err := readOwner()
+	if err != nil {
+		return false, fmt.Errorf("读取原机主信息失败：%w", err)
+	}
+	return owner == "", nil
+}
+
+func readInstalledServiceOwner() (string, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+linzhuoServiceName, registry.QUERY_VALUE)
+	if err != nil {
+		return "", err
+	}
+	defer key.Close()
+	owner, _, err := key.GetStringValue("PairingOwnerSID")
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", nil
+	}
+	return owner, err
+}
+
+func installAndStartLinzhuoService(allowRepair bool, initialize func()) (result error) {
 	srcExe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("无法获取当前程序路径：%w", err)
@@ -451,15 +662,6 @@ func installAndStartLinzhuoService(ffmpegPath string) (result error) {
 	if err := os.MkdirAll(svcDir, 0o755); err != nil {
 		return fmt.Errorf("无法创建服务目录 %s：%w", svcDir, err)
 	}
-	if dataDir := diag.ServiceDataDir(); dataDir != "" {
-		_ = os.MkdirAll(filepath.Join(dataDir, "logs"), 0o755)
-		if ffmpegPath != "" {
-			cfgBytes, _ := json.MarshalIndent(struct {
-				FFmpegPath string `json:"ffmpegPath"`
-			}{FFmpegPath: ffmpegPath}, "", "  ")
-			_ = os.WriteFile(filepath.Join(dataDir, "config.json"), cfgBytes, 0o644)
-		}
-	}
 
 	m, err := mgr.Connect()
 	if err != nil {
@@ -470,8 +672,13 @@ func installAndStartLinzhuoService(ffmpegPath string) (result error) {
 	// Stop existing service if present so we can update the binary cleanly.
 	s, err := m.OpenService(linzhuoServiceName)
 	startAttempted := false
+	registerOwner := true
 	if err == nil {
 		defer s.Close()
+		registerOwner, err = repairNeedsOwner(allowRepair, readInstalledServiceOwner)
+		if err != nil {
+			return err
+		}
 		st, err := s.Query()
 		if err != nil {
 			return fmt.Errorf("读取原无人值守服务状态失败：%w", err)
@@ -530,9 +737,12 @@ func installAndStartLinzhuoService(ffmpegPath string) (result error) {
 		}
 		s = created
 		defer s.Close()
+		initialize()
 	}
-	if err := host.SetServicePairingOwner(); err != nil {
-		return fmt.Errorf("无法配置机主的配对凭据权限：%w", err)
+	if registerOwner {
+		if err := host.SetServicePairingOwner(); err != nil {
+			return fmt.Errorf("无法配置机主的配对凭据权限：%w", err)
+		}
 	}
 
 	// Configure automatic crash recovery (restart after 3s / 5s / 10s).
@@ -1047,6 +1257,7 @@ func runServiceAgent() error {
 
 	log.Printf("=== Linzhuo %s 无人值守系统代理启动 (pid=%d, build=%s logIO=async display=%s) ===",
 		update.BuildVersion, os.Getpid(), update.BuildID, capture.DesktopDiagnostics().Format())
+	go logConsoleComponents()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1072,6 +1283,7 @@ func runServiceAgent() error {
 	desktopHost.SetUpdater(updater)
 	defer updater.close()
 
+	capture.StartHeadlessRecovery(ctx, serviceInstallDir())
 	desktopHost.Start()
 	<-ctx.Done()
 	desktopHost.Close()

@@ -9,3 +9,5 @@ func EnumerateDXGIAdapters() []DXGIAdapterInfo { return nil }
 func EnumerateDXGIOutputs() []DXGIOutputInfo { return nil }
 
 func resolveDXGITarget(string) (DXGIOutputInfo, bool) { return DXGIOutputInfo{}, false }
+
+func noMonitorChild(string) bool { return false }

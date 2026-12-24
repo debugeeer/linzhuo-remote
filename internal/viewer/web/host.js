@@ -1,5 +1,5 @@
 import { hasOwn, timeoutSignal } from "./compat.js";
-import { pairingFingerprint } from "./connection-status.js";
+import { pairingFingerprint, unattendedNetworkNote } from "./connection-status.js";
 import { displayDeviceName, getDeviceAlias, onAliasesChange, setDeviceAlias } from "./aliases.js";
 import { initializeWake, updateWake } from "./wake.js";
 import { updateTargetShare } from "./file-inbox.js";
@@ -706,7 +706,7 @@ function renderHostNetwork(phase) {
   hostNetworkSave.disabled = disabled;
   hostNetworkSave.textContent = hostAction === "network" ? "保存中…" : (phase === "waiting" ? "保存并生效" : "保存");
   if (managed) {
-    hostNetworkNote.textContent = "无人值守服务运行中，关闭服务后可修改。";
+    hostNetworkNote.textContent = unattendedNetworkNote(status);
     hostNetworkNote.hidden = false;
   } else if (phase === "connected") {
     hostNetworkNote.textContent = "当前正在被控制，断开连接后再修改。";
@@ -1238,7 +1238,7 @@ async function requestDevice(device, connect, reconnect = false) {
   showMessage(connectError);
   const label = displayDeviceName(device);
   outgoingState.textContent = reconnect ? `正在重新连接 ${label}…` :
-    `正在请求连接 ${label}，请留意对方的确认提示…`;
+    `正在连接 ${label}…`;
   outgoing.hidden = false;
   updateButtons();
   logClient("request", `requestDevice start address=${device.address}`, label);

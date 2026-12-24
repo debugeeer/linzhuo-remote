@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -188,6 +189,28 @@ func attachFFmpegProcess(cmd *exec.Cmd) {
 func startFFmpegProcess(ctx context.Context, bin string, args []string, desktop string, stderr io.Writer) (wait func() error, err error) {
 	if desktop == "" {
 		cmd := ffmpegCommand(ctx, bin, args...)
+		// Windows.Graphics.Capture relies on the signed-in user's capture
+		// service. Never try this on the lock screen or on another session.
+		if IsRunningAsSystem() && isGraphicsCapture(args) {
+			var session uint32
+			if !filepath.IsAbs(bin) || !strings.EqualFold(ActiveInputDesktop(), "Default") ||
+				windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &session) != nil ||
+				session == 0 || session != windows.WTSGetActiveConsoleSessionId() {
+				return nil, fmt.Errorf("no eligible interactive desktop for Windows Graphics Capture")
+			}
+			var user windows.Token
+			if err := windows.WTSQueryUserToken(session, &user); err != nil {
+				return nil, err
+			}
+			defer user.Close()
+			env, err := user.Environ(false)
+			if err != nil {
+				return nil, err
+			}
+			cmd.SysProcAttr.Token = syscall.Token(user)
+			cmd.Dir = filepath.Dir(bin)
+			cmd.Env = env
+		}
 		cmd.Stderr = stderr
 		if err := cmd.Start(); err != nil {
 			return nil, err

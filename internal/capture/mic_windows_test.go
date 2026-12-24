@@ -142,26 +142,6 @@ func TestAllowedDriverHosts(t *testing.T) {
 			t.Fatalf("rejected VB-Cable URL %s was wrongly accepted", bad)
 		}
 	}
-	for _, good := range []string{
-		"https://yl.zj-ai.cn/linzhuo/runtime/parsec-vdd-0.45.0.0.exe",
-		"https://builds.parsec.app/vdd/parsec-vdd-0.45.0.0.exe",
-	} {
-		u, _ := url.Parse(good)
-		if !isAllowedVDDHost(u) {
-			t.Fatalf("expected allowed VDD host for %s", good)
-		}
-	}
-	for _, bad := range []string{
-		"https://yl.zj-ai.cn/other/parsec-vdd-0.45.0.0.exe",
-		"https://yl.zj-ai.cn:8443/linzhuo/runtime/parsec-vdd-0.45.0.0.exe",
-		"http://builds.parsec.app/vdd/parsec-vdd-0.45.0.0.exe",
-		"https://evil-parsec.app/vdd/parsec-vdd-0.45.0.0.exe",
-	} {
-		u, _ := url.Parse(bad)
-		if isAllowedVDDHost(u) {
-			t.Fatalf("rejected VDD URL %s was wrongly accepted", bad)
-		}
-	}
 }
 
 func TestExtractSafeZipRejectsTraversal(t *testing.T) {

@@ -187,11 +187,15 @@ begin
     P := Pos('=', Key);
     if P > 0 then Delete(Key, P, Length(Key));
     { Forward only caller-facing options. SetupLdr inserts internal switches in ParamStr. }
-    if Pos('|' + Key + '|',
+    { VDD is a child task in the interactive x64 installer. A service
+      request never opts into the driver on its own. }
+    if ((Key = '/INSTALLSERVICE') and IsX64OS and
+        (ChosenName = 'Linzhuo-{#DesktopVersion}-windows-x64-setup.exe')) or
+       (Pos('|' + Key + '|',
         '|/SP-|/SILENT|/VERYSILENT|/SUPPRESSMSGBOXES|/NORESTART|/RESTARTEXITCODE|/NOLAUNCH|' +
         '/ALLUSERS|/CURRENTUSER|/DIR|/GROUP|/NOICONS|/TYPE|/COMPONENTS|/TASKS|/MERGETASKS|' +
         '/CLOSEAPPLICATIONS|/NOCLOSEAPPLICATIONS|/FORCECLOSEAPPLICATIONS|/RESTARTAPPLICATIONS|' +
-        '/NORESTARTAPPLICATIONS|/NOCANCEL|/NOREDIRECTIONGUARD|') > 0 then begin
+        '/NORESTARTAPPLICATIONS|/NOCANCEL|/NOREDIRECTIONGUARD|') > 0) then begin
       { Windows path and task names cannot contain literal quotation marks. Double
         trailing backslashes so they are preserved before the closing quote. }
       if Pos('"', Arg) <> 0 then RaiseException('安装参数中含有无效引号。');

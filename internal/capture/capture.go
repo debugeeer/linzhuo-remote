@@ -29,13 +29,13 @@ const (
 
 // Config limits the encoded size. Capture always covers the selected display.
 type Config struct {
-	FFmpeg         string
-	Encoder        string
-	Display        string
-	Width          int
-	Height         int
-	FPS            int
-	BitrateKbps    int
+	FFmpeg           string
+	Encoder          string
+	Display          string
+	Width            int
+	Height           int
+	FPS              int
+	BitrateKbps      int
 	H264Level        int
 	H264Profile      string
 	BitrateUpdates   *BitrateUpdates
@@ -43,13 +43,20 @@ type Config struct {
 	KeyFrameRequests <-chan struct{}
 	VirtualTarget    DisplayModeSpec
 	VDDAttached      bool
+	VDDManaged       bool // service owns hotplug decisions, including a deliberate skip
 	HideCursor       bool
 	nativeSize       bool
-	useDXGIAdapter bool
-	dxgiAdapter    int
-	dxgiOutput     int
-	dxgiVendorID   uint32
-	x11Size        string
+	useDXGIAdapter   bool
+	dxgiAdapter      int
+	dxgiOutput       int
+	dxgiVendorID     uint32
+	monitorless      bool
+	x11Size          string
+}
+
+// A failed output lookup affects every ddagrab encoder, but not gdigrab.
+func skipMissingOutput(platform string, missing, useGDI bool) bool {
+	return platform == "windows" && missing && !useGDI
 }
 
 // Start streams RTP until FFmpeg stops, write fails, or the context is canceled.
@@ -157,7 +164,8 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 	systemCapture := runtime.GOOS == "windows" && IsRunningAsSystem()
 	previousDesktop := ""
 	wakeRetried := false
-	vddResetTried := false
+	vddResetTried := config.VDDManaged
+	vddAttempted := config.VDDAttached || config.VDDManaged
 	var fallbackLease *VirtualDisplayLease
 	defer func() {
 		if fallbackLease != nil {
@@ -189,8 +197,9 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 		var encoderTarget DXGIOutputInfo
 		if runtime.GOOS == "windows" {
 			target, ok := resolveDXGITarget(config.Display)
-			if !ok && !config.VDDAttached && fallbackLease == nil {
+			if !ok && !vddAttempted && fallbackLease == nil {
 				if installed, _ := VDDStatus(); installed {
+					vddAttempted = true
 					vTarget := config.VirtualTarget
 					if vTarget.Width < 640 || vTarget.Height < 480 {
 						vTarget = DisplayModeSpec{Width: min(max(config.Width, 1280), 3840), Height: min(max(config.Height, 720), 2160), Hz: min(max(config.FPS, 30), 60)}
@@ -198,10 +207,15 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 					if lease, vErr := AttachVirtualDisplay(ctx, vTarget); vErr == nil {
 						fallbackLease = lease
 						target, ok = resolveDXGITarget(config.Display)
+					} else {
+						slog.Warn("virtual monitor unavailable, retaining GDI fallback", "err", vErr)
 					}
 				}
 			}
 			if ok {
+				if config.Display == "0" && target.Attached && target.VendorID == 0x10DE && len(EnumerateDXGIOutputs()) == 1 {
+					iterConfig.monitorless = noMonitorChild(target.DeviceName)
+				}
 				if config.Encoder == "auto" && target.Attached && !target.Software && targetDesktop == "" {
 					encoderTarget = target
 				}
@@ -229,6 +243,13 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 			}
 		}
 		order := buildOrder(iterConfig, encoderTarget)
+		// On a single NVIDIA display, WGC can deliver frames even if a
+		// simulated console output doesn't support Desktop Duplication.
+		wgcFirst := false
+		if runtime.GOOS == "windows" && targetDesktop == "" && config.Display == "0" && encoderTarget.Attached && encoderTarget.VendorID == 0x10DE && len(order) > 0 && order[0].name == "h264_nvenc" && len(EnumerateDXGIOutputs()) == 1 {
+			wgcFirst = iterConfig.monitorless
+			order = withGraphicsCapture(order, wgcFirst)
+		}
 
 		// When running as LocalSystem, watch for desktop transitions
 		// (Winlogon <-> Default for lock-screen unlock or UAC prompts) and
@@ -269,15 +290,14 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 			}
 			// If ddagrab already timed out waiting for the first frame from this
 			// DXGI output, do not waste 24-32s repeating ddagrab on other encoders.
-			if ddaTimedOut && !encoder.useGDI && runtime.GOOS == "windows" {
+			if encoder.useWGC && !wgcFirst && !ddaTimedOut {
 				continue
 			}
-			// Before settling for black-screen gdigrab on a headless host whose
-			// ddagrab failed with no DXGI output, give Parsec VDD a chance first.
-			if encoder.useGDI && sawNoDXGI && !config.VDDAttached && fallbackLease == nil && runtime.GOOS == "windows" {
-				if installed, _ := VDDStatus(); installed {
-					break
-				}
+			if ddaTimedOut && !encoder.useGDI && !encoder.useWGC && runtime.GOOS == "windows" {
+				continue
+			}
+			if skipMissingOutput(runtime.GOOS, sawNoDXGI, encoder.useGDI) {
+				continue
 			}
 			var started bool
 			var err error
@@ -319,7 +339,7 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 			if len(failures) <= 6 {
 				slog.Warn("capture candidate failed, trying next", "encoder", encoder.name, "gdi", encoder.useGDI, "desktop", targetDesktop, "err", err)
 			}
-			if !encoder.useGDI && runtime.GOOS == "windows" && isNoRTPTimeoutError(err) {
+			if !encoder.useGDI && !encoder.useWGC && runtime.GOOS == "windows" && isNoRTPTimeoutError(err) {
 				ddaTimedOut = true
 				// On a headless host with a frozen/stale Parsec VDD output,
 				// reset and re-attach a fresh virtual display before falling
@@ -391,8 +411,9 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 			// Headless fallback: if Windows reported a ghost adapter with no
 			// DXGI output and Parsec VDD is installed, attach a virtual monitor
 			// on demand and retry immediately.
-			if runtime.GOOS == "windows" && !config.VDDAttached && fallbackLease == nil && isNoDXGIOutputError(joined) {
+			if runtime.GOOS == "windows" && !vddAttempted && fallbackLease == nil && isNoDXGIOutputError(joined) {
 				if installed, _ := VDDStatus(); installed {
+					vddAttempted = true
 					target := config.VirtualTarget
 					if target.Width < 640 || target.Height < 480 {
 						target = DisplayModeSpec{Width: min(max(config.Width, 1280), 3840), Height: min(max(config.Height, 720), 2160), Hz: min(max(config.FPS, 30), 60)}
@@ -545,6 +566,18 @@ func listedEncoders(output string) map[string]bool {
 	return encoders
 }
 
+func withGraphicsCapture(order []encoderSettings, first bool) []encoderSettings {
+	wgc := order[0]
+	wgc.useWGC = true
+	// Scaled capture uses the existing BGRA download + swscale path.
+	// A WGC error must not disable CUDA for future DDA sessions.
+	wgc.cudaScale = false
+	if first {
+		return slices.Insert(order, 0, wgc)
+	}
+	return slices.Insert(order, 1, wgc)
+}
+
 func stream(ctx context.Context, config Config, encoder encoderSettings, desktop string, write func([]byte) error) (bool, error) {
 	listener := net.ListenConfig{Control: configureLoopbackSocket}
 	conn, err := listener.ListenPacket(ctx, "udp4", "127.0.0.1:0")
@@ -554,7 +587,15 @@ func stream(ctx context.Context, config Config, encoder encoderSettings, desktop
 	defer conn.Close()
 	// Absorb large IDR keyframe bursts without dropping packets on loopback.
 	_ = conn.(*net.UDPConn).SetReadBuffer(4 * 1024 * 1024)
-	if err := conn.SetReadDeadline(time.Now().Add(startupTimeout)); err != nil {
+	firstFrameTimeout := startupTimeout
+	if encoder.useWGC {
+		firstFrameTimeout = 2300 * time.Millisecond
+	} else if config.monitorless && !encoder.useGDI {
+		// Secure desktops cannot use WGC. Give DDA a chance without
+		// holding the login screen for the normal six-second timeout.
+		firstFrameTimeout = 1500 * time.Millisecond
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(firstFrameTimeout)); err != nil {
 		return false, err
 	}
 
@@ -602,12 +643,22 @@ func stream(ctx context.Context, config Config, encoder encoderSettings, desktop
 		if size < 12 || size > packetSize || packet[0]>>6 != 2 || packet[1]&0x7f != payloadType {
 			continue
 		}
-		if !started {
+		// For WGC, don't allow an idle wait until the RTP marker ends
+		// the first frame. A truncated IDR still needs a startup timeout.
+		endOfFrame := packet[1]&0x80 != 0
+		if !started && (!encoder.useWGC || endOfFrame) {
 			started = true
 			close(firstPktCh)
-			slog.Info("desktop capture started", "encoder", encoder.name, "gpu_frames", encoder.gpuFrames, "gdi", encoder.useGDI)
+			slog.Info("desktop capture started", "encoder", encoder.name, "gpu_frames", encoder.gpuFrames, "gdi", encoder.useGDI, "wgc", encoder.useWGC)
 		}
-		if err := conn.SetReadDeadline(time.Now().Add(stallTimeout)); err != nil {
+		// WGC is event driven. A static display may produce no packets for
+		// minutes. Process exit, cancellation and desktop switches still
+		// close the UDP socket via the wait goroutine.
+		deadline := time.Now().Add(stallTimeout)
+		if encoder.useWGC && endOfFrame {
+			deadline = time.Time{}
+		}
+		if err := conn.SetReadDeadline(deadline); err != nil {
 			readErr = err
 			break
 		}
@@ -632,7 +683,7 @@ func stream(ctx context.Context, config Config, encoder encoderSettings, desktop
 	}
 	if !started {
 		if netErr, ok := readErr.(net.Error); ok && netErr.Timeout() {
-			readErr = fmt.Errorf("no RTP packets within %s: %w", startupTimeout, readErr)
+			readErr = fmt.Errorf("no RTP packets within %s: %w", firstFrameTimeout, readErr)
 		}
 	}
 	diagnostics := strings.TrimSpace(string(stderr))

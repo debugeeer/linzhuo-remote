@@ -203,3 +203,19 @@ func EnumerateDXGIOutputs() []DXGIOutputInfo {
 func resolveDXGITarget(display string) (DXGIOutputInfo, bool) {
 	return selectDXGIOutput(EnumerateDXGIOutputs(), display)
 }
+
+// A headless console can report a 60 Hz primary mode without a monitor.
+// DDA can then wait indefinitely for a presentation that never arrives.
+func noMonitorChild(name string) bool {
+	if name == "" {
+		return false
+	}
+	ptr, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return false
+	}
+	var child displayDeviceW
+	child.cb = uint32(unsafe.Sizeof(child))
+	ok, _, _ := captureDisplayDevice.Call(uintptr(unsafe.Pointer(ptr)), 0, uintptr(unsafe.Pointer(&child)), 1)
+	return ok == 0
+}

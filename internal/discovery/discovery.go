@@ -469,7 +469,16 @@ func (s *Service) record(peer Device, address netip.Addr, now time.Time) {
 		// Keep a fresh direct LAN route over a slower overlay/routed announcement
 		// for the same host so devices in the same room never flap onto VPN.
 		if now.Sub(prev.seen) < lanStickyAge && linkPriority(prev.link) > linkPriority(link) {
-			return
+			// Re-check the old interface. Once Ethernet is unplugged, a
+			// still-live Wi-Fi announcement must replace it immediately.
+			if prev.link != netinfo.Wired && prev.link != netinfo.WiFi {
+				return
+			}
+			if old, err := netip.ParseAddrPort(prev.device.Address); err == nil {
+				if route, ok := subnetFor(old.Addr(), s.subnets); ok && route.link == prev.link {
+					return
+				}
+			}
 		}
 	} else if len(s.devices) >= maxDevices {
 		s.expire(now)

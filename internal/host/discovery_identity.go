@@ -49,7 +49,7 @@ func discoveryClientCertificate(request *tls.CertificateRequestInfo) (*tls.Certi
 			return &tls.Certificate{}, nil
 		}
 	}
-	log.Printf("[viewer] 无法加载本机连接身份，本次连接需要对方确认：%v", err)
+	log.Printf("[viewer] 无法加载本机连接身份，无法复用记住设备的授权：%v", err)
 	return &tls.Certificate{}, nil
 }
 

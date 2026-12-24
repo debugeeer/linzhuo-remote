@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connectionProblem, pairingEndpoint, pairingFingerprint, reconnectDevice, waitForIce } from "./web/connection-status.js";
+import { connectionProblem, pairingEndpoint, pairingFingerprint, reconnectDevice, waitForIce, unattendedNetworkNote } from "./web/connection-status.js";
+
+test("connection guidance follows the active service, not the viewer version", () => {
+  for (const serviceVersion of ["0.9.4", "1.0.9", "1.0.17.0"]) {
+    assert.match(unattendedNetworkNote({ serviceVersion, appVersion: "1.0.60" }), /同步升级/);
+  }
+  for (const serviceVersion of ["1.0.18", "1.0.60.0", "1.1.0", "2.0.0"]) {
+    assert.match(unattendedNetworkNote({ serviceVersion }), /同网段.*无需逐次确认/);
+  }
+  for (const serviceVersion of ["", undefined, "unknown"]) {
+    assert.doesNotMatch(unattendedNetworkNote({ serviceVersion }), /无需逐次确认/);
+  }
+});
 
 test("a slow interface does not discard an already gathered LAN candidate", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

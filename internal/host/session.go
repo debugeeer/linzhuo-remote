@@ -961,6 +961,7 @@ func (s *session) run(config capture.Config) {
 	// controller's screen, then cleanly detach it when this session ends.
 	var virtualTarget capture.DisplayModeSpec
 	vddAttached := false
+	vddManaged := false
 	if s.host.options.FFmpeg != "" {
 		_, _, gpu := capture.PrimaryDisplayInfo()
 		viewerLink := ""
@@ -968,19 +969,29 @@ func (s *session) run(config capture.Config) {
 			viewerLink = "wifi"
 		}
 		virtualTarget = capture.ChooseVirtualDisplayTarget(s.viewerW, s.viewerH, string(s.effectiveLink()), viewerLink, gpu)
-		if capture.NeedsVirtualDisplay() || capture.HasOnlyParsecVirtualDisplay() {
+		lease, endSession, managed := capture.BeginHeadlessSession(s.ctx, virtualTarget)
+		vddManaged = managed
+		defer endSession()
+		if s.ctx.Err() != nil {
+			lease.Close()
+			return
+		}
+		if !managed && (capture.NeedsVirtualDisplay() || capture.HasOnlyParsecVirtualDisplay()) {
 			if installed, _ := capture.VDDStatus(); installed {
-				if lease, vErr := capture.EnsureVirtualDisplay(s.ctx, virtualTarget); vErr == nil && lease != nil {
-					defer lease.Close()
-					vddAttached = true
-					if autoMode {
-						if refreshed, pErr := s.profile(currentPreset); pErr == nil {
-							refreshed.H264Profile = s.h264Profile
-							config = refreshed
-						}
-					}
-				} else if vErr != nil && s.host.logger != nil {
+				var vErr error
+				lease, vErr = capture.EnsureVirtualDisplay(s.ctx, virtualTarget)
+				if vErr != nil && s.host.logger != nil {
 					s.host.logger.Printf("[vdd] 自动挂载/保活虚拟显示器失败: %v", vErr)
+				}
+			}
+		}
+		if lease != nil {
+			defer lease.Close()
+			vddAttached = true
+			if autoMode {
+				if refreshed, pErr := s.profile(currentPreset); pErr == nil {
+					refreshed.H264Profile = s.h264Profile
+					config = refreshed
 				}
 			}
 		}
@@ -989,6 +1000,7 @@ func (s *session) run(config capture.Config) {
 	baseConfig := config
 	baseConfig.VirtualTarget = virtualTarget
 	baseConfig.VDDAttached = vddAttached
+	baseConfig.VDDManaged = vddManaged
 	// Start at the full preset. The controller steps down on network loss or
 	// sustained host/viewer overload. Some changes require a capture restart.
 	controller := newBitrateController(0, time.Now())
@@ -1069,6 +1081,7 @@ func (s *session) run(config capture.Config) {
 				nextBase.H264Profile = s.h264Profile
 				nextBase.VirtualTarget = virtualTarget
 				nextBase.VDDAttached = vddAttached
+				nextBase.VDDManaged = vddManaged
 				currentPreset = pendingEarly
 				autoMode = isAutoPreset(currentPreset)
 				baseConfig = nextBase
@@ -1312,6 +1325,7 @@ func (s *session) run(config capture.Config) {
 				nextBase.H264Profile = s.h264Profile
 				nextBase.VirtualTarget = virtualTarget
 				nextBase.VDDAttached = vddAttached
+				nextBase.VDDManaged = vddManaged
 				currentPreset = pendingPreset
 				autoMode = isAutoPreset(currentPreset)
 				baseConfig = nextBase

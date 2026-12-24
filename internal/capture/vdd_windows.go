@@ -11,7 +11,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,10 +26,9 @@ import (
 )
 
 const (
-	parsecVDDMirrorURL   = "https://yl.zj-ai.cn/linzhuo/runtime/parsec-vdd-0.45.0.0.exe"
-	parsecVDDDownloadURL = "https://builds.parsec.app/vdd/parsec-vdd-0.45.0.0.exe"
-	parsecVDDSHA256      = "e23332448fdaf5aa017cb308db5ef6855fac526a7ded05d80c039404126d5362"
-	parsecVDDMaxBytes    = 8 << 20 // 8 MiB safety cap
+	parsecVDDMirrorURL = "https://yl.zj-ai.cn/linzhuo/runtime/parsec-vdd-0.45.0.0.exe"
+	parsecVDDSHA256    = "e23332448fdaf5aa017cb308db5ef6855fac526a7ded05d80c039404126d5362"
+	parsecVDDBytes     = 517256
 
 	vddIOCTLAdd     = 0x0022e004
 	vddIOCTLRemove  = 0x0022a008
@@ -83,44 +81,26 @@ func VDDStatus() (installed bool, detail string) {
 	return true, fmt.Sprintf("%s (v0.%d)", vddAdapterName, ver)
 }
 
-// DownloadVerifiedVDD downloads the official Parsec Virtual Display Driver
-// installer into destPath (preferring our fast domestic mirror on yl.zj-ai.cn,
-// falling back to Parsec's upstream host) and verifies its SHA-256 checksum.
+// DownloadVerifiedVDD uses one pinned CDN object for unattended and manual setup.
+// No redirects or alternate origins are allowed, even on a network failure.
 func DownloadVerifiedVDD(ctx context.Context, destPath string) error {
 	if runtime.GOARCH == "386" {
 		return errors.New("Parsec 虚拟显示器驱动仅支持 64 位 Windows，32 位系统不支持虚拟屏")
 	}
-	urls := []string{parsecVDDMirrorURL, parsecVDDDownloadURL}
-	var lastErr error
-	for i, rawURL := range urls {
-		if err := downloadVerifiedVDDFrom(ctx, rawURL, destPath); err == nil {
-			return nil
-		} else {
-			lastErr = err
-			if ctx.Err() != nil {
-				return err
-			}
-			if i+1 < len(urls) {
-				log.Printf("[vdd-install] 主镜像下载失败，自动切换官方备用源重试: %v", err)
-			}
-		}
-	}
-	return lastErr
+	return downloadVerifiedVDD(ctx, destPath, http.DefaultTransport)
 }
 
-func downloadVerifiedVDDFrom(ctx context.Context, rawURL, destPath string) error {
+func downloadVerifiedVDD(ctx context.Context, destPath string, transport http.RoundTripper) error {
 	dlCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, parsecVDDMirrorURL, nil)
 	if err != nil {
 		return err
 	}
 	client := &http.Client{
-		CheckRedirect: func(next *http.Request, via []*http.Request) error {
-			if len(via) >= 3 || !isAllowedVDDHost(next.URL) {
-				return errors.New("下载跳转到了非信任域名")
-			}
-			return nil
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
 		},
 	}
 	resp, err := client.Do(req)
@@ -131,38 +111,42 @@ func downloadVerifiedVDDFrom(ctx context.Context, rawURL, destPath string) error
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("虚拟显示器驱动下载返回 HTTP %d", resp.StatusCode)
 	}
-	f, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if resp.ContentLength >= 0 && resp.ContentLength != parsecVDDBytes {
+		return errors.New("虚拟显示器驱动安装包长度不匹配")
+	}
+	data, err := readVerifiedVDD(resp.Body)
 	if err != nil {
 		return err
 	}
-	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, parsecVDDMaxBytes+1))
-	closeErr := f.Close()
-	if copyErr != nil {
-		return fmt.Errorf("下载虚拟显示器驱动中断：%w", copyErr)
+	if err := dlCtx.Err(); err != nil {
+		return err
 	}
-	if closeErr != nil {
-		return closeErr
+	// All callers stage in a fresh directory. Never overwrite an existing path.
+	f, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
 	}
-	if n == 0 || n > parsecVDDMaxBytes {
-		return errors.New("下载的虚拟显示器驱动安装包大小异常")
-	}
-	actual := hex.EncodeToString(h.Sum(nil))
-	if !strings.EqualFold(actual, parsecVDDSHA256) {
-		return errors.New("虚拟显示器驱动安装包校验和不匹配")
+	_, writeErr := f.Write(data)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		_ = os.Remove(destPath)
+		return err
 	}
 	return nil
 }
 
-func isAllowedVDDHost(u *url.URL) bool {
-	if u == nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
-		return false
+func readVerifiedVDD(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, parsecVDDBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("读取虚拟显示器驱动安装包中断：%w", err)
 	}
-	host := strings.ToLower(u.Hostname())
-	if host == "yl.zj-ai.cn" {
-		return strings.HasPrefix(u.Path, "/linzhuo/runtime/")
+	if len(data) != parsecVDDBytes {
+		return nil, errors.New("虚拟显示器驱动安装包大小异常")
 	}
-	return host == "parsec.app" || strings.HasSuffix(host, ".parsec.app")
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != parsecVDDSHA256 {
+		return nil, errors.New("虚拟显示器驱动安装包校验和不匹配")
+	}
+	return data, nil
 }
 
 // ConfigureVDDResolutions writes the top 5 standard virtual monitor resolutions
@@ -185,9 +169,39 @@ func ConfigureVDDResolutions() error {
 	return nil
 }
 
-// InstallVDDElevated runs the already-downloaded verified Parsec VDD setup
-// silently inside an elevated process and seeds optimal virtual resolutions.
+// Keep the verified file open without write/delete sharing until setup exits.
+// The interactive flow can cross a UAC prompt after the original download.
+func openVerifiedVDD(path string) (*os.File, error) {
+	if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".exe") {
+		return nil, errors.New("无效的虚拟显示器安装包路径")
+	}
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	handle, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ,
+		nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(handle), path)
+	if _, err := readVerifiedVDD(file); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+// InstallVDDElevated verifies the staged installer again in the elevated process.
 func InstallVDDElevated(ctx context.Context, setupExe string) error {
+	file, err := openVerifiedVDD(setupExe)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if needed, err := vddMissing(); err != nil || !needed {
+		return err
+	}
 	cmd := exec.CommandContext(ctx, setupExe, "/S")
 	cmd.Dir = filepath.Dir(setupExe)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -199,12 +213,131 @@ func InstallVDDElevated(ctx context.Context, setupExe string) error {
 	return nil
 }
 
+// A disabled or inaccessible adapter must not be mistaken for an absent
+// driver. Include non-present interfaces and fail closed on query errors.
+func vddMissing() (bool, error) {
+	if ok, _ := VDDStatus(); ok {
+		return false, nil
+	}
+	set, err := windows.SetupDiGetClassDevsEx(&vddAdapterGUID, "", 0, windows.DIGCF_DEVICEINTERFACE, 0, "")
+	if err != nil {
+		return false, err
+	}
+	defer set.Close()
+	_, err = set.EnumDeviceInfo(0)
+	if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, errors.New("已注册虚拟显示驱动但设备不可用，保留现有驱动")
+}
+
+// InstallMissingVDDElevated runs under the installer's existing elevation.
+// Stage in the service's protected directory, never in a caller-supplied file.
+func InstallMissingVDDElevated(ctx context.Context, serviceDir string) error {
+	return installMissingVDDElevated(ctx, serviceDir, InstallVDDElevated)
+}
+
+// ErrVDDBootInstallAttempted means the unattended installer already ran this boot.
+var ErrVDDBootInstallAttempted = errors.New("本次开机已尝试安装虚拟显示驱动，可在设置中手动重试")
+
+// InstallMissingVDDAtBoot shares the installer lock, but limits unattended
+// executions using the service's protected boot record. Failed downloads do
+// not claim an execution and the interactive installer remains retryable.
+func InstallMissingVDDAtBoot(ctx context.Context, serviceDir string, claim func(string) (bool, error)) error {
+	if claim == nil {
+		return errors.New("缺少开机安装记录检查")
+	}
+	return installMissingVDDElevated(ctx, serviceDir, bootVDDInstaller(claim, InstallVDDElevated))
+}
+
+func bootVDDInstaller(claim func(string) (bool, error), install func(context.Context, string) error) func(context.Context, string) error {
+	return func(ctx context.Context, exe string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ok, err := claim("install-vdd")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrVDDBootInstallAttempted
+		}
+		return install(ctx, exe)
+	}
+}
+
+func installMissingVDDElevated(ctx context.Context, serviceDir string, install func(context.Context, string) error) error {
+	if runtime.GOARCH != "amd64" {
+		return errors.New("虚拟显示器驱动仅支持 Windows x64")
+	}
+	lock, err := acquireVDDInstallLock(ctx, serviceDir)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(lock)
+	return provisionVDD(ctx, serviceDir, vddMissing, DownloadVerifiedVDD, install, VDDStatus)
+}
+
+// The elevated installer and the LocalSystem service share this protected
+// directory. Windows releases the exclusive handle even if the owner exits.
+func acquireVDDInstallLock(ctx context.Context, serviceDir string) (windows.Handle, error) {
+	if !filepath.IsAbs(serviceDir) {
+		return 0, errors.New("无效的无人值守服务目录")
+	}
+	path, err := windows.UTF16PtrFromString(filepath.Join(serviceDir, ".vdd-install.lock"))
+	if err != nil {
+		return 0, err
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		h, err := windows.CreateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.DELETE,
+			0, nil, windows.OPEN_ALWAYS, windows.FILE_FLAG_DELETE_ON_CLOSE, 0)
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			return h, err
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func provisionVDD(ctx context.Context, serviceDir string, missing func() (bool, error),
+	download, install func(context.Context, string) error, status func() (bool, string)) error {
+	if needed, err := missing(); err != nil || !needed {
+		return err
+	}
+	dir, err := os.MkdirTemp(serviceDir, ".vdd-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	exe := filepath.Join(dir, "parsec-vdd-setup.exe")
+	if err := download(ctx, exe); err != nil {
+		return err
+	}
+	// A concurrent setup may have finished while the download was running.
+	if needed, err := missing(); err != nil || !needed {
+		return err
+	}
+	if err := install(ctx, exe); err != nil {
+		return err
+	}
+	return waitForVDD(ctx, status)
+}
+
 // InstallVDD downloads the official WHQL-signed Parsec Virtual Display Driver,
 // runs it silently with UAC elevation, seeds 1080p/2K/4K/16:10 resolutions,
 // and waits for Windows to bring the virtual display adapter online.
 func InstallVDD(ctx context.Context) error {
-	if ok, _ := VDDStatus(); ok {
-		return nil
+	if needed, err := vddMissing(); err != nil || !needed {
+		return err
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -225,16 +358,27 @@ func InstallVDD(ctx context.Context) error {
 	if err := DownloadVerifiedVDD(ctx, setupExe); err != nil {
 		return err
 	}
+	file, err := openVerifiedVDD(setupExe)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if needed, err := vddMissing(); err != nil || !needed {
+		return err
+	}
 	log.Printf("[vdd-install] 正在以管理员权限静默安装虚拟显示器驱动...")
 	if err := runElevatedSetup(ctx, setupExe, "/S", workDir); err != nil {
 		return err
 	}
 	// Best-effort seed registry resolutions if already elevated.
 	_ = ConfigureVDDResolutions()
+	return waitForVDD(ctx, VDDStatus)
+}
 
+func waitForVDD(ctx context.Context, status func() (bool, string)) error {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if ok, detail := VDDStatus(); ok {
+		if ok, detail := status(); ok {
 			log.Printf("[vdd-install] 虚拟显示器驱动安装成功: %s", detail)
 			return nil
 		}
@@ -378,6 +522,7 @@ func HasOnlyParsecVirtualDisplay() bool {
 // session ends.
 type VirtualDisplayLease struct {
 	handle        windows.Handle
+	topologyError uint32
 	index         int
 	keepAliveOnly bool
 	Width         int
@@ -561,7 +706,7 @@ func AttachVirtualDisplay(ctx context.Context, target DisplayModeSpec) (*Virtual
 		if !topologyNudged && time.Since(startWait) >= 900*time.Millisecond {
 			topologyNudged = true
 			if _, hasDXGI := resolveDXGITarget("0"); !hasDXGI {
-				activateVirtualDisplayTopology()
+				lease.topologyError = activateVirtualDisplayTopology()
 			}
 		}
 		select {
@@ -572,6 +717,12 @@ func AttachVirtualDisplay(ctx context.Context, target DisplayModeSpec) (*Virtual
 		}
 	}
 
+	// The driver accepted ADD. Keep this lease alive even when Windows
+	// has not exposed a DXGI output. GDI can still read the console.
+	if devName == "" {
+		log.Printf("[vdd] 未枚举出虚拟显示模式，保留本次挂载并允许 GDI 采集 (index=%d)", lease.index)
+		logDisplayDevices()
+	}
 	if devName != "" && target.Width >= 640 && target.Height >= 480 {
 		if applied, err := applyBestDisplayMode(devName, target); err == nil {
 			lease.Width, lease.Height, lease.Hz = applied.Width, applied.Height, applied.Hz
@@ -596,10 +747,11 @@ func AttachVirtualDisplay(ctx context.Context, target DisplayModeSpec) (*Virtual
 	return lease, nil
 }
 
-func activateVirtualDisplayTopology() {
+func activateVirtualDisplayTopology() uint32 {
 	if setDisplayConfigFn.Find() != nil {
-		return
+		return 0
 	}
+	var failure uint32
 	const (
 		sdcTopologyInternal = 0x00000001
 		sdcTopologyExtend   = 0x00000004
@@ -613,10 +765,35 @@ func activateVirtualDisplayTopology() {
 			sdcTopologyInternal | sdcApply,
 		} {
 			ret, _, _ := setDisplayConfigFn.Call(0, 0, 0, 0, flag)
+			failure = uint32(ret)
 			if ret == 0 {
 				log.Printf("[vdd] 已触发 Windows CCD 显示拓扑激活 (flags=0x%x)", flag)
 				return
 			}
+			log.Printf("[vdd] Windows CCD 未激活 (flags=0x%x, status=%d)", flag, int32(ret))
+		}
+	})
+	return failure
+}
+
+func logDisplayDevices() {
+	withActiveInputDesktop(func() {
+		for i := uintptr(0); i < maxDisplayDeviceEnum; i++ {
+			var dev displayDeviceW
+			dev.cb = uint32(unsafe.Sizeof(dev))
+			ok, _, _ := captureDisplayDevice.Call(0, i, uintptr(unsafe.Pointer(&dev)), 0)
+			if ok == 0 {
+				break
+			}
+			name := windows.UTF16ToString(dev.deviceName[:])
+			desc := windows.UTF16ToString(dev.deviceString[:])
+			if dev.stateFlags&1 == 0 && !strings.Contains(strings.ToLower(desc), "parsec") {
+				continue
+			}
+			var mode displayMode
+			mode.size = uint16(unsafe.Sizeof(mode))
+			ok, _, _ = captureDisplayMode.Call(uintptr(unsafe.Pointer(&dev.deviceName[0])), 0, uintptr(unsafe.Pointer(&mode)))
+			log.Printf("[vdd] display=%s adapter=%s flags=0x%x firstMode=%dx%d ok=%d", name, desc, dev.stateFlags, mode.width, mode.height, ok)
 		}
 	})
 }
