@@ -48,7 +48,25 @@ jobs:
         run: node --test ios/web-tests/*.test.mjs
 
       - name: Install XcodeGen and ldid
-        run: brew install xcodegen ldid
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip" -o /tmp/xcodegen.zip
+          rm -rf "$HOME/.local/xcodegen"
+          mkdir -p "$HOME/.local/xcodegen"
+          unzip -q /tmp/xcodegen.zip -d "$HOME/.local/xcodegen"
+          XCG_BIN="$(find "$HOME/.local/xcodegen" -type f -name xcodegen | head -n 1)"
+          chmod +x "$XCG_BIN"
+          echo "$(dirname "$XCG_BIN")" >> "$GITHUB_PATH"
+
+          ARCH="$(uname -m)"
+          LDID_ASSET="ldid_macosx_x86_64"
+          if [[ "$ARCH" == "arm64" ]]; then
+            LDID_ASSET="ldid_macosx_arm64"
+          fi
+          curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/${LDID_ASSET}" -o "$HOME/.local/bin/ldid"
+          chmod +x "$HOME/.local/bin/ldid"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Build, test, and package iOS IPAs
         env:
