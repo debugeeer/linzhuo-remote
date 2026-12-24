@@ -13,7 +13,7 @@
   <link rel="canonical" href="https://lz.zj-ai.cn/">
   <link rel="icon" type="image/png" href="./assets/linzhuo-app-icon.png?v=offline1">
   <link rel="stylesheet" href="./styles.css?v=1.0.32">
-  <script src="./platforms.js?v=1.0.60" defer></script>
+  <script src="./platforms.js?v=1.0.61" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到正文</a>
@@ -48,7 +48,7 @@
           <div class="hero-cta-group">
             <a class="btn-primary" id="hero-primary-cta" href="#download">选择平台下载 <span aria-hidden="true">↓</span></a>
             <p class="hero-meta">
-              <span id="hero-meta-release">Windows v1.0.60 · macOS / Linux v1.0.32 · Android v0.2.0</span>
+              <span id="hero-meta-release">Windows v1.0.61 · macOS / Linux v1.0.32 · Android v0.2.0</span>
               <span class="hero-meta-sep" aria-hidden="true">·</span>
               <a href="#download">全部 5 个平台</a>
               <span class="hero-meta-sep" aria-hidden="true">·</span>
@@ -314,13 +314,13 @@
           <section class="platform-panel" id="windows" aria-labelledby="tab-windows">
             <div class="platform-summary">
               <h3>Windows 桌面客户端</h3>
-              <p class="platform-release">Windows 10 / 11（64 位与 Win10 32 位）正式版 v1.0.60 · Windows 7 SP1 兼容预览版</p>
+              <p class="platform-release">Windows 10 / 11（64 位与 Win10 32 位）正式版 v1.0.61 · Windows 7 SP1 兼容预览版</p>
               <p>在目标电脑上运行联网安装器，它会识别 Windows 版本和系统位数（含 Windows 10 32 位与 Windows 7 SP1 32/64 位），自动下载对应版本。</p>
               <div class="platform-actions">
-                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.60-windows-online-setup.exe">下载 Windows 联网安装器 <span aria-hidden="true">↓</span></a>
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.61-windows-online-setup.exe">下载 Windows 联网安装器 <span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.60-windows-x64.exe">Windows 10 / 11 x64 绿色版</a>
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.60-windows-x86.exe">Windows 10 32 位（x86）绿色版</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.61-windows-x64.exe">Windows 10 / 11 x64 绿色版</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.61-windows-x86.exe">Windows 10 32 位（x86）绿色版</a>
                   <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验清单</a>
                 </div>
               </div>
@@ -496,7 +496,7 @@
               <tbody>
                 <tr>
                   <th scope="row">Windows 10 / 11</th>
-                  <td><span class="status-cell status-ready">v1.0.60</span></td>
+                  <td><span class="status-cell status-ready">v1.0.61</span></td>
                   <td>原生客户端 · 4K60 多机快切、自定义快捷键</td>
                   <td>DXGI 零拷贝 · 无人值守服务与 Parsec VDD</td>
                   <td>双向语音、远程麦、流式不限大小文件互传（Win7 SP1 另有 2026.12.10 兼容预览版）</td>
@@ -735,6 +735,7 @@
           <h2 id="updates-title">近期更新与常见问题</h2>
           <div class="update-summary">
             <ul class="release-highlights" aria-label="v1.0 系列更新亮点">
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.61</span><strong>Windows 多设备切换时的剪贴板修复</strong></div><p>修复切换远程电脑后，粘贴时仍使用上一台电脑剪贴板内容的问题。在新电脑上用快捷键、右键菜单或应用内的复制按钮复制后，粘贴会使用新内容。如果没有重新复制，仍可直接粘贴上一台电脑复制的内容。</p></li>
               <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.60</span><strong>Windows 局域网直连与无屏自动恢复</strong></div><p>修复多网卡或代理环境下局域网直连识别不准的问题，改进无人值守服务升级流程和连接提示。64 位 Windows 10（1903 及以上）和 Windows 11 可按需开启无屏自动恢复。缺少虚拟显示驱动时，邻桌会从自有 CDN 下载并校验驱动安装包。</p></li>
               <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.32</span><strong>邻桌桌面版</strong></div><p>支持跨设备多文件与文件夹直连复制粘贴（粘贴时居中确认并可选全速或流畅远控优先）；新增 Windows 零延迟本地硬件光标同步、多设备标签切换 3 分钟热待命与升级后多会话自动重连；Windows 安装包默认开启系统级远控服务以控制管理员弹窗与锁屏，新增高权限窗口及安全软件自保护实时提示；优化 Wi-Fi 弱网抗抖动与 macOS 无线环境体检。</p></li>
               <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.18</span><strong>同局域网零障碍直连、4 MiB 剪贴板与旧款 Intel Mac 优化</strong></div><p>同物理局域网免配对直连 Windows 无人值守服务（含锁屏/无显示器）、免配对同步签名更新与读取脱敏诊断日志；远控剪贴板升级 4 MiB 自动分片传输；优化旧款 Intel Mac 起步画质档位；修复 Windows 覆盖安装前托盘旧进程未退出，并隐藏远控左侧常驻竖条（鼠标移至左边缘自动滑出）。</p></li>

@@ -13,7 +13,7 @@
 
 | 平台 | 当前版本 | 作为主控端 | 作为被控端 | 声音、剪贴板与文件 |
 | --- | --- | --- | --- | --- |
-| **Windows 10 / 11 (x64 / x86)** | `v1.0.60` | 原生桌面客户端，4K60 多机快切 | DXGI 零拷贝、无人值守服务与 Parsec 虚拟屏（64 位） | 双向系统声、远程麦克风、流式不限大小文件互传 |
+| **Windows 10 / 11 (x64 / x86)** | `v1.0.61` | 原生桌面客户端，4K60 多机快切 | DXGI 零拷贝、无人值守服务与 Parsec 虚拟屏（64 位） | 双向系统声、远程麦克风、流式不限大小文件互传 |
 | **Windows 7 SP1 (x64 / x86)** | `2026.12.10` 兼容预览版 | 独立桌面客户端 | 已登录图形桌面共享 | 支持自动 / 空闲时更新检查 |
 | **macOS 12.0+** | `v1.0.32` | 原生通用客户端（Apple / Intel），支持原生窗口全屏与无边框远控全屏 | ScreenCaptureKit + VideoToolbox 零拷贝，硬件分级选档 | 系统声回传（13+）、BlackHole 2ch 麦、流式不限大小文件 |
 | **Linux（5 架构）** | `v1.0.32` | 本机浏览器直连（需支持 WebRTC H.264） | X11 与 Wayland 门户，支持「允许并记住」 | 双向纯文本剪贴板、可选系统声音回传 |
@@ -24,6 +24,8 @@
 
 ## 近期版本亮点（v1.0 系列）
 
+- **`v1.0.61` · Windows 多设备切换时的剪贴板修复**
+  - 修复切换远程电脑后，粘贴时仍使用上一台电脑剪贴板内容的问题。在新电脑上用快捷键、右键菜单或应用内的复制按钮复制后，粘贴会使用新内容。如果没有重新复制，仍可直接粘贴上一台电脑复制的内容。
 - **`v1.0.60` · Windows 局域网直连与无屏自动恢复**
   - 修复多网卡或代理环境下局域网直连识别不准的问题，改进无人值守服务升级流程和连接提示。64 位 Windows 10（1903 及以上）和 Windows 11 可按需开启无屏自动恢复。缺少虚拟显示驱动时，邻桌会从自有 CDN 下载并校验驱动安装包。
 - **`v1.0.18` · 同局域网零障碍直连、4 MiB 大文本剪贴板与旧款 Intel Mac 流畅度优化**
@@ -136,7 +138,7 @@
 
 Windows 10 / 11 x64 使用正式版，界面依赖 Microsoft Edge WebView2（可选的 Parsec 虚拟屏需 Win10 1903+ 或 Win11）。Windows 7 SP1 提供独立的 32 位与 64 位兼容预览版，自带界面与视频组件，支持在已登录桌面远控。Windows 8 / 8.1 暂无对应版本。
 
-1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.60-windows-online-setup.exe)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.60-windows-x64.exe)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.60-windows-x86.exe)、[离线完整安装包](https://lz.zj-ai.cn/offline/)。
+1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.61-windows-online-setup.exe)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.61-windows-x64.exe)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.61-windows-x86.exe)、[离线完整安装包](https://lz.zj-ai.cn/offline/)。
 2. 两台电脑接入同一局域网（或同一私有组网）并打开「邻桌」。Windows 10 / 11 正式版首次运行若缺少 FFmpeg，会自动下载并校验约 39 MB 视频组件；组件就绪后即可纯内网离线使用。
 3. 在被控机点击「开启被控」，在主控机的「附近设备」点选目标电脑即可连接；Windows 无人值守服务（`LinzhuoService`）使用机主分享的配对链接。
 
@@ -232,8 +234,8 @@ go build ./cmd/lanremote
 
 - **构建 Windows 桌面版与安装包**（需 PowerShell 与 [Inno Setup](https://jrsoftware.org/inno-setup/downloads)）：
   ```powershell
-  .\scripts\build-windows.ps1 -Version 1.0.60 -Output dist/Linzhuo.exe
-  .\scripts\build-installer.ps1 -Version 1.0.60 -PackageDir dist -OutputDirectory dist
+  .\scripts\build-windows.ps1 -Version 1.0.61 -Output dist/Linzhuo.exe
+  .\scripts\build-installer.ps1 -Version 1.0.61 -PackageDir dist -OutputDirectory dist
   ```
 - **构建 macOS 通用版**：
   - 使用 Apple Developer ID Application 证书：
