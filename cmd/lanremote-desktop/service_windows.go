@@ -28,6 +28,7 @@ import (
 	"lanremote/internal/capture"
 	"lanremote/internal/diag"
 	"lanremote/internal/host"
+	"lanremote/internal/input"
 	"lanremote/internal/update"
 )
 
@@ -91,6 +92,8 @@ func maybeRunSpecialMode(args []string) (handled bool, err error) {
 	case "--interactive-desktop":
 		prepareConsoleCapture()
 		return true, host.RunInteractiveDesktop()
+	case "--clipboard-read-helper":
+		return true, input.RunClipboardReadHelper()
 	case "--setup-headless":
 		return true, runElevatedSetupHeadless(args[1:])
 	case "--uninstall-service":
@@ -1276,6 +1279,7 @@ func runServiceAgent() error {
 
 	go update.CleanupOldStages()
 	go host.CleanupClipboardCache()
+	input.EnableUserSessionClipboardHelper()
 
 	desktopHost := host.NewDesktop(ctx)
 	desktopHost.SetServiceMode(true)

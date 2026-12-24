@@ -423,7 +423,7 @@ func (s *session) startAsyncClipboardCopy(channel *webrtc.DataChannel, device as
 		if text == "" && s.host != nil && s.host.logger != nil {
 			formats := "unknown"
 			if fmtDev, ok := device.(formatSummaryClipboardDevice); ok {
-				fmtCtx, fmtCancel := context.WithTimeout(copyCtx, 300*time.Millisecond)
+				fmtCtx, fmtCancel := context.WithTimeout(copyCtx, 500*time.Millisecond)
 				formats = fmtDev.ClipboardFormatSummary(fmtCtx)
 				fmtCancel()
 			}

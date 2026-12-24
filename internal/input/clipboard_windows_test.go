@@ -2,6 +2,7 @@ package input
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,13 +10,23 @@ import (
 	"syscall"
 	"testing"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestWindowsClipboardSymbols(t *testing.T) {
 	for _, procedure := range []*syscall.LazyProc{
 		openClipboard, closeClipboard, emptyClipboard, getClipboardData, setClipboardData, clipboardSequence,
-		countClipboardFormats, enumClipboardFormats, getClipboardFormatName, availableClipboardFormat, createClipboardWindow, destroyClipboardWindow, getAsyncKeyState,
-		globalAlloc, globalFree, globalSize, globalLock, globalUnlock, moveMemory,
+		countClipboardFormats, enumClipboardFormats, getClipboardFormatName, availableClipboardFormat,
+		getClipboardOwner, getWindowThreadProcessId, createClipboardWindow, destroyClipboardWindow, getAsyncKeyState,
+		setLastErrorClipboard, globalAlloc, globalFree, globalSize, globalLock, globalUnlock, moveMemory,
+	} {
+		if err := procedure.Find(); err != nil {
+			t.Errorf("%s: %v", procedure.Name, err)
+		}
+	}
+	for _, procedure := range []*windows.LazyProc{
+		helperOpenInputDesktop, helperCloseDesktop, helperGetUserObjectInfo, helperQuerySessionInfo,
 	} {
 		if err := procedure.Find(); err != nil {
 			t.Errorf("%s: %v", procedure.Name, err)
@@ -184,4 +195,106 @@ func TestWinDropFilesRejectPartialSelection(t *testing.T) {
 	// A lone high surrogate must not be replaced by U+FFFD in the source path.
 	raw[len(raw)-6], raw[len(raw)-5] = 0, 0xd8
 	assertInvalid(raw)
+}
+
+func TestReadWinClipboardSettledFallback(t *testing.T) {
+	origDirect := readWinClipboardSnapshotFn
+	userClipboardMu.Lock()
+	origHelper := userSessionClipboardReader
+	userClipboardMu.Unlock()
+	t.Cleanup(func() {
+		readWinClipboardSnapshotFn = origDirect
+		userClipboardMu.Lock()
+		userSessionClipboardReader = origHelper
+		userClipboardMu.Unlock()
+	})
+
+	setHelper := func(fn func(context.Context) ([]string, string, string, error)) {
+		userClipboardMu.Lock()
+		userSessionClipboardReader = fn
+		userClipboardMu.Unlock()
+	}
+
+	// 1. Direct read finds files -> helper must not run.
+	called := 0
+	readWinClipboardSnapshotFn = func(context.Context) ([]string, string, bool, error) {
+		return []string{`C:\a.txt`}, "", false, nil
+	}
+	setHelper(func(context.Context) ([]string, string, string, error) {
+		called++
+		return []string{`C:\wrong.txt`}, "", "ok", nil
+	})
+	files, text, err := readWinClipboardSettled(context.Background())
+	if err != nil || !slices.Equal(files, []string{`C:\a.txt`}) || text != "" || called != 0 {
+		t.Fatalf("direct files case: got files=%q text=%q err=%v called=%d", files, text, err, called)
+	}
+
+	// 2. Direct read sees empty (e.g. LocalSystem count=0) -> helper returns files.
+	readWinClipboardSnapshotFn = func(context.Context) ([]string, string, bool, error) {
+		return nil, "", true, nil
+	}
+	setHelper(func(context.Context) ([]string, string, string, error) {
+		called++
+		return []string{`D:\docs\demo.pdf`}, "", "ok(limited:files=1)", nil
+	})
+	files, text, err = readWinClipboardSettled(context.Background())
+	if err != nil || !slices.Equal(files, []string{`D:\docs\demo.pdf`}) || text != "" || called != 1 {
+		t.Fatalf("empty fallback case: got files=%q text=%q err=%v called=%d", files, text, err, called)
+	}
+
+	// 3. Direct read hits Win32 access error -> helper still recovers files.
+	readWinClipboardSnapshotFn = func(context.Context) ([]string, string, bool, error) {
+		return nil, "", false, errors.New("get clipboard files: access denied")
+	}
+	files, text, err = readWinClipboardSettled(context.Background())
+	if err != nil || !slices.Equal(files, []string{`D:\docs\demo.pdf`}) || text != "" || called != 2 {
+		t.Fatalf("error fallback case: got files=%q text=%q err=%v called=%d", files, text, err, called)
+	}
+
+	// 4. Context canceled must not invoke helper.
+	readWinClipboardSnapshotFn = func(context.Context) ([]string, string, bool, error) {
+		return nil, "", false, context.Canceled
+	}
+	files, text, err = readWinClipboardSettled(context.Background())
+	if !errors.Is(err, context.Canceled) || files != nil || text != "" || called != 2 {
+		t.Fatalf("canceled case: got files=%q text=%q err=%v called=%d", files, text, err, called)
+	}
+}
+
+func TestSessionAllowsClipboardHelper(t *testing.T) {
+	unlocked := helperSessionInfoPrefix{level: 1, sessionID: 1, state: windows.WTSActive, flags: clipboardSessionUnlocked}
+	locked := helperSessionInfoPrefix{level: 1, sessionID: 1, state: windows.WTSActive, flags: 0}
+	disconnected := helperSessionInfoPrefix{level: 1, sessionID: 1, state: windows.WTSDisconnected, flags: clipboardSessionUnlocked}
+
+	if !sessionAllowsClipboardHelper(1, 1, "Default", unlocked, true) {
+		t.Fatal("expected unlocked active console Default desktop to be allowed")
+	}
+	if !sessionAllowsClipboardHelper(1, 1, "default", helperSessionInfoPrefix{}, false) {
+		t.Fatal("expected active Default desktop without WTSInfoEx to be allowed")
+	}
+	if sessionAllowsClipboardHelper(0, 0, "Default", unlocked, true) {
+		t.Fatal("session 0 must not be allowed")
+	}
+	if sessionAllowsClipboardHelper(2, 1, "Default", unlocked, true) {
+		t.Fatal("mismatched console session must not be allowed")
+	}
+	if sessionAllowsClipboardHelper(1, 1, "Winlogon", unlocked, true) {
+		t.Fatal("Winlogon desktop must not be allowed")
+	}
+	if sessionAllowsClipboardHelper(1, 1, "Default", locked, true) {
+		t.Fatal("locked session must not be allowed")
+	}
+	if sessionAllowsClipboardHelper(1, 1, "Default", disconnected, true) {
+		t.Fatal("disconnected session must not be allowed")
+	}
+}
+
+func TestRecentUserClipboardDiagMatchesSeq(t *testing.T) {
+	recordUserClipboardDiag(153, "empty(limited:count=0)")
+	if got := recentUserClipboardDiag(153); got != "empty(limited:count=0)" {
+		t.Fatalf("same seq diag = %q, want empty(limited:count=0)", got)
+	}
+	if got := recentUserClipboardDiag(154); got != "" {
+		t.Fatalf("different seq diag = %q, want empty", got)
+	}
 }
