@@ -239,8 +239,11 @@ func collectLANTargets(filter string, includeSelf bool) []lanTarget {
 		}
 	}
 
-	// 2. Merge live discovered peers from local peers.json.
-	if snapPath := diag.PeersSnapshotPath(); snapPath != "" {
+	// 2. Merge live discovered peers from service or local peers.json.
+	for _, snapPath := range []string{diag.ServicePeersSnapshotPath(), diag.PeersSnapshotPath()} {
+		if snapPath == "" {
+			continue
+		}
 		if raw, err := os.ReadFile(snapPath); err == nil {
 			var snap diag.PeersSnapshot
 			if json.Unmarshal(raw, &snap) == nil {
@@ -271,6 +274,7 @@ func collectLANTargets(filter string, includeSelf bool) []lanTarget {
 					seen[fp] = len(out)
 					out = append(out, lanTarget{name: p.Name, address: p.Address, invite: inv})
 				}
+				break
 			}
 		}
 	}
