@@ -30,7 +30,7 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     env:
       VERSION: ${{ inputs.version || '0.1.1' }}
       BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}

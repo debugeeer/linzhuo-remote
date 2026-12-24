@@ -465,6 +465,8 @@ function receiveResult(context, message) {
       }
     } else if (pasteJob.fileCard && message.clipboardOnly === true) {
       finishPaste(context, pasteJob, `粘贴位置可能已改变，请在对方目标文件夹按 ${remotePasteKeys(context)} 粘贴`, false, "ready");
+    } else if (message.clipboardOnly === true) {
+      finishPaste(context, pasteJob, "已复制到电脑剪贴板，请在目标输入框右键粘贴");
     } else {
       finishPaste(context, pasteJob, pasteJob.fileCard ? "请在对方电脑确认粘贴结果" : "已粘贴到对方电脑");
     }
