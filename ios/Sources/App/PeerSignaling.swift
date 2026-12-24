@@ -289,9 +289,9 @@ final class PinnedTLSRequest {
                     )))
                 }
             case .cancelled:
-                lock.lock()
-                let userCancelled = cancelled
-                lock.unlock()
+                self.lock.lock()
+                let userCancelled = self.cancelled
+                self.lock.unlock()
                 if userCancelled {
                     finish(.cancelled)
                 }

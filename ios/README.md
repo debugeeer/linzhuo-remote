@@ -43,5 +43,5 @@ VERSION=0.1.0 bash scripts/build-ios.sh
 
 ```powershell
 .\scripts\prepare-ios.ps1
-node --test ios/tests/*.test.mjs
+node --test ios/web-tests/*.test.mjs
 ```

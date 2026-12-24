@@ -45,7 +45,7 @@ jobs:
           node-version: "22"
 
       - name: Run iOS web bridge unit tests
-        run: node --test ios/tests/*.test.mjs
+        run: node --test ios/web-tests/*.test.mjs
 
       - name: Install XcodeGen and ldid
         run: brew install xcodegen ldid
