@@ -142,6 +142,7 @@ public enum HTTPWire {
     }
 
     private static func containsCRLF(_ s: String) -> Bool {
-        return s.contains("\r") || s.contains("\n") || s.contains("\0")
+        // Check raw UTF-8 bytes because Swift treats "\r\n" as a single grapheme cluster.
+        return s.utf8.contains(where: { $0 == 13 || $0 == 10 || $0 == 0 })
     }
 }
