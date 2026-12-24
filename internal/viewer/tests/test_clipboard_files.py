@@ -42,6 +42,37 @@ CLIPBOARD_TEST_SETUP = """
         window.clipboardReceive({ ...capabilities, clipboardDirect: true });
     };
     window.otherReceive = (message) => clipboardMessage(clipboardOtherChannel, message, JSON.stringify(message));
+    window.mockTextTarget = () => {
+        window.targetSeq = 20;
+        window.targetText = "old";
+        window.pasted = [];
+        const snapshots = new Map();
+        clipboardOtherChannel.send = data => {
+            clipboardTestChannel.send(data);
+            const command = clipboardCommands.at(-1);
+            if (command.type === "clipboard-snapshot") {
+                snapshots.set(command.id, targetSeq);
+            } else if (command.type === "clipboard-probe" && command.seqOnly) {
+                const seq = targetSeq;
+                queueMicrotask(() => otherReceive({type:"clipboard-result", id:command.id, seq, unchanged:true}));
+            } else if (command.type === "clipboard-paste") {
+                // Match the host's clipboardChangedSince check.
+                const usedRemote = snapshots.has(command.anchor) && snapshots.get(command.anchor) !== targetSeq;
+                if (!usedRemote) {
+                    targetText = command.text;
+                    targetSeq++;
+                }
+                pasted.push(targetText);
+                queueMicrotask(() => otherReceive({type:"clipboard-result", id:command.id, usedRemote}));
+            }
+        };
+        window.pasteText = () => {
+            const shortcut = pasteShortcut();
+            const native = () => pasted.push(targetText);
+            return shortcut ? performClipboard(shortcut, native) : native();
+        };
+        window.cutText = noteRemoteClipboardWrite;
+    };
     window.selectDirectTarget = (overrides = {}) => {
         attachClipboard(clipboardOtherChannel, { id:"session-b", invite:"invite-b", name:"pc2" });
         readyClipboard(clipboardOtherChannel);
@@ -739,6 +770,101 @@ class ClipboardFileProgressTest(unittest.TestCase):
         self.assertEqual(self.page.evaluate("clipboardCommands[0].text"), "示例文字")
         self.assertTrue(self.page.evaluate("typeof clipboardRequest === 'undefined'"))
         expect(self.transfer).to_be_hidden()
+
+    def switch_with_pending_text(self, *, shortcut):
+        # A's copy (Ctrl+C) or leave probe (app Copy) completes only after B has focus.
+        self.page.evaluate("""shortcut => {
+            window.localText = "original";
+            window.lanremoteClipboard = async (action, text) => {
+                if (action === "write") {
+                    localText = text;
+                    clipboardSeq = String(Number(clipboardSeq) + 1);
+                    return;
+                }
+                return {seq:clipboardSeq, "has-files":"0", read:localText}[action];
+            };
+            clipboardReceive({type:"capabilities", clipboard:true, clipboardAnchor:true});
+            clipboardReceive({type:"clipboard-result", id:clipboardCommands.at(-1).id, seq:10, unchanged:true});
+            claimFocus();
+            if (shortcut) clipboardStart("copy");
+            loseFocus();
+            mockTextTarget();
+            selectDirectTarget({clipboardAnchor:true});
+            claimFocus();
+        }""", shortcut)
+        self.page.evaluate("""shortcut => {
+            const source = clipboardCommands.findLast(c => shortcut
+                ? c.type === "clipboard-copy" : c.type === "clipboard-probe" && !c.seqOnly);
+            window.replySource = () => clipboardReceive({type:"clipboard-result", id:source.id, seq:11, text:"1"});
+            window.targetSnapshot = clipboardCommands.findLast(c => c.type === "clipboard-snapshot").id;
+        }""", shortcut)
+
+    def test_text_target_copy_supersedes_pending_source_copy(self):
+        self.switch_with_pending_text(shortcut=True)
+        self.page.evaluate("""() => {
+            clipboardStart("copy");
+            otherReceive({type:"clipboard-result", id:clipboardCommands.at(-1).id, seq:21, text:"2"});
+            replySource();
+        }""")
+        self.assertEqual(self.page.evaluate("localText"), "2")
+        self.assertEqual(self.page.evaluate("pasteShortcut()"), "")
+
+    def test_text_target_copy_supersedes_late_leave_probe(self):
+        self.switch_with_pending_text(shortcut=False)
+        self.page.evaluate("clipboardStart('copy'); replySource()")
+        self.page.evaluate('otherReceive({type:"clipboard-result", id:clipboardCommands.at(-1).id, seq:21, text:"2"})')
+        self.assertEqual(self.page.evaluate("localText"), "2")
+        self.assertEqual(self.page.evaluate("pasteShortcut()"), "")
+
+    def test_text_target_cut_supersedes_pending_source_copy(self):
+        self.switch_with_pending_text(shortcut=True)
+        self.page.evaluate("cutText(); targetText = '2'; replySource(); pasteText()")
+        self.assertEqual(self.page.evaluate("pasted"), ["2"])
+        self.assertEqual(self.page.evaluate("localText"), "original")
+
+    def assert_target_app_copy_wins(self, *, retry=False):
+        # Right-click Copy on B changes its clipboard without notifying the viewer.
+        self.page.evaluate("targetText = '2'; targetSeq++")
+        if not retry:
+            self.page.evaluate("replySource()")
+        self.page.evaluate("void pasteText()")
+        if retry:
+            self.page.evaluate("""() => {
+                const probe = clipboardCommands.findLast(c => c.type === "clipboard-probe" && !c.seqOnly);
+                clipboardReceive({type:"clipboard-result", id:probe.id, seq:11, text:"1"});
+            }""")
+        self.assertEqual(self.page.evaluate("pasted"), ["2"])
+        self.assertEqual(self.page.evaluate("clipboardCommands.at(-1).anchor"), self.page.evaluate("targetSnapshot"))
+
+    def test_text_target_app_copy_wins_over_late_leave_probe(self):
+        self.switch_with_pending_text(shortcut=False)
+        self.assert_target_app_copy_wins()
+        self.page.evaluate("pasteText()")
+        self.assertEqual(self.page.evaluate("pasted"), ["2", "2"])
+
+    def test_text_target_app_copy_wins_over_pending_source_copy(self):
+        self.switch_with_pending_text(shortcut=True)
+        self.assert_target_app_copy_wins()
+        self.assertEqual(self.page.evaluate("pasteShortcut()"), "")
+
+    def test_text_target_app_copy_wins_over_retried_probe(self):
+        self.page.clock.install()
+        self.switch_with_pending_text(shortcut=False)
+        self.page.clock.fast_forward(2000)  # The first leave probe times out before Ctrl+V.
+        self.assert_target_app_copy_wins(retry=True)
+
+    def test_text_unchanged_target_still_pastes_source(self):
+        self.switch_with_pending_text(shortcut=False)
+        self.page.evaluate("replySource()")
+        self.assertEqual(self.page.evaluate("pasteShortcut()"), "paste")
+        self.page.evaluate("pasteText()")
+        self.assertEqual(self.page.evaluate("pasted"), ["1"])
+
+    def test_text_newer_controller_copy_still_wins(self):
+        self.switch_with_pending_text(shortcut=False)
+        self.page.evaluate("replySource()")
+        self.page.evaluate("targetText = '2'; targetSeq++; localText = '3'; clipboardSeq++; pasteText()")
+        self.assertEqual(self.page.evaluate("pasted"), ["3"])
 
     def test_priority_uses_stats_deltas_and_keyboard_input_prevents_automatic_paste(self):
         video = dict(type="inbound-rtp", kind="video", id="v", ssrc=9, timestamp=1000,

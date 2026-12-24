@@ -15,6 +15,7 @@ const contexts = new WeakMap();
 const priorityTransfers = new Set();
 let clipboard = null;
 let previousRemote = null;
+let leaveGeneration = 0;
 let messageTimer = 0;
 let pendingCopy = null;
 let selectedRemote = null;
@@ -528,6 +529,23 @@ function consumeLocalPaste(context, seq = null, text = null) {
   context.anchorId = "";
 }
 
+// A copy started on A may reach the controller after B already took its
+// snapshot. Bind only this write to B's entry snapshot. A later copy on the
+// controller will have a different sequence and must remain eligible to paste.
+function markIncomingCopy(source, seq) {
+  const target = clipboard;
+  if (!target || target === source) return;
+  // A completed copy already supplied the result a retry would look for.
+  if (previousRemote === source) previousRemote = null;
+  target.needsLocalCheck = true;
+  target.hasPendingLocalPaste = true;
+  if (target.captured) {
+    target.localCheckToken++;
+    target.anchoredLocalSeq = seq;
+    target.anchorId = target.focusAnchor;
+  }
+}
+
 function describeLocalClipboardError(error, op) {
   const detail = error instanceof Error ? error.message : String(error || "");
   const low = detail.toLowerCase();
@@ -689,7 +707,7 @@ async function pullRemoteFiles(context, job, fileReference, count, folders, name
     job.written = { seq: afterSeq };
     const keys = viewerPlatform() === "darwin" ? "Cmd+V" : "Ctrl+V";
     if (clipboard && clipboard !== source) {
-      clipboard.needsLocalCheck = true;
+      markIncomingCopy(source, afterSeq);
       showMessage(`已从${source.session.name || "对方电脑"}复制到本机，可在当前设备按 ${remotePasteKeys(clipboard)} 粘贴`);
     }
     finishCopy(context, job, `在本机目标文件夹按 ${keys} 粘贴`);
@@ -713,6 +731,7 @@ async function writeLocal(context, job, text) {
     if (hasNativeBridge()) {
       await window.lanremoteClipboard("write", text, desktopKey);
       const afterSeq = await readLocalSeq();
+      if (!currentCopyJob(context, job)) return;
       job.written = { seq: afterSeq };
       if (afterSeq !== null) {
         context.consumedLocalSeq = afterSeq;
@@ -722,12 +741,13 @@ async function writeLocal(context, job, text) {
       }
     } else {
       await navigator.clipboard.writeText(text);
+      if (!currentCopyJob(context, job)) return;
       job.written = { seq: null };
       context.consumedLocalText = text;
       context.hasPendingLocalPaste = false;
       context.anchorId = "";
     }
-    if (clipboard && clipboard !== context) clipboard.needsLocalCheck = true;
+    markIncomingCopy(context, job.written.seq);
     finishCopy(context, job, "");
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error || "unknown");
@@ -803,22 +823,24 @@ function syncRemoteOnLeave(ctx) {
       ctx.copyJob || ctx.pasteJob) {
     return;
   }
+  const generation = ++leaveGeneration;
+  const current = () => generation === leaveGeneration && ctx.ready && contexts.get(ctx.channel) === ctx;
   const promise = (async () => {
     const seqBefore = await readLocalSeq();
+    if (!current()) return;
     ctx.localSeqAtLeave = seqBefore;
     const probed = await probeRemoteClipboard(ctx, false);
+    if (!current()) return;
     if (probed) {
       ctx.leaveProbed = true;
     }
     if (!probed || probed.unchanged || probed.error) {
       return;
     }
+    const currentSeq = await readLocalSeq();
+    if (!current() || (seqBefore !== null && currentSeq !== null && currentSeq !== seqBefore)) return;
     if (desktopKey && ctx.session?.id && typeof probed.fileBatch === "string" && probed.fileBatch &&
         Number.isSafeInteger(probed.fileCount) && probed.fileCount > 0) {
-      const currentSeq = await readLocalSeq();
-      if (seqBefore !== null && currentSeq !== null && currentSeq !== seqBefore) {
-        return;
-      }
       const selection = {
         source: ctx,
         sourceSession: ctx.session.id,
@@ -836,13 +858,11 @@ function syncRemoteOnLeave(ctx) {
       return;
     }
     if (typeof probed.text === "string" && probed.text) {
-      const currentSeq = await readLocalSeq();
-      if (seqBefore !== null && currentSeq !== null && currentSeq !== seqBefore) {
-        return;
-      }
+      let afterSeq = null;
       if (hasNativeBridge()) {
         await window.lanremoteClipboard("write", probed.text, desktopKey).catch(() => {});
-        const afterSeq = await readLocalSeq();
+        afterSeq = await readLocalSeq();
+        if (!current()) return;
         if (afterSeq !== null) {
           ctx.consumedLocalSeq = afterSeq;
           ctx.anchoredLocalSeq = afterSeq;
@@ -852,14 +872,12 @@ function syncRemoteOnLeave(ctx) {
         }
       } else {
         await navigator.clipboard.writeText(probed.text).catch(() => {});
+        if (!current()) return;
         ctx.consumedLocalText = probed.text;
       }
       if (selectedRemote) forgetSelection();
       invalidSelection = null;
-      if (clipboard && clipboard !== ctx) {
-        clipboard.needsLocalCheck = true;
-        clipboard.hasPendingLocalPaste = true;
-      }
+      markIncomingCopy(ctx, afterSeq);
       logClient("clipboard", `检测到离开设备时剪贴板新文本 len=${probed.text.length}`, ctx.session?.name || "");
     }
   })().finally(() => {
@@ -912,6 +930,7 @@ export function attachClipboard(channel, session = null) {
       consumedLocalSeq: null,
       anchoredLocalSeq: null,
       anchorId: "",
+      focusAnchor: "",
       consumedLocalText: null,
       needsLocalCheck: true,
       hasPendingLocalPaste: false,
@@ -1040,6 +1059,7 @@ export function clipboardFocusGained() {
       snapId = "";
     }
   }
+  ctx.focusAnchor = snapId;
   if (!hasNativeBridge()) {
     if (snapId && !ctx.anchorId) {
       ctx.anchorId = snapId;
@@ -1092,6 +1112,17 @@ export function clipboardFocusLost() {
   syncRemoteOnLeave(ctx);
 }
 
+// A copy/cut on the active device supersedes both a previous device's
+// pending result and any attempt to probe it again on Ctrl+V.
+function beginRemoteWrite(ctx) {
+  previousRemote = null;
+  leaveGeneration++;
+  cancelCopyJob(pendingCopy);
+  invalidSelection = null;
+  ctx.localCheckToken++;
+  consumeLocalPaste(ctx);
+}
+
 export function noteRemoteClipboardWrite() {
   const ctx = clipboard;
   if (!ctx || !ctx.supported) {
@@ -1100,11 +1131,7 @@ export function noteRemoteClipboardWrite() {
   if (selectedRemote) forgetSelection();
   supersedeConfirmation();
   releaseSource(ctx, "来源电脑剪贴板已更改");
-  invalidSelection = null;
-  ctx.hasPendingLocalPaste = false;
-  ctx.needsLocalCheck = false;
-  ctx.anchorId = "";
-  ctx.localCheckToken++;
+  beginRemoteWrite(ctx);
   if (hasNativeBridge()) {
     void readLocalSeq().then((seq) => {
       if (seq !== null && !ctx.needsLocalCheck && !ctx.hasPendingLocalPaste) {
@@ -1301,17 +1328,7 @@ function performCopy(context) {
     finishPaste(context, context.pasteJob, "已重新复制", false, "skipped");
   }
   if (selectedRemote) forgetSelection();
-  // Any Ctrl+C inside the remote PC supersedes an unconsumed local copy from the controller.
-  context.hasPendingLocalPaste = false;
-  context.needsLocalCheck = false;
-  context.anchorId = "";
-  context.localCheckToken++;
-
-  cancelCopyJob(context);
-  // The local clipboard is shared across sessions. A new clipboard request
-  // supersedes a pending download even if this peer only supports text.
-  cancelCopyJob(pendingCopy);
-  invalidSelection = null;
+  beginRemoteWrite(context);
   const job = beginCopy(context);
   const batchCopy = context.fileBatches && desktopKey && context.session?.id;
   job.timer = setTimeout(() => finishCopy(context, job, "等待对方剪贴板超时，请重试", true), batchCopy ? 20000 : 6000);
@@ -1519,8 +1536,13 @@ async function performPaste(context, onRemotePasteFallback) {
       previousRemote.ready && previousRemote.anchorSupported && previousRemote.channel.readyState === "open" &&
       previousRemote.baselineSeq !== null && !previousRemote.leaveProbed &&
       (localSeq === null || localSeq === context.consumedLocalSeq || localSeq === previousRemote.localSeqAtLeave)) {
-    const probed = await probeRemoteClipboard(previousRemote, false);
+    const probeSource = previousRemote;
+    const probed = await probeRemoteClipboard(probeSource, false);
     if (!currentPasteJob(context, job)) return;
+    if (previousRemote !== probeSource || clipboard !== context) {
+      finishPaste(context, job);
+      return;
+    }
     if (probed) {
       previousRemote.leaveProbed = true;
     }
@@ -1547,6 +1569,10 @@ async function performPaste(context, onRemotePasteFallback) {
         if (hasNativeBridge()) {
           await window.lanremoteClipboard("write", probed.text, desktopKey).catch(() => {});
           const afterSeq = await readLocalSeq();
+          if (previousRemote !== probeSource || clipboard !== context || !currentPasteJob(context, job)) {
+            finishPaste(context, job);
+            return;
+          }
           if (afterSeq !== null) {
             previousRemote.consumedLocalSeq = afterSeq;
             previousRemote.anchoredLocalSeq = afterSeq;
@@ -1572,7 +1598,7 @@ async function performPaste(context, onRemotePasteFallback) {
   }
 
   const anchor = typeof job.probedText === "string"
-    ? ""
+    ? context.focusAnchor
     : (context.anchorSupported && (localSeq === null || localSeq === context.anchoredLocalSeq)
       ? context.anchorId
       : "");
