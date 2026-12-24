@@ -21,22 +21,10 @@ function inboxReady(context) {
 
 function renderInbox() {
   const file = inboxReady(inbox) && inbox.file;
-  const wasHidden = download.hidden;
   download.hidden = !file;
   downloadName.textContent = file ? file.name : "";
   download.title = file ? "下载 " + file.name : "";
   download.disabled = Boolean(file && inbox.downloading === file.id);
-  const hotzone = document.querySelector("#hud-hotzone");
-  if (hotzone) {
-    if (file) {
-      hotzone.dataset.hasFile = "true";
-    } else {
-      delete hotzone.dataset.hasFile;
-    }
-  }
-  if (wasHidden && file) {
-    window.dispatchEvent(new CustomEvent("linzhuo:hud-reveal"));
-  }
 }
 
 function haltPolling(context) {

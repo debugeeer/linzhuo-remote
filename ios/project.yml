@@ -1,0 +1,61 @@
+name: Linzhuo
+options:
+  bundleIdPrefix: cn.zj-ai
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ENABLE_BITCODE: NO
+    DEAD_CODE_STRIPPING: YES
+
+targets:
+  Linzhuo:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Sources/Core
+      - path: Sources/App
+        excludes:
+          - Info.plist
+      - path: Resources/Assets.xcassets
+      - path: Resources/viewer
+        type: folder
+        buildPhase: resources
+    info:
+      path: Sources/App/Info.plist
+    entitlements:
+      path: Entitlements/Linzhuo.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: Linzhuo
+        PRODUCT_BUNDLE_IDENTIFIER: cn.zj-ai.linzhuo
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Sources/App/Info.plist
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+        SWIFT_EMIT_LOC_STRINGS: NO
+
+  LinzhuoTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Linzhuo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.zj-ai.linzhuo.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Linzhuo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Linzhuo"
+        BUNDLE_LOADER: "$(TEST_HOST)"

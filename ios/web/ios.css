@@ -1,0 +1,136 @@
+@import "./mobile.css";
+
+html, body {
+  height: 100%;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
+
+body[data-platform="ios"] {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
+}
+
+body[data-platform="ios"] .topbar-actions {
+  display: none;
+}
+
+body[data-platform="ios"] #remote,
+body[data-platform="ios"] #screen,
+body[data-platform="ios"] #remote-hud,
+body[data-platform="ios"] .phone-tools,
+body[data-platform="ios"] .mobile-kbd-drawer button {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+body[data-platform="ios"] #remote {
+  position: fixed;
+  inset: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
+}
+
+body[data-platform="ios"] .ios-diag-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+body[data-platform="ios"] #ios-diag-status {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+body[data-platform="ios"] .ios-saved-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+body[data-platform="ios"] .ios-saved-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+body[data-platform="ios"] .ios-saved-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+body[data-platform="ios"] .ios-saved-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+body[data-platform="ios"] .ios-saved-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: #94a3b8;
+}
+
+body[data-platform="ios"] .ios-saved-dot[data-online="online"] {
+  background: #22c55e;
+}
+
+body[data-platform="ios"] .ios-saved-dot[data-online="checking"] {
+  background: #eab308;
+}
+
+body[data-platform="ios"] .ios-saved-name {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body[data-platform="ios"] .ios-saved-badge {
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+body[data-platform="ios"] .ios-saved-addr {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+body[data-platform="ios"] .ios-saved-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Fallback modal styling for iOS 15.0-15.3 where <dialog>.showModal() is absent */
+body[data-platform="ios"] dialog.phone-text-dialog[open] {
+  position: fixed;
+  inset: auto 16px 24px 16px;
+  margin: auto;
+  z-index: 9999;
+}

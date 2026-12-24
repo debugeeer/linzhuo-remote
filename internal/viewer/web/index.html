@@ -78,7 +78,6 @@
             <select id="preset" name="preset" class="sr-only" tabindex="-1" aria-hidden="true">
               <option value="auto" selected>自动（推荐）</option>
               <option value="quality">原画优先 · 4K60</option>
-              <option value="qhd">超清流畅 · 2.5K60</option>
               <option value="wired">高清流畅 · 1080p60</option>
               <option value="balanced">均衡 · 1080p30</option>
               <option value="wifi">流畅省资源 · 720p30</option>
@@ -103,15 +102,6 @@
                 <span class="quality-opt-copy">
                   <span class="quality-opt-main">原画优先 · 4K60</span>
                   <span class="quality-opt-sub">4K · 60fps · 14 Mbps</span>
-                </span>
-                <svg class="quality-opt-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="20 6 9 17 4 12"></polyline>
-                </svg>
-              </button>
-              <button class="quality-opt" type="button" role="option" data-value="qhd" aria-selected="false">
-                <span class="quality-opt-copy">
-                  <span class="quality-opt-main">超清流畅 · 2.5K60</span>
-                  <span class="quality-opt-sub">2.5K · 60fps · 12 Mbps</span>
                 </span>
                 <svg class="quality-opt-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="20 6 9 17 4 12"></polyline>
@@ -241,56 +231,18 @@
       <div id="screen" class="screen" role="region" tabindex="0"
            aria-label="远程画面" aria-describedby="input-hint">
         <div id="screen-stage" class="screen-stage"></div>
+        <div id="virtual-cursor" class="virtual-cursor" aria-hidden="true" hidden></div>
         <div id="loading" class="loading">正在等待远程画面…</div>
 
-        <!-- 左侧边缘悬浮控制侧边栏（鼠标移至左边缘自动滑出，避开顶部菜单栏与右侧滚动条） -->
-        <aside id="remote-hud" class="remote-hud" data-viewer-ui aria-label="远控控制侧边栏">
-          <div class="hud-header">
-            <div id="session-bar" class="hud-head-main">
-              <div class="hud-device-row">
-                <span id="hud-status-dot" class="hud-status-dot" aria-hidden="true"></span>
-                <span id="hud-device-name" class="hud-device-name">远程设备</span>
-                <span id="hud-host-os" class="hud-host-os" hidden></span>
-              </div>
-              <div class="hud-meta-row">
-                <span id="status" role="status" class="status">未连接</span>
-                <span id="input-hint" class="hud-viewonly-badge" hidden>仅观看</span>
-                <button id="stats" class="stats" type="button" title="点击显示或隐藏右下角详细状态" aria-label="串流统计" hidden></button>
-              </div>
-            </div>
-            <button id="hud-pin-btn" class="hud-icon-btn" type="button" aria-pressed="false" title="固定侧边栏（默认移开鼠标后自动收起）" aria-label="固定侧边栏">
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5h5l-.8 3.6 2.1 2.1v1.3H4.2V8.2l2.1-2.1L5.5 2.5Z"/><path d="M8 9.5V14"/></svg>
-            </button>
-          </div>
-
-          <div id="hud-switcher-section" class="hud-section" hidden>
-            <div class="hud-section-head">
-              <span>切换设备</span>
-              <kbd id="shortcut-switch-keys" class="hud-mini-kbd">Ctrl+Alt+←/→</kbd>
-            </div>
-            <div id="hud-switcher" class="hud-switcher"></div>
-          </div>
-
-          <div class="hud-section hud-actions">
-            <button id="shortcut-fullscreen" class="hud-row-btn" type="button" title="切换无边框远控全屏">
-              <span class="hud-row-icon" aria-hidden="true">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-              </span>
-              <span class="hud-row-copy">
-                <span id="shortcut-fullscreen-label" class="hud-row-label">进入全屏</span>
-              </span>
-              <kbd id="shortcut-fullscreen-keys" class="hud-mini-kbd">F11</kbd>
-            </button>
-
+        <div id="remote-hud" class="remote-hud" data-viewer-ui>
+          <div id="hud-switcher" class="hud-group hud-switcher" hidden></div>
+          <span id="hud-switcher-sep" class="hud-sep" aria-hidden="true" hidden></span>
+          <div id="session-bar" class="hud-group hud-status">
+            <span id="status" role="status" class="status">未连接</span>
+            <span id="stats" class="stats" title="点击显示或隐藏右下角详细状态" aria-label="串流统计" hidden></span>
             <div class="hud-quality-slot" data-viewer-ui>
-              <button id="hud-quality-btn" class="hud-row-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="在线切换画质（不断开连接）">
-                <span class="hud-row-icon" aria-hidden="true">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg>
-                </span>
-                <span class="hud-row-copy">
-                  <span class="hud-row-label">画质</span>
-                </span>
-                <span id="hud-quality-label" class="hud-state-pill">自动</span>
+              <button id="hud-quality-btn" class="hud-quality-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="在线切换画质（不断开连接）">
+                <span id="hud-quality-label">自动</span>
                 <span class="hud-quality-caret" aria-hidden="true">▾</span>
               </button>
               <div id="hud-quality-popover" class="hud-quality-popover" role="menu" aria-label="切换远程画质" hidden>
@@ -301,10 +253,6 @@
                 <button class="hud-quality-opt" type="button" role="menuitemradio" data-preset="quality" aria-checked="false">
                   <span class="hud-quality-opt-main">原画优先</span>
                   <span class="hud-quality-opt-sub">4K · 60fps · 14 Mbps</span>
-                </button>
-                <button class="hud-quality-opt" type="button" role="menuitemradio" data-preset="qhd" aria-checked="false">
-                  <span class="hud-quality-opt-main">超清 2.5K</span>
-                  <span class="hud-quality-opt-sub">2.5K · 60fps · 12 Mbps</span>
                 </button>
                 <button class="hud-quality-opt" type="button" role="menuitemradio" data-preset="wired" aria-checked="false">
                   <span class="hud-quality-opt-main">高清流畅</span>
@@ -320,101 +268,29 @@
                 </button>
               </div>
             </div>
-
-            <button id="audio-toggle" class="hud-row-btn" type="button" aria-pressed="true" title="开关对方电脑的系统声音" hidden>
-              <span class="hud-row-icon" aria-hidden="true">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-              </span>
-              <span class="hud-row-copy">
-                <span class="hud-row-label">远端声音</span>
-              </span>
-              <span id="audio-toggle-state" class="hud-state-pill">已开</span>
-            </button>
-
-            <button id="shortcut-mic" class="hud-row-btn" type="button" data-on="false" title="点击或按快捷键开关麦克风语音输入">
-              <span class="hud-row-icon" aria-hidden="true">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-              </span>
-              <span class="hud-row-copy">
-                <span class="hud-row-label">本机麦克风</span>
-              </span>
-              <span id="shortcut-mic-label" class="hud-state-pill">已关</span>
-            </button>
-
-            <button id="hud-send-sas" class="hud-row-btn" type="button" title="向 Windows 发送 Ctrl+Alt+Del" hidden>
-              <span class="hud-row-icon" aria-hidden="true">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              </span>
-              <span class="hud-row-copy">
-                <span class="hud-row-label">发送 Ctrl+Alt+Del</span>
-              </span>
-            </button>
-
-            <button id="file-download" class="hud-row-btn file-download" type="button" hidden>
-              <span class="hud-row-icon" aria-hidden="true">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              </span>
-              <span id="file-download-name" class="hud-row-label"></span>
-              <span class="hud-state-pill is-accent">下载</span>
-            </button>
+            <button id="audio-toggle" class="hud-btn hud-audio-btn" type="button" hidden>声音已开</button>
+            <button id="hud-send-sas" class="hud-btn" type="button" title="向 Windows 发送 Ctrl+Alt+Del（Ctrl+Alt+End）" hidden>Ctrl+Alt+Del</button>
           </div>
-
-          <div class="hud-section hud-shortcuts-drawer">
-            <button id="hud-shortcuts-toggle" class="hud-disclosure-btn" type="button" aria-expanded="false" aria-controls="hud-shortcuts-panel">
-              <span>快捷键速查</span>
-              <span class="hud-disclosure-caret" aria-hidden="true">▸</span>
-            </button>
-            <div id="hud-shortcuts-panel" class="hud-shortcuts-panel" hidden>
-              <div id="hud-sc-row-release" class="hud-sc-row">
-                <span>释放键鼠</span>
-                <kbd id="shortcut-release-keys">F8</kbd>
-              </div>
-              <div id="shortcut-clip" class="hud-sc-row" hidden>
-                <span id="shortcut-clip-label">剪贴板与文件</span>
-                <kbd id="shortcut-clip-keys">Ctrl+C/V</kbd>
-              </div>
-              <div id="hud-sc-row-mic" class="hud-sc-row">
-                <span>开关麦克风</span>
-                <kbd id="shortcut-mic-keys">Ctrl+Alt+M</kbd>
-              </div>
-              <div id="hud-sc-row-sas" class="hud-sc-row" hidden>
-                <span>安全注意键</span>
-                <kbd id="shortcut-sas-keys">Ctrl+Alt+End</kbd>
-              </div>
-              <div id="shortcut-switch" class="hud-sc-row" hidden>
-                <span>切换设备</span>
-                <kbd id="shortcut-switch-keys-panel">Ctrl+Alt+←/→</kbd>
-              </div>
-              <button id="hud-open-shortcut-settings" class="hud-text-link" type="button">自定义快捷键…</button>
-            </div>
+          <span class="hud-sep" aria-hidden="true"></span>
+          <div class="hud-group hud-shortcuts" aria-label="快捷键说明">
+            <span id="shortcut-fullscreen" class="hud-shortcut hud-shortcut-action" title="按 F11 或点击切换全屏"><kbd>F11</kbd> <span id="shortcut-fullscreen-label">全屏</span></span>
+            <span class="hud-dot" aria-hidden="true">·</span>
+            <span id="input-hint" class="hud-shortcut"><kbd>F8</kbd> 释放键鼠</span>
+            <span id="shortcut-clip-dot" class="hud-dot" aria-hidden="true" hidden>·</span>
+            <span id="shortcut-clip" class="hud-shortcut" hidden><kbd id="shortcut-clip-keys">Ctrl+C/V</kbd> <span id="shortcut-clip-label">剪贴板</span></span>
+            <span id="shortcut-mic-dot" class="hud-dot" aria-hidden="true">·</span>
+            <span id="shortcut-mic" class="hud-shortcut hud-shortcut-action" data-on="false" title="点击或按快捷键开关麦克风语音输入"><kbd id="shortcut-mic-keys">Ctrl+Alt+M</kbd> <span id="shortcut-mic-label">麦克风 关</span></span>
+            <span id="shortcut-switch-dot" class="hud-dot" aria-hidden="true" hidden>·</span>
+            <span id="shortcut-switch" class="hud-shortcut" hidden><kbd id="shortcut-switch-keys">Ctrl+Alt+←/→</kbd> 切设备</span>
           </div>
-
-          <div class="hud-footer">
-            <button id="hud-home-btn" class="hud-foot-btn" type="button" title="返回设备列表（保持当前远控在后台不断开）">设备列表</button>
-            <button id="hud-disconnect-btn" class="hud-foot-btn hud-foot-danger" type="button" title="断开当前远程连接">断开</button>
-          </div>
-        </aside>
-
-        <div id="hud-hotzone" class="hud-hotzone" data-viewer-ui title="移至左边缘展开控制侧边栏" aria-hidden="true" hidden>
-          <span class="hud-hotzone-pill" aria-hidden="true">
-            <span class="hud-hotzone-dot" aria-hidden="true"></span>
-          </span>
+          <button id="file-download" class="hud-btn file-download" type="button" hidden>
+            <span id="file-download-name"></span><span>下载</span>
+          </button>
         </div>
+        <div id="hud-hotzone" class="hud-hotzone" data-viewer-ui aria-hidden="true" hidden></div>
 
         <div id="clipboard-feedback" class="toast-feedback" role="status" hidden></div>
         <div id="clipboard-file-feedback" class="clipboard-transfers" data-viewer-ui hidden></div>
-        <template id="clipboard-selection">
-          <section class="clipboard-transfer clipboard-selection" aria-label="已选择远端文件">
-            <div class="transfer-heading">
-              <strong class="transfer-stage" role="status"></strong>
-              <button type="button" class="transfer-action">取消</button>
-            </div>
-            <bdi class="transfer-name" hidden></bdi>
-            <div class="transfer-stats"></div>
-            <div class="transfer-note"></div>
-            <button class="transfer-local" type="button">复制到主控</button>
-          </section>
-        </template>
         <template id="clipboard-transfer">
           <section class="clipboard-transfer" aria-label="跨设备复制">
             <div class="transfer-heading">
@@ -429,7 +305,6 @@
               <strong class="transfer-percent"></strong>
             </div>
             <div class="transfer-stats" hidden></div>
-            <div class="transfer-path" hidden></div>
             <div class="transfer-note" hidden></div>
             <div class="transfer-options" hidden>
               <div class="transfer-warning">全速复制可能占满带宽，导致远控画面暂停</div>
@@ -457,7 +332,7 @@
     </section>
   </main>
 
-  <!-- 兜底：配对链接连接弹窗（仅保留连接与本机链接分享） -->
+  <!-- 兜底：配对链接连接弹窗 -->
   <div id="manual-backdrop" class="modal-backdrop" hidden>
     <section id="manual-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="manual-title">
       <div class="modal-header">
@@ -474,7 +349,7 @@
           <div class="settings-block-head">
             <h3>连接到对方电脑</h3>
           </div>
-          <p class="section-desc">跨网段或无法自动发现时，粘贴对方配对链接即可加密直连。</p>
+          <p class="section-desc">跨网段或通过私有组网连接时，向对方索取配对链接。</p>
           <form id="connection-form">
             <label class="sr-only" for="invite">对方的配对链接</label>
             <div class="link-row">
@@ -496,11 +371,35 @@
         <div id="host-settings" class="settings-block" hidden>
           <div class="settings-block-head">
             <h3>本机配对链接</h3>
-            <button id="open-network-settings" class="link-btn" type="button" hidden>网络范围设置 →</button>
           </div>
-          <p id="host-settings-desc" class="section-desc">复制给信任的设备即可连接，重启后证书指纹不变。</p>
+          <p class="section-desc">将本机链接复制给信任的设备即可连接。Windows 无人值守服务需要使用机主配对链接。</p>
+          <label id="host-port-row" for="host-port" hidden>被控端口（TCP / UDP）
+            <input id="host-port" type="number" min="1" max="65535" required inputmode="numeric" autocomplete="off">
+          </label>
           <p id="host-listen-address" class="section-desc" hidden></p>
-          <div id="host-share-controls-slot" hidden></div>
+          <form id="host-network-form" class="network-options" hidden>
+            <label for="host-network-scope">允许哪些网络接入</label>
+            <div class="link-row">
+              <select id="host-network-scope">
+                <option value="private">局域网与私有组网</option>
+                <option value="lan">仅本机直连局域网</option>
+                <option value="custom">自定义允许网段</option>
+              </select>
+              <button id="host-network-save" class="btn-subtle" type="submit">保存</button>
+            </div>
+            <label id="host-network-cidrs-row" for="host-network-cidrs" hidden>允许接入的 CIDR 网段，用逗号隔开
+              <input id="host-network-cidrs" maxlength="1500" autocomplete="off" spellcheck="false"
+                     placeholder="192.168.1.0/24, 100.64.0.0/10, fd00::/8">
+            </label>
+            <p id="host-network-note" class="section-desc" role="status" hidden>暂停本机被控后可修改网络范围。</p>
+          </form>
+          <label id="share-on-launch-row" class="toggle-row" hidden>
+            <span class="toggle-copy">
+              <strong>启动邻桌时开启被控</strong>
+              <span>从下次启动邻桌起生效。本次暂停后可手动重新开启。</span>
+            </span>
+            <input id="share-on-launch" type="checkbox">
+          </label>
           <div id="host-link" hidden>
             <label id="host-pairing-address-row" class="network-options" for="host-pairing-address" hidden>配对链接地址
               <select id="host-pairing-address"></select>
@@ -544,11 +443,11 @@
     </section>
   </div>
 
-  <!-- 设置弹窗：左侧 4 分类导航 + 右侧紧凑表单 -->
+  <!-- 设置与软件更新弹窗 -->
   <div id="settings-backdrop" class="modal-backdrop" hidden>
-    <section id="settings-modal" class="modal modal-settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <section id="settings-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="modal-header">
-        <h2 id="settings-title">设置</h2>
+        <h2 id="settings-title">设置与更新</h2>
         <button id="close-settings" class="icon-btn" type="button" aria-label="关闭设置">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -556,286 +455,159 @@
           </svg>
         </button>
       </div>
-      <div class="settings-shell">
-        <nav id="settings-nav" class="settings-nav" role="tablist" aria-label="设置分类">
-          <button class="settings-nav-item" type="button" role="tab" data-settings-tab="general" aria-selected="true">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-            <span>通用</span>
-          </button>
-          <button class="settings-nav-item" type="button" role="tab" data-settings-tab="host" aria-selected="false">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
-              <line x1="8" y1="21" x2="16" y2="21"></line>
-              <line x1="12" y1="17" x2="12" y2="21"></line>
-            </svg>
-            <span>被控</span>
-            <span id="nav-host-dot" class="nav-dot" aria-hidden="true" hidden></span>
-          </button>
-          <button class="settings-nav-item" type="button" role="tab" data-settings-tab="input" aria-selected="false">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="2" y="4" width="20" height="16" rx="2"></rect>
-              <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 16h8"></path>
-            </svg>
-            <span>键鼠与快捷</span>
-          </button>
-          <button class="settings-nav-item" type="button" role="tab" data-settings-tab="about" aria-selected="false">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="23 4 23 10 17 10"></polyline>
-              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-            </svg>
-            <span>更新与诊断</span>
-            <span id="nav-about-dot" class="nav-dot" aria-hidden="true" hidden></span>
-          </button>
-        </nav>
-
-        <div class="settings-content">
-          <!-- 通用 -->
-          <div class="settings-pane" data-settings-pane="general" role="tabpanel">
-            <section id="device-name-settings" class="settings-block" aria-labelledby="device-name-title">
-              <div class="settings-block-head">
-                <h3 id="device-name-title">本机设备名称</h3>
-                <span id="device-name-default-tag" class="version-tag" hidden></span>
-              </div>
-              <p class="section-desc">广播给局域网和组网设备显示的名称，留空恢复系统默认。</p>
-              <form id="settings-name-form" class="link-row">
-                <label class="sr-only" for="settings-name-input">本机设备名称</label>
-                <input id="settings-name-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="输入便于辨认的设备名称…">
-                <button id="settings-name-save" class="btn-primary btn-sm" type="submit">保存</button>
-                <button id="settings-name-reset" class="btn-subtle btn-sm" type="button" hidden>恢复默认</button>
-              </form>
-              <p id="settings-name-msg" class="copy-feedback" role="status" hidden></p>
-            </section>
-
-            <section id="tray-settings" class="settings-block" aria-labelledby="tray-title">
-              <div class="settings-block-head">
-                <h3 id="tray-title">启动与运行</h3>
-              </div>
-              <label id="autostart-row" class="toggle-row" hidden>
-                <span class="toggle-copy">
-                  <strong>开机自动启动</strong>
-                  <span id="autostart-desc">登录 Windows 时自动运行并最小化到托盘</span>
-                </span>
-                <input id="autostart-toggle" type="checkbox">
-              </label>
-              <p id="autostart-error" class="alert-banner alert-error" role="alert" hidden></p>
-              <p id="tray-desc" class="section-desc section-desc-tight">关闭窗口时将最小化到系统托盘继续待命。</p>
-              <div class="settings-footer-row">
-                <button id="app-quit" class="btn-danger-subtle btn-sm" type="button">完全退出邻桌</button>
-              </div>
-            </section>
+      <div class="modal-body">
+        <section id="software-update" class="settings-block" aria-labelledby="update-title">
+          <div class="settings-block-head">
+            <h3 id="update-title">软件更新</h3>
+            <span id="software-version" class="version-tag"></span>
           </div>
-
-          <!-- 被控 -->
-          <div class="settings-pane" data-settings-pane="host" role="tabpanel" hidden>
-            <section id="host-network-card" class="settings-block" aria-labelledby="host-network-title">
-              <div class="settings-block-head">
-                <h3 id="host-network-title">允许接入的网络</h3>
-                <span id="host-network-badge" class="perm-pill" data-state="ok">局域网与组网</span>
-              </div>
-              <p class="section-desc">同一真实局域网自动发现直接连接；通过组网或跨网段接入时需本机确认（可记住设备）。</p>
-              <form id="host-network-form" class="network-options-compact" hidden>
-                <div class="scope-segmented" role="radiogroup" aria-label="允许接入的网络范围">
-                  <button class="scope-seg-btn" type="button" role="radio" data-scope-value="private" aria-checked="true">局域网与组网</button>
-                  <button class="scope-seg-btn" type="button" role="radio" data-scope-value="lan" aria-checked="false">仅直连局域网</button>
-                  <button class="scope-seg-btn" type="button" role="radio" data-scope-value="custom" aria-checked="false">自定义网段</button>
-                </div>
-                <select id="host-network-scope" class="sr-only" tabindex="-1" aria-hidden="true">
-                  <option value="private">局域网与私有组网</option>
-                  <option value="lan">仅本机直连局域网</option>
-                  <option value="custom">自定义允许网段</option>
-                </select>
-                <div id="host-network-cidrs-row" class="network-cidr-row" hidden>
-                  <label for="host-network-cidrs">允许的私有/组网 CIDR 网段（逗号隔开，最多 32 个）</label>
-                  <input id="host-network-cidrs" maxlength="1500" autocomplete="off" spellcheck="false"
-                         placeholder="192.168.1.0/24, 100.64.0.0/10, fd00::/8">
-                </div>
-                <div class="network-save-row">
-                  <p id="host-network-note" class="network-note" role="status" hidden></p>
-                  <button id="host-network-save" class="btn-primary btn-sm" type="submit">保存并生效</button>
-                </div>
-                <p id="host-network-feedback" class="copy-feedback" role="status" hidden></p>
-              </form>
-              <div id="remembered-controllers-row" class="compact-status-row" hidden>
-                <span id="remembered-controllers-label" class="compact-status-copy">已记住 0 台已信任设备</span>
-                <button id="forget-controllers" class="btn-subtle btn-sm" type="button" hidden>清除已记住设备</button>
-              </div>
-              <label id="host-port-row" class="compact-field-row" for="host-port" hidden>
-                <span>被控端口（TCP / UDP）</span>
-                <input id="host-port" type="number" min="1" max="65535" required inputmode="numeric" autocomplete="off">
-              </label>
-              <label id="share-on-launch-row" class="toggle-row" hidden>
-                <span class="toggle-copy">
-                  <strong>启动邻桌时开启被控</strong>
-                  <span>从下次启动生效</span>
-                </span>
-                <input id="share-on-launch" type="checkbox">
-              </label>
-            </section>
-
-            <section id="mac-permissions-settings" class="settings-block" aria-labelledby="mac-perm-title" hidden>
-              <div class="settings-block-head">
-                <h3 id="mac-perm-title">macOS 被控权限</h3>
-                <span id="mac-perm-badge" class="perm-pill" data-state="checking">检测中…</span>
-              </div>
-              <p id="mac-perm-status" class="section-desc">仅被控时需要勾选「屏幕录制」与「辅助功能」，主控其他电脑无需授权。</p>
-              <div class="mac-perm-list">
-                <div class="mac-perm-row">
-                  <span class="mac-perm-label"><strong>屏幕录制</strong><span>共享画面与系统声音</span></span>
-                  <span id="mac-perm-screen-state" class="perm-pill" data-state="checking">检测中</span>
-                  <button id="mac-perm-screen-btn" class="btn-subtle btn-sm" type="button">弹出系统授权</button>
-                </div>
-                <div class="mac-perm-row">
-                  <span class="mac-perm-label"><strong>辅助功能</strong><span>接收远端键鼠控制</span></span>
-                  <span id="mac-perm-access-state" class="perm-pill" data-state="checking">检测中</span>
-                  <button id="mac-perm-access-btn" class="btn-subtle btn-sm" type="button">弹出系统授权</button>
-                </div>
-              </div>
-              <div id="mac-perm-footer-actions" class="update-actions" hidden>
-                <button id="mac-perm-relaunch-btn" class="btn-primary btn-sm" type="button" hidden>立即重启邻桌生效</button>
-                <button id="mac-perm-reset-btn" class="btn-ghost btn-sm" type="button">已勾选仍未生效？重置并重启</button>
-              </div>
-            </section>
-
-            <section id="headless-settings" class="settings-block" aria-labelledby="headless-title">
-              <div class="settings-block-head">
-                <h3 id="headless-title">Windows 系统级远控与无人值守</h3>
-                <span id="headless-badge" class="perm-pill" data-state="checking">检测中…</span>
-              </div>
-              <p id="headless-status" class="section-desc">正在检查本机系统级远控服务与虚拟显示器驱动…</p>
-              <p id="headless-msg" class="copy-feedback" role="status" hidden></p>
-              <div id="headless-actions" class="update-actions">
-                <button id="headless-setup-svc" class="btn-primary btn-sm" type="button" hidden>开启系统级远控服务（推荐）</button>
-                <button id="headless-setup-all" class="btn-subtle btn-sm" type="button" hidden>同时开启服务并安装虚拟屏</button>
-                <button id="headless-repair-svc" class="btn-subtle btn-sm" type="button" hidden>修复并重启服务</button>
-                <button id="headless-install-vdd" class="btn-subtle btn-sm" type="button" hidden>安装虚拟显示器</button>
-                <button id="headless-uninstall-svc" class="btn-danger-subtle btn-sm" type="button" hidden>关闭服务</button>
-              </div>
-            </section>
-
-            <section id="mic-settings" class="settings-block" aria-labelledby="mic-title">
-              <div class="settings-block-head">
-                <h3 id="mic-title">远程语音接收</h3>
-                <span id="mic-badge" class="perm-pill" data-state="checking">检测中…</span>
-              </div>
-              <p id="mic-status" class="section-desc">主控无需驱动；被控端接收语音时需安装免费虚拟声卡驱动。</p>
-              <p id="mic-install-msg" class="copy-feedback" role="status" hidden></p>
-              <div id="mic-actions" class="update-actions" hidden>
-                <button id="install-vbcable" class="btn-primary btn-sm" type="button">一键安装虚拟麦克风</button>
-                <button id="open-vbcable" class="btn-ghost btn-sm" type="button">官网手动下载</button>
-              </div>
-            </section>
+          <p id="update-status" class="update-status" role="status">正在准备更新检查…</p>
+          <div id="update-notes" class="update-notes" hidden></div>
+          <div id="update-details" class="update-details" hidden>
+            <progress id="update-progress" max="100" aria-label="更新下载进度"></progress>
+            <span id="update-progress-label"></span>
           </div>
-
-          <!-- 键鼠与快捷 -->
-          <div class="settings-pane" data-settings-pane="input" role="tabpanel" hidden>
-            <section id="keymap-settings" class="settings-block" aria-labelledby="keymap-title" data-viewer-setting>
-              <div class="settings-block-head">
-                <h3 id="keymap-title">跨系统键鼠映射</h3>
-                <span id="keymap-mode-tag" class="version-tag">物理键位</span>
-              </div>
-              <div class="keymap-options keymap-grid" role="radiogroup" aria-labelledby="keymap-title">
-                <button id="keymap-mode-physical" class="keymap-opt" type="button" role="radio" data-keymap-mode="physical" aria-checked="true">
-                  <span class="keymap-opt-title">物理键位（默认）</span>
-                  <span class="keymap-opt-desc">Command ↔ Win / Super，Control ↔ Ctrl，Option ↔ Alt。</span>
-                </button>
-                <button id="keymap-mode-habit" class="keymap-opt" type="button" role="radio" data-keymap-mode="habit" aria-checked="false">
-                  <span class="keymap-opt-title">快捷键习惯</span>
-                  <span class="keymap-opt-desc">与 Mac 互控时 Command ↔ Ctrl，Alt+Tab → Cmd+Tab。</span>
-                </button>
-              </div>
-              <label class="toggle-row keymap-wheel-row">
-                <span class="toggle-copy">
-                  <strong>反转跨系统滚轮方向</strong>
-                  <span>Mac 与 Windows / Ubuntu 互控时反转滚轮</span>
-                </span>
-                <input id="keymap-wheel-invert" type="checkbox">
-              </label>
-            </section>
-
-            <section id="shortcut-settings" class="settings-block" aria-labelledby="shortcut-title" data-viewer-setting>
-              <div class="settings-block-head">
-                <h3 id="shortcut-title">远控快捷键</h3>
-                <div class="settings-head-actions">
-                  <span id="platform-shortcuts-os" class="version-tag">当前系统</span>
-                  <button id="shortcut-reset" class="link-btn" type="button">恢复默认</button>
-                </div>
-              </div>
-              <p class="section-desc">已按当前系统提供顺手的默认方案；点击任意快捷键即可按下新组合键自定义，按 Esc 取消录入。</p>
-              <div class="shortcut-list">
-                <div class="shortcut-row">
-                  <span class="shortcut-row-label">全屏 / 退出全屏</span>
-                  <button id="shortcut-fullscreen-btn" class="shortcut-key-btn" type="button" data-shortcut-slot="fullscreen">F11</button>
-                </div>
-                <div class="shortcut-row">
-                  <span class="shortcut-row-label">释放远程键鼠</span>
-                  <button id="shortcut-release-btn" class="shortcut-key-btn" type="button" data-shortcut-slot="release">F8</button>
-                </div>
-                <div class="shortcut-row">
-                  <span class="shortcut-row-label">开关远程麦克风</span>
-                  <button id="shortcut-mic-btn" class="shortcut-key-btn" type="button" data-shortcut-slot="mic">Ctrl+Alt+M</button>
-                </div>
-                <div class="shortcut-row">
-                  <span class="shortcut-row-label">发送 Ctrl+Alt+Del（Win）</span>
-                  <button id="shortcut-sas-btn" class="shortcut-key-btn" type="button" data-shortcut-slot="sas">Ctrl+Alt+End</button>
-                </div>
-                <div class="shortcut-row">
-                  <span class="shortcut-row-label">切换到上一个设备</span>
-                  <button id="shortcut-prev-btn" class="shortcut-key-btn" type="button" data-shortcut-slot="prev">Ctrl+Alt+←</button>
-                </div>
-                <div class="shortcut-row">
-                  <span class="shortcut-row-label">切换到下一个设备</span>
-                  <button id="shortcut-next-btn" class="shortcut-key-btn" type="button" data-shortcut-slot="next">Ctrl+Alt+→</button>
-                </div>
-              </div>
-              <p id="shortcut-error" class="alert-banner alert-error" role="alert" hidden></p>
-            </section>
+          <p id="update-error" class="alert-banner alert-error" role="alert" hidden></p>
+          <div class="update-actions">
+            <button id="update-action" class="btn-primary" type="button">检查更新</button>
+            <button id="update-sync-all" class="btn-subtle" type="button" hidden>同步更新本机与已配对设备</button>
+            <button id="update-reveal" class="btn-subtle" type="button" hidden>打开安装包位置</button>
+            <button id="update-manual-download" class="btn-ghost" type="button">官网手动下载</button>
           </div>
+          <ul id="update-peers" class="update-peers" hidden></ul>
+        </section>
 
-          <!-- 更新与诊断 -->
-          <div class="settings-pane" data-settings-pane="about" role="tabpanel" hidden>
-            <section id="software-update" class="settings-block" aria-labelledby="update-title">
-              <div class="settings-block-head">
-                <h3 id="update-title">软件更新</h3>
-                <span id="software-version" class="version-tag"></span>
-              </div>
-              <p id="update-status" class="update-status" role="status">正在准备更新检查…</p>
-              <div id="update-notes" class="update-notes" hidden></div>
-              <div id="update-details" class="update-details" hidden>
-                <progress id="update-progress" max="100" aria-label="更新下载进度"></progress>
-                <span id="update-progress-label"></span>
-              </div>
-              <p id="update-error" class="alert-banner alert-error" role="alert" hidden></p>
-              <div class="update-actions">
-                <button id="update-action" class="btn-primary btn-sm" type="button">检查更新</button>
-                <button id="update-sync-all" class="btn-subtle btn-sm" type="button" hidden>同步更新本机与局域网设备</button>
-                <button id="update-reveal" class="btn-subtle btn-sm" type="button" hidden>打开安装包位置</button>
-                <button id="update-manual-download" class="btn-ghost btn-sm" type="button">官网手动下载</button>
-              </div>
-              <label id="update-beta-row" class="toggle-row" hidden>
-                <input id="update-beta-channel" type="checkbox">
-                <span class="toggle-copy">
-                  <strong>接收测试版更新（Beta 通道）</strong>
-                  <span>仅用于局域网测试机预先试装新版本，不影响正式版用户；无人值守服务会同步切换。</span>
-                </span>
-              </label>
-              <ul id="update-peers" class="update-peers" hidden></ul>
-            </section>
-
-            <section id="diagnostics-settings" class="settings-block" aria-labelledby="diagnostics-title">
-              <div class="settings-block-head">
-                <h3 id="diagnostics-title">诊断与日志</h3>
-              </div>
-              <p class="section-desc">排查连接、画质或延迟问题时，可一键查看本机与已配对设备日志。</p>
-              <div class="update-actions">
-                <button id="open-lan-logs" class="btn-subtle btn-sm" type="button">全网诊断日志</button>
-                <button id="open-logs" class="btn-subtle btn-sm" type="button">打开本机日志</button>
-              </div>
-            </section>
+        <section id="device-name-settings" class="settings-block" aria-labelledby="device-name-title">
+          <div class="settings-block-head">
+            <h3 id="device-name-title">本机设备名称</h3>
+            <span id="device-name-default-tag" class="version-tag" hidden></span>
           </div>
-        </div>
+          <p class="section-desc">修改后会立即保存并广播给局域网内的其他电脑，方便在多台设备中区分。留空或点「恢复默认」可改回系统电脑名。</p>
+          <form id="settings-name-form" class="link-row">
+            <label class="sr-only" for="settings-name-input">本机设备名称</label>
+            <input id="settings-name-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="输入便于辨认的设备名称…">
+            <button id="settings-name-save" class="btn-primary btn-sm" type="submit">保存</button>
+            <button id="settings-name-reset" class="btn-subtle btn-sm" type="button" hidden>恢复默认</button>
+          </form>
+          <p id="settings-name-msg" class="copy-feedback" role="status" hidden></p>
+        </section>
+
+        <section id="mic-settings" class="settings-block" aria-labelledby="mic-title">
+          <div class="settings-block-head">
+            <h3 id="mic-title">远程语音输入（仅被控端需要）</h3>
+            <span id="mic-badge" class="version-tag">检测中…</span>
+          </div>
+          <p id="mic-status" class="section-desc">主控电脑无需安装任何驱动，直接用本机麦克风即可向对方说话。仅当本机作为被控端需要接收语音输入时，才需安装免费虚拟声卡驱动。</p>
+          <p id="mic-install-msg" class="copy-feedback" role="status" hidden></p>
+          <div id="mic-actions" class="update-actions" hidden>
+            <button id="install-vbcable" class="btn-primary btn-sm" type="button">一键安装虚拟麦克风</button>
+            <button id="open-vbcable" class="btn-ghost btn-sm" type="button">官网手动下载</button>
+          </div>
+        </section>
+
+        <section id="mac-permissions-settings" class="settings-block" aria-labelledby="mac-perm-title" hidden>
+          <div class="settings-block-head">
+            <h3 id="mac-perm-title">macOS 被控权限（仅被控端需要）</h3>
+            <span id="mac-perm-badge" class="version-tag">检测中…</span>
+          </div>
+          <p id="mac-perm-status" class="section-desc">当这台 Mac 作为「被控端」被其他电脑控制时，需要在 macOS「系统设置 → 隐私与安全性」中勾选邻桌 Linzhuo 的「屏幕录制」与「辅助功能」权限；主控其他电脑时无需授权。</p>
+          <div class="mac-perm-list">
+            <div class="mac-perm-row">
+              <span class="mac-perm-label"><strong>屏幕录制</strong><span>共享画面与系统声音</span></span>
+              <span id="mac-perm-screen-state" class="perm-pill" data-state="checking">检测中</span>
+              <button id="mac-perm-screen-btn" class="btn-subtle btn-sm" type="button">弹出系统授权</button>
+            </div>
+            <div class="mac-perm-row">
+              <span class="mac-perm-label"><strong>辅助功能</strong><span>接收远端键鼠控制</span></span>
+              <span id="mac-perm-access-state" class="perm-pill" data-state="checking">检测中</span>
+              <button id="mac-perm-access-btn" class="btn-subtle btn-sm" type="button">弹出系统授权</button>
+            </div>
+          </div>
+          <div id="mac-perm-footer-actions" class="update-actions" hidden>
+            <button id="mac-perm-relaunch-btn" class="btn-primary btn-sm" type="button" hidden>立即重启邻桌生效</button>
+            <button id="mac-perm-reset-btn" class="btn-ghost btn-sm" type="button">已勾选仍未生效？重置旧权限并重启</button>
+          </div>
+        </section>
+
+        <section id="headless-settings" class="settings-block" aria-labelledby="headless-title">
+          <div class="settings-block-head">
+            <h3 id="headless-title">Windows 锁屏与无人值守</h3>
+            <span id="headless-badge" class="version-tag">检测中…</span>
+          </div>
+          <p id="headless-status" class="section-desc">正在检查这台 Windows 电脑的被控服务和显示器驱动…</p>
+          <p id="headless-msg" class="copy-feedback" role="status" hidden></p>
+          <div id="headless-actions" class="update-actions">
+            <button id="headless-setup-svc" class="btn-primary btn-sm" type="button" hidden>开启无人值守服务</button>
+            <button id="headless-setup-all" class="btn-subtle btn-sm" type="button" hidden>同时开启服务并安装虚拟屏</button>
+            <button id="headless-repair-svc" class="btn-subtle btn-sm" type="button" hidden>修复防火墙并重启服务</button>
+            <button id="headless-install-vdd" class="btn-subtle btn-sm" type="button" hidden>仅安装虚拟显示器</button>
+            <button id="headless-uninstall-svc" class="btn-danger-subtle btn-sm" type="button" hidden>关闭无人值守服务</button>
+          </div>
+        </section>
+
+        <section id="keymap-settings" class="settings-block" aria-labelledby="keymap-title" data-viewer-setting>
+          <div class="settings-block-head">
+            <h3 id="keymap-title">跨系统键鼠映射</h3>
+            <span id="keymap-mode-tag" class="version-tag">物理键位</span>
+          </div>
+          <p class="section-desc">Ubuntu 的 Super 通常是键盘上带 Windows 标志的键。Windows 与 Ubuntu 互控时，两种模式都保留 Ctrl、Alt 和 Shift 的原义。</p>
+          <div class="keymap-options" role="radiogroup" aria-labelledby="keymap-title">
+            <button id="keymap-mode-physical" class="keymap-opt" type="button" role="radio" data-keymap-mode="physical" aria-checked="true">
+              <span class="keymap-opt-title">物理键位原样映射（默认）</span>
+              <span class="keymap-opt-desc">Mac 的 Control 对应 Ctrl，Option 对应 Alt，Command 对应 Windows 的 Win 或 Ubuntu 的 Super。反向控制也按此对应。</span>
+            </button>
+            <button id="keymap-mode-habit" class="keymap-opt" type="button" role="radio" data-keymap-mode="habit" aria-checked="false">
+              <span class="keymap-opt-title">快捷键习惯映射</span>
+              <span class="keymap-opt-desc">与 Mac 互控时，用 Command 对应 Ctrl，用 Control 对应 Win 或 Super。Windows 或 Ubuntu 控 Mac 时，传到邻桌的 Alt+Tab 会映射为 Command+Tab。</span>
+            </button>
+          </div>
+          <label class="toggle-row keymap-wheel-row">
+            <span class="toggle-copy">
+              <strong>反转跨系统滚轮方向</strong>
+              <span>Mac 与 Windows 或 Ubuntu 互控时，反转发送给对方的滚动方向</span>
+            </span>
+            <input id="keymap-wheel-invert" type="checkbox">
+          </label>
+        </section>
+
+        <section id="shortcut-settings" class="settings-block" aria-labelledby="shortcut-title" data-viewer-setting>
+          <div class="settings-block-head">
+            <h3 id="shortcut-title">多设备切换快捷键</h3>
+            <button id="shortcut-reset" class="link-btn" type="button">恢复默认</button>
+          </div>
+          <p class="section-desc">同时远控多台电脑时，可在全屏或窗口模式下直接按快捷键在设备间无缝切换（含语音同步切换）。</p>
+          <div class="shortcut-list">
+            <div class="shortcut-row">
+              <span class="shortcut-row-label">切换到上一个设备</span>
+              <button id="shortcut-prev-btn" class="shortcut-key-btn" type="button" data-shortcut-slot="prev">Ctrl+Alt+←</button>
+            </div>
+            <div class="shortcut-row">
+              <span class="shortcut-row-label">切换到下一个设备</span>
+              <button id="shortcut-next-btn" class="shortcut-key-btn" type="button" data-shortcut-slot="next">Ctrl+Alt+→</button>
+            </div>
+          </div>
+          <p id="shortcut-error" class="alert-banner alert-error" role="alert" hidden></p>
+        </section>
+
+        <section id="tray-settings" class="settings-block" aria-labelledby="tray-title">
+          <div class="settings-block-head">
+            <h3 id="tray-title">启动与后台运行</h3>
+          </div>
+          <label id="autostart-row" class="toggle-row" hidden>
+            <span class="toggle-copy">
+              <strong>开机自动启动</strong>
+              <span id="autostart-desc">登录 Windows 时自动运行邻桌并最小化到系统托盘</span>
+            </span>
+            <input id="autostart-toggle" type="checkbox">
+          </label>
+          <p id="autostart-error" class="alert-banner alert-error" role="alert" hidden></p>
+          <p id="tray-desc" class="section-desc">点击窗口右上角关闭按钮时，邻桌会最小化到系统托盘继续待命，以便随时接收局域网远控请求。</p>
+          <div class="update-actions">
+            <button id="open-lan-logs" class="btn-subtle" type="button">全网诊断日志</button>
+            <button id="open-logs" class="btn-subtle" type="button">打开本机日志</button>
+            <button id="app-quit" class="btn-danger-subtle" type="button">完全退出邻桌</button>
+          </div>
+        </section>
       </div>
     </section>
   </div>
@@ -884,7 +656,6 @@
     </p>
     <div class="incoming-actions">
       <button id="reject-request" class="btn-subtle" type="button">拒绝</button>
-      <button id="allow-once" class="btn-subtle" type="button" hidden>仅允许本次</button>
       <button id="allow-request" class="btn-primary" type="button">允许控制</button>
     </div>
     <p id="approval-error" class="alert-banner alert-error" role="alert" hidden></p>

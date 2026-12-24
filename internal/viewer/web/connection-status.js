@@ -1,16 +1,3 @@
-// The desktop and service update independently. A running desktop alone
-// doesn't tell us which request policy is installed on the service.
-export function unattendedNetworkNote(status) {
-  const version = /^(\d+)\.(\d+)\.(\d+)(?:\.\d+)?$/.exec(status.serviceVersion || "");
-  if (status.state === "starting" || !version) {
-    return "正在核对无人值守服务版本。关闭服务后可修改网络范围。";
-  }
-  if (+version[1] === 0 || (+version[1] === 1 && +version[2] === 0 && +version[3] < 18)) {
-    return "本机无人值守服务版本较旧，连接时可能需要确认。请在安装程序中勾选同步升级无人值守服务。";
-  }
-  return "允许范围内的同网段有线或 Wi-Fi 直连设备可直接控制本机，无需逐次确认。请只在可信网络开启。关闭服务后可修改网络范围。";
-}
-
 // The invitation carries a bearer token. Only use its endpoint in diagnostics.
 export function pairingEndpoint(invite) {
   try {
@@ -34,51 +21,6 @@ export function reconnectDevice(entry, deviceList) {
   const fingerprint = String(entry.fingerprint || entry.oldDeviceId || "").toLowerCase();
   if (!/^[\da-f]{64}$/.test(fingerprint)) return null;
   return deviceList.find((device) => device.id?.toLowerCase() === fingerprint) || null;
-}
-
-// One bounded grace period per interruption, even if ICE fluctuates between
-// disconnected and connecting. It does not create a new connection.
-export function startRecovery(session, expire) {
-  if (session.recoveryTimer != null) return;
-  const timer = setTimeout(() => {
-    if (session.recoveryTimer !== timer) return;
-    session.recoveryTimer = null;
-    expire();
-  }, 5000);
-  session.recoveryTimer = timer;
-}
-
-export function stopRecovery(session) {
-  clearTimeout(session.recoveryTimer);
-  session.recoveryTimer = null;
-}
-
-// Keep only the pinned identity and display preset, never an invite/grant.
-export function manualReconnectTarget(session) {
-  if (session.updating || session.setupStage !== "ready" || !session.hasFrame ||
-      !["wired", "wifi"].includes(session.hostLink) ||
-      (session.viewerLink && !["wired", "wifi"].includes(session.viewerLink))) return null;
-  const id = session.fingerprint;
-  if (!/^[\da-f]{64}$/.test(id) || (session.deviceId && session.deviceId !== id)) return null;
-  return { id, preset: session.preset };
-}
-
-export function offerManualReconnect(banner, { id, preset }, request) {
-  // A fresh request requires a click; the peer may have deliberately ended
-  // the session. It follows the normal, cancellable authorization flow.
-  const button = banner.ownerDocument.createElement("button");
-  button.type = "button";
-  button.className = "link-btn";
-  button.textContent = "重新连接";
-  button.addEventListener("click", () => {
-    if (!button.isConnected || button.disabled) return;
-    button.disabled = true;
-    if (!request(id, preset)) {
-      button.textContent = "设备暂不可用，点击重试";
-      button.disabled = false;
-    }
-  });
-  banner.append(" ", button);
 }
 
 export function waitForIce(peer, signal) {

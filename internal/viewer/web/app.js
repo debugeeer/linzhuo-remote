@@ -1,10 +1,7 @@
-import { hasOwn, timeoutSignal } from "./compat.js";
-import {
-  connectionProblem, manualReconnectTarget, offerManualReconnect, pairingEndpoint, pairingFingerprint,
-  reconnectDevice, startRecovery, stopRecovery, waitForIce,
-} from "./connection-status.js";
+import { timeoutSignal } from "./compat.js";
+import { connectionProblem, pairingEndpoint, pairingFingerprint, reconnectDevice, waitForIce } from "./connection-status.js";
 import { displayDeviceName, onAliasesChange } from "./aliases.js";
-import { connectDiscoveredDevice, desktopKey, initializeDesktop, reconnectNearby, rememberOwnerLink, setViewerActive } from "./host.js";
+import { connectDiscoveredDevice, desktopKey, initializeDesktop, rememberOwnerLink, setViewerActive } from "./host.js";
 import { logClient } from "./logs.js";
 import {
   attachClipboard, clipboardFocusGained, clipboardFocusLost, clipboardMessage,
@@ -19,9 +16,8 @@ import {
 } from "./audio.js";
 import { makeFullscreen } from "./fullscreen.js";
 import {
-  formatShortcutPair, isFullscreenToggleEvent, isMicToggleEvent, isReleaseInputEvent,
-  isSendSasEvent, isShortcutRecording, loadShortcuts, matchesShortcut,
-  onShortcutsChange, platformShortcuts, syncNativeSwitchShortcuts,
+  formatShortcutPair, isShortcutRecording, loadSwitchShortcuts,
+  matchesShortcut, onSwitchShortcutsChange, syncNativeSwitchShortcuts,
 } from "./shortcuts.js";
 import {
   clipboardModifier, isMacPCPair, loadCrossOSKeymap, loadCrossOSWheelInvert,
@@ -40,41 +36,24 @@ const presetOptions = [...document.querySelectorAll(".quality-opt[data-value]")]
 const connectButton = document.querySelector("#connect");
 const sessionBar = document.querySelector("#session-bar");
 const sessionTabs = document.querySelector("#session-tabs");
-const hudSwitcherSection = document.querySelector("#hud-switcher-section");
 const hudSwitcher = document.querySelector("#hud-switcher");
-const hudDeviceName = document.querySelector("#hud-device-name");
-const hudHostOs = document.querySelector("#hud-host-os");
-const hudStatusDot = document.querySelector("#hud-status-dot");
-const hudHotzone = document.querySelector("#hud-hotzone");
+const hudSwitcherSep = document.querySelector("#hud-switcher-sep");
 const errorMessage = document.querySelector("#error");
 const status = document.querySelector("#status");
 const remote = document.querySelector("#remote");
 const screen = document.querySelector("#screen");
 const screenStage = document.querySelector("#screen-stage");
+const virtualCursor = document.querySelector("#virtual-cursor");
 const loading = document.querySelector("#loading");
 const inputHint = document.querySelector("#input-hint");
+const shortcutSwitchDot = document.querySelector("#shortcut-switch-dot");
 const shortcutSwitch = document.querySelector("#shortcut-switch");
 const shortcutSwitchKeys = document.querySelector("#shortcut-switch-keys");
-const shortcutSwitchKeysPanel = document.querySelector("#shortcut-switch-keys-panel");
 const switchFeedback = document.querySelector("#switch-feedback");
 const shortcutMic = document.querySelector("#shortcut-mic");
-const shortcutMicRow = document.querySelector("#hud-sc-row-mic");
 const shortcutMicKeys = document.querySelector("#shortcut-mic-keys");
 const shortcutMicLabel = document.querySelector("#shortcut-mic-label");
-const shortcutReleaseRow = document.querySelector("#hud-sc-row-release");
-const shortcutReleaseKeys = document.querySelector("#shortcut-release-keys");
-const shortcutSasRow = document.querySelector("#hud-sc-row-sas");
-const shortcutSasKeys = document.querySelector("#shortcut-sas-keys");
-const shortcutClipRow = document.querySelector("#shortcut-clip");
 const shortcutClipKeys = document.querySelector("#shortcut-clip-keys");
-const shortcutClipLabel = document.querySelector("#shortcut-clip-label");
-const shortcutFullscreen = document.querySelector("#shortcut-fullscreen");
-const shortcutFullscreenKeys = document.querySelector("#shortcut-fullscreen-keys");
-const hudShortcutsToggle = document.querySelector("#hud-shortcuts-toggle");
-const hudShortcutsPanel = document.querySelector("#hud-shortcuts-panel");
-const hudOpenShortcutSettings = document.querySelector("#hud-open-shortcut-settings");
-const hudHomeBtn = document.querySelector("#hud-home-btn");
-const hudDisconnectBtn = document.querySelector("#hud-disconnect-btn");
 const stats = document.querySelector("#stats");
 const streamTelemetry = document.querySelector("#stream-telemetry");
 const remoteHud = document.querySelector("#remote-hud");
@@ -87,7 +66,6 @@ const hudSendSas = document.querySelector("#hud-send-sas");
 const PRESET_NAMES = {
   auto: "自动（推荐）",
   quality: "原画优先",
-  qhd: "超清 2.5K",
   wired: "高清流畅",
   balanced: "均衡",
   wifi: "流畅省资源",
@@ -95,7 +73,6 @@ const PRESET_NAMES = {
 const PRESET_SHORT = {
   auto: "自动",
   quality: "原画",
-  qhd: "2.5K",
   wired: "高清",
   balanced: "均衡",
   wifi: "省流",
@@ -105,99 +82,38 @@ const RECONNECT_KEY = "linzhuo.autoReconnect.v1";
 const sessions = new Map(); // key -> session
 let active = null; // currently visible remote session (null = home device list)
 let pendingReconnects = loadSavedReconnects();
-let lastDiscoveredDevices = [];
-let reconnectRetryTimer = 0;
-let viewerShortcuts = loadShortcuts();
+let switchShortcuts = loadSwitchShortcuts();
 let switchToastTimer = 0;
 let captured = false;
-let cursorHidden = false;
-let fullscreenFocusGuardUntil = 0;
-let focusGuardTimer = 0;
-const MOVE_INTERVAL_MS = 2;
 let telemetryVisible = false;
 let moveTimer = 0;
-let moveFrame = 0;
 let lastMoveSent = 0;
 let pendingMove = null;
 let dragPointer = null;
 let touchMode = "left";
+let pointerStyle = "touch";
 let touchButtons = 1;
 let scrollGesture = null;
+let viewportZoom = 1;
+let viewportPanX = 0;
+let viewportPanY = 0;
+let trackpadPos = { x: 0.5, y: 0.5 };
+let trackpadGesture = null;
+let lastTrackpadTapAt = 0;
+let cursorPulseTimer = 0;
+const activeTouches = new Map();
+let twoFinger = null;
+const stickyModifiers = new Map(); // code -> "once" | "locked"
 const pressedKeys = new Set();
 const mappedKeys = new Map(); // physical DOM code -> sent remote code
 const pressedButtons = new Set();
 const physicalControls = new Set();
 const physicalMetas = new Set();
 const physicalAlts = new Set();
-const physicalShifts = new Set();
 const controlKeys = new Set(["ControlLeft", "ControlRight"]);
 const metaKeys = new Set(["MetaLeft", "MetaRight"]);
 const altKeys = new Set(["AltLeft", "AltRight"]);
-const shiftKeys = new Set(["ShiftLeft", "ShiftRight"]);
 const remoteModifierCodes = ["ControlLeft", "ControlRight", "MetaLeft", "MetaRight"];
-let synthShift = false;
-let lastFallbackCode = "";
-
-const KEY_TO_CODE_FALLBACK = Object.freeze({
-  "/": "Slash", "?": "Slash", "？": "Slash", "、": "Slash",
-  ",": "Comma", "<": "Comma", "，": "Comma", "《": "Comma",
-  ".": "Period", ">": "Period", "。": "Period", "》": "Period",
-  ";": "Semicolon", ":": "Semicolon", "；": "Semicolon", "：": "Semicolon",
-  "'": "Quote", "\"": "Quote", "‘": "Quote", "’": "Quote", "“": "Quote", "”": "Quote",
-  "[": "BracketLeft", "{": "BracketLeft", "【": "BracketLeft", "｛": "BracketLeft",
-  "]": "BracketRight", "}": "BracketRight", "】": "BracketRight", "｝": "BracketRight",
-  "\\": "Backslash", "|": "Backslash", "｜": "Backslash",
-  "-": "Minus", "_": "Minus", "——": "Minus",
-  "=": "Equal", "+": "Equal",
-  "`": "Backquote", "~": "Backquote", "～": "Backquote",
-  "!": "Digit1", "！": "Digit1", "@": "Digit2", "#": "Digit3",
-  "$": "Digit4", "￥": "Digit4", "%": "Digit5", "^": "Digit6", "……": "Digit6",
-  "&": "Digit7", "*": "Digit8", "(": "Digit9", "（": "Digit9", ")": "Digit0", "）": "Digit0",
-  " ": "Space", Enter: "Enter", Tab: "Tab", Backspace: "Backspace", Escape: "Escape",
-});
-
-const KEYCODE_TO_CODE_FALLBACK = Object.freeze({
-  8: "Backspace", 9: "Tab", 13: "Enter", 16: "ShiftLeft", 17: "ControlLeft", 18: "AltLeft",
-  27: "Escape", 32: "Space", 37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown",
-  186: "Semicolon", 187: "Equal", 188: "Comma", 189: "Minus", 190: "Period",
-  191: "Slash", 192: "Backquote", 219: "BracketLeft", 220: "Backslash", 221: "BracketRight", 222: "Quote",
-});
-
-const SHIFTED_SYMBOL_KEYS = new Set([
-  "~", "!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+", "{", "}", "|", ":", "\"", "<", ">", "?",
-  "～", "！", "￥", "……", "（", "）", "——", "｛", "｝", "｜", "：", "“", "”", "《", "》", "？",
-]);
-
-function resolveEventCode(event) {
-  if (event?.code && event.code !== "Unidentified") {
-    return event.code;
-  }
-  const key = event?.key;
-  if (typeof key === "string" && key) {
-    if (hasOwn(KEY_TO_CODE_FALLBACK, key)) {
-      return KEY_TO_CODE_FALLBACK[key];
-    }
-    if (/^[a-zA-Z]$/.test(key)) {
-      return "Key" + key.toUpperCase();
-    }
-    if (/^[0-9]$/.test(key)) {
-      return "Digit" + key;
-    }
-  }
-  const kc = event?.keyCode;
-  if (Number.isInteger(kc)) {
-    if (hasOwn(KEYCODE_TO_CODE_FALLBACK, kc)) {
-      return KEYCODE_TO_CODE_FALLBACK[kc];
-    }
-    if (kc >= 65 && kc <= 90) {
-      return "Key" + String.fromCharCode(kc);
-    }
-    if (kc >= 48 && kc <= 57) {
-      return "Digit" + String.fromCharCode(kc);
-    }
-  }
-  return "";
-}
 let crossOSKeymap = loadCrossOSKeymap();
 let crossOSWheelInvert = loadCrossOSWheelInvert();
 let altTabSwitched = false;
@@ -219,13 +135,15 @@ window.addEventListener("unhandledrejection", (ev) => {
   const detail = reason instanceof Error ? (reason.stack || reason.message) : String(reason || "unhandled rejection");
   logClient("js-error", String(detail).slice(0, 400), "", "error");
 });
+if (localOS === "darwin" && shortcutMicKeys) {
+  shortcutMicKeys.textContent = "Ctrl+Option+M";
+}
 
 const fullscreen = makeFullscreen({
   canCapture: canView,
   capture: captureInput,
   release: releaseInput,
   onError: (message) => showStatus(message, Boolean(active?.hasFrame)),
-  onLog: (message) => logClient("fullscreen", message, active?.name || ""),
 });
 
 function loadSavedReconnects() {
@@ -288,13 +206,6 @@ function saveSessionsForAutoReconnect() {
   }
 }
 
-function prepareForUpdateRestart() {
-  saveSessionsForAutoReconnect();
-  for (const session of [...sessions.values()]) {
-    endSession(session, "", false);
-  }
-}
-
 function queueHostUpdatingReconnect(session, nextVersion, customMessage) {
   session.updating = true;
   const label = nextVersion ? `v${nextVersion}` : "新版本";
@@ -329,12 +240,7 @@ function queueHostUpdatingReconnect(session, nextVersion, customMessage) {
 
 function processPendingReconnects(discovered) {
   if (window.linzhuoPhoneHost?.nearby) return;
-  if (Array.isArray(discovered)) {
-    lastDiscoveredDevices = discovered;
-  }
   if (pendingReconnects.length === 0) {
-    clearTimeout(reconnectRetryTimer);
-    reconnectRetryTimer = 0;
     return;
   }
   const now = Date.now();
@@ -347,7 +253,7 @@ function processPendingReconnects(discovered) {
     if (entry.trying) {
       continue;
     }
-    const dev = reconnectDevice(entry, lastDiscoveredDevices);
+    const dev = reconnectDevice(entry, discovered);
     if (!dev || sessions.has(dev.id)) {
       continue;
     }
@@ -363,34 +269,14 @@ function processPendingReconnects(discovered) {
         persistPendingReconnects();
       } else {
         entry.trying = false;
-        if (entry.expiresAt > Date.now() && !reconnectRetryTimer) {
-          reconnectRetryTimer = setTimeout(() => {
-            reconnectRetryTimer = 0;
-            processPendingReconnects(lastDiscoveredDevices);
-          }, 2500);
-        }
       }
     })();
   }
 }
 
-function hostOSLabel(os) {
-  switch ((os || "").toLowerCase()) {
-    case "windows": return "Windows";
-    case "darwin": return "macOS";
-    case "linux": return "Linux";
-    case "android": return "Android";
-    case "harmonyos": return "鸿蒙";
-    default: return "";
-  }
-}
-
 function showStatus(label, live = false) {
   status.textContent = label;
-  status.dataset.live = String(Boolean(live));
-  if (hudStatusDot) {
-    hudStatusDot.dataset.live = String(Boolean(live));
-  }
+  status.dataset.live = String(live);
 }
 
 function renderMicHint() {
@@ -399,85 +285,32 @@ function renderMicHint() {
   }
   const on = voiceInputEnabled();
   const live = Boolean(active && isMicActive(active));
-  shortcutMicLabel.textContent = on ? (live ? "通话中" : "待命") : "已关";
+  shortcutMicLabel.textContent = on ? (live ? "麦克风 开" : "麦克风 开·未就绪") : "麦克风 关";
   shortcutMic.dataset.on = String(on);
   shortcutMic.dataset.live = String(live);
-  if (hudHotzone) {
-    if (live) {
-      hudHotzone.dataset.micLive = "true";
-    } else {
-      delete hudHotzone.dataset.micLive;
-    }
-  }
-}
-
-function syncPlatformShortcutHints() {
-  const keys = platformShortcuts(localOS, viewerShortcuts);
-  if (shortcutFullscreenKeys) {
-    shortcutFullscreenKeys.textContent = keys.fullscreen;
-  }
-  if (shortcutFullscreen) {
-    shortcutFullscreen.title = keys.fullscreenTitle;
-  }
-  if (shortcutReleaseKeys) {
-    shortcutReleaseKeys.textContent = keys.release;
-  }
-  if (shortcutMicKeys) {
-    shortcutMicKeys.textContent = keys.mic;
-  }
-  if (shortcutSasKeys) {
-    shortcutSasKeys.textContent = keys.sas;
-  }
-  const switchPair = formatShortcutPair(viewerShortcuts.prev, viewerShortcuts.next, localOS);
-  if (shortcutSwitchKeys) {
-    shortcutSwitchKeys.textContent = switchPair;
-  }
-  if (shortcutSwitchKeysPanel) {
-    shortcutSwitchKeysPanel.textContent = switchPair;
-  }
 }
 
 function renderCapabilityHints(session) {
-  const keys = platformShortcuts(localOS, viewerShortcuts);
-  syncPlatformShortcutHints();
   const viewOnly = session.inputSupported === false;
   remote.dataset.viewOnly = String(viewOnly);
-  if (hudDeviceName) {
-    hudDeviceName.textContent = session.name || "远程设备";
-  }
-  if (hudHostOs) {
-    const osTag = hostOSLabel(session.hostOS);
-    hudHostOs.textContent = osTag;
-    hudHostOs.hidden = !osTag;
-  }
-  const showSas = !viewOnly && Boolean(session.serviceMode);
-  hudSendSas.hidden = !showSas;
-  hudSendSas.title = keys.sasTitle;
-  if (shortcutSasRow) {
-    shortcutSasRow.hidden = !showSas;
-  }
-  if (shortcutReleaseRow) {
-    shortcutReleaseRow.hidden = viewOnly;
-  }
+  hudSendSas.hidden = viewOnly || (!session.serviceMode && session.hostOS !== "windows");
+  hudSendSas.title = session.serviceMode
+    ? "向 Windows 发送 Ctrl+Alt+Del（Ctrl+Alt+End）"
+    : "查看如何在被控 Windows 上开启锁屏登录";
   const clipboard = !viewOnly && session.clipboardSupported === true;
   remote.dataset.textInput = String(clipboard);
   const copyModifier = clipboardModifier(localOS, session.hostOS, crossOSKeymap);
-  if (shortcutClipKeys) {
-    shortcutClipKeys.textContent = (copyModifier === "ctrlKey" ? "Ctrl" : metaKeyLabel(localOS)) + "+C/V";
-  }
-  if (shortcutClipRow) {
-    shortcutClipRow.hidden = !clipboard;
-  }
-  if (shortcutClipLabel) {
-    shortcutClipLabel.textContent =
-      session.clipboardFilesSupported && desktopKey ? "剪贴板与文件" : "文本剪贴板";
-  }
-  const micUnavailable = phoneViewer() || ((viewOnly || session.hostOS === "linux") && !session.micSupported);
+  shortcutClipKeys.textContent = (copyModifier === "ctrlKey" ? "Ctrl" : metaKeyLabel(localOS)) + "+C/V";
+  document.querySelector("#shortcut-clip").hidden = !clipboard;
+  document.querySelector("#shortcut-clip-dot").hidden = !clipboard;
+  document.querySelector("#shortcut-clip-label").textContent =
+    session.clipboardFilesSupported && desktopKey ? "剪贴板与文件" : "文本剪贴板";
+  const micUnavailable = mobileViewer() || ((viewOnly || session.hostOS === "linux") && !session.micSupported);
   shortcutMic.hidden = micUnavailable;
-  if (shortcutMicRow) {
-    shortcutMicRow.hidden = micUnavailable;
-  }
+  document.querySelector("#shortcut-mic-dot").hidden = micUnavailable;
   updateInputHint();
+  syncVirtualCursor();
+  emitSessionChange();
 }
 
 function refreshSessionStatus(session) {
@@ -507,71 +340,22 @@ function setNativeKeyboardHook(enabled) {
   }
 }
 
-const REMOTE_CURSOR_SHAPES = new Set([
-  "default", "pointer", "text", "wait", "progress", "crosshair", "move",
-  "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "n-resize",
-  "not-allowed", "help", "none",
-]);
-
-function normalizeRemoteCursor(message) {
-  const shape = typeof message?.shape === "string" ? message.shape : "";
-  if (shape === "custom") {
-    const data = typeof message?.data === "string" ? message.data : "";
-    if (/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data) && data.length <= 36000) {
-      const hotX = Math.min(64, Math.max(0, Math.round(Number(message.hotX) || 0)));
-      const hotY = Math.min(64, Math.max(0, Math.round(Number(message.hotY) || 0)));
-      return { shape: "custom", data, hotX, hotY };
-    }
-    return { shape: "default" };
-  }
-  return { shape: REMOTE_CURSOR_SHAPES.has(shape) ? shape : "default" };
-}
-
-function applyRemoteCursor(session) {
-  const pic = session?.picture;
-  if (!pic) {
-    return;
-  }
-  if (!session.localCursorSupported || session !== active || !captured || session.telemetryWarn) {
-    delete pic.dataset.remoteCursor;
-    pic.style.cursor = "";
-    return;
-  }
-  const cur = session.remoteCursor || { shape: "default" };
-  if (cur.shape === "custom" && cur.data) {
-    delete pic.dataset.remoteCursor;
-    pic.style.cursor = `url("${cur.data}") ${cur.hotX} ${cur.hotY}, default`;
-  } else {
-    pic.style.cursor = "";
-    pic.dataset.remoteCursor = REMOTE_CURSOR_SHAPES.has(cur.shape) ? cur.shape : "default";
-  }
-}
-
-function setCursorHidden(hidden) {
-  const useLocal = Boolean(active?.localCursorSupported);
-  cursorHidden = Boolean(!useLocal && hidden && captured && !active?.telemetryWarn);
-  screen.dataset.hideCursor = String(cursorHidden);
-  if (active?.picture) {
-    active.picture.dataset.hideCursor = String(cursorHidden);
-  }
-  if (active) {
-    applyRemoteCursor(active);
-  }
-}
-
 function updateInputHint() {
   screen.dataset.captured = String(captured);
   if (active?.picture) {
     active.picture.dataset.captured = String(captured);
   }
-  setCursorHidden(cursorHidden);
   if (!inputHint) {
     return;
   }
-  const viewOnly = active?.inputSupported === false;
-  inputHint.hidden = !viewOnly;
-  if (viewOnly) {
+  if (active?.inputSupported === false) {
     inputHint.textContent = "仅观看";
+  } else if (captured) {
+    const key = document.createElement("kbd");
+    key.textContent = "F8";
+    inputHint.replaceChildren(key, " 释放键鼠");
+  } else {
+    inputHint.textContent = "点击画面操作键鼠";
   }
 }
 
@@ -584,17 +368,11 @@ function syncTelemetry(session) {
   streamTelemetry.hidden = !telemetryVisible || !session?.telemetryText;
 }
 
-function captureInput({ deferCursorHide = false } = {}) {
+function captureInput() {
   if (canCapture()) {
     const wasCaptured = captured;
-    clearTimeout(focusGuardTimer);
-    focusGuardTimer = 0;
     screen.focus({ preventScroll: true });
     captured = true;
-    if (deferCursorHide) {
-      fullscreenFocusGuardUntil = performance.now() + 450;
-    }
-    cursorHidden = !deferCursorHide;
     if (!wasCaptured) {
       clipboardFocusGained();
     }
@@ -621,6 +399,7 @@ function sizePicture() {
   const scale = Math.min(width / videoWidth, height / videoHeight);
   active.picture.style.width = videoWidth * scale + "px";
   active.picture.style.height = videoHeight * scale + "px";
+  applyViewportTransform(false);
 }
 
 function markFrameReady(session) {
@@ -634,7 +413,6 @@ function markFrameReady(session) {
     session.hasFrame = true;
     delete session.picture.dataset.waiting;
     enableInputWhenReady(session);
-    syncSessionVisibility();
   } else if (active === session) {
     sizePicture();
   }
@@ -697,20 +475,18 @@ function renderSessionTabs() {
   }
   sessionTabs.replaceChildren(tabFrag);
 
-  // Sidebar quick switcher when 2+ PCs are connected
+  // Fullscreen / HUD quick switcher when 2+ PCs are connected
   const showSwitcher = list.length >= 2;
-  if (hudSwitcherSection) {
-    hudSwitcherSection.hidden = !showSwitcher;
+  hudSwitcher.hidden = !showSwitcher;
+  hudSwitcherSep.hidden = !showSwitcher;
+  if (shortcutSwitchDot) {
+    shortcutSwitchDot.hidden = !showSwitcher;
   }
   if (shortcutSwitch) {
     shortcutSwitch.hidden = !showSwitcher;
   }
-  const switchPair = formatShortcutPair(viewerShortcuts.prev, viewerShortcuts.next, localOS);
   if (shortcutSwitchKeys) {
-    shortcutSwitchKeys.textContent = switchPair;
-  }
-  if (shortcutSwitchKeysPanel) {
-    shortcutSwitchKeysPanel.textContent = switchPair;
+    shortcutSwitchKeys.textContent = formatShortcutPair(switchShortcuts.prev, switchShortcuts.next);
   }
   if (showSwitcher) {
     const hudFrag = new DocumentFragment();
@@ -730,29 +506,6 @@ function renderSessionTabs() {
   }
 }
 
-function syncHudMenuOpenState() {
-  if (!remoteHud) {
-    return;
-  }
-  const qualityOpen = Boolean(hudQualityPopover && !hudQualityPopover.hidden);
-  const shortcutsOpen = Boolean(hudShortcutsPanel && !hudShortcutsPanel.hidden);
-  if (qualityOpen || shortcutsOpen) {
-    remoteHud.dataset.menuOpen = "true";
-  } else {
-    delete remoteHud.dataset.menuOpen;
-    fullscreen.notifyMenuClosed();
-  }
-}
-
-function setShortcutsPanelOpen(open) {
-  if (!hudShortcutsPanel || !hudShortcutsToggle) {
-    return;
-  }
-  hudShortcutsPanel.hidden = !open;
-  hudShortcutsToggle.setAttribute("aria-expanded", String(open));
-  syncHudMenuOpenState();
-}
-
 function normalizePresetKey(preset) {
   if (preset === "auto-wifi") {
     return "auto";
@@ -766,7 +519,13 @@ function setQualityMenuOpen(open) {
   }
   hudQualityPopover.hidden = !open;
   hudQualityBtn.setAttribute("aria-expanded", String(open));
-  syncHudMenuOpenState();
+  if (remoteHud) {
+    if (open) {
+      remoteHud.dataset.menuOpen = "true";
+    } else {
+      delete remoteHud.dataset.menuOpen;
+    }
+  }
 }
 
 function renderQualityHud(session) {
@@ -774,12 +533,8 @@ function renderQualityHud(session) {
     return;
   }
   const key = normalizePresetKey(session?.preset);
-  const perfAdapted = (session?.perfLevel || 0) > 0;
-  const bitrateAdapted = (session?.bitrateLevel || 0) > 0;
-  const adapted = key === "auto" && Boolean(perfAdapted || bitrateAdapted);
-  hudQualityLabel.textContent = adapted
-    ? (perfAdapted ? "自动·稳帧" : "自动·省流")
-    : (PRESET_SHORT[key] || "自动");
+  const adapted = key === "auto" && Boolean((session?.bitrateLevel || 0) > 0 || (session?.perfLevel || 0) > 0);
+  hudQualityLabel.textContent = adapted ? "自动·调节中" : (PRESET_SHORT[key] || "自动");
   hudQualityBtn.dataset.adapted = String(adapted);
   for (const opt of hudQualityOptions) {
     opt.setAttribute("aria-checked", String(opt.dataset.preset === key));
@@ -821,7 +576,7 @@ function applyLiveQuality(preset) {
     showSwitchToast("对方版本低于 v0.6.0，请先同步升级后使用在线画质切换", true);
     return;
   }
-  const wirePreset = chosen === "auto" && active.viewerLink === "wifi" ? "auto-wifi" : chosen;
+  const wirePreset = chosen === "auto" && isConstrainedLink(active.viewerLink) ? "auto-wifi" : chosen;
   if (!send(active.control, { type: "quality-set", preset: wirePreset })) {
     showSwitchToast("发送画质切换指令失败", true);
     return;
@@ -837,11 +592,12 @@ function applyLiveQuality(preset) {
 
 function showHome(message = "") {
   setQualityMenuOpen(false);
-  setShortcutsPanelOpen(false);
   if (fullscreen.active) {
     void fullscreen.leave();
   }
   releaseInput();
+  resetViewportZoom(true);
+  clearStickyModifiers();
   if (active?.picture) {
     active.picture.hidden = true;
   }
@@ -858,94 +614,47 @@ function showHome(message = "") {
   }
   syncSessionVisibility();
   renderSessionTabs();
+  syncVirtualCursor();
+  emitSessionChange();
 }
 
-const BG_PAUSE_DELAY_MS = 30000;
-const BG_QUICK_PAUSE_MS = 15000;
-const BG_TAB_SWITCH_PAUSE_MS = 180000;
-const BG_NATIVE_LIMIT_MS = 8000;
-
-function applyLowLatencyReceiverHints(receiver) {
-  if (!receiver) {
-    return;
-  }
-  try {
-    if ("playoutDelayHint" in receiver) {
-      receiver.playoutDelayHint = 0;
-    }
-    if ("jitterBufferTarget" in receiver) {
-      receiver.jitterBufferTarget = 0;
-    }
-  } catch {
-    // Ignore unsupported low-latency receiver hints.
-  }
-}
+const BG_PAUSE_DELAY_MS = 8000;
 
 function syncSessionVisibility() {
   const pageHidden = document.visibilityState === "hidden";
   for (const s of sessions.values()) {
     const shouldBeHidden = s !== active || remote.hidden || pageHidden;
-    const viewingOtherSession = !pageHidden && !remote.hidden && active !== null && active !== s;
     if (!shouldBeHidden) {
-      clearTimeout(s.bgStandbyTimer);
-      clearTimeout(s.bgPauseTimer);
-      s.bgStandbyTimer = s.bgPauseTimer = 0;
-      s.bgTabHold = false;
-      if ((s.bgPaused || s.bgStandby) && s.recoveryTimer == null &&
-          send(s.control, { type: "visibility", hidden: false })) {
-        if (s.bgPaused) logClient("visibility", "resumed after background pause", s.name);
-        s.bgPaused = s.bgStandby = false;
-        applyLowLatencyReceiverHints(s.videoReceiver);
-        applyLowLatencyReceiverHints(s.audioReceiver);
+      if (s.bgPauseTimer) {
+        clearTimeout(s.bgPauseTimer);
+        s.bgPauseTimer = 0;
+      }
+      if (s.bgPaused) {
+        s.bgPaused = false;
+        send(s.control, { type: "visibility", hidden: false });
       }
       if (s.video?.paused && s.stream) {
         void s.video.play().catch(() => {});
       }
-    } else if (s.hasFrame && s.backgroundPauseSupported && !s.bgPaused &&
-        s.recoveryTimer == null && s.control?.readyState === "open") {
-      if (s.bgPauseTimer && !(s.bgTabHold && !viewingOtherSession)) {
-        continue;
-      }
-      clearTimeout(s.bgPauseTimer);
-      s.bgPauseTimer = 0;
-      const stillHidden = () => sessions.get(s.key) === s && s.recoveryTimer == null &&
-        (s !== active || remote.hidden || document.visibilityState === "hidden");
-      const standby = () => {
-        s.bgStandbyTimer = 0;
-        if (stillHidden() && !s.bgPaused && !s.bgStandby) {
-          s.bgStandby = send(s.control, { type: "visibility", hidden: true, standby: true });
-        }
-      };
-      // Only negotiated peers understand standby. Older hosts would interpret
-      // hidden:true alone as an immediate pause and tear down their encoder.
-      const quickPause = s.backgroundMode === "quick-pause";
-      if (!s.bgStandby && !s.bgStandbyTimer) {
-        if (quickPause) {
-          standby(); // Freeze adaptation, but never restart FFmpeg on quick tab switches.
-        } else if (s.backgroundMode === "native-fps") {
-          s.bgStandbyTimer = setTimeout(standby, BG_NATIVE_LIMIT_MS);
-        }
-      }
-      const pauseDelay = viewingOtherSession && (quickPause || s.backgroundMode === "native-fps")
-        ? BG_TAB_SWITCH_PAUSE_MS
-        : (quickPause ? BG_QUICK_PAUSE_MS : BG_PAUSE_DELAY_MS);
-      s.bgTabHold = Boolean(viewingOtherSession && pauseDelay === BG_TAB_SWITCH_PAUSE_MS);
+    } else if (s.backgroundPauseSupported && !s.bgPaused && !s.bgPauseTimer && s.control?.readyState === "open") {
       s.bgPauseTimer = setTimeout(() => {
         s.bgPauseTimer = 0;
-        s.bgTabHold = false;
-        if (stillHidden() && !s.bgPaused && send(s.control, { type: "visibility", hidden: true })) {
-          s.bgPaused = true;
-          logClient("visibility", "paused capture while hidden/minimized", s.name);
+        if (!sessions.has(s.key)) {
+          return;
         }
-      }, pauseDelay);
+        const stillHidden = s !== active || remote.hidden || document.visibilityState === "hidden";
+        if (stillHidden && !s.bgPaused && s.control?.readyState === "open") {
+          s.bgPaused = true;
+          s.prevStats = null;
+          send(s.control, { type: "visibility", hidden: true });
+        }
+      }, BG_PAUSE_DELAY_MS);
     }
   }
 }
 
 function activateSession(session) {
-  const wasRemoteHidden = remote.hidden;
   setQualityMenuOpen(false);
-  setShortcutsPanelOpen(false);
   if (!session || !sessions.has(session.key)) {
     return;
   }
@@ -954,6 +663,8 @@ function activateSession(session) {
     return;
   }
   releaseInput();
+  resetViewportZoom(true);
+  clearStickyModifiers();
   for (const s of sessions.values()) {
     if (s === session) {
       s.picture.hidden = false;
@@ -990,9 +701,6 @@ function activateSession(session) {
   sizePicture();
   syncSessionVisibility();
   renderSessionTabs();
-  if (wasRemoteHidden && !fullscreen.active) {
-    fullscreen.revealHud(3000);
-  }
   if (canCapture() && document.hasFocus()) {
     captureInput();
   }
@@ -1027,9 +735,8 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
     attachInbox(null);
   }
   clearTimeout(session.setupTimer);
-  stopRecovery(session);
+  clearTimeout(session.recoveryTimer);
   clearTimeout(session.bgPauseTimer);
-  clearTimeout(session.bgStandbyTimer);
   clearInterval(session.statsTimer);
   session.abort.abort();
   session.peer.close();
@@ -1076,17 +783,8 @@ export function disconnectActiveSession() {
   return true;
 }
 
-function endInterruptedSession(session, message) {
-  if (sessions.get(session.key) !== session) return;
-  const target = desktopKey && !phoneViewer() && active === session && sessions.size === 1
-    ? manualReconnectTarget(session) : null;
-  endSession(session, message);
-  if (target) offerManualReconnect(errorMessage, target, reconnectNearby);
-}
-
 function enableInputWhenReady(session) {
-  if (sessions.get(session.key) !== session || session.recoveryTimer != null ||
-      !session.hasFrame || session.control.readyState !== "open") {
+  if (sessions.get(session.key) !== session || !session.hasFrame || session.control.readyState !== "open") {
     return;
   }
   clearTimeout(session.setupTimer);
@@ -1109,6 +807,8 @@ function enableInputWhenReady(session) {
     if (!captured && document.hasFocus()) {
       captureInput();
     }
+    syncVirtualCursor();
+    emitSessionChange();
   }
 }
 
@@ -1214,11 +914,6 @@ async function updateStats(session) {
 
   const proto = (localCand?.protocol || "udp").toUpperCase();
   const rttMs = Number.isFinite(pair?.currentRoundTripTime) ? Math.round(pair.currentRoundTripTime * 1000) : -1;
-  if (session.audioReceiver && audioJbMs >= 80 && rttMs >= 0 && rttMs <= 25 &&
-      (!session.lastAudioHintAt || now - session.lastAudioHintAt >= 10000)) {
-    session.lastAudioHintAt = now;
-    applyLowLatencyReceiverHints(session.audioReceiver);
-  }
   const res = session.video.videoWidth && session.video.videoHeight
     ? `${session.video.videoWidth}×${session.video.videoHeight}`
     : "等待画面";
@@ -1282,15 +977,6 @@ async function updateStats(session) {
         dropped: dropped > (prev.framesDropped ?? dropped),
         stalled: Boolean(stalled || freezes > (prev.freezeCount ?? freezes)),
       });
-    }
-    if (stalled) {
-      if (cursorHidden) {
-        setCursorHidden(false);
-      } else if (session.localCursorSupported) {
-        applyRemoteCursor(session);
-      }
-    } else if (session.localCursorSupported) {
-      applyRemoteCursor(session);
     }
   }
 
@@ -1356,10 +1042,9 @@ function monitorSession(session) {
       return;
     }
     logClient("webrtc", `connectionState=${session.peer.connectionState} ice=${session.peer.iceConnectionState}`, session.name);
+    clearTimeout(session.recoveryTimer);
     switch (session.peer.connectionState) {
       case "connected":
-        stopRecovery(session);
-        syncSessionVisibility();
         enterSetupStage(session, "media", "WebRTC 已连通，等待远程画面");
         if (session.hasFrame) {
           session.statusLabel = isMicActive(session) ? "已连接 · 语音已通" : "已连接";
@@ -1379,10 +1064,9 @@ function monitorSession(session) {
       case "disconnected":
         if (active === session) {
           releaseInput();
-          showStatus("连接中断，等待恢复（最多 5 秒）");
+          showStatus("连接中断，等待恢复");
         }
-        session.lastControlSequence = 0;
-        session.statusLabel = "连接中断，等待恢复（最多 5 秒）";
+        session.statusLabel = "连接中断，等待恢复";
         session.statusLive = false;
         readyClipboard(session.control, false);
         updateAudio(session, { ready: false });
@@ -1390,13 +1074,13 @@ function monitorSession(session) {
           updateFiles(session, { ready: false });
           updateInbox(session, { ready: false });
         }
-        startRecovery(session, () => endInterruptedSession(session, `${session.name} 连接已中断`));
+        session.recoveryTimer = setTimeout(() => endSession(session, `${session.name} 连接已中断`), 5000);
         break;
       case "failed":
-        endInterruptedSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name}：${connectionProblem(session)}`);
+        endSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name}：${connectionProblem(session)}`);
         break;
       case "closed":
-        endInterruptedSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name} 远程连接已关闭`);
+        endSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name} 远程连接已关闭`);
         break;
     }
   });
@@ -1406,13 +1090,20 @@ function monitorSession(session) {
       return;
     }
     if (event.receiver) {
-      applyLowLatencyReceiverHints(event.receiver);
+      try {
+        if ("playoutDelayHint" in event.receiver) {
+          event.receiver.playoutDelayHint = 0;
+        }
+        if ("jitterBufferTarget" in event.receiver) {
+          event.receiver.jitterBufferTarget = 0;
+        }
+      } catch {
+        // Ignore unsupported low-latency receiver hints.
+      }
     }
     if (event.track.kind === "audio") {
-      session.audioReceiver = event.receiver || null;
       receiveAudio(session, event.track, event.receiver);
     } else if (event.track.kind === "video") {
-      session.videoReceiver = event.receiver || null;
       session.stream = new MediaStream([event.track]);
       session.video.srcObject = session.stream;
       void session.video.play().catch((err) => {
@@ -1428,7 +1119,7 @@ function monitorSession(session) {
   session.control.addEventListener("close", () => {
     logClient("webrtc", `control DataChannel closed updating=${Boolean(session.updating)}`, session.name, session.updating ? "info" : "warn");
     const problem = session.setupStage === "media" ? "WebRTC 控制通道在会话就绪前关闭。" : connectionProblem(session);
-    endInterruptedSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name}：${problem}`);
+    endSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name}：${problem}`);
   });
   session.control.addEventListener("message", (event) => {
     if (!sessions.has(session.key) || typeof event.data !== "string" || event.data.length > 60 * 1024) {
@@ -1470,31 +1161,10 @@ function monitorSession(session) {
         if (active === session) {
           renderQualityHud(session);
         }
-      } else if (message.type === "uipi-blocked" && typeof message.message === "string") {
-        const hint = message.message.trim();
-        if (hint) {
-          logClient("input", `UIPI blocked: ${hint}`, session.name, "warn");
-          if (active === session) {
-            showSwitchToast(hint, true, 8500);
-          }
-        }
-      } else if (message.type === "cursor") {
-        session.remoteCursor = normalizeRemoteCursor(message);
-        if (active === session) {
-          applyRemoteCursor(session);
-        }
-      } else if (message.type === "net-hint") {
-        const hint = typeof message.message === "string" ? message.message.trim() : "";
-        if (hint) {
-          logClient("adapt", `网络体检建议: ${hint}`, session.name);
-          if (active === session) {
-            showSwitchToast(hint, false, 8000);
-          }
-        }
       } else if (message.type === "capabilities" || message.type === "clipboard-result") {
         if (message.type === "capabilities") {
-          // The phone shell has a signaling bridge, with no desktop clipboard or file endpoints.
-          if (phoneViewer()) {
+          // Native mobile viewers lack desktop clipboard and file endpoints.
+          if (mobileViewer()) {
             message.files = false;
             message.fileReceive = false;
             message.clipboardAnchor = false;
@@ -1524,8 +1194,6 @@ function monitorSession(session) {
           session.liveQualitySupported = message.liveQuality === true;
           session.serviceMode = message.serviceMode === true;
           session.backgroundPauseSupported = message.backgroundPause === true;
-          session.backgroundMode = message.backgroundMode;
-          session.localCursorSupported = message.localCursor === true && !phoneViewer();
           session.positionedWheel = message.positionedWheel === true;
           session.filesSupported = message.files === true;
           session.fileReceiveSupported = message.fileReceive === true;
@@ -1569,6 +1237,10 @@ function linkLabel(link) {
     default:
       return "";
   }
+}
+
+function isConstrainedLink(link) {
+  return ["wifi", "vpn", "routed"].includes(link);
 }
 
 function linkSummary(session) {
@@ -1638,8 +1310,8 @@ async function connect(invite, preset, meta = {}) {
 
   const session = {
     key,
-    deviceId: meta.deviceId || "",
     fingerprint,
+    deviceId: meta.deviceId || fingerprint,
     mac: meta.mac || "",
     address: meta.address || "",
     preset: normalizePresetKey(preset),
@@ -1647,14 +1319,8 @@ async function connect(invite, preset, meta = {}) {
     liveQualitySupported: false,
     serviceMode: false,
     backgroundPauseSupported: false,
-    backgroundMode: "",
-    localCursorSupported: false,
-    remoteCursor: { shape: "default" },
-    bgStandby: false,
-    bgStandbyTimer: 0,
     bgPaused: false,
     bgPauseTimer: 0,
-    bgTabHold: false,
     bitrateLevel: 0,
     perfLevel: 0,
     rawName: deriveName(invite, meta.rawName || meta.name),
@@ -1698,10 +1364,9 @@ async function connect(invite, preset, meta = {}) {
 
   try {
     const transceiver = peer.addTransceiver("video", { direction: "recvonly" });
-    // The audio m-line is sendrecv without a track: the controller microphone
-    // is attached later with replaceTrack only when voice input is switched on,
-    // so connecting never opens (or switches modes on) the local audio device.
-    const audioTransceiver = peer.addTransceiver("audio", { direction: phoneViewer() ? "recvonly" : "sendrecv" });
+    // Native mobile viewers receive audio only. A desktop viewer adds its
+    // microphone track later when the user enables voice input.
+    const audioTransceiver = peer.addTransceiver("audio", { direction: mobileViewer() ? "recvonly" : "sendrecv" });
     updateAudio(session, { micSender: audioTransceiver.sender });
     const audioCaps = globalThis.RTCRtpSender?.getCapabilities?.("audio");
     if (audioCaps && audioTransceiver.setCodecPreferences) {
@@ -1742,7 +1407,7 @@ async function connect(invite, preset, meta = {}) {
     let requestedPreset = preset;
     if (preset === "auto") {
       await linkProbe;
-      requestedPreset = session.viewerLink === "wifi" ? "auto-wifi" : "auto";
+      requestedPreset = isConstrainedLink(session.viewerLink) ? "auto-wifi" : "auto";
     }
     const dpr = Math.max(1, Number(window.devicePixelRatio) || 1);
     const viewerWidth = Math.round((window.screen?.width || 0) * dpr);
@@ -1757,7 +1422,6 @@ async function connect(invite, preset, meta = {}) {
         offer: peer.localDescription,
         viewerWidth,
         viewerHeight,
-        localCursor: !phoneViewer(),
       }),
     });
     enterSetupStage(session, "signaling", `正在交换配对信令（${session.endpoint || "被控端"}）`);
@@ -1766,12 +1430,7 @@ async function connect(invite, preset, meta = {}) {
     if (response.status === 400 && (requestedPreset === "auto" || requestedPreset === "auto-wifi")) {
       // Backwards compatibility with <= v0.5.4 hosts that do not know "auto".
       logClient("connect", `host rejected preset=${requestedPreset} (400), retrying legacy preset`, session.name, "warn");
-      response = await postOffer(session.viewerLink === "wifi" ? "balanced" : "wired");
-      result = await response.json();
-    } else if (response.status === 400 && requestedPreset === "qhd") {
-      // Backwards compatibility with <= v0.9.6 hosts that do not know "qhd".
-      logClient("connect", "host rejected preset=qhd (400), retrying wired", session.name, "warn");
-      response = await postOffer("wired");
+      response = await postOffer(isConstrainedLink(session.viewerLink) ? "balanced" : "wired");
       result = await response.json();
     }
     if (!response.ok) {
@@ -1830,12 +1489,9 @@ function releaseChannelInput(channel, heldInput) {
 }
 
 function clearInputCapture() {
-  clearTimeout(focusGuardTimer);
-  focusGuardTimer = 0;
   discardMove();
   releasePointer();
   captured = false;
-  cursorHidden = false;
   clipboardFocusLost();
   setNativeKeyboardHook(false);
   pressedKeys.clear();
@@ -1844,9 +1500,6 @@ function clearInputCapture() {
   physicalControls.clear();
   physicalMetas.clear();
   physicalAlts.clear();
-  physicalShifts.clear();
-  synthShift = false;
-  lastFallbackCode = "";
   altTabSwitched = false;
   updateInputHint();
 }
@@ -1900,20 +1553,11 @@ function sendPosition(type, position, fields = {}, reliable = false) {
 function discardMove() {
   clearTimeout(moveTimer);
   moveTimer = 0;
-  if (moveFrame) {
-    cancelAnimationFrame(moveFrame);
-    moveFrame = 0;
-  }
   pendingMove = null;
 }
 
 function flushPendingMove() {
-  clearTimeout(moveTimer);
   moveTimer = 0;
-  if (moveFrame) {
-    cancelAnimationFrame(moveFrame);
-    moveFrame = 0;
-  }
   if (!pendingMove || !captured) {
     pendingMove = null;
     return;
@@ -1935,19 +1579,322 @@ function releasePointer() {
   const id = dragPointer;
   dragPointer = null;
   scrollGesture = null;
+  if (trackpadGesture?.longPressTimer) {
+    clearTimeout(trackpadGesture.longPressTimer);
+  }
+  trackpadGesture = null;
   if (id !== null && screen.hasPointerCapture(id)) {
     screen.releasePointerCapture(id);
   }
 }
 
-function phoneViewer() {
-  return document.body.dataset.platform === "android";
+function mobileViewer() {
+  const platform = document.body.dataset.platform;
+  return platform === "android" || platform === "harmony" || platform === "ios";
+}
+
+function isMobileTouchUi() {
+  return document.body.dataset.mobileUi === "true";
+}
+
+function emitSessionChange() {
+  window.dispatchEvent(new CustomEvent("linzhuo-session-change", { detail: getActiveSessionInfo() }));
+}
+
+export function getActiveSessionInfo() {
+  if (!active || remote.hidden) {
+    return {
+      active: false,
+      hostOS: "",
+      serviceMode: false,
+      inputSupported: false,
+      clipboardSupported: false,
+      audioSupported: false,
+      viewOnly: false,
+    };
+  }
+  const viewOnly = active.inputSupported === false;
+  return {
+    active: true,
+    hostOS: active.hostOS || "",
+    serviceMode: active.serviceMode === true,
+    inputSupported: !viewOnly,
+    clipboardSupported: !viewOnly && active.clipboardSupported === true,
+    audioSupported: active.hasFrame === true,
+    viewOnly,
+  };
+}
+
+function clampViewportPan(zoom, panX, panY) {
+  if (!active?.picture || zoom <= 1.001) {
+    return { x: 0, y: 0 };
+  }
+  const screenRect = screen.getBoundingClientRect();
+  const baseW = parseFloat(active.picture.style.width) || active.picture.offsetWidth || screenRect.width;
+  const baseH = parseFloat(active.picture.style.height) || active.picture.offsetHeight || screenRect.height;
+  const maxX = Math.max(0, (baseW * zoom - screenRect.width) / 2);
+  const maxY = Math.max(0, (baseH * zoom - screenRect.height) / 2);
+  return {
+    x: Math.min(maxX, Math.max(-maxX, panX)),
+    y: Math.min(maxY, Math.max(-maxY, panY)),
+  };
+}
+
+function applyViewportTransform(emit = true) {
+  if (active?.picture) {
+    if (viewportZoom <= 1.001) {
+      viewportZoom = 1;
+      viewportPanX = 0;
+      viewportPanY = 0;
+      active.picture.style.transform = "";
+    } else {
+      const clamped = clampViewportPan(viewportZoom, viewportPanX, viewportPanY);
+      viewportPanX = clamped.x;
+      viewportPanY = clamped.y;
+      active.picture.style.transform = `translate3d(${viewportPanX.toFixed(1)}px, ${viewportPanY.toFixed(1)}px, 0) scale(${viewportZoom.toFixed(4)})`;
+    }
+  }
+  syncVirtualCursor();
+  if (emit) {
+    window.dispatchEvent(new CustomEvent("linzhuo-viewport-change", { detail: { zoom: viewportZoom } }));
+  }
+}
+
+export function getViewportZoom() {
+  return viewportZoom;
+}
+
+export function resetViewportZoom(emit = true) {
+  viewportZoom = 1;
+  viewportPanX = 0;
+  viewportPanY = 0;
+  applyViewportTransform(emit);
+}
+
+export function setViewportZoom(nextZoom, clientX = null, clientY = null) {
+  if (!active?.picture) return 1;
+  const clampedZoom = Math.min(4, Math.max(1, Number(nextZoom) || 1));
+  if (clampedZoom <= 1.01) {
+    resetViewportZoom(true);
+    return 1;
+  }
+  const screenRect = screen.getBoundingClientRect();
+  const cx = screenRect.left + screenRect.width / 2;
+  const cy = screenRect.top + screenRect.height / 2;
+  const fx = clientX !== null ? clientX - cx : 0;
+  const fy = clientY !== null ? clientY - cy : 0;
+  const ratio = clampedZoom / viewportZoom;
+  viewportPanX = fx - (fx - viewportPanX) * ratio;
+  viewportPanY = fy - (fy - viewportPanY) * ratio;
+  viewportZoom = clampedZoom;
+  applyViewportTransform(true);
+  return viewportZoom;
+}
+
+export function panViewportBy(dx, dy) {
+  if (viewportZoom <= 1.001) return;
+  viewportPanX += dx;
+  viewportPanY += dy;
+  applyViewportTransform(false);
+}
+
+function syncVirtualCursor() {
+  if (!virtualCursor) return;
+  const visible = Boolean(
+    isMobileTouchUi() && pointerStyle === "trackpad" && active && !remote.hidden
+    && active.hasFrame && active.inputSupported !== false && active.picture
+  );
+  virtualCursor.hidden = !visible;
+  if (!visible) return;
+  const picRect = active.picture.getBoundingClientRect();
+  const scrRect = screen.getBoundingClientRect();
+  if (!picRect.width || !picRect.height) return;
+  const left = picRect.left - scrRect.left + trackpadPos.x * picRect.width;
+  const top = picRect.top - scrRect.top + trackpadPos.y * picRect.height;
+  virtualCursor.style.left = `${left.toFixed(1)}px`;
+  virtualCursor.style.top = `${top.toFixed(1)}px`;
+}
+
+function pulseVirtualCursor(kind) {
+  if (!virtualCursor || virtualCursor.hidden) return;
+  clearTimeout(cursorPulseTimer);
+  delete virtualCursor.dataset.pulse;
+  void virtualCursor.offsetWidth;
+  virtualCursor.dataset.pulse = kind;
+  cursorPulseTimer = setTimeout(() => { delete virtualCursor.dataset.pulse; }, 380);
+}
+
+function touchModeButtonMask() {
+  if (touchMode === "right") return 2;
+  if (touchMode === "middle") return 4;
+  return 1;
 }
 
 export function setTouchMode(mode) {
-  if (!["left", "right", "scroll"].includes(mode) || mode === touchMode) return;
+  if (!["left", "right", "middle", "scroll"].includes(mode) || mode === touchMode) return;
   if (captured) releaseInput();
   touchMode = mode;
+}
+
+export function getPointerStyle() {
+  return pointerStyle;
+}
+
+export function setPointerStyle(style) {
+  if (!["touch", "trackpad"].includes(style) || style === pointerStyle) return;
+  if (captured) releaseInput();
+  pointerStyle = style;
+  syncVirtualCursor();
+  window.dispatchEvent(new CustomEvent("linzhuo-pointer-style-change", { detail: { style } }));
+}
+
+function emitModifiersChange() {
+  window.dispatchEvent(new CustomEvent("linzhuo-modifiers-change", {
+    detail: Object.fromEntries(stickyModifiers.entries()),
+  }));
+}
+
+export function getStickyModifiers() {
+  return Object.fromEntries(stickyModifiers.entries());
+}
+
+export function setStickyModifier(code, mode) {
+  if (!["ControlLeft", "AltLeft", "ShiftLeft", "MetaLeft"].includes(code)) return;
+  if (!mode || mode === "off") {
+    stickyModifiers.delete(code);
+  } else if (mode === "once" || mode === "locked") {
+    stickyModifiers.set(code, mode);
+  }
+  emitModifiersChange();
+}
+
+export function clearStickyModifiers() {
+  if (!stickyModifiers.size) return;
+  stickyModifiers.clear();
+  emitModifiersChange();
+}
+
+function consumeOnceModifiers() {
+  let changed = false;
+  for (const [code, mode] of stickyModifiers.entries()) {
+    if (mode === "once") {
+      stickyModifiers.delete(code);
+      changed = true;
+    }
+  }
+  if (changed) emitModifiersChange();
+}
+
+function withStickyModifiers(fn, extraModifiers = []) {
+  if (!canCapture()) return false;
+  const activeMods = [];
+  for (const code of [...stickyModifiers.keys(), ...extraModifiers]) {
+    if (!activeMods.includes(code)) activeMods.push(code);
+  }
+  captureInput();
+  for (const mod of activeMods) {
+    if (!sendRemoteKey(active?.control, mod, true)) return false;
+  }
+  let ok = false;
+  try {
+    ok = Boolean(fn());
+  } finally {
+    for (let i = activeMods.length - 1; i >= 0; i--) {
+      sendRemoteKey(active?.control, activeMods[i], false);
+    }
+    consumeOnceModifiers();
+  }
+  return ok;
+}
+
+export function sendMobileKey(code, extraModifiers = []) {
+  if (!code || !canCapture()) return false;
+  return withStickyModifiers(() => (
+    sendRemoteKey(active?.control, code, true) && sendRemoteKey(active?.control, code, false)
+  ), extraModifiers);
+}
+
+const ASCII_KEY_MAP = (() => {
+  const map = new Map([
+    [" ", ["Space", false]],
+    ["\n", ["Enter", false]],
+    ["\t", ["Tab", false]],
+    ["-", ["Minus", false]], ["_", ["Minus", true]],
+    ["=", ["Equal", false]], ["+", ["Equal", true]],
+    ["[", ["BracketLeft", false]], ["{", ["BracketLeft", true]],
+    ["]", ["BracketRight", false]], ["}", ["BracketRight", true]],
+    ["\\", ["Backslash", false]], ["|", ["Backslash", true]],
+    [";", ["Semicolon", false]], [":", ["Semicolon", true]],
+    ["'", ["Quote", false]], ['"', ["Quote", true]],
+    ["`", ["Backquote", false]], ["~", ["Backquote", true]],
+    [",", ["Comma", false]], ["<", ["Comma", true]],
+    [".", ["Period", false]], [">", ["Period", true]],
+    ["/", ["Slash", false]], ["?", ["Slash", true]],
+  ]);
+  const shiftedDigits = ")!@#$%^&*(";
+  for (let d = 0; d <= 9; d++) {
+    map.set(String(d), [`Digit${d}`, false]);
+    map.set(shiftedDigits[d], [`Digit${d}`, true]);
+  }
+  for (let i = 0; i < 26; i++) {
+    const lower = String.fromCharCode(97 + i);
+    const upper = String.fromCharCode(65 + i);
+    map.set(lower, [`Key${upper}`, false]);
+    map.set(upper, [`Key${upper}`, true]);
+  }
+  return map;
+})();
+
+export function canTypeAsciiText(text) {
+  if (typeof text !== "string" || !text.length) return false;
+  for (const ch of text) {
+    if (!ASCII_KEY_MAP.has(ch)) return false;
+  }
+  return true;
+}
+
+export function typeAsciiText(text) {
+  if (!canCapture() || !canTypeAsciiText(text)) return false;
+  captureInput();
+  const heldSticky = [...stickyModifiers.keys()];
+  const hasStickyShift = heldSticky.includes("ShiftLeft");
+  for (const mod of heldSticky) {
+    if (!sendRemoteKey(active?.control, mod, true)) return false;
+  }
+  let ok = true;
+  try {
+    for (const ch of text) {
+      const [code, needShift] = ASCII_KEY_MAP.get(ch);
+      if (needShift && !hasStickyShift) {
+        if (!sendRemoteKey(active?.control, "ShiftLeft", true)) { ok = false; break; }
+      }
+      const tapped = sendRemoteKey(active?.control, code, true) && sendRemoteKey(active?.control, code, false);
+      if (needShift && !hasStickyShift) {
+        sendRemoteKey(active?.control, "ShiftLeft", false);
+      }
+      if (!tapped) { ok = false; break; }
+    }
+  } finally {
+    for (let i = heldSticky.length - 1; i >= 0; i--) {
+      sendRemoteKey(active?.control, heldSticky[i], false);
+    }
+    consumeOnceModifiers();
+  }
+  return ok;
+}
+
+export function triggerRemoteSas() {
+  if (!active) return false;
+  sendSas(active);
+  return true;
+}
+
+function sendTapButtonAt(buttonIndex, position) {
+  if (!canCapture() || !position) return false;
+  return withStickyModifiers(() => (
+    sendPosition("button", position, { button: buttonIndex, down: true }, true)
+    && sendPosition("button", position, { button: buttonIndex, down: false }, true)
+  ));
 }
 
 function synchronizeButtons(buttons, position) {
@@ -2005,10 +1952,6 @@ function pressPhysicalKey(code, allowRepeat = false) {
   if (altKeys.has(code)) {
     physicalAlts.add(code);
   }
-  if (shiftKeys.has(code)) {
-    physicalShifts.add(code);
-    synthShift = false;
-  }
   // Clipboard operations temporarily release the remote Ctrl/Cmd. The native
   // hook can consume a held Win key before the WebView sets event.metaKey.
   if (!controlKeys.has(code) && !metaKeys.has(code)) {
@@ -2056,10 +1999,6 @@ function releasePhysicalKey(code) {
   physicalControls.delete(code);
   physicalMetas.delete(code);
   physicalAlts.delete(code);
-  if (shiftKeys.has(code)) {
-    physicalShifts.delete(code);
-    synthShift = false;
-  }
   let handled = false;
   if (altKeys.has(code) && altTabSwitched && physicalAlts.size === 0) {
     altTabSwitched = false;
@@ -2102,7 +2041,7 @@ function sendRemoteKey(channel, code, down) {
 
 const manualAddressOptions = document.querySelector("#pairing-address-options");
 const manualConnectError = document.querySelector("#manual-connect-error");
-const supportsAddressOverride = !window.linzhuoPhoneHost && !new URLSearchParams(location.hash.slice(1)).has("harmony");
+const supportsAddressOverride = (!window.linzhuoPhoneHost || window.linzhuoPhoneHost.addressOverride === true) && !new URLSearchParams(location.hash.slice(1)).has("harmony");
 if (manualAddressOptions && supportsAddressOverride) {
   manualAddressOptions.hidden = false;
 }
@@ -2147,7 +2086,6 @@ form.addEventListener("submit", async (event) => {
 
 new ResizeObserver(sizePicture).observe(screen);
 document.addEventListener("visibilitychange", syncSessionVisibility);
-window.addEventListener("focus", syncSessionVisibility);
 stats?.addEventListener("click", () => {
   telemetryVisible = !telemetryVisible;
   syncTelemetry(active);
@@ -2159,11 +2097,8 @@ shortcutMic?.addEventListener("click", () => {
 hudQualityBtn?.addEventListener("click", (event) => {
   event.stopPropagation();
   const nextOpen = Boolean(hudQualityPopover?.hidden);
-  if (nextOpen) {
-    setShortcutsPanelOpen(false);
-    if (captured) {
-      releaseInput();
-    }
+  if (nextOpen && captured) {
+    releaseInput();
   }
   renderQualityHud(active);
   setQualityMenuOpen(nextOpen);
@@ -2178,57 +2113,146 @@ hudSendSas?.addEventListener("click", (event) => {
   event.stopPropagation();
   sendSas(active);
 });
-hudShortcutsToggle?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  const nextOpen = Boolean(hudShortcutsPanel?.hidden);
-  if (nextOpen) {
-    setQualityMenuOpen(false);
-  }
-  setShortcutsPanelOpen(nextOpen);
-});
-hudOpenShortcutSettings?.addEventListener("click", async (event) => {
-  event.stopPropagation();
-  setShortcutsPanelOpen(false);
-  setQualityMenuOpen(false);
-  if (fullscreen.active) {
-    await fullscreen.leave();
-  }
-  window.dispatchEvent(new CustomEvent("linzhuo:open-shortcuts-settings"));
-});
-hudHomeBtn?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  showHome();
-});
-hudDisconnectBtn?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  disconnectActiveSession();
-});
 document.addEventListener("pointerdown", (event) => {
-  // Only auto-dismiss open inline panels when clicking outside the sidebar itself;
-  // closing on pointerdown inside #remote-hud would shift layout before mouseup/click.
-  if (event.target?.closest?.("#remote-hud")) {
-    return;
-  }
-  if (hudQualityPopover && !hudQualityPopover.hidden) {
+  if (hudQualityPopover && !hudQualityPopover.hidden && !event.target?.closest?.(".hud-quality-slot")) {
     setQualityMenuOpen(false);
-  }
-  if (hudShortcutsPanel && !hudShortcutsPanel.hidden) {
-    setShortcutsPanelOpen(false);
   }
 }, true);
-syncPlatformShortcutHints();
 renderMicHint();
 
+let heldTouchStickyMods = [];
+
+function releaseHeldTouchStickyMods() {
+  if (!heldTouchStickyMods.length) return;
+  for (let i = heldTouchStickyMods.length - 1; i >= 0; i--) {
+    sendRemoteKey(active?.control, heldTouchStickyMods[i], false);
+  }
+  heldTouchStickyMods = [];
+  consumeOnceModifiers();
+}
+
+function twoFingerMetrics() {
+  const pts = [...activeTouches.values()];
+  if (pts.length < 2) return null;
+  const [a, b] = pts;
+  return {
+    midX: (a.x + b.x) / 2,
+    midY: (a.y + b.y) / 2,
+    dist: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+  };
+}
+
+function beginTwoFingerGesture() {
+  if (dragPointer !== null || trackpadGesture) {
+    releaseHeldTouchStickyMods();
+    releaseInput();
+  }
+  const m = twoFingerMetrics();
+  if (!m) return;
+  const pos = getPosition({ clientX: m.midX, clientY: m.midY }, true) || { x: 0.5, y: 0.5 };
+  twoFinger = {
+    startDist: m.dist,
+    startZoom: viewportZoom,
+    startMidX: m.midX,
+    startMidY: m.midY,
+    prevMidX: m.midX,
+    prevMidY: m.midY,
+    position: pos,
+    startTime: performance.now(),
+    moved: false,
+    pinched: false,
+  };
+}
+
+function finishMobileTouchPointer(pointerId, cancelled = false) {
+  if (!activeTouches.has(pointerId)) return false;
+  activeTouches.delete(pointerId);
+  if (twoFinger) {
+    if (activeTouches.size === 0) {
+      const gesture = twoFinger;
+      twoFinger = null;
+      if (!cancelled && !gesture.pinched && !gesture.moved && (performance.now() - gesture.startTime) < 280 && canCapture()) {
+        const targetPos = pointerStyle === "trackpad" ? trackpadPos : gesture.position;
+        if (sendTapButtonAt(2, targetPos) && pointerStyle === "trackpad") {
+          pulseVirtualCursor("right");
+        }
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
 screen.addEventListener("pointerdown", (event) => {
-  if (!canCapture() || !event.isPrimary || viewerControl(event.target)
+  if (viewerControl(event.target)) {
+    return;
+  }
+  const mobileTouch = isMobileTouchUi() && event.pointerType === "touch";
+  if (mobileTouch && canView()) {
+    const insideScreen = active?.picture && (active.picture.contains(event.target) || viewportZoom > 1.01 || pointerStyle === "trackpad");
+    if (insideScreen) {
+      activeTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (activeTouches.size >= 2) {
+        event.preventDefault();
+        if (!twoFinger) beginTwoFingerGesture();
+        return;
+      }
+      if (twoFinger) {
+        event.preventDefault();
+        return;
+      }
+    }
+  }
+
+  if (!canCapture() || !event.isPrimary
       || (dragPointer !== null && dragPointer !== event.pointerId)) {
     return;
   }
-  const touch = event.pointerType === "touch" && active.picture.contains(event.target);
+  const touch = event.pointerType === "touch" && (active.picture.contains(event.target) || (mobileTouch && pointerStyle === "trackpad"));
   const mouse = event.pointerType === "mouse" && mouseButtons.some(([button]) => button === event.button);
   if (!touch && !mouse) {
     return;
   }
+
+  if (mobileTouch && pointerStyle === "trackpad") {
+    event.preventDefault();
+    if (clipboardReading()) return;
+    captureInput();
+    dragPointer = event.pointerId;
+    screen.setPointerCapture(event.pointerId);
+    if (touchMode === "scroll") {
+      scrollGesture = { position: trackpadPos, x: event.clientX, y: event.clientY };
+      return;
+    }
+    const now = performance.now();
+    const doubleTapDrag = touchMode === "left" && lastTrackpadTapAt > 0 && (now - lastTrackpadTapAt) < 300;
+    const gesture = {
+      startX: event.clientX,
+      startY: event.clientY,
+      lastX: event.clientX,
+      lastY: event.clientY,
+      moved: false,
+      dragging: false,
+      rightClicked: false,
+      longPressTimer: 0,
+    };
+    trackpadGesture = gesture;
+    if (doubleTapDrag) {
+      lastTrackpadTapAt = 0;
+      gesture.dragging = true;
+      synchronizeButtons(1, trackpadPos);
+    } else if (touchMode === "left") {
+      gesture.longPressTimer = setTimeout(() => {
+        if (trackpadGesture !== gesture || gesture.moved || gesture.dragging) return;
+        gesture.rightClicked = true;
+        if (sendTapButtonAt(2, trackpadPos)) {
+          pulseVirtualCursor("right");
+        }
+      }, 480);
+    }
+    return;
+  }
+
   const position = getPosition(event);
   if (!position) {
     return;
@@ -2238,16 +2262,56 @@ screen.addEventListener("pointerdown", (event) => {
     captureInput();
     dragPointer = event.pointerId;
     screen.setPointerCapture(event.pointerId);
-    touchButtons = touch && touchMode === "right" ? 2 : 1;
+    touchButtons = touch ? touchModeButtonMask() : 1;
     if (touch && touchMode === "scroll") {
       scrollGesture = { position, x: event.clientX, y: event.clientY };
     } else {
+      if (mobileTouch && stickyModifiers.size) {
+        heldTouchStickyMods = [...stickyModifiers.keys()];
+        for (const mod of heldTouchStickyMods) {
+          sendRemoteKey(active?.control, mod, true);
+        }
+      }
       synchronizeButtons(touch ? touchButtons : event.buttons, position);
     }
   }
 });
 
 window.addEventListener("pointermove", (event) => {
+  if (isMobileTouchUi() && event.pointerType === "touch" && activeTouches.has(event.pointerId)) {
+    activeTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (twoFinger && activeTouches.size >= 2) {
+      const m = twoFingerMetrics();
+      if (!m) return;
+      const dx = m.midX - twoFinger.prevMidX;
+      const dy = m.midY - twoFinger.prevMidY;
+      const distDelta = Math.abs(m.dist - twoFinger.startDist);
+      const midDelta = Math.hypot(m.midX - twoFinger.startMidX, m.midY - twoFinger.startMidY);
+      if (!twoFinger.pinched && !twoFinger.moved && distDelta > 18 && distDelta > midDelta * 1.15) {
+        twoFinger.pinched = true;
+      } else if (!twoFinger.pinched && twoFinger.moved && distDelta > 30 && distDelta > midDelta * 1.25) {
+        twoFinger.pinched = true;
+      }
+      if (twoFinger.pinched) {
+        const nextZoom = twoFinger.startZoom * (m.dist / twoFinger.startDist);
+        setViewportZoom(nextZoom, m.midX, m.midY);
+        if (viewportZoom > 1.01) panViewportBy(dx, dy);
+      } else if (twoFinger.moved || midDelta > 8) {
+        twoFinger.moved = true;
+        if (viewportZoom > 1.05) {
+          panViewportBy(dx, dy);
+        } else if (canCapture() && (dx || dy)) {
+          captureInput();
+          sendWheel(twoFinger.position, -dx * 1.4, -dy * 1.4);
+        }
+      }
+      twoFinger.prevMidX = m.midX;
+      twoFinger.prevMidY = m.midY;
+      return;
+    }
+    if (twoFinger) return;
+  }
+
   if (!captured || !event.isPrimary) {
     return;
   }
@@ -2260,14 +2324,43 @@ window.addEventListener("pointermove", (event) => {
     scrollGesture.y = event.clientY;
     return;
   }
+  if (dragging && trackpadGesture) {
+    const dx = event.clientX - trackpadGesture.lastX;
+    const dy = event.clientY - trackpadGesture.lastY;
+    trackpadGesture.lastX = event.clientX;
+    trackpadGesture.lastY = event.clientY;
+    if (!trackpadGesture.moved && Math.hypot(event.clientX - trackpadGesture.startX, event.clientY - trackpadGesture.startY) > 6) {
+      trackpadGesture.moved = true;
+      clearTimeout(trackpadGesture.longPressTimer);
+      trackpadGesture.longPressTimer = 0;
+    }
+    if (trackpadGesture.moved && active?.picture) {
+      const baseRect = active.picture.getBoundingClientRect();
+      const scaleW = Math.max(180, baseRect.width / Math.max(1, viewportZoom));
+      const scaleH = Math.max(140, baseRect.height / Math.max(1, viewportZoom));
+      const speed = 1.35 / Math.max(1, viewportZoom * 0.75);
+      trackpadPos = {
+        x: Math.min(1, Math.max(0, trackpadPos.x + (dx / scaleW) * speed)),
+        y: Math.min(1, Math.max(0, trackpadPos.y + (dy / scaleH) * speed)),
+      };
+      syncVirtualCursor();
+      pendingMove = trackpadPos;
+      const now = performance.now();
+      const elapsed = now - lastMoveSent;
+      if (elapsed >= 6) {
+        clearTimeout(moveTimer);
+        flushPendingMove();
+      } else if (!moveTimer) {
+        moveTimer = setTimeout(flushPendingMove, Math.max(1, Math.ceil(6 - elapsed)));
+      }
+    }
+    return;
+  }
   if (!dragging && (event.pointerType !== "mouse" || dragPointer !== null
       || viewerControl(event.target) || clipboardReading())) {
     return;
   }
   pendingMove = getPosition(event, dragging);
-  if (pendingMove && !cursorHidden && !active?.localCursorSupported && !active?.telemetryWarn && event.pointerType === "mouse") {
-    setCursorHidden(true);
-  }
   if (dragging && pendingMove) {
     const position = pendingMove;
     synchronizeButtons(event.pointerType === "touch" ? touchButtons : event.buttons, position);
@@ -2282,24 +2375,42 @@ window.addEventListener("pointermove", (event) => {
   if (pendingMove) {
     const now = performance.now();
     const elapsed = now - lastMoveSent;
-    if (elapsed >= MOVE_INTERVAL_MS) {
+    if (elapsed >= 6) {
+      clearTimeout(moveTimer);
       flushPendingMove();
-    } else if (!moveFrame && !moveTimer) {
-      if (typeof requestAnimationFrame === "function" && !document.hidden) {
-        moveFrame = requestAnimationFrame(flushPendingMove);
-      } else {
-        moveTimer = setTimeout(flushPendingMove, Math.max(1, Math.ceil(MOVE_INTERVAL_MS - elapsed)));
-      }
+    } else if (!moveTimer) {
+      moveTimer = setTimeout(flushPendingMove, Math.max(1, Math.ceil(6 - elapsed)));
     }
   }
 });
 
 window.addEventListener("pointerup", (event) => {
+  if (isMobileTouchUi() && event.pointerType === "touch") {
+    if (finishMobileTouchPointer(event.pointerId, false)) {
+      event.preventDefault();
+      return;
+    }
+  }
   if (event.pointerId !== dragPointer) {
+    return;
+  }
+  if (trackpadGesture) {
+    const gesture = trackpadGesture;
+    clearTimeout(gesture.longPressTimer);
+    if (gesture.dragging) {
+      synchronizeButtons(0, trackpadPos);
+    } else if (!gesture.moved && !gesture.rightClicked) {
+      const btn = touchMode === "right" ? 2 : touchMode === "middle" ? 1 : 0;
+      sendTapButtonAt(btn, trackpadPos);
+      if (btn === 0) lastTrackpadTapAt = performance.now();
+    }
+    releasePointer();
+    event.preventDefault();
     return;
   }
   if (!scrollGesture) {
     synchronizeButtons(event.pointerType === "touch" ? 0 : event.buttons, getPosition(event, true));
+    releaseHeldTouchStickyMods();
   }
   if (!pressedButtons.size) {
     releasePointer();
@@ -2308,7 +2419,11 @@ window.addEventListener("pointerup", (event) => {
 });
 
 function cancelPointer(event) {
+  if (isMobileTouchUi() && event.pointerType === "touch") {
+    finishMobileTouchPointer(event.pointerId, true);
+  }
   if (event.pointerId === dragPointer) {
+    releaseHeldTouchStickyMods();
     releaseInput();
   }
 }
@@ -2350,7 +2465,7 @@ function sendWheel(position, deltaX, deltaY) {
   }
 }
 
-function showSwitchToast(message, isError = false, durationMs = 0) {
+function showSwitchToast(message, isError = false) {
   if (!switchFeedback) {
     return;
   }
@@ -2359,11 +2474,10 @@ function showSwitchToast(message, isError = false, durationMs = 0) {
   switchFeedback.dataset.error = String(Boolean(isError));
   switchFeedback.hidden = !message;
   if (message) {
-    const ms = durationMs > 0 ? durationMs : (isError ? 7000 : 1800);
     switchToastTimer = setTimeout(() => {
       switchFeedback.hidden = true;
       delete switchFeedback.dataset.error;
-    }, ms);
+    }, isError ? 7000 : 1800);
   }
 }
 
@@ -2390,12 +2504,10 @@ function switchSession(delta) {
   showSwitchToast(`已切换至 ${target.name}（${nextIdx + 1}/${list.length}）`);
 }
 
-onShortcutsChange((next) => {
-  viewerShortcuts = next;
-  syncPlatformShortcutHints();
-  updateInputHint();
-  if (active) {
-    renderCapabilityHints(active);
+onSwitchShortcutsChange((next) => {
+  switchShortcuts = next;
+  if (shortcutSwitchKeys) {
+    shortcutSwitchKeys.textContent = formatShortcutPair(next.prev, next.next);
   }
 });
 onAliasesChange(() => {
@@ -2408,14 +2520,11 @@ onAliasesChange(() => {
     }
   }
   if (changed) {
-    if (active && hudDeviceName) {
-      hudDeviceName.textContent = active.name;
-    }
     renderSessionTabs();
     refreshAudioLabels();
   }
 });
-syncNativeSwitchShortcuts(viewerShortcuts);
+syncNativeSwitchShortcuts(switchShortcuts);
 
 window.__linzhuoSwitchSession = (direction) => {
   if (isShortcutRecording()) {
@@ -2435,73 +2544,36 @@ window.__linzhuoNativeKey = (code, down) => {
   }
 };
 
-window.__linzhuoMacSpaceChanged = (inSpace) => {
-  if (inSpace) {
-    document.body.dataset.macosSpace = "true";
-  } else {
-    delete document.body.dataset.macosSpace;
-  }
-  sizePicture();
-};
-
-window.__linzhuoWindowRestored = () => {
-  sizePicture();
-  syncSessionVisibility();
-  if (active?.video && active.stream && active.video.paused) {
-    void active.video.play().catch(() => {});
-  }
-  // Nudge Blink/Viz to submit a fresh compositor frame even on static screens.
-  const root = document.documentElement;
-  if (root) {
-    root.style.transform = "translateZ(0)";
-    requestAnimationFrame(() => {
-      root.style.transform = "";
-    });
-  }
-};
-
-window.__linzhuoNativePointerSync = (clientX, clientY) => {
-  if (!captured || !canCapture() || !active?.picture || !Number.isFinite(clientX) || !Number.isFinite(clientY)) {
-    return;
-  }
-  const pos = getPosition({ clientX, clientY }, false);
-  if (pos) {
-    sendPosition("move", pos, {}, false);
-  }
-};
-
 function isEditableTarget(target) {
   return target instanceof Element && Boolean(target.closest("input, textarea, select, [contenteditable]"));
 }
 
 window.addEventListener("keydown", (event) => {
-  const code = resolveEventCode(event);
-  if (code === "Escape" && ((hudQualityPopover && !hudQualityPopover.hidden) || (hudShortcutsPanel && !hudShortcutsPanel.hidden))) {
+  const { code } = event;
+  if (code === "Escape" && hudQualityPopover && !hudQualityPopover.hidden) {
     event.preventDefault();
     setQualityMenuOpen(false);
-    setShortcutsPanelOpen(false);
     return;
   }
-  if (!isShortcutRecording()) {
-    if (isFullscreenToggleEvent(event, code, localOS, viewerShortcuts) && (canView() || fullscreen.active)) {
-      event.preventDefault();
-      if (!event.repeat) {
-        void (fullscreen.active ? fullscreen.leave() : fullscreen.enter());
-      }
-      return;
+  const isMacFullToggle = localOS === "darwin" && code === "KeyF" && event.ctrlKey && event.metaKey && !event.altKey && !event.shiftKey;
+  if ((code === "F11" || isMacFullToggle) && (canView() || fullscreen.active)) {
+    event.preventDefault();
+    if (!event.repeat) {
+      void (fullscreen.active ? fullscreen.leave() : fullscreen.enter());
     }
-    if (isReleaseInputEvent(event, code, localOS, viewerShortcuts) && (captured || fullscreen.active)) {
-      event.preventDefault();
-      if (fullscreen.active) {
-        void fullscreen.leave();
-      } else {
-        releaseInput();
-      }
-      return;
+    return;
+  }
+  if (code === "F8" && (captured || fullscreen.active)) {
+    event.preventDefault();
+    if (fullscreen.active) {
+      void fullscreen.leave();
+    } else {
+      releaseInput();
     }
+    return;
   }
   if (!isShortcutRecording() && sessions.size > 0 && !isEditableTarget(event.target)) {
-    if (!shortcutMic.hidden && isMicToggleEvent(event, code, localOS, viewerShortcuts)) {
+    if (!shortcutMic.hidden && code === "KeyM" && event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey) {
       event.preventDefault();
       if (!event.repeat) {
         toggleVoiceInput();
@@ -2509,7 +2581,7 @@ window.addEventListener("keydown", (event) => {
       }
       return;
     }
-    if (isSendSasEvent(event, code, localOS, viewerShortcuts)
+    if (code === "End" && event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey
         && active?.inputSupported !== false && (active?.serviceMode || active?.hostOS === "windows")) {
       event.preventDefault();
       if (!event.repeat) {
@@ -2517,14 +2589,14 @@ window.addEventListener("keydown", (event) => {
       }
       return;
     }
-    if (matchesShortcut(event, viewerShortcuts.prev)) {
+    if (matchesShortcut(event, switchShortcuts.prev)) {
       event.preventDefault();
       if (!event.repeat) {
         switchSession(-1);
       }
       return;
     }
-    if (matchesShortcut(event, viewerShortcuts.next)) {
+    if (matchesShortcut(event, switchShortcuts.next)) {
       event.preventDefault();
       if (!event.repeat) {
         switchSession(1);
@@ -2545,11 +2617,7 @@ window.addEventListener("keydown", (event) => {
   if (altKeys.has(code)) {
     physicalAlts.add(code);
   }
-  if (shiftKeys.has(code)) {
-    physicalShifts.add(code);
-    synthShift = false;
-  }
-  const shortcut = !phoneViewer() && clipboardShortcut({
+  const shortcut = document.body.dataset.platform !== "android" && document.body.dataset.platform !== "ios" && clipboardShortcut({
     code,
     ctrlKey: event.ctrlKey || physicalControls.size > 0,
     metaKey: event.metaKey || physicalMetas.size > 0,
@@ -2576,71 +2644,18 @@ window.addEventListener("keydown", (event) => {
   if (clipboardReading()) {
     return;
   }
-  const isModifierKey = controlKeys.has(code) || metaKeys.has(code) || altKeys.has(code) || shiftKeys.has(code);
-  if (!isModifierKey) {
-    const shiftedSymbol = !event.ctrlKey && !event.metaKey && !event.altKey && SHIFTED_SYMBOL_KEYS.has(event.key);
-    const wantShift = Boolean(event.shiftKey || shiftedSymbol);
-    const remoteHasShift = pressedKeys.has("ShiftLeft") || pressedKeys.has("ShiftRight");
-    if (wantShift && !remoteHasShift) {
-      if (!changeKey("ShiftLeft", true)) {
-        return;
-      }
-      synthShift = true;
-    } else if (!wantShift && event.shiftKey === false && remoteHasShift) {
-      physicalShifts.clear();
-      synthShift = false;
-      for (const sCode of shiftKeys) {
-        if (pressedKeys.has(sCode) && !changeKey(sCode, false)) {
-          return;
-        }
-      }
-    }
-  }
-  if (!event.code || event.code === "Unidentified") {
-    lastFallbackCode = code;
-  }
   const allowRepeat = Boolean(event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey);
   pressPhysicalKey(code, allowRepeat);
 });
 
 window.addEventListener("keyup", (event) => {
-  let code = resolveEventCode(event);
-  if (!code && lastFallbackCode && pressedKeys.has(lastFallbackCode)) {
-    code = lastFallbackCode;
-  }
-  if (code && code === lastFallbackCode) {
-    lastFallbackCode = "";
-  }
-  const released = releasePhysicalKey(code);
-  if (synthShift && !shiftKeys.has(code) && (physicalShifts.size === 0 || !event.shiftKey)) {
-    synthShift = false;
-    if (pressedKeys.has("ShiftLeft")) {
-      changeKey("ShiftLeft", false);
-    }
-  }
-  if (released) {
+  if (releasePhysicalKey(event.code)) {
     event.preventDefault();
   }
 });
 
-function handleFocusLoss() {
-  if (performance.now() < fullscreenFocusGuardUntil && !document.hidden) {
-    clearTimeout(focusGuardTimer);
-    focusGuardTimer = setTimeout(() => {
-      focusGuardTimer = 0;
-      if (!document.hasFocus() || document.hidden) {
-        releaseInput();
-      } else if (captured) {
-        screen.focus({ preventScroll: true });
-      }
-    }, 160);
-    return;
-  }
-  releaseInput();
-}
-
-screen.addEventListener("blur", handleFocusLoss);
-window.addEventListener("blur", handleFocusLoss);
+screen.addEventListener("blur", releaseInput);
+window.addEventListener("blur", releaseInput);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     releaseInput();
@@ -2746,8 +2761,6 @@ if (presetTrigger && presetMenu) {
   window.addEventListener("blur", () => setPresetMenuOpen(false));
 }
 
-window.linzhuoSaveSessionsForUpdate = prepareForUpdateRestart;
-
 initializeDesktop(
   (invite, meta) => connect(invite, meta?.presetOverride || presetField.value, meta),
   (deviceId) => {
@@ -2758,6 +2771,6 @@ initializeDesktop(
   },
   {
     onDevicesUpdated: processPendingReconnects,
-    onBeforeLocalRestart: prepareForUpdateRestart,
+    onBeforeLocalRestart: saveSessionsForAutoReconnect,
   },
 );

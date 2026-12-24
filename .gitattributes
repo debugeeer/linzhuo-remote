@@ -4,3 +4,5 @@ scripts/linux-online/*.sh text eol=lf
 scripts/linux-apt/*.py text eol=lf
 scripts/linux-apt/*.conf text eol=lf
 scripts/linux-apt/systemd/* text eol=lf
+scripts/prepare-ios.sh text eol=lf
+scripts/build-ios.sh text eol=lf

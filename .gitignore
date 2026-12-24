@@ -8,3 +8,6 @@ lanremote.exe
 __pycache__/
 *.pyc
 .pytest_cache/
+/ios/Linzhuo.xcodeproj/
+/ios/Resources/viewer/
+/ios/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png

@@ -10,8 +10,6 @@ const syncAllButton = document.querySelector("#update-sync-all");
 const peersList = document.querySelector("#update-peers");
 const revealButton = document.querySelector("#update-reveal");
 const manualDownloadButton = document.querySelector("#update-manual-download");
-const betaRow = document.querySelector("#update-beta-row");
-const betaCheckbox = document.querySelector("#update-beta-channel");
 const details = document.querySelector("#update-details");
 const progress = document.querySelector("#update-progress");
 const progressLabel = document.querySelector("#update-progress-label");
@@ -30,7 +28,7 @@ const formatMB = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 1, maxi
 let state;
 let pendingAction = "";
 let actionError = "";
-let syncPeerCount = 0;
+let pairedPeerCount = 0;
 let syncInProgress = false;
 let syncSummary = "";
 let syncPeers = []; // [{ id, name, address, stateText, tone }]
@@ -122,16 +120,8 @@ function render() {
   panel.dataset.state = phase;
   panel.dataset.error = String(Boolean(failure));
 
-  const isBeta = state.channel === "beta";
   const verText = state.currentVersion ? "v" + state.currentVersion : "";
-  setText(version, isBeta && verText ? `${verText} · Beta` : verText);
-  if (betaRow && betaCheckbox) {
-    betaRow.hidden = unconfigured;
-    if (pendingAction !== "channel-beta" && pendingAction !== "channel-stable") {
-      betaCheckbox.checked = isBeta;
-    }
-    betaCheckbox.disabled = Boolean(pendingAction) || phase === "installing" || syncInProgress;
-  }
+  setText(version, verText);
   if (sidebarVersionBtn) {
     sidebarVersionBtn.hidden = !verText;
     setText(sidebarVersion, verText);
@@ -203,12 +193,12 @@ function render() {
   actionButton.disabled = Boolean(pendingAction) || busyStates.has(phase) || syncInProgress;
 
   if (syncAllButton) {
-    const showSync = syncPeerCount > 0 || syncInProgress || syncPeers.length > 0;
+    const showSync = pairedPeerCount > 0 || syncInProgress || syncPeers.length > 0;
     syncAllButton.hidden = !showSync;
     syncAllButton.disabled = syncInProgress || phase === "installing";
     syncAllButton.textContent = syncInProgress
       ? "正在同步更新…"
-      : `同步更新本机与局域网设备（含 ${syncPeerCount} 台远端）`;
+      : `同步更新本机与已配对设备（${pairedPeerCount} 台远端）`;
   }
   renderPeers();
 
@@ -253,15 +243,13 @@ export function setUpdateBusy() {
   // cleanly pause during restart and auto-reconnect afterwards.
 }
 
-export function setSyncPeerCount(count) {
+export function setPairedPeerCount(count) {
   const next = Number(count) || 0;
-  if (syncPeerCount !== next) {
-    syncPeerCount = next;
+  if (pairedPeerCount !== next) {
+    pairedPeerCount = next;
     render();
   }
 }
-
-export const setPairedPeerCount = setSyncPeerCount;
 
 export function initializeUpdates(desktopKey, onOpenSettings, onBeforeLocalRestart = null) {
   if (!desktopKey || typeof window.linzhuoUpdate !== "function") {
@@ -318,10 +306,10 @@ export function initializeUpdates(desktopKey, onOpenSettings, onBeforeLocalResta
     }
     syncInProgress = true;
     actionError = "";
-    syncSummary = "正在通知本机与局域网 / 已配对设备同步下载并安装更新…";
+    syncSummary = "正在通知已使用机主链接配对的设备同步下载并安装更新…";
     syncPeers = [];
     render();
-    logClient("update", `start syncAllDevices peers=${syncPeerCount}`);
+    logClient("update", `start syncAllDevices paired=${pairedPeerCount}`);
 
     // Save active remote sessions before either remote hosts or this controller restarts.
     onBeforeLocalRestart?.();
@@ -458,10 +446,6 @@ export function initializeUpdates(desktopKey, onOpenSettings, onBeforeLocalResta
   });
   manualDownloadButton?.addEventListener("click", () => {
     void request("open-downloads");
-  });
-  betaCheckbox?.addEventListener("change", () => {
-    const nextAction = betaCheckbox.checked ? "channel-beta" : "channel-stable";
-    void request(nextAction);
   });
   updatePill?.addEventListener("click", () => onOpenSettings?.());
   sidebarVersionBtn?.addEventListener("click", () => onOpenSettings?.());

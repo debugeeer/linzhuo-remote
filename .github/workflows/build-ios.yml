@@ -1,0 +1,80 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches:
+      - "ios/**"
+    paths:
+      - "ios/**"
+      - "internal/viewer/web/**"
+      - "scripts/prepare-ios.sh"
+      - "scripts/build-ios.sh"
+      - ".github/workflows/build-ios.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "iOS version (X.Y.Z)"
+        required: true
+        type: string
+        default: "0.1.0"
+      build_number:
+        description: "CFBundleVersion build number"
+        required: false
+        type: string
+        default: "1"
+      bundle_id:
+        description: "Bundle Identifier"
+        required: false
+        type: string
+        default: "cn.zj-ai.linzhuo"
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    env:
+      VERSION: ${{ inputs.version || '0.1.0' }}
+      BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
+      BUNDLE_ID: ${{ inputs.bundle_id || 'cn.zj-ai.linzhuo' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js for bridge tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run iOS web bridge unit tests
+        run: node --test ios/tests/*.test.mjs
+
+      - name: Install XcodeGen and ldid
+        run: brew install xcodegen ldid
+
+      - name: Build, test, and package iOS IPAs
+        env:
+          RUN_TESTS: "1"
+        run: |
+          chmod +x scripts/prepare-ios.sh scripts/build-ios.sh
+          ./scripts/build-ios.sh
+
+      - name: Write checksums to Job Summary
+        run: |
+          {
+            echo "## Linzhuo iOS v${VERSION} IPA 产物"
+            echo ""
+            echo "- \`Linzhuo-${VERSION}-ios-trollstore.ipa\`：适用于**巨魔（TrollStore）永久安装**（含局域网 UDP 48732 发现权限）。"
+            echo "- \`Linzhuo-${VERSION}-ios-sideload.ipa\`：适用于 **Sideloadly / AltStore** 免费自签或自行重签。"
+            echo ""
+            echo '```'
+            shasum -a 256 "dist/Linzhuo-${VERSION}-ios-trollstore.ipa" "dist/Linzhuo-${VERSION}-ios-sideload.ipa"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload iOS IPA artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linzhuo-ios-${{ env.VERSION }}
+          path: |
+            dist/Linzhuo-${{ env.VERSION }}-ios-trollstore.ipa
+            dist/Linzhuo-${{ env.VERSION }}-ios-sideload.ipa
+          retention-days: 14

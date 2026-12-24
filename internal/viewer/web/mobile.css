@@ -1,0 +1,416 @@
+/* Shared mobile remote-control UI for Android and HarmonyOS phones & tablets */
+body[data-mobile-ui="true"] {
+  --header-height: 48px;
+}
+
+body[data-mobile-ui="true"] .topbar {
+  padding-inline: 4px;
+}
+
+body[data-mobile-ui="true"][data-remote="true"] .topbar {
+  display: none;
+}
+
+body[data-mobile-ui="true"] .stage-body {
+  padding: 16px 14px;
+}
+
+body[data-mobile-ui="true"] #nearby {
+  width: 100%;
+  max-width: 540px;
+  margin: 0 auto 16px;
+}
+
+body[data-mobile-ui="true"] #nearby .empty-devices {
+  min-height: 0;
+  padding: 12px;
+}
+
+body[data-mobile-ui="true"] #nearby .lan-diagram {
+  display: none;
+}
+
+body[data-mobile-ui="true"] #nearby .device-card,
+body[data-mobile-ui="true"] #nearby .device-rename,
+body[data-mobile-ui="true"] #cancel-request {
+  min-height: 44px;
+}
+
+body[data-mobile-ui="true"] .cli-manual-host {
+  max-width: 540px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+body[data-mobile-ui="true"] .cli-manual-host .settings-block {
+  padding: 18px;
+  margin: 0 0 12px;
+}
+
+body[data-mobile-ui="true"] .cli-manual-host h3 {
+  font-size: 18px;
+}
+
+body[data-mobile-ui="true"] .cli-manual-host .section-desc {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+body[data-mobile-ui="true"] .cli-manual-host input:not([type="checkbox"]),
+body[data-mobile-ui="true"] .cli-manual-host button {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+body[data-mobile-ui="true"] .cli-manual-host .link-row {
+  margin-top: 12px;
+}
+
+body[data-mobile-ui="true"] .cli-manual-host .link-row input {
+  min-width: 0;
+}
+
+body[data-mobile-ui="true"] #remote {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    "status"
+    "screen"
+    "drawer"
+    "tools";
+  background: #0d121c;
+}
+
+body[data-mobile-ui="true"] #screen {
+  grid-area: screen;
+}
+
+body[data-mobile-ui="true"] #remote-hud {
+  grid-area: status;
+  position: relative;
+  inset: auto;
+  transform: none;
+  max-width: none;
+  min-width: 0;
+  padding: 4px 8px;
+  gap: 5px;
+  background: #101622;
+  border: 0;
+  border-bottom: 1px solid rgba(154, 178, 218, 0.14);
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+body[data-mobile-ui="true"] #remote-hud::-webkit-scrollbar {
+  display: none;
+}
+
+body[data-mobile-ui="true"] #remote-hud .hud-shortcuts,
+body[data-mobile-ui="true"] #remote-hud .hud-sep,
+body[data-mobile-ui="true"] #stats,
+body[data-mobile-ui="true"] #hud-switcher,
+body[data-mobile-ui="true"] #hud-send-sas,
+body[data-mobile-ui="true"] #file-download {
+  display: none;
+}
+
+body[data-mobile-ui="true"] #audio-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+body[data-mobile-ui="true"] #audio-toggle[aria-pressed="false"] {
+  opacity: 0.72;
+}
+
+body[data-mobile-ui="true"] #session-bar {
+  flex: 1;
+  min-width: 0;
+  gap: 5px;
+}
+
+body[data-mobile-ui="true"] #status {
+  flex: 1;
+  min-width: 56px;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body[data-mobile-ui="true"] .hud-quality-popover {
+  right: 0;
+  left: auto;
+  transform: none;
+  max-height: 68vh;
+  overflow-y: auto;
+}
+
+body[data-mobile-ui="true"] .hud-quality-opt {
+  min-height: 42px;
+}
+
+body[data-mobile-ui="true"] .mobile-hud-chip,
+body[data-mobile-ui="true"] .mobile-disconnect-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+body[data-mobile-ui="true"] .mobile-disconnect-btn {
+  background: rgba(184, 37, 58, 0.24);
+  border-color: rgba(255, 130, 145, 0.38);
+  color: #ffd7dc;
+}
+
+/* Collapsed immersive mode */
+body[data-mobile-ui="true"] #remote[data-collapsed="true"] #remote-hud,
+body[data-mobile-ui="true"] #remote[data-collapsed="true"] .phone-tools,
+body[data-mobile-ui="true"] #remote[data-collapsed="true"] .mobile-kbd-drawer {
+  display: none;
+}
+
+.mobile-expand-btn {
+  position: absolute;
+  z-index: 18;
+  top: 10px;
+  right: 10px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(154, 178, 218, 0.32);
+  border-radius: 999px;
+  background: rgba(16, 22, 34, 0.76);
+  color: #edf3fc;
+  font: 600 13px/1 inherit;
+  backdrop-filter: blur(8px);
+}
+
+.mobile-tip {
+  position: absolute;
+  z-index: 16;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 7px 14px;
+  border-radius: 14px;
+  background: rgba(15, 24, 40, 0.88);
+  border: 1px solid rgba(122, 166, 255, 0.35);
+  color: #f0f5ff;
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.mobile-tip[data-error="true"] {
+  border-color: rgba(255, 130, 145, 0.55);
+  color: #ffd4da;
+}
+
+/* Bottom Touch & Tool Bar */
+body[data-mobile-ui="true"] .phone-tools {
+  grid-area: tools;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 5px 8px;
+  background: #101622;
+  border-top: 1px solid rgba(154, 178, 218, 0.14);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+body[data-mobile-ui="true"] .phone-tools::-webkit-scrollbar {
+  display: none;
+}
+
+body[data-mobile-ui="true"] #remote .hud-btn,
+body[data-mobile-ui="true"] #hud-quality-btn {
+  min-height: 38px;
+  min-width: 42px;
+  padding: 0 10px;
+  font-size: 13.5px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+body[data-mobile-ui="true"] .phone-tools .hud-btn[aria-pressed="true"] {
+  background: #2254d0;
+  border-color: #6b95ff;
+  color: #ffffff;
+}
+
+body[data-mobile-ui="true"] .phone-view-only {
+  display: none;
+  color: #c5d3e8;
+  padding: 8px;
+}
+
+body[data-mobile-ui="true"] #remote[data-view-only="true"] .phone-tools button {
+  display: none;
+}
+
+body[data-mobile-ui="true"] #remote[data-view-only="true"] .phone-view-only {
+  display: inline;
+}
+
+body[data-mobile-ui="true"] #remote:not([data-text-input="true"]) #android-type {
+  display: none;
+}
+
+/* Keyboard & Hotkey Drawer */
+.mobile-kbd-drawer {
+  grid-area: drawer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: #131c2c;
+  border-top: 1px solid rgba(154, 178, 218, 0.2);
+}
+
+.kbd-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.kbd-input-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid #2e405f;
+  border-radius: 8px;
+  background: #0b111d;
+  color: #eef3fb;
+  font-size: 15px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.kbd-strip {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+}
+
+.kbd-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.kbd-key {
+  flex-shrink: 0;
+  min-height: 36px;
+  min-width: 40px;
+  padding: 0 10px;
+  border: 1px solid #304261;
+  border-radius: 7px;
+  background: #1b2840;
+  color: #eaf1fc;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.kbd-key:active {
+  background: #283c60;
+}
+
+.kbd-key-accent {
+  background: #2254d0;
+  border-color: #5d89f7;
+  color: #ffffff;
+}
+
+.kbd-key-warn {
+  background: rgba(196, 118, 22, 0.24);
+  border-color: rgba(242, 190, 114, 0.45);
+  color: #ffe2b3;
+}
+
+.kbd-mod[data-mod-state="once"] {
+  background: #2254d0;
+  border-color: #7ea5ff;
+  color: #ffffff;
+}
+
+.kbd-mod[data-mod-state="locked"] {
+  background: #0f7657;
+  border-color: #64dba8;
+  color: #ffffff;
+}
+
+/* Text Paste Dialog */
+.phone-text-dialog {
+  width: min(calc(100% - 24px), 440px);
+  max-height: calc(100% - 12px);
+  padding: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.phone-text-dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.phone-text-dialog form {
+  display: grid;
+  gap: 8px;
+}
+
+.phone-text-dialog textarea {
+  width: 100%;
+  padding: 8px;
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.phone-text-dialog .phone-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.phone-text-dialog button {
+  min-height: 40px;
+}
+
+.phone-text-dialog [role="alert"] {
+  color: var(--danger);
+}
+
+@media (min-width: 560px) and (orientation: landscape) {
+  body[data-mobile-ui="true"] #remote {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "status tools"
+      "screen screen"
+      "drawer drawer";
+  }
+
+  body[data-mobile-ui="true"] .phone-tools {
+    max-width: 58vw;
+    border-top: 0;
+    border-bottom: 1px solid rgba(154, 178, 218, 0.14);
+    border-left: 1px solid rgba(154, 178, 218, 0.14);
+  }
+}
