@@ -36,6 +36,11 @@ func (*Controller) ClipboardHasFiles() bool {
 	return macPasteboardHasFiles()
 }
 
+// ClipboardHasImage reports whether NSPasteboard currently holds a screenshot/bitmap image.
+func (*Controller) ClipboardHasImage() bool {
+	return macPasteboardHasImage()
+}
+
 // ClipboardSendPaste sends Command+V without modifying NSPasteboard.
 func (c *Controller) ClipboardSendPaste(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
@@ -127,23 +132,79 @@ func (c *Controller) ClipboardCopy(ctx context.Context) (string, error) {
 // ClipboardProbe checks whether NSPasteboard changed since knownSeq without
 // injecting any keystroke, returning files or plain text if changed.
 func (c *Controller) ClipboardProbe(ctx context.Context, knownSeq uint64) (uint64, string, []string, bool, error) {
+	seq, text, files, _, changed, err := c.ClipboardProbeWithImage(ctx, knownSeq)
+	if err != nil || !changed || (len(files) == 0 && text == "") {
+		return seq, "", nil, false, err
+	}
+	return seq, text, files, true, nil
+}
+
+// ClipboardProbeWithImage checks whether NSPasteboard changed since knownSeq
+// without injecting any keystroke, returning files, text, or a PNG screenshot.
+func (c *Controller) ClipboardProbeWithImage(ctx context.Context, knownSeq uint64) (uint64, string, []string, []byte, bool, error) {
 	cur := c.ClipboardSeq()
 	if cur == 0 || (knownSeq != 0 && cur == knownSeq) {
-		return cur, "", nil, false, nil
+		return cur, "", nil, nil, false, nil
 	}
 	if err := acquireMacClipboard(ctx); err != nil {
-		return cur, "", nil, false, err
+		return cur, "", nil, nil, false, err
 	}
 	defer releaseMacClipboard()
 	files, ferr := filterMacClipboardFiles(macPasteboardReadFiles(ctx))
 	if ferr == nil && len(files) > 0 {
-		return cur, "", files, true, nil
+		if len(files) == 1 && macPasteboardHasImage() {
+			if img, ierr := macPasteboardReadImagePNG(ctx); ierr == nil && len(img) > 0 {
+				return cur, "", nil, img, true, nil
+			}
+		}
+		return cur, "", files, nil, true, nil
 	}
 	text, hasText, terr := macPasteboardReadText(ctx)
 	if terr == nil && hasText && text != "" {
-		return cur, text, nil, true, nil
+		return cur, text, nil, nil, true, nil
 	}
-	return cur, "", nil, false, nil
+	img, ierr := macPasteboardReadImagePNG(ctx)
+	if ierr == nil && len(img) > 0 {
+		return cur, "", nil, img, true, nil
+	}
+	return cur, "", nil, nil, false, nil
+}
+
+// ClipboardReadImage reads a PNG image from NSPasteboard.
+func (*Controller) ClipboardReadImage(ctx context.Context) ([]byte, error) {
+	if err := acquireMacClipboard(ctx); err != nil {
+		return nil, err
+	}
+	defer releaseMacClipboard()
+	return macPasteboardReadImagePNG(ctx)
+}
+
+// ClipboardWriteImage writes PNG image bytes into NSPasteboard.
+func (*Controller) ClipboardWriteImage(ctx context.Context, pngBytes []byte) error {
+	if err := acquireMacClipboard(ctx); err != nil {
+		return err
+	}
+	defer releaseMacClipboard()
+	return macPasteboardWriteImagePNG(ctx, pngBytes)
+}
+
+// ClipboardPasteImage places PNG image bytes into NSPasteboard and posts Command+V.
+func (c *Controller) ClipboardPasteImage(ctx context.Context, pngBytes []byte) error {
+	if err := acquireMacClipboard(ctx); err != nil {
+		return err
+	}
+	defer releaseMacClipboard()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := macPasteboardWriteImagePNG(ctx, pngBytes); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cmdHeld := c.keys["MetaLeft"] || c.keys["MetaRight"]
+	return c.native.sendCmdChord(macKeyV, cmdHeld)
 }
 
 // ClipboardReadFiles reads regular file paths currently in NSPasteboard.
@@ -217,6 +278,12 @@ func (c *Controller) ClipboardBeginCopy(ctx context.Context) (uint64, error) {
 
 // ClipboardWaitCopy waits for NSPasteboard changeCount to advance and reads files or plain text.
 func (c *Controller) ClipboardWaitCopy(ctx context.Context, before uint64) (string, []string, error) {
+	text, files, _, err := c.ClipboardWaitCopyWithImage(ctx, before)
+	return text, files, err
+}
+
+// ClipboardWaitCopyWithImage waits for NSPasteboard changeCount to advance and reads files, text, or a PNG image.
+func (c *Controller) ClipboardWaitCopyWithImage(ctx context.Context, before uint64) (string, []string, []byte, error) {
 	deadline := time.NewTimer(macClipboardCopyWait)
 	defer deadline.Stop()
 	poll := time.NewTicker(macClipboardRetry)
@@ -224,36 +291,51 @@ func (c *Controller) ClipboardWaitCopy(ctx context.Context, before uint64) (stri
 	for {
 		if uint64(macPasteboardChangeCount()) != before {
 			if err := acquireMacClipboard(ctx); err != nil {
-				return "", nil, err
+				return "", nil, nil, err
 			}
 			files, ferr := filterMacClipboardFiles(macPasteboardReadFiles(ctx))
 			if ferr != nil {
 				releaseMacClipboard()
-				return "", nil, ferr
+				return "", nil, nil, ferr
 			}
 			if len(files) > 0 {
+				if len(files) == 1 && macPasteboardHasImage() {
+					if img, ierr := macPasteboardReadImagePNG(ctx); ierr == nil && len(img) > 0 {
+						releaseMacClipboard()
+						return "", nil, img, nil
+					}
+				}
 				releaseMacClipboard()
-				return "", files, nil
+				return "", files, nil, nil
 			}
 			text, hasText, terr := macPasteboardReadText(ctx)
-			releaseMacClipboard()
 			if terr != nil {
-				return "", nil, terr
+				releaseMacClipboard()
+				return "", nil, nil, terr
 			}
-			if !hasText {
-				return "", nil, nil
+			if hasText && text != "" {
+				releaseMacClipboard()
+				text = clipboardNewlines.Replace(text)
+				if len(text) > MaxClipboardBytes {
+					return "", nil, nil, errClipboardTooLarge
+				}
+				return text, nil, nil, nil
 			}
-			text = clipboardNewlines.Replace(text)
-			if len(text) > MaxClipboardBytes {
-				return "", nil, errClipboardTooLarge
+			img, ierr := macPasteboardReadImagePNG(ctx)
+			releaseMacClipboard()
+			if ierr != nil {
+				return "", nil, nil, ierr
 			}
-			return text, nil, nil
+			if len(img) > 0 {
+				return "", nil, img, nil
+			}
+			return "", nil, nil, nil
 		}
 		select {
 		case <-ctx.Done():
-			return "", nil, ctx.Err()
+			return "", nil, nil, ctx.Err()
 		case <-deadline.C:
-			return "", nil, ErrClipboardUnchanged
+			return "", nil, nil, ErrClipboardUnchanged
 		case <-poll.C:
 		}
 	}

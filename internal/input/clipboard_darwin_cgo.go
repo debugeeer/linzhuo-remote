@@ -24,6 +24,61 @@ static int linzhuoPasteboardHasFiles(void) {
     }
 }
 
+static int linzhuoPasteboardHasImage(void) {
+    @autoreleasepool {
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        if ([pb availableTypeFromArray:@[NSPasteboardTypeString]] != nil) {
+            return 0;
+        }
+        return [pb availableTypeFromArray:@[NSPasteboardTypePNG, NSPasteboardTypeTIFF]] != nil ? 1 : 0;
+    }
+}
+
+static int linzhuoPasteboardReadImagePNG(void **outBuf, size_t *outLen) {
+    @autoreleasepool {
+        *outBuf = NULL;
+        *outLen = 0;
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        NSData *pngData = [pb dataForType:NSPasteboardTypePNG];
+        if (!pngData || [pngData length] == 0) {
+            NSData *tiffData = [pb dataForType:NSPasteboardTypeTIFF];
+            if (tiffData && [tiffData length] > 0) {
+                NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiffData];
+                if (rep) {
+                    pngData = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                }
+            }
+        }
+        if (!pngData || [pngData length] == 0) {
+            return 0;
+        }
+        size_t n = [pngData length];
+        void *copy = malloc(n);
+        if (!copy) {
+            return -1;
+        }
+        memcpy(copy, [pngData bytes], n);
+        *outBuf = copy;
+        *outLen = n;
+        return 1;
+    }
+}
+
+static int linzhuoPasteboardWriteImagePNG(const void *data, size_t len) {
+    @autoreleasepool {
+        if (!data || len == 0) {
+            return 0;
+        }
+        NSData *nsData = [NSData dataWithBytes:data length:len];
+        if (!nsData) {
+            return 0;
+        }
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        [pb clearContents];
+        return [pb setData:nsData forType:NSPasteboardTypePNG] ? 1 : 0;
+    }
+}
+
 static char* linzhuoPasteboardReadText(int *hasText) {
     @autoreleasepool {
         *hasText = 0;
@@ -139,6 +194,52 @@ func macPasteboardChangeCount() int64 {
 
 func macPasteboardHasFiles() bool {
 	return C.linzhuoPasteboardHasFiles() != 0
+}
+
+func macPasteboardHasImage() bool {
+	return C.linzhuoPasteboardHasImage() != 0
+}
+
+func macPasteboardReadImagePNG(ctx context.Context) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var outBuf unsafe.Pointer
+	var outLen C.size_t
+	rc := C.linzhuoPasteboardReadImagePNG(&outBuf, &outLen)
+	if outBuf != nil {
+		defer C.free(outBuf)
+	}
+	if rc < 0 {
+		return nil, errors.New("读取 macOS 剪贴板图片失败")
+	}
+	if rc == 0 || outLen == 0 || outBuf == nil {
+		return nil, nil
+	}
+	if outLen > C.size_t(MaxClipboardImageBytes) {
+		return nil, errClipboardImageTooBig
+	}
+	raw := make([]byte, int(outLen))
+	copy(raw, unsafe.Slice((*byte)(outBuf), int(outLen)))
+	if err := ValidateClipboardPNG(raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+func macPasteboardWriteImagePNG(ctx context.Context, pngBytes []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := ValidateClipboardPNG(pngBytes); err != nil {
+		return err
+	}
+	cptr := C.CBytes(pngBytes)
+	defer C.free(cptr)
+	if C.linzhuoPasteboardWriteImagePNG(cptr, C.size_t(len(pngBytes))) == 0 {
+		return errors.New("无法将图片写入 macOS 剪贴板")
+	}
+	return nil
 }
 
 func macPasteboardReadText(ctx context.Context) (string, bool, error) {

@@ -19,6 +19,18 @@ func macPasteboardHasFiles() bool {
 	return false
 }
 
+func macPasteboardHasImage() bool {
+	return false
+}
+
+func macPasteboardReadImagePNG(context.Context) ([]byte, error) {
+	return nil, nil
+}
+
+func macPasteboardWriteImagePNG(context.Context, []byte) error {
+	return nil
+}
+
 func macPasteboardReadText(ctx context.Context) (string, bool, error) {
 	out, err := exec.CommandContext(ctx, "/usr/bin/pbpaste").Output()
 	if err != nil {

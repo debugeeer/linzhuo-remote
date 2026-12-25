@@ -14,8 +14,10 @@ import (
 )
 
 const (
+	cfDIB             = 8
 	cfUnicodeText     = 13
 	cfHDrop           = 15
+	cfDIBV5           = 17
 	gmemMoveable      = 0x0002
 	hwndMessage       = ^uintptr(2) // HWND(-3)
 	clipboardRetry    = 15 * time.Millisecond
@@ -51,6 +53,7 @@ var (
 	countClipboardFormats    = clipboardUser32.NewProc("CountClipboardFormats")
 	enumClipboardFormats     = clipboardUser32.NewProc("EnumClipboardFormats")
 	getClipboardFormatName   = clipboardUser32.NewProc("GetClipboardFormatNameW")
+	registerClipboardFormat  = clipboardUser32.NewProc("RegisterClipboardFormatW")
 	availableClipboardFormat = clipboardUser32.NewProc("IsClipboardFormatAvailable")
 	getClipboardOwner        = clipboardUser32.NewProc("GetClipboardOwner")
 	getWindowThreadProcessId = clipboardUser32.NewProc("GetWindowThreadProcessId")
@@ -66,6 +69,8 @@ var (
 	moveMemory               = clipboardKernel.NewProc("RtlMoveMemory")
 
 	clipboardOwnerClass  = [...]uint16{'S', 'T', 'A', 'T', 'I', 'C', 0}
+	clipboardPNGName     = [...]uint16{'P', 'N', 'G', 0}
+	clipboardImagePNGName = [...]uint16{'i', 'm', 'a', 'g', 'e', '/', 'p', 'n', 'g', 0}
 	clipboardGate        = make(chan struct{}, 1)
 	errClipboardNoText   = errors.New("the Windows clipboard contains no plain text")
 	errClipboardNoFiles  = errors.New("the Windows clipboard contains no files")
@@ -95,6 +100,44 @@ func (*Controller) ClipboardHasFiles() bool {
 	return available != 0
 }
 
+// ClipboardHasImage reports without opening the clipboard whether a screenshot
+// or bitmap image format is available without competing plain text (e.g. Excel cells).
+func (*Controller) ClipboardHasImage() bool {
+	if available, _, _ := availableClipboardFormat.Call(cfUnicodeText); available != 0 {
+		return false
+	}
+	return winClipboardHasImageFormat()
+}
+
+func winClipboardFormatID(name *uint16) uintptr {
+	if registerClipboardFormat.Find() != nil {
+		return 0
+	}
+	id, _, _ := registerClipboardFormat.Call(uintptr(unsafe.Pointer(name)))
+	return id
+}
+
+func winClipboardHasImageFormat() bool {
+	for _, fmtID := range winImageFormatOrder() {
+		if fmtID == 0 {
+			continue
+		}
+		if available, _, _ := availableClipboardFormat.Call(fmtID); available != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func winImageFormatOrder() [4]uintptr {
+	return [4]uintptr{
+		winClipboardFormatID(&clipboardPNGName[0]),
+		winClipboardFormatID(&clipboardImagePNGName[0]),
+		cfDIBV5,
+		cfDIB,
+	}
+}
+
 // ClipboardSendPaste sends Ctrl+V to the focused window without modifying the clipboard.
 func (c *Controller) ClipboardSendPaste(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
@@ -119,7 +162,7 @@ func (*Controller) ClipboardRead(ctx context.Context) (string, error) {
 	releaseWinClipboard()
 	if errors.Is(err, errClipboardNoText) {
 		if helper := currentUserClipboardReader(); helper != nil {
-			_, uText, _, uErr := helper(ctx)
+			_, uText, _, _, uErr := helper(ctx)
 			if uErr != nil {
 				return "", uErr
 			}
@@ -200,7 +243,7 @@ func (*Controller) ClipboardReadFiles(ctx context.Context) ([]string, error) {
 	releaseWinClipboard()
 	if errors.Is(err, errClipboardNoFiles) {
 		if helper := currentUserClipboardReader(); helper != nil {
-			uFiles, _, _, uErr := helper(ctx)
+			uFiles, _, _, _, uErr := helper(ctx)
 			if uErr != nil {
 				return nil, uErr
 			}
@@ -253,6 +296,71 @@ func (c *Controller) ClipboardPasteFiles(ctx context.Context, paths []string) er
 	return c.sendClipboardChord(vkV, ctrlHeld)
 }
 
+// ClipboardReadImage reads a screenshot or bitmap image from the Windows
+// clipboard as PNG bytes. Returns nil, nil when no image is present.
+func (*Controller) ClipboardReadImage(ctx context.Context) ([]byte, error) {
+	if err := acquireWinClipboard(ctx); err != nil {
+		return nil, err
+	}
+	imgPNG, err := readWinClipboardImage(ctx)
+	releaseWinClipboard()
+	if errors.Is(err, errClipboardNoImage) {
+		if helper := currentUserClipboardReader(); helper != nil {
+			_, _, uImg, _, uErr := helper(ctx)
+			if uErr != nil {
+				return nil, uErr
+			}
+			return uImg, nil
+		}
+		return nil, nil
+	}
+	return imgPNG, err
+}
+
+// ClipboardWriteImage writes both PNG and CF_DIB formats to the Windows clipboard
+// so modern apps (Chrome, WeChat, Office, Notion) and legacy Win32 apps (Paint)
+// can paste screenshots natively.
+func (*Controller) ClipboardWriteImage(ctx context.Context, pngBytes []byte) error {
+	dib, err := EncodePNGToDIB(pngBytes)
+	if err != nil {
+		return err
+	}
+	if err := acquireWinClipboard(ctx); err != nil {
+		return err
+	}
+	defer releaseWinClipboard()
+	return writeWinClipboardImage(ctx, pngBytes, dib)
+}
+
+// ClipboardPasteImage replaces the clipboard with the PNG/CF_DIB image and sends Ctrl+V.
+func (c *Controller) ClipboardPasteImage(ctx context.Context, pngBytes []byte) error {
+	dib, err := EncodePNGToDIB(pngBytes)
+	if err != nil {
+		return err
+	}
+	if err := acquireWinClipboard(ctx); err != nil {
+		return err
+	}
+	defer releaseWinClipboard()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, err := c.clipboardCtrlHeld("KeyV", vkV); err != nil {
+		return err
+	}
+	if err := writeWinClipboardImage(ctx, pngBytes, dib); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctrlHeld, err := c.clipboardCtrlHeld("KeyV", vkV)
+	if err != nil {
+		return err
+	}
+	return c.sendClipboardChord(vkV, ctrlHeld)
+}
+
 // ClipboardCopyAny sends Ctrl+C and returns either copied file paths (CF_HDROP) or plain text.
 func (c *Controller) ClipboardCopyAny(ctx context.Context) (string, []string, error) {
 	before, err := c.ClipboardBeginCopy(ctx)
@@ -265,21 +373,34 @@ func (c *Controller) ClipboardCopyAny(ctx context.Context) (string, []string, er
 // ClipboardProbe checks whether the Windows clipboard changed since knownSeq
 // without injecting any keystroke, returning files or plain text if changed.
 func (c *Controller) ClipboardProbe(ctx context.Context, knownSeq uint64) (uint64, string, []string, bool, error) {
+	seq, text, files, _, changed, err := c.ClipboardProbeWithImage(ctx, knownSeq)
+	if err != nil || !changed || (len(files) == 0 && text == "") {
+		return seq, "", nil, false, err
+	}
+	return seq, text, files, true, nil
+}
+
+// ClipboardProbeWithImage checks whether the Windows clipboard changed since
+// knownSeq without injecting any keystroke, returning files, text, or a PNG image.
+func (c *Controller) ClipboardProbeWithImage(ctx context.Context, knownSeq uint64) (uint64, string, []string, []byte, bool, error) {
 	cur := c.ClipboardSeq()
 	if cur == 0 || (knownSeq != 0 && cur == knownSeq) {
-		return cur, "", nil, false, nil
+		return cur, "", nil, nil, false, nil
 	}
-	files, text, err := readWinClipboardSettled(ctx)
+	files, text, imgPNG, err := readWinClipboardSettledAll(ctx)
 	if err != nil {
-		return cur, "", nil, false, err
+		return cur, "", nil, nil, false, err
 	}
 	if len(files) > 0 {
-		return cur, "", files, true, nil
+		return cur, "", files, nil, true, nil
 	}
 	if text != "" {
-		return cur, text, nil, true, nil
+		return cur, text, nil, nil, true, nil
 	}
-	return cur, "", nil, false, nil
+	if len(imgPNG) > 0 {
+		return cur, "", nil, imgPNG, true, nil
+	}
+	return cur, "", nil, nil, false, nil
 }
 
 // ClipboardBeginCopy captures the current Windows clipboard sequence number and sends Ctrl+C.
@@ -293,6 +414,13 @@ func (c *Controller) ClipboardBeginCopy(ctx context.Context) (uint64, error) {
 // ClipboardWaitCopy waits for the Windows clipboard sequence number to advance past before
 // and then reads newly copied files or plain text.
 func (c *Controller) ClipboardWaitCopy(ctx context.Context, before uint64) (string, []string, error) {
+	text, files, _, err := c.ClipboardWaitCopyWithImage(ctx, before)
+	return text, files, err
+}
+
+// ClipboardWaitCopyWithImage waits for the Windows clipboard sequence number to advance
+// past before and returns newly copied files, plain text, or a PNG screenshot.
+func (c *Controller) ClipboardWaitCopyWithImage(ctx context.Context, before uint64) (string, []string, []byte, error) {
 	wantChangedFrom := uint32(before)
 	deadline := time.NewTimer(clipboardCopyWait)
 	defer deadline.Stop()
@@ -302,56 +430,65 @@ func (c *Controller) ClipboardWaitCopy(ctx context.Context, before uint64) (stri
 	for {
 		cur := clipboardSequenceNumber()
 		if cur != wantChangedFrom {
-			files, text, _, err := readWinClipboardSnapshot(ctx)
+			files, text, imgPNG, _, err := readWinClipboardSnapshotAllFn(ctx)
 			if err != nil {
-				return "", nil, err
+				return "", nil, nil, err
 			}
 			if len(files) > 0 {
-				return "", files, nil
+				return "", files, nil, nil
 			}
 			if text != "" {
-				return text, nil, nil
+				return text, nil, nil, nil
+			}
+			if len(imgPNG) > 0 {
+				return "", nil, imgPNG, nil
 			}
 			// Some apps (Explorer OleSetClipboard, Chromium/Electron, Office) empty the
-			// clipboard or write intermediate OLE/shell formats before CF_HDROP or
-			// CF_UNICODETEXT becomes available. Wait briefly for formats to settle
-			// before concluding this copy contains only non-text/non-file formats.
+			// clipboard or write intermediate OLE/shell formats before CF_HDROP,
+			// CF_UNICODETEXT, or CF_DIB/PNG becomes available. Wait briefly for formats
+			// to settle before concluding this copy contains no supported payload.
 			if settleStart.IsZero() {
 				settleStart = time.Now()
 			}
 			wantChangedFrom = cur
 		}
 		if !settleStart.IsZero() && time.Since(settleStart) >= clipboardSettle {
-			files, text, err := readWinClipboardSettled(ctx)
+			files, text, imgPNG, err := readWinClipboardSettledAll(ctx)
 			if err != nil {
-				return "", nil, err
+				return "", nil, nil, err
 			}
 			if len(files) > 0 {
-				return "", files, nil
+				return "", files, nil, nil
 			}
 			if text != "" {
-				return text, nil, nil
+				return text, nil, nil, nil
 			}
-			return "", nil, nil
+			if len(imgPNG) > 0 {
+				return "", nil, imgPNG, nil
+			}
+			return "", nil, nil, nil
 		}
 		select {
 		case <-ctx.Done():
-			return "", nil, ctx.Err()
+			return "", nil, nil, ctx.Err()
 		case <-deadline.C:
 			if !settleStart.IsZero() {
-				files, text, err := readWinClipboardSettled(ctx)
+				files, text, imgPNG, err := readWinClipboardSettledAll(ctx)
 				if err != nil {
-					return "", nil, err
+					return "", nil, nil, err
 				}
 				if len(files) > 0 {
-					return "", files, nil
+					return "", files, nil, nil
 				}
 				if text != "" {
-					return text, nil, nil
+					return text, nil, nil, nil
 				}
-				return "", nil, nil
+				if len(imgPNG) > 0 {
+					return "", nil, imgPNG, nil
+				}
+				return "", nil, nil, nil
 			}
-			return "", nil, ErrClipboardUnchanged
+			return "", nil, nil, ErrClipboardUnchanged
 		case <-poll.C:
 		}
 	}
@@ -460,66 +597,105 @@ func describeWinClipboardFormat(id uint32) string {
 }
 
 var readWinClipboardSnapshotFn = readWinClipboardSnapshot
+var readWinClipboardSnapshotAllFn = readWinClipboardSnapshotAll
 
 func readWinClipboardSettled(ctx context.Context) (files []string, text string, err error) {
-	files, text, _, err = readWinClipboardSnapshotFn(ctx)
-	if err == nil && (len(files) > 0 || text != "") {
-		return files, text, nil
+	files, text, _, err = readWinClipboardSettledAll(ctx)
+	return files, text, err
+}
+
+func readWinClipboardSettledAll(ctx context.Context) (files []string, text string, imgPNG []byte, err error) {
+	if readWinClipboardSnapshotFn != nil {
+		// Preserve compatibility with tests that hook readWinClipboardSnapshotFn directly.
+		files, text, imgPNG, _, err = readWinClipboardSnapshotAllFn(ctx)
+	}
+	if err == nil && (len(files) > 0 || text != "" || len(imgPNG) > 0) {
+		return files, text, imgPNG, nil
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errClipboardFileList) {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	if helper := currentUserClipboardReader(); helper != nil {
-		uFiles, uText, _, uErr := helper(ctx)
-		if uErr == nil && (len(uFiles) > 0 || uText != "") {
-			return uFiles, uText, nil
+		uFiles, uText, uImg, _, uErr := helper(ctx)
+		if uErr == nil && (len(uFiles) > 0 || uText != "" || len(uImg) > 0) {
+			return uFiles, uText, uImg, nil
 		}
 		if uErr != nil && err == nil {
-			return nil, "", uErr
+			return nil, "", nil, uErr
 		}
 	}
-	return nil, "", err
+	return nil, "", nil, err
 }
 
 func readWinClipboardSnapshot(ctx context.Context) (files []string, text string, empty bool, err error) {
-	if err := acquireWinClipboard(ctx); err != nil {
-		return nil, "", false, err
-	}
-	defer releaseWinClipboard()
-	files, text, empty, _, err = readWinClipboardSnapshotDetailed(ctx)
+	files, text, _, empty, err = readWinClipboardSnapshotAll(ctx)
 	return files, text, empty, err
 }
 
-func readWinClipboardSnapshotDetailed(ctx context.Context) (files []string, text string, empty bool, formats string, err error) {
+func readWinClipboardSnapshotAll(ctx context.Context) (files []string, text string, imgPNG []byte, empty bool, err error) {
+	if err := acquireWinClipboard(ctx); err != nil {
+		return nil, "", nil, false, err
+	}
+	defer releaseWinClipboard()
+	files, text, imgPNG, empty, _, err = readWinClipboardSnapshotDetailed(ctx)
+	return files, text, imgPNG, empty, err
+}
+
+func readWinClipboardSnapshotDetailed(ctx context.Context) (files []string, text string, imgPNG []byte, empty bool, formats string, err error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := waitOpenClipboard(ctx, 0); err != nil {
-		return nil, "", false, "open-err", err
+		return nil, "", nil, false, "open-err", err
 	}
 	defer closeClipboard.Call()
 	if err := ctx.Err(); err != nil {
-		return nil, "", false, "canceled", err
+		return nil, "", nil, false, "canceled", err
+	}
+	hasTextFormat := false
+	if available, _, _ := availableClipboardFormat.Call(cfUnicodeText); available != 0 {
+		hasTextFormat = true
 	}
 	rawDrop, ferr := readWinDropFilesLocked()
 	if ferr == nil {
 		files, ferr = decodeWinDropFiles(ctx, rawDrop)
 		if ferr == nil && len(files) > 0 {
-			return files, "", false, "", nil
+			// Apps like WeChat / QQ screenshots place BOTH a single temp CF_HDROP
+			// image file AND CF_DIB/PNG without CF_UNICODETEXT. Prefer native PNG
+			// image sync so pasting works instantaneously in Paint, Chrome, Notion,
+			// Word, and WeChat without a file-speed prompt. Explorer copies never
+			// set CF_DIB/PNG and keep exact file/folder transfer behavior.
+			if len(files) == 1 && !hasTextFormat && winClipboardHasImageFormat() {
+				if pngData, ierr := readWinClipboardImageLocked(); ierr == nil && len(pngData) > 0 {
+					return nil, "", pngData, false, "", nil
+				}
+			}
+			return files, "", nil, false, "", nil
 		}
 	}
 	if ferr != nil && !errors.Is(ferr, errClipboardNoFiles) {
-		return nil, "", false, "", ferr
+		return nil, "", nil, false, "", ferr
 	}
 	units, terr := readWinClipboardUnitsLocked()
-	if errors.Is(terr, errClipboardNoText) {
-		count, _, _ := countClipboardFormats.Call()
-		return nil, "", count == 0, describeWinClipboardLocked(), nil
+	if terr == nil {
+		text, terr = decodeWinClipboard(units)
+		if terr != nil {
+			return nil, "", nil, false, "", terr
+		}
+		if text != "" {
+			return nil, text, nil, false, "", nil
+		}
+	} else if !errors.Is(terr, errClipboardNoText) {
+		return nil, "", nil, false, "", terr
 	}
-	if terr != nil {
-		return nil, "", false, "", terr
+	imgPNG, ierr := readWinClipboardImageLocked()
+	if ierr == nil && len(imgPNG) > 0 {
+		return nil, "", imgPNG, false, "", nil
 	}
-	text, terr = decodeWinClipboard(units)
-	return nil, text, false, "", terr
+	if ierr != nil && !errors.Is(ierr, errClipboardNoImage) {
+		return nil, "", nil, false, describeWinClipboardLocked(), ierr
+	}
+	count, _, _ := countClipboardFormats.Call()
+	return nil, "", nil, count == 0, describeWinClipboardLocked(), nil
 }
 
 func (c *Controller) beginClipboardCopy(ctx context.Context) (uint32, error) {
@@ -898,4 +1074,156 @@ func decodeWinDropFiles(ctx context.Context, raw []byte) ([]string, error) {
 	}
 	// A missing second NUL can mean a truncated list. Never return a prefix.
 	return nil, errClipboardFileList
+}
+
+func readWinClipboardImage(ctx context.Context) ([]byte, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := waitOpenClipboard(ctx, 0); err != nil {
+		return nil, err
+	}
+	defer closeClipboard.Call()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return readWinClipboardImageLocked()
+}
+
+func readWinClipboardRawFormatLocked(fmtID uintptr, maxBytes uintptr) ([]byte, error) {
+	if fmtID == 0 {
+		return nil, errClipboardNoImage
+	}
+	if available, _, _ := availableClipboardFormat.Call(fmtID); available == 0 {
+		return nil, errClipboardNoImage
+	}
+	handle, _, err := getClipboardData.Call(fmtID)
+	if handle == 0 {
+		return nil, winClipboardError("get clipboard image", err)
+	}
+	size, _, _ := globalSize.Call(handle)
+	if size == 0 {
+		return nil, errClipboardImageBad
+	}
+	if size > maxBytes {
+		return nil, errClipboardImageTooBig
+	}
+	ptr, _, err := globalLock.Call(handle)
+	if ptr == 0 {
+		return nil, winClipboardError("lock clipboard image", err)
+	}
+	defer globalUnlock.Call(handle)
+	raw := make([]byte, size)
+	moveMemory.Call(uintptr(unsafe.Pointer(&raw[0])), ptr, size)
+	return raw, nil
+}
+
+func readWinClipboardImageLocked() ([]byte, error) {
+	// 1. Prefer raw PNG formats when present (Win+Shift+S, Chrome, Electron, WeChat).
+	for _, pngFmt := range []uintptr{
+		winClipboardFormatID(&clipboardPNGName[0]),
+		winClipboardFormatID(&clipboardImagePNGName[0]),
+	} {
+		raw, err := readWinClipboardRawFormatLocked(pngFmt, MaxClipboardImageBytes)
+		if errors.Is(err, errClipboardNoImage) {
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		if ValidateClipboardPNG(raw) == nil {
+			return raw, nil
+		}
+	}
+	// 2. Fall back to CF_DIBV5 / CF_DIB (PrintScreen, Paint, legacy Win32 apps).
+	const maxDIBBytes = maxClipboardImagePix*4 + 256
+	var lastErr error = errClipboardNoImage
+	for _, dibFmt := range []uintptr{cfDIBV5, cfDIB} {
+		raw, err := readWinClipboardRawFormatLocked(dibFmt, maxDIBBytes)
+		if errors.Is(err, errClipboardNoImage) {
+			continue
+		}
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		pngBytes, err := DecodeDIBToPNG(raw)
+		if err == nil {
+			return pngBytes, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func allocGlobalBytes(payload []byte) (uintptr, error) {
+	handle, _, err := globalAlloc.Call(gmemMoveable, uintptr(len(payload)))
+	if handle == 0 {
+		return 0, winClipboardError("allocate clipboard image", err)
+	}
+	ptr, _, err := globalLock.Call(handle)
+	if ptr == 0 {
+		globalFree.Call(handle)
+		return 0, winClipboardError("lock clipboard image", err)
+	}
+	moveMemory.Call(ptr, uintptr(unsafe.Pointer(&payload[0])), uintptr(len(payload)))
+	globalUnlock.Call(handle)
+	return handle, nil
+}
+
+func writeWinClipboardImage(ctx context.Context, pngBytes, dibBytes []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	hwnd, _, err := createClipboardWindow.Call(0, uintptr(unsafe.Pointer(&clipboardOwnerClass[0])), 0,
+		0, 0, 0, 0, 0, hwndMessage, 0, 0, 0)
+	if hwnd == 0 {
+		return winClipboardError("create clipboard owner window", err)
+	}
+	defer destroyClipboardWindow.Call(hwnd)
+
+	dibHandle, err := allocGlobalBytes(dibBytes)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if dibHandle != 0 {
+			globalFree.Call(dibHandle)
+		}
+	}()
+
+	var pngHandle uintptr
+	pngFmt := winClipboardFormatID(&clipboardPNGName[0])
+	if pngFmt != 0 && len(pngBytes) > 0 {
+		if h, pErr := allocGlobalBytes(pngBytes); pErr == nil {
+			pngHandle = h
+		}
+	}
+	defer func() {
+		if pngHandle != 0 {
+			globalFree.Call(pngHandle)
+		}
+	}()
+
+	if err := waitOpenClipboard(ctx, hwnd); err != nil {
+		return err
+	}
+	defer closeClipboard.Call()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if emptied, _, err := emptyClipboard.Call(); emptied == 0 {
+		return winClipboardError("empty clipboard", err)
+	}
+	if pngFmt != 0 && pngHandle != 0 {
+		if set, _, _ := setClipboardData.Call(pngFmt, pngHandle); set != 0 {
+			pngHandle = 0
+		}
+	}
+	if set, _, err := setClipboardData.Call(cfDIB, dibHandle); set == 0 {
+		return winClipboardError("set clipboard image", err)
+	}
+	dibHandle = 0
+	return nil
 }

@@ -56,6 +56,7 @@ type session struct {
 	uploadMu           sync.Mutex
 	shared             fileShare
 	clipFiles          clipboardFileStore
+	clipImages         clipboardImageStore
 	directPace         transfer.ClipboardPacer
 	clipMu             sync.Mutex
 	clipSnapshots      map[string]uint64
@@ -272,6 +273,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 	}
 	clipboard, _ := s.host.input.(clipboardDevice)
 	_, hasFileClipboard := s.host.input.(fileClipboardDevice)
+	_, hasImageClipboard := s.host.input.(imageClipboardDevice)
 	_, hasSeqClipboard := s.host.input.(seqClipboardDevice)
 	switch channel.Label() {
 	case "control":
@@ -280,10 +282,12 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 			micAvailable, micDevice, micProblem := s.host.micInfo()
 			clipboardEnabled := clipboard != nil && clipboard.ClipboardAvailable()
 			clipboardFilesEnabled := clipboardEnabled && s.host.options.approvals && hasFileClipboard
+			clipboardImagesEnabled := clipboardEnabled && s.host.options.approvals && hasImageClipboard
 			capabilities := struct {
 				Type                 string `json:"type"`
 				Clipboard            bool   `json:"clipboard"`
 				ClipboardFiles       bool   `json:"clipboardFiles"`
+				ClipboardImages      bool   `json:"clipboardImages,omitempty"`
 				ClipboardFileBatches bool   `json:"clipboardFileBatches,omitempty"`
 				ClipboardFolders     bool   `json:"clipboardFolders,omitempty"`
 				ClipboardDirect      bool   `json:"clipboardDirect,omitempty"`
@@ -304,7 +308,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				LocalCursor          bool   `json:"localCursor,omitempty"`
 			}{
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
-				ClipboardFiles: clipboardFilesEnabled, ClipboardFileBatches: clipboardFilesEnabled, ClipboardFolders: clipboardFilesEnabled,
+				ClipboardFiles: clipboardFilesEnabled, ClipboardImages: clipboardImagesEnabled,
+				ClipboardFileBatches: clipboardFilesEnabled, ClipboardFolders: clipboardFilesEnabled,
 				ClipboardDirect: clipboardFilesEnabled && !s.host.options.restrictedHost,
 				PositionedWheel: true, Files: s.host.options.approvals, FileReceive: s.host.options.approvals,
 				Audio: s.audioTrack != nil, Mic: micAvailable, MicDevice: micDevice, MicProblem: micProblem,
@@ -1481,6 +1486,7 @@ func (s *session) close() {
 	s.cancel()
 	s.cancelClipboardCopy()
 	s.clipFiles.discardPastedBatch("")
+	s.clipImages.clear()
 	s.stopAudio()
 	s.stopMic()
 	s.restoreAudioRouting()

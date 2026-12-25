@@ -41,6 +41,12 @@ type fileClipboardDevice interface {
 	ClipboardReadFiles(ctx context.Context) ([]string, error)
 }
 
+type imageClipboardDevice interface {
+	ClipboardReadImage(ctx context.Context) ([]byte, error)
+	ClipboardWriteImage(ctx context.Context, pngBytes []byte) error
+	ClipboardPasteImage(ctx context.Context, pngBytes []byte) error
+}
+
 type seqClipboardDevice interface {
 	ClipboardSeq() uint64
 	ClipboardSendPaste(ctx context.Context) error
@@ -51,8 +57,17 @@ type asyncCopyDevice interface {
 	ClipboardWaitCopy(ctx context.Context, before uint64) (string, []string, error)
 }
 
+type asyncImageCopyDevice interface {
+	ClipboardBeginCopy(ctx context.Context) (uint64, error)
+	ClipboardWaitCopyWithImage(ctx context.Context, before uint64) (string, []string, []byte, error)
+}
+
 type probeClipboardDevice interface {
 	ClipboardProbe(ctx context.Context, knownSeq uint64) (seq uint64, text string, files []string, changed bool, err error)
+}
+
+type probeImageClipboardDevice interface {
+	ClipboardProbeWithImage(ctx context.Context, knownSeq uint64) (seq uint64, text string, files []string, imagePNG []byte, changed bool, err error)
 }
 
 type formatSummaryClipboardDevice interface {
@@ -70,6 +85,8 @@ type clipboardResult struct {
 	Folders       int                 `json:"folders,omitempty"`
 	FileError     bool                `json:"fileError,omitempty"`
 	Name          string              `json:"name,omitempty"`
+	ImageID       string              `json:"imageId,omitempty"`
+	ImageBytes    int                 `json:"imageBytes,omitempty"`
 	ClipboardOnly bool                `json:"clipboardOnly,omitempty"`
 	Error         string              `json:"error,omitempty"`
 	UsedRemote    bool                `json:"usedRemote,omitempty"`
@@ -212,7 +229,7 @@ func (s *session) handleClipboard(channel *webrtc.DataChannel, device clipboardD
 		}
 		s.handleClipboardPasteChunk(channel, device, header.ID, raw)
 		return true
-	case "clipboard-paste", "clipboard-paste-files", "clipboard-check-anchor", "clipboard-copy", "clipboard-read", "clipboard-probe":
+	case "clipboard-paste", "clipboard-paste-files", "clipboard-paste-image", "clipboard-check-anchor", "clipboard-copy", "clipboard-read", "clipboard-probe":
 	default:
 		return false
 	}
@@ -222,8 +239,10 @@ func (s *session) handleClipboard(channel *webrtc.DataChannel, device clipboardD
 	if header.Type == "clipboard-copy" && len(raw) <= clipboardMessageLimit && device != nil && device.ClipboardAvailable() {
 		if asyncDev, ok := device.(asyncCopyDevice); ok {
 			_, hasFiles := device.(fileClipboardDevice)
+			_, hasImages := device.(imageClipboardDevice)
 			allowFiles := hasFiles && s.host != nil && s.host.options.approvals
-			s.startAsyncClipboardCopy(channel, asyncDev, allowFiles, clipboardOptions(raw), header.ID)
+			allowImages := hasImages && s.host != nil && s.host.options.approvals
+			s.startAsyncClipboardCopy(channel, asyncDev, allowFiles, allowImages, clipboardOptions(raw), header.ID)
 			return true
 		}
 	}
@@ -300,6 +319,7 @@ func (s *session) handleClipboardPasteChunk(channel *webrtc.DataChannel, device 
 type clipboardCopyOptions struct {
 	FileBatches bool `json:"fileBatches"`
 	Folders     bool `json:"folders"`
+	Images      bool `json:"images"`
 }
 
 func clipboardOptions(raw []byte) clipboardCopyOptions {
@@ -338,7 +358,25 @@ func (s *session) setCopiedFiles(ctx context.Context, result *clipboardResult, f
 	return true
 }
 
-func (s *session) startAsyncClipboardCopy(channel *webrtc.DataChannel, device asyncCopyDevice, allowFiles bool, opts clipboardCopyOptions, id string) {
+func (s *session) setCopiedImage(ctx context.Context, result *clipboardResult, imagePNG []byte, generation uint64) bool {
+	s.clipMu.Lock()
+	defer s.clipMu.Unlock()
+	if ctx.Err() != nil || (generation != 0 && s.clipCopyGeneration != generation) {
+		return false
+	}
+	id, n := s.clipImages.setCopied(imagePNG)
+	if id == "" {
+		return false
+	}
+	if s.host != nil && s.host.logger != nil {
+		s.host.logger.Printf("[clipboard] 远端截图剪贴板已准备 bytes=%d", n)
+	}
+	result.ImageID = id
+	result.ImageBytes = n
+	return true
+}
+
+func (s *session) startAsyncClipboardCopy(channel *webrtc.DataChannel, device asyncCopyDevice, allowFiles, allowImages bool, opts clipboardCopyOptions, id string) {
 	s.eventMu.Lock()
 	if s.ctx.Err() != nil {
 		s.eventMu.Unlock()
@@ -378,10 +416,27 @@ func (s *session) startAsyncClipboardCopy(channel *webrtc.DataChannel, device as
 
 	go func() {
 		defer copyCancel()
-		text, files, waitErr := device.ClipboardWaitCopy(waitCtx, before)
+		var (
+			text     string
+			files    []string
+			imagePNG []byte
+			waitErr  error
+		)
+		if allowImages && opts.Images {
+			if imgAsync, ok := device.(asyncImageCopyDevice); ok {
+				text, files, imagePNG, waitErr = imgAsync.ClipboardWaitCopyWithImage(waitCtx, before)
+			} else {
+				text, files, waitErr = device.ClipboardWaitCopy(waitCtx, before)
+			}
+		} else {
+			text, files, waitErr = device.ClipboardWaitCopy(waitCtx, before)
+		}
 		waitCancel()
 		if !allowFiles {
 			files = nil
+		}
+		if !allowImages || !opts.Images {
+			imagePNG = nil
 		}
 		if copyCtx.Err() != nil {
 			return
@@ -420,6 +475,12 @@ func (s *session) startAsyncClipboardCopy(channel *webrtc.DataChannel, device as
 			}
 			return
 		}
+		if len(imagePNG) > 0 {
+			if s.setCopiedImage(copyCtx, &result, imagePNG, generation) {
+				s.sendClipboardResult(channel, result)
+			}
+			return
+		}
 		if text == "" && s.host != nil && s.host.logger != nil {
 			formats := "unknown"
 			if fmtDev, ok := device.(formatSummaryClipboardDevice); ok {
@@ -427,7 +488,7 @@ func (s *session) startAsyncClipboardCopy(channel *webrtc.DataChannel, device as
 				formats = fmtDev.ClipboardFormatSummary(fmtCtx)
 				fmtCancel()
 			}
-			s.host.logger.Printf("[clipboard] 远端 clipboard-copy 剪贴板已变化但无文件或文本 (before=%d after=%d allowFiles=%v formats=%s)", before, result.Seq, allowFiles, formats)
+			s.host.logger.Printf("[clipboard] 远端 clipboard-copy 剪贴板已变化但无文件、图片或文本 (before=%d after=%d allowFiles=%v formats=%s)", before, result.Seq, allowFiles, formats)
 		}
 		result.Text = &text
 		s.sendClipboardResult(channel, result)
@@ -451,6 +512,8 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 	timeout := 2 * time.Second
 	if action == "clipboard-paste-files" {
 		timeout = 25 * time.Second
+	} else if action == "clipboard-paste-image" {
+		timeout = 6 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
@@ -458,8 +521,10 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 	var text string
 	var files []string
 	fileDev, hasFiles := device.(fileClipboardDevice)
+	imgDev, hasImages := device.(imageClipboardDevice)
 	seqDev, hasSeq := device.(seqClipboardDevice)
 	allowFiles := hasFiles && s.host != nil && s.host.options.approvals
+	allowImages := hasImages && s.host != nil && s.host.options.approvals
 
 	switch action {
 	case "clipboard-check-anchor":
@@ -562,6 +627,47 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 		if err == nil && hasSeq {
 			result.Seq = seqDev.ClipboardSeq()
 		}
+	case "clipboard-paste-image":
+		s.cancelClipboardCopy()
+		if !allowImages {
+			result.Error = "被控设备不支持粘贴截图图片。"
+			return
+		}
+		var request struct {
+			ImageID       string `json:"imageId"`
+			ClipboardOnly bool   `json:"clipboardOnly"`
+			Anchor        string `json:"anchor"`
+		}
+		if json.Unmarshal(raw, &request) != nil || !validClipboardID(request.ImageID) {
+			result.Error = "没有可粘贴的截图。"
+			return
+		}
+		if hasSeq && request.Anchor != "" && s.clipboardChangedSince(request.Anchor, seqDev.ClipboardSeq()) {
+			s.clipImages.takePasted(request.ImageID)
+			if request.ClipboardOnly {
+				result.Error = "对方剪贴板已变化，本次截图未粘贴，请重新截图"
+				return
+			}
+			err = seqDev.ClipboardSendPaste(ctx)
+			if err == nil {
+				result.UsedRemote = true
+			}
+			break
+		}
+		pngBytes, ok := s.clipImages.takePasted(request.ImageID)
+		if !ok || len(pngBytes) == 0 {
+			result.Error = "待粘贴的截图已失效，请重新粘贴。"
+			return
+		}
+		if request.ClipboardOnly {
+			err = imgDev.ClipboardWriteImage(ctx, pngBytes)
+			result.ClipboardOnly = err == nil
+		} else {
+			err = imgDev.ClipboardPasteImage(ctx, pngBytes)
+		}
+		if err == nil && hasSeq {
+			result.Seq = seqDev.ClipboardSeq()
+		}
 	case "clipboard-copy":
 		s.cancelClipboardCopy()
 		if allowFiles {
@@ -575,6 +681,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			SeqOnly     bool   `json:"seqOnly,omitempty"`
 			FileBatches bool   `json:"fileBatches,omitempty"`
 			Folders     bool   `json:"folders,omitempty"`
+			Images      bool   `json:"images,omitempty"`
 		}
 		_ = json.Unmarshal(raw, &request)
 		if request.SeqOnly {
@@ -584,12 +691,31 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			result.Unchanged = true
 			return
 		}
-		probeDev, ok := device.(probeClipboardDevice)
-		if !ok {
-			result.Unchanged = true
-			return
+		var (
+			seq      uint64
+			pText    string
+			pFiles   []string
+			pImage   []byte
+			changed  bool
+			pErr     error
+		)
+		if allowImages && request.Images {
+			if imgProbe, ok := device.(probeImageClipboardDevice); ok {
+				seq, pText, pFiles, pImage, changed, pErr = imgProbe.ClipboardProbeWithImage(ctx, request.KnownSeq)
+			} else if probeDev, ok := device.(probeClipboardDevice); ok {
+				seq, pText, pFiles, changed, pErr = probeDev.ClipboardProbe(ctx, request.KnownSeq)
+			} else {
+				result.Unchanged = true
+				return
+			}
+		} else {
+			probeDev, ok := device.(probeClipboardDevice)
+			if !ok {
+				result.Unchanged = true
+				return
+			}
+			seq, pText, pFiles, changed, pErr = probeDev.ClipboardProbe(ctx, request.KnownSeq)
 		}
-		seq, pText, pFiles, changed, pErr := probeDev.ClipboardProbe(ctx, request.KnownSeq)
 		result.Seq = seq
 		if pErr != nil {
 			if s.host != nil && s.host.logger != nil {
@@ -604,7 +730,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 				if fmtDev, ok := device.(formatSummaryClipboardDevice); ok {
 					formats = fmtDev.ClipboardFormatSummary(ctx)
 				}
-				s.host.logger.Printf("[clipboard] 远端 clipboard-probe 剪贴板已变化但无文件或文本 (known=%d cur=%d formats=%s)", request.KnownSeq, seq, formats)
+				s.host.logger.Printf("[clipboard] 远端 clipboard-probe 剪贴板已变化但无文件、图片或文本 (known=%d cur=%d formats=%s)", request.KnownSeq, seq, formats)
 			}
 			result.Unchanged = true
 			return
@@ -614,6 +740,10 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 				FileBatches: request.FileBatches,
 				Folders:     request.Folders,
 			}, 0)
+			return
+		}
+		if allowImages && request.Images && len(pImage) > 0 {
+			s.setCopiedImage(ctx, result, pImage, 0)
 			return
 		}
 		if pText != "" {
@@ -653,7 +783,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 		s.setCopiedFiles(s.ctx, result, files, clipboardOptions(raw), 0)
 		return
 	}
-	if action != "clipboard-paste" && action != "clipboard-paste-files" && action != "clipboard-check-anchor" {
+	if action != "clipboard-paste" && action != "clipboard-paste-files" && action != "clipboard-paste-image" && action != "clipboard-check-anchor" {
 		result.Text = &text
 	}
 }

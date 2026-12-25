@@ -23,8 +23,8 @@ import (
 
 const (
 	clipboardHelperFlag        = "--clipboard-read-helper"
-	clipboardHelperTimeout     = 1200 * time.Millisecond
-	clipboardHelperMaxOutput   = 12 << 20
+	clipboardHelperTimeout     = 2500 * time.Millisecond
+	clipboardHelperMaxOutput   = 32 << 20
 	clipboardHelperMaxStderr   = 1024
 	clipboardElevationFull     = 2
 	clipboardSessionUnlocked   = 1
@@ -45,19 +45,20 @@ var (
 	localSystemProcess   bool
 
 	userClipboardMu            sync.Mutex
-	userSessionClipboardReader func(context.Context) ([]string, string, string, error)
+	userSessionClipboardReader func(context.Context) ([]string, string, []byte, string, error)
 	lastUserClipboardSeq       uint64
 	lastUserClipboardDiag      string
 	lastUserClipboardAt        time.Time
 )
 
 type clipboardHelperOutput struct {
-	Seq     uint64   `json:"seq"`
-	Files   []string `json:"files,omitempty"`
-	Text    string   `json:"text,omitempty"`
-	Empty   bool     `json:"empty,omitempty"`
-	Formats string   `json:"formats,omitempty"`
-	Error   string   `json:"error,omitempty"`
+	Seq      uint64   `json:"seq"`
+	Files    []string `json:"files,omitempty"`
+	Text     string   `json:"text,omitempty"`
+	ImagePNG []byte   `json:"imagePng,omitempty"`
+	Empty    bool     `json:"empty,omitempty"`
+	Formats  string   `json:"formats,omitempty"`
+	Error    string   `json:"error,omitempty"`
 }
 
 // Prefix of WTSINFOEXW; Level1 starts at offset 8 on 32-bit and 64-bit Windows.
@@ -78,7 +79,7 @@ func EnableUserSessionClipboardHelper() {
 	userClipboardMu.Unlock()
 }
 
-func currentUserClipboardReader() func(context.Context) ([]string, string, string, error) {
+func currentUserClipboardReader() func(context.Context) ([]string, string, []byte, string, error) {
 	userClipboardMu.Lock()
 	fn := userSessionClipboardReader
 	userClipboardMu.Unlock()
@@ -249,12 +250,12 @@ func (l *helperLimitedBuf) Write(p []byte) (int, error) {
 	return orig, nil
 }
 
-func readUserSessionClipboardHelper(ctx context.Context) ([]string, string, string, error) {
+func readUserSessionClipboardHelper(ctx context.Context) ([]string, string, []byte, string, error) {
 	seqBefore := uint64(clipboardSequenceNumber())
 	token, tokenMode, err := openConsoleUserClipboardToken()
 	if err != nil {
 		recordUserClipboardDiag(seqBefore, tokenMode)
-		return nil, "", tokenMode, nil
+		return nil, "", nil, tokenMode, nil
 	}
 	defer token.Close()
 
@@ -262,7 +263,7 @@ func readUserSessionClipboardHelper(ctx context.Context) ([]string, string, stri
 	if err != nil || !filepath.IsAbs(exe) {
 		diag := "exe-err"
 		recordUserClipboardDiag(seqBefore, diag)
-		return nil, "", diag, nil
+		return nil, "", nil, diag, nil
 	}
 
 	helperCtx, cancel := context.WithTimeout(ctx, clipboardHelperTimeout)
@@ -284,7 +285,7 @@ func readUserSessionClipboardHelper(ctx context.Context) ([]string, string, stri
 	if err != nil {
 		diag := "pipe-err"
 		recordUserClipboardDiag(seqBefore, diag)
-		return nil, "", diag, nil
+		return nil, "", nil, diag, nil
 	}
 	stderrBuf := &helperLimitedBuf{max: clipboardHelperMaxStderr}
 	cmd.Stderr = stderrBuf
@@ -292,7 +293,7 @@ func readUserSessionClipboardHelper(ctx context.Context) ([]string, string, stri
 	if err := cmd.Start(); err != nil {
 		diag := fmt.Sprintf("start-err(%s:%v)", tokenMode, err)
 		recordUserClipboardDiag(seqBefore, diag)
-		return nil, "", diag, nil
+		return nil, "", nil, diag, nil
 	}
 
 	raw, readErr := io.ReadAll(io.LimitReader(stdoutPipe, clipboardHelperMaxOutput+1))
@@ -300,30 +301,30 @@ func readUserSessionClipboardHelper(ctx context.Context) ([]string, string, stri
 	if readErr != nil {
 		diag := fmt.Sprintf("read-err(%v)", readErr)
 		recordUserClipboardDiag(seqBefore, diag)
-		return nil, "", diag, nil
+		return nil, "", nil, diag, nil
 	}
 	if len(raw) > clipboardHelperMaxOutput {
 		diag := "output-too-large"
 		recordUserClipboardDiag(seqBefore, diag)
-		return nil, "", diag, nil
+		return nil, "", nil, diag, nil
 	}
 	if waitErr != nil {
 		detail := strings.TrimSpace(stderrBuf.buf.String())
 		if detail != "" {
 			diag := fmt.Sprintf("exit-err(%s:%s)", tokenMode, detail)
 			recordUserClipboardDiag(seqBefore, diag)
-			return nil, "", diag, nil
+			return nil, "", nil, diag, nil
 		}
 		diag := fmt.Sprintf("exit-err(%s:%v)", tokenMode, waitErr)
 		recordUserClipboardDiag(seqBefore, diag)
-		return nil, "", diag, nil
+		return nil, "", nil, diag, nil
 	}
 
 	var out clipboardHelperOutput
 	if err := json.Unmarshal(raw, &out); err != nil {
 		diag := fmt.Sprintf("json-err(%s)", tokenMode)
 		recordUserClipboardDiag(seqBefore, diag)
-		return nil, "", diag, nil
+		return nil, "", nil, diag, nil
 	}
 	seq := out.Seq
 	if seq == 0 {
@@ -333,23 +334,28 @@ func readUserSessionClipboardHelper(ctx context.Context) ([]string, string, stri
 		diag := fmt.Sprintf("clip-err(%s:%s)", tokenMode, out.Error)
 		recordUserClipboardDiag(seq, diag)
 		if out.Error == errClipboardFileList.Error() {
-			return nil, "", diag, errClipboardFileList
+			return nil, "", nil, diag, errClipboardFileList
 		}
-		return nil, "", diag, nil
+		return nil, "", nil, diag, nil
 	}
 	if len(out.Files) > 0 {
 		diag := fmt.Sprintf("ok(%s:files=%d)", tokenMode, len(out.Files))
 		recordUserClipboardDiag(seq, diag)
-		return out.Files, "", diag, nil
+		return out.Files, "", nil, diag, nil
 	}
 	if out.Text != "" {
 		diag := fmt.Sprintf("ok(%s:text=%d)", tokenMode, len(out.Text))
 		recordUserClipboardDiag(seq, diag)
-		return nil, out.Text, diag, nil
+		return nil, out.Text, nil, diag, nil
+	}
+	if len(out.ImagePNG) > 0 && ValidateClipboardPNG(out.ImagePNG) == nil {
+		diag := fmt.Sprintf("ok(%s:image=%d)", tokenMode, len(out.ImagePNG))
+		recordUserClipboardDiag(seq, diag)
+		return nil, "", out.ImagePNG, diag, nil
 	}
 	diag := fmt.Sprintf("empty(%s:%s)", tokenMode, out.Formats)
 	recordUserClipboardDiag(seq, diag)
-	return nil, "", diag, nil
+	return nil, "", nil, diag, nil
 }
 
 // RunClipboardReadHelper executes inside the logged-in user's interactive desktop
@@ -380,7 +386,7 @@ func readClipboardForHelper(ctx context.Context) clipboardHelperOutput {
 }
 
 func readClipboardForHelperLocked(ctx context.Context, out clipboardHelperOutput) clipboardHelperOutput {
-	files, text, empty, formats, err := readWinClipboardSnapshotDetailed(ctx)
+	files, text, imgPNG, empty, formats, err := readWinClipboardSnapshotDetailed(ctx)
 	out.Seq = uint64(clipboardSequenceNumber())
 	if err != nil {
 		out.Error = err.Error()
@@ -388,8 +394,9 @@ func readClipboardForHelperLocked(ctx context.Context, out clipboardHelperOutput
 	}
 	out.Files = files
 	out.Text = text
+	out.ImagePNG = imgPNG
 	out.Empty = empty
-	if len(files) == 0 && text == "" {
+	if len(files) == 0 && text == "" && len(imgPNG) == 0 {
 		out.Formats = formats
 	}
 	return out

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,7 +18,7 @@ import (
 func TestWindowsClipboardSymbols(t *testing.T) {
 	for _, procedure := range []*syscall.LazyProc{
 		openClipboard, closeClipboard, emptyClipboard, getClipboardData, setClipboardData, clipboardSequence,
-		countClipboardFormats, enumClipboardFormats, getClipboardFormatName, availableClipboardFormat,
+		countClipboardFormats, enumClipboardFormats, getClipboardFormatName, registerClipboardFormat, availableClipboardFormat,
 		getClipboardOwner, getWindowThreadProcessId, createClipboardWindow, destroyClipboardWindow, getAsyncKeyState,
 		setLastErrorClipboard, globalAlloc, globalFree, globalSize, globalLock, globalUnlock, moveMemory,
 	} {
@@ -198,18 +199,18 @@ func TestWinDropFilesRejectPartialSelection(t *testing.T) {
 }
 
 func TestReadWinClipboardSettledFallback(t *testing.T) {
-	origDirect := readWinClipboardSnapshotFn
+	origDirect := readWinClipboardSnapshotAllFn
 	userClipboardMu.Lock()
 	origHelper := userSessionClipboardReader
 	userClipboardMu.Unlock()
 	t.Cleanup(func() {
-		readWinClipboardSnapshotFn = origDirect
+		readWinClipboardSnapshotAllFn = origDirect
 		userClipboardMu.Lock()
 		userSessionClipboardReader = origHelper
 		userClipboardMu.Unlock()
 	})
 
-	setHelper := func(fn func(context.Context) ([]string, string, string, error)) {
+	setHelper := func(fn func(context.Context) ([]string, string, []byte, string, error)) {
 		userClipboardMu.Lock()
 		userSessionClipboardReader = fn
 		userClipboardMu.Unlock()
@@ -217,12 +218,12 @@ func TestReadWinClipboardSettledFallback(t *testing.T) {
 
 	// 1. Direct read finds files -> helper must not run.
 	called := 0
-	readWinClipboardSnapshotFn = func(context.Context) ([]string, string, bool, error) {
-		return []string{`C:\a.txt`}, "", false, nil
+	readWinClipboardSnapshotAllFn = func(context.Context) ([]string, string, []byte, bool, error) {
+		return []string{`C:\a.txt`}, "", nil, false, nil
 	}
-	setHelper(func(context.Context) ([]string, string, string, error) {
+	setHelper(func(context.Context) ([]string, string, []byte, string, error) {
 		called++
-		return []string{`C:\wrong.txt`}, "", "ok", nil
+		return []string{`C:\wrong.txt`}, "", nil, "ok", nil
 	})
 	files, text, err := readWinClipboardSettled(context.Background())
 	if err != nil || !slices.Equal(files, []string{`C:\a.txt`}) || text != "" || called != 0 {
@@ -230,12 +231,12 @@ func TestReadWinClipboardSettledFallback(t *testing.T) {
 	}
 
 	// 2. Direct read sees empty (e.g. LocalSystem count=0) -> helper returns files.
-	readWinClipboardSnapshotFn = func(context.Context) ([]string, string, bool, error) {
-		return nil, "", true, nil
+	readWinClipboardSnapshotAllFn = func(context.Context) ([]string, string, []byte, bool, error) {
+		return nil, "", nil, true, nil
 	}
-	setHelper(func(context.Context) ([]string, string, string, error) {
+	setHelper(func(context.Context) ([]string, string, []byte, string, error) {
 		called++
-		return []string{`D:\docs\demo.pdf`}, "", "ok(limited:files=1)", nil
+		return []string{`D:\docs\demo.pdf`}, "", nil, "ok(limited:files=1)", nil
 	})
 	files, text, err = readWinClipboardSettled(context.Background())
 	if err != nil || !slices.Equal(files, []string{`D:\docs\demo.pdf`}) || text != "" || called != 1 {
@@ -243,20 +244,36 @@ func TestReadWinClipboardSettledFallback(t *testing.T) {
 	}
 
 	// 3. Direct read hits Win32 access error -> helper still recovers files.
-	readWinClipboardSnapshotFn = func(context.Context) ([]string, string, bool, error) {
-		return nil, "", false, errors.New("get clipboard files: access denied")
+	readWinClipboardSnapshotAllFn = func(context.Context) ([]string, string, []byte, bool, error) {
+		return nil, "", nil, false, errors.New("get clipboard files: access denied")
 	}
 	files, text, err = readWinClipboardSettled(context.Background())
 	if err != nil || !slices.Equal(files, []string{`D:\docs\demo.pdf`}) || text != "" || called != 2 {
 		t.Fatalf("error fallback case: got files=%q text=%q err=%v called=%d", files, text, err, called)
 	}
 
-	// 4. Context canceled must not invoke helper.
-	readWinClipboardSnapshotFn = func(context.Context) ([]string, string, bool, error) {
-		return nil, "", false, context.Canceled
+	// 4. Direct read sees empty -> helper returns PNG screenshot image.
+	samplePNG := makeTestPNG(t, 2, 2, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: 255, G: 0, B: 0, A: 255}
+	})
+	readWinClipboardSnapshotAllFn = func(context.Context) ([]string, string, []byte, bool, error) {
+		return nil, "", nil, true, nil
+	}
+	setHelper(func(context.Context) ([]string, string, []byte, string, error) {
+		called++
+		return nil, "", samplePNG, "ok(limited:image=68)", nil
+	})
+	files, text, imgPNG, err := readWinClipboardSettledAll(context.Background())
+	if err != nil || len(files) != 0 || text != "" || len(imgPNG) != len(samplePNG) || called != 3 {
+		t.Fatalf("image fallback case: got files=%q text=%q img=%d err=%v called=%d", files, text, len(imgPNG), err, called)
+	}
+
+	// 5. Context canceled must not invoke helper.
+	readWinClipboardSnapshotAllFn = func(context.Context) ([]string, string, []byte, bool, error) {
+		return nil, "", nil, false, context.Canceled
 	}
 	files, text, err = readWinClipboardSettled(context.Background())
-	if !errors.Is(err, context.Canceled) || files != nil || text != "" || called != 2 {
+	if !errors.Is(err, context.Canceled) || files != nil || text != "" || called != 3 {
 		t.Fatalf("canceled case: got files=%q text=%q err=%v called=%d", files, text, err, called)
 	}
 }

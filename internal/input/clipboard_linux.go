@@ -206,3 +206,8 @@ func (*Controller) ClipboardReadFiles(context.Context) ([]string, error) { retur
 func (*Controller) ClipboardWriteFiles(context.Context, []string) error {
 	return errors.New("Linux 剪贴板仅支持文本")
 }
+func (*Controller) ClipboardHasImage() bool                             { return false }
+func (*Controller) ClipboardReadImage(context.Context) ([]byte, error)  { return nil, nil }
+func (*Controller) ClipboardWriteImage(context.Context, []byte) error {
+	return errors.New("Linux 剪贴板仅支持文本")
+}

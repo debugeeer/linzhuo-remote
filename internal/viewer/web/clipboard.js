@@ -448,6 +448,18 @@ async function localHasFiles(fallback) {
   }
 }
 
+async function localHasImage() {
+  if (!hasNativeBridge()) {
+    return false;
+  }
+  try {
+    const raw = await window.lanremoteClipboard("has-image", "", desktopKey);
+    return raw === "1" || raw === true;
+  } catch {
+    return false;
+  }
+}
+
 async function readLocal() {
   if (hasNativeBridge()) {
     return window.lanremoteClipboard("read", "", desktopKey);
@@ -593,6 +605,10 @@ function receiveResult(context, message) {
       }
     } else if (pasteJob.fileCard && message.clipboardOnly === true) {
       finishPaste(context, pasteJob, `粘贴位置可能已改变，请在对方目标文件夹按 ${remotePasteKeys(context)} 粘贴`, false, "ready");
+    } else if (pasteJob.kind === "paste-image") {
+      finishPaste(context, pasteJob, message.clipboardOnly === true
+        ? `粘贴位置可能已改变，请在对方按 ${remotePasteKeys(context)} 粘贴截图`
+        : "已粘贴截图到对方电脑");
     } else {
       finishPaste(context, pasteJob, pasteJob.fileCard ? "请在对方电脑确认粘贴结果" : "已粘贴到对方电脑");
     }
@@ -648,6 +664,10 @@ function receiveResult(context, message) {
       rememberSelection(context, copyJob, message);
     } else if (desktopKey && context.session?.id && Array.isArray(message.files) && message.files.length > 0) {
       void pullRemoteFiles(context, copyJob, { files: message.files }, message.files.length);
+    } else if (desktopKey && context.session?.id && typeof message.imageId === "string" && message.imageId) {
+      copyJob.fileCard?.dismiss();
+      copyJob.fileCard = null;
+      void pullRemoteImage(context, copyJob, message.imageId, message.imageBytes || 0);
     } else {
       copyJob.fileCard?.dismiss();
       copyJob.fileCard = null;
@@ -715,6 +735,50 @@ async function pullRemoteFiles(context, job, fileReference, count, folders, name
     finishCopy(context, job, `在本机目标文件夹按 ${keys} 粘贴`);
   } catch (error) {
     finishCopy(context, job, error instanceof Error && error.message ? error.message : "拉取远端剪贴板文件失败", true);
+  }
+}
+
+async function pullRemoteImage(context, job, imageId, imageBytes = 0) {
+  clearTimeout(job.timer);
+  job.transfer = new AbortController();
+  try {
+    const expectedSeqStr = await job.localSeqAtStartPromise;
+    if (!currentCopyJob(context, job)) return;
+    const expectedSeq = expectedSeqStr ? Number(expectedSeqStr) : 0;
+    const response = await fetch("/api/host/clipboard/pull-image", {
+      method: "POST",
+      signal: job.transfer.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "X-LanRemote-Desktop": desktopKey,
+      },
+      body: JSON.stringify({
+        invite: context.session.invite,
+        session: context.session.id,
+        imageId,
+        expectedSeq: Number.isFinite(expectedSeq) && expectedSeq > 0 ? expectedSeq : 0,
+      }),
+    });
+    const result = await response.json();
+    if (!currentCopyJob(context, job)) return;
+    if (!response.ok || result?.error) {
+      throw new Error(result?.error || "同步远端截图失败");
+    }
+    if (result?.skipped) {
+      finishCopy(context, job, "");
+      return;
+    }
+    const afterSeq = result?.seq ? String(result.seq) : await readLocalSeq();
+    if (!currentCopyJob(context, job)) return;
+    if (afterSeq !== null) consumeLocalPaste(context, afterSeq);
+    job.written = { seq: afterSeq };
+    logClient("clipboard", `已同步远端截图到本机 bytes=${result?.bytes || imageBytes}`, context.session?.name || "");
+    markIncomingCopy(context, afterSeq);
+    finishCopy(context, job, "");
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error || "");
+    logClient("clipboard", `pullRemoteImage failed: ${detail}`, context.session?.name || "", "warn");
+    finishCopy(context, job, detail || "同步远端截图失败，请重试", true);
   }
 }
 
@@ -802,6 +866,7 @@ function probeRemoteClipboard(context, seqOnly = false) {
       }
     }, seqOnly ? 1200 : 1800);
     const batchCopy = context.fileBatches && desktopKey && context.session?.id;
+    const imageCopy = context.imagesSupported && desktopKey && context.session?.id;
     try {
       context.channel.send(JSON.stringify({
         type: "clipboard-probe",
@@ -811,6 +876,7 @@ function probeRemoteClipboard(context, seqOnly = false) {
           knownSeq: context.baselineSeq || 0,
           ...(batchCopy ? { fileBatches: true } : {}),
           ...(batchCopy && context.folders ? { folders: true } : {}),
+          ...(imageCopy ? { images: true } : {}),
         }),
       }));
       job.posted = true;
@@ -870,6 +936,47 @@ function syncRemoteOnLeave(ctx) {
       logClient("clipboard", `检测到离开设备时剪贴板新文件 count=${selection.count} folders=${selection.folders || 0}`, ctx.session?.name || "");
       return;
     }
+    if (desktopKey && ctx.session?.id && typeof probed.imageId === "string" && probed.imageId) {
+      const expectedSeq = seqBefore ? Number(seqBefore) : 0;
+      try {
+        const resp = await fetch("/api/host/clipboard/pull-image", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-LanRemote-Desktop": desktopKey,
+          },
+          body: JSON.stringify({
+            invite: ctx.session.invite,
+            session: ctx.session.id,
+            imageId: probed.imageId,
+            expectedSeq: Number.isFinite(expectedSeq) && expectedSeq > 0 ? expectedSeq : 0,
+          }),
+        });
+        const res = await resp.json().catch(() => null);
+        if (!current() || !resp.ok || !res || res.error || res.skipped) {
+          if (res?.error) {
+            logClient("clipboard", `拉取离开设备截图失败: ${res.error}`, ctx.session?.name || "", "warn");
+          }
+          return;
+        }
+        const afterSeq = res.seq ? String(res.seq) : await readLocalSeq();
+        if (!current()) return;
+        if (afterSeq !== null) {
+          ctx.consumedLocalSeq = afterSeq;
+          ctx.anchoredLocalSeq = afterSeq;
+          ctx.hasPendingLocalPaste = false;
+          ctx.anchorId = "";
+          ctx.localSeqAtLeave = afterSeq;
+        }
+        if (selectedRemote) forgetSelection();
+        invalidSelection = null;
+        markIncomingCopy(ctx, afterSeq);
+        logClient("clipboard", `检测到离开设备时剪贴板新截图 bytes=${res.bytes || probed.imageBytes || 0}`, ctx.session?.name || "");
+      } catch (error) {
+        logClient("clipboard", `拉取离开设备截图异常: ${error?.message || error}`, ctx.session?.name || "", "warn");
+      }
+      return;
+    }
     if (typeof probed.text === "string" && probed.text) {
       let afterSeq = null;
       if (hasNativeBridge()) {
@@ -925,6 +1032,7 @@ export function attachClipboard(channel, session = null) {
       session,
       supported: false,
       filesSupported: false,
+      imagesSupported: false,
       fileBatches: false,
       folders: false,
       direct: false,
@@ -1163,10 +1271,11 @@ export function clipboardMessage(channel, message, encoded) {
   if (message.type === "capabilities") {
     ctx.supported = message.clipboard === true;
     ctx.filesSupported = message.clipboardFiles === true;
+    ctx.imagesSupported = message.clipboardImages === true;
     ctx.fileBatches = ctx.filesSupported && message.clipboardFileBatches === true;
     ctx.folders = ctx.fileBatches && message.clipboardFolders === true;
     ctx.direct = ctx.folders && message.clipboardDirect === true;
-    logClient("clipboard", `能力 files=${ctx.filesSupported} batches=${ctx.fileBatches} folders=${ctx.folders} direct=${ctx.direct}`, ctx.session?.name || "");
+    logClient("clipboard", `能力 files=${ctx.filesSupported} images=${ctx.imagesSupported} batches=${ctx.fileBatches} folders=${ctx.folders} direct=${ctx.direct}`, ctx.session?.name || "");
     if (!ctx.direct || !ctx.supported) {
       releaseSource(ctx, "来源设备已停止支持直传，请重新复制");
       if (ctx.pasteJob?.direct && !ctx.pasteJob.posted) {
@@ -1344,6 +1453,7 @@ function performCopy(context) {
   beginRemoteWrite(context);
   const job = beginCopy(context);
   const batchCopy = context.fileBatches && desktopKey && context.session?.id;
+  const imageCopy = context.imagesSupported && desktopKey && context.session?.id;
   job.timer = setTimeout(() => finishCopy(context, job, "等待对方剪贴板超时，请重试", true), batchCopy ? 20000 : 6000);
 
   try {
@@ -1351,6 +1461,7 @@ function performCopy(context) {
       type: "clipboard-copy", id: job.id,
       ...(batchCopy ? { fileBatches: true } : {}),
       ...(batchCopy && context.folders ? { folders: true } : {}),
+      ...(imageCopy ? { images: true } : {}),
     }));
     job.posted = true;
   } catch {
@@ -1584,6 +1695,14 @@ async function performPaste(context, onRemotePasteFallback) {
         logClient("clipboard", `检测到右键/剪贴板变化，开始局域网直传 source=${directSel.sourceName} target=${context.session?.name || ""}`, context.session?.name || "");
         confirmingDirect = context;
         previousRemote.directTarget = context;
+      } else if (desktopKey && context.imagesSupported && context.session?.id && previousRemote.session?.id &&
+          typeof probed.imageId === "string" && probed.imageId) {
+        job.probedImage = {
+          sourceInvite: previousRemote.session.invite,
+          sourceSession: previousRemote.session.id,
+          sourceImageId: probed.imageId,
+        };
+        logClient("clipboard", `检测到来源剪贴板新截图，直接转发粘贴 bytes=${probed.imageBytes || 0}`, context.session?.name || "");
       } else if (typeof probed.text === "string" && probed.text) {
         if (hasNativeBridge()) {
           await window.lanremoteClipboard("write", probed.text, desktopKey).catch(() => {});
@@ -1605,7 +1724,7 @@ async function performPaste(context, onRemotePasteFallback) {
 
   const sameSource = selection?.source === context && localSeq === await selection.seqPromise;
   if (!currentPasteJob(context, job)) return;
-  if (sameSource || (!job.direct && !job.probedText && localSeq !== null && localSeq === context.consumedLocalSeq)) {
+  if (sameSource || (!job.direct && !job.probedText && !job.probedImage && localSeq !== null && localSeq === context.consumedLocalSeq)) {
     // Nothing new was copied on the controller PC: perform native remote Ctrl+V directly.
     consumeLocalPaste(context, localSeq);
     job.reading = false;
@@ -1616,7 +1735,7 @@ async function performPaste(context, onRemotePasteFallback) {
     return;
   }
 
-  const anchor = typeof job.probedText === "string"
+  const anchor = (typeof job.probedText === "string" || job.probedImage)
     ? context.focusAnchor
     : (context.anchorSupported && (localSeq === null || localSeq === context.anchoredLocalSeq)
       ? context.anchorId
@@ -1652,7 +1771,71 @@ async function performPaste(context, onRemotePasteFallback) {
       finishPaste(context, job, error?.message || "局域网直传失败", true);
       return;
     }
-  } else if (typeof job.probedText !== "string" && desktopKey && context.session?.id && await localHasFiles(context.filesSupported)) {
+  } else if ((job.probedImage || (typeof job.probedText !== "string" && desktopKey && context.session?.id && context.imagesSupported && await localHasImage()))) {
+    if (!currentPasteJob(context, job)) return;
+    if (anchor) {
+      const checkResult = await checkRemoteAnchor(context, job, anchor);
+      if (!currentPasteJob(context, job)) return;
+      if (!checkResult || checkResult.error) {
+        finishPaste(context, job, checkResult?.error || "跨设备粘贴截图失败，请重试", true);
+        return;
+      }
+      if (checkResult.usedRemote === true) {
+        consumeLocalPaste(context, localSeq);
+        finishPaste(context, job, "");
+        return;
+      }
+      job.id = randomUUID();
+      request.id = job.id;
+    }
+    clearTimeout(job.timer);
+    job.timer = setTimeout(() => finishPaste(context, job, "跨设备粘贴截图超时，请重试", true), 25000);
+    job.transfer = new AbortController();
+    job.reading = false;
+    try {
+      const resp = await fetch("/api/host/clipboard/paste-image", {
+        method: "POST",
+        signal: job.transfer.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-LanRemote-Desktop": desktopKey,
+        },
+        body: JSON.stringify(job.probedImage ? {
+          invite: context.session.invite,
+          session: context.session.id,
+          ...job.probedImage,
+        } : {
+          invite: context.session.invite,
+          session: context.session.id,
+          expectedSeq: Number(localSeq) || 0,
+        }),
+      });
+      const payload = await resp.json();
+      if (!currentPasteJob(context, job)) return;
+      if (!resp.ok || payload?.error) {
+        throw new Error(payload?.error || "跨设备粘贴截图失败，请重试");
+      }
+      if (payload?.empty) {
+        job.transfer = null;
+        job.reading = true;
+      } else {
+        job.kind = "paste-image";
+        request.type = "clipboard-paste-image";
+        request.imageId = payload.imageId;
+        if (job.targetChanged) request.clipboardOnly = true;
+        logClient("clipboard", `已上传待粘贴截图 bytes=${payload.bytes || 0}`, context.session?.name || "");
+      }
+    } catch (error) {
+      if (!currentPasteJob(context, job)) return;
+      const detail = error instanceof Error ? error.message : String(error || "");
+      logClient("clipboard", `paste-image exception: ${detail}`, context.session?.name || "", "warn");
+      finishPaste(context, job, detail || "跨设备粘贴截图失败，请重试", true);
+      return;
+    }
+  }
+
+  if (!currentPasteJob(context, job)) return;
+  if (job.kind !== "paste-files" && job.kind !== "paste-image" && !job.direct && typeof job.probedText !== "string" && desktopKey && context.session?.id && await localHasFiles(context.filesSupported)) {
     if (!currentPasteJob(context, job)) {
       return;
     }
@@ -1735,7 +1918,7 @@ async function performPaste(context, onRemotePasteFallback) {
   }
 
   if (!currentPasteJob(context, job)) return;
-  if (job.kind !== "paste-files") {
+  if (job.kind !== "paste-files" && job.kind !== "paste-image") {
     clearTimeout(job.timer);
     job.timer = setTimeout(() => finishPaste(context, job, "剪贴板操作超时，请重试", true), 6000);
     try {
@@ -1795,10 +1978,10 @@ async function performPaste(context, onRemotePasteFallback) {
       consumeLocalPaste(context, localSeq);
       job.reading = false;
       if (typeof onRemotePasteFallback === "function" && onRemotePasteFallback(context.channel)) {
-        finishPaste(context, job, "已在对方电脑粘贴（跨设备仅同步文本与文件）");
+        finishPaste(context, job, "已在对方电脑粘贴（跨设备仅同步文本、截图与文件）");
         return;
       }
-      finishPaste(context, job, "本机剪贴板没有可粘贴的文本或文件", true);
+      finishPaste(context, job, "本机剪贴板没有可粘贴的文本、截图或文件", true);
       return;
     }
     job.localText = request.text;
@@ -1809,8 +1992,8 @@ async function performPaste(context, onRemotePasteFallback) {
   }
   const encoded = request.text?.length > sizeLimit ? null : JSON.stringify(request);
   if (!encoded || encoder.encode(encoded).length > sizeLimit) {
-    if (job.kind === "paste-files") {
-      finishPaste(context, job, "对方版本无法接收这批文件，请更新后重试", true);
+    if (job.kind === "paste-files" || job.kind === "paste-image") {
+      finishPaste(context, job, "对方版本无法接收此剪贴板内容，请更新后重试", true);
       return;
     }
     const textBytes = encoder.encode(request.text || "").byteLength;
