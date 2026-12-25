@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -55,6 +57,58 @@ func runUserDesktop(ctx context.Context, local, peer netip.Addr, ready chan<- pa
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(token), HideWindow: true}
 	return exchangeDesktopGrant(ctx, cmd, local, peer, ready, connected)
+}
+
+// LaunchInstalledDesktop opens this installed application once for the verified,
+// unlocked console owner. No executable, command or environment comes from LAN.
+func LaunchInstalledDesktop() (int, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return 0, err
+	}
+	token, err := openInteractiveOwnerToken()
+	if err != nil {
+		return 0, err
+	}
+	defer token.Close()
+	env, err := token.Environ(false)
+	if err != nil || len(env) == 0 {
+		return 0, errors.New("无法准备机主桌面环境")
+	}
+	cmd := exec.Command(exe, "--finish-desktop-install")
+	cmd.Dir = filepath.Dir(exe)
+	cmd.Env = env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(token)}
+	// One fixed-size, non-sensitive installation receipt from this child.
+	// Never log raw stdout, profile paths or proxy addresses.
+	read, write, err := os.Pipe()
+	if err != nil {
+		return 0, err
+	}
+	defer write.Close()
+	cmd.Stdout = write
+	if err := cmd.Start(); err != nil {
+		read.Close()
+		return 0, err
+	}
+	go func() {
+		defer read.Close()
+		deadline := time.AfterFunc(12*time.Second, func() { _ = read.Close() })
+		defer deadline.Stop()
+		var receipt [4]byte
+		if _, err := io.ReadFull(read, receipt[:]); err != nil {
+			return
+		}
+		leases := [...]string{"idle", "held", "recovery", "unknown", "managed"}
+		settings := [...]string{"other", "manual-lan", "matches-saved"}
+		autoStart := [...]string{"skipped", "disabled", "valid", "repaired", "preserved", "failed"}
+		if int(receipt[0]) < len(leases) && int(receipt[1]) < len(settings) && int(receipt[2]) < len(autoStart) {
+			log.Printf("[install] before desktop handoff: lease=%s systemProxy=%s autoStart=%s", leases[receipt[0]], settings[receipt[1]], autoStart[receipt[2]])
+			log.Printf("[install] user cleanup flags=%d archived=%t absent=%t hidden=%t imageArchived=%t oldAbsent=%t", receipt[3], receipt[3]&1 != 0, receipt[3]&4 != 0, receipt[3]&16 != 0, receipt[3]&2 != 0, receipt[3]&128 != 0)
+		}
+	}()
+	pid := cmd.Process.Pid
+	return pid, cmd.Process.Release()
 }
 
 func userTokenEnvironment(token windows.Token) ([]string, error) {

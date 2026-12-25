@@ -194,6 +194,7 @@ func (d *Desktop) SetNetworkSettings(settings DesktopNetworkSettings) (DesktopSt
 	}
 	if err == nil {
 		d.network = settings
+		d.stopPassive()
 		copySettings := settings
 		copySettings.CIDRs = slices.Clone(settings.CIDRs)
 		d.status.Network = &copySettings

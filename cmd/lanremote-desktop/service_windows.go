@@ -29,6 +29,7 @@ import (
 	"lanremote/internal/diag"
 	"lanremote/internal/host"
 	"lanremote/internal/input"
+	"lanremote/internal/netrelay"
 	"lanremote/internal/update"
 )
 
@@ -769,6 +770,9 @@ func uninstallLinzhuoService() error {
 		return nil // Already uninstalled.
 	}
 	defer s.Close()
+	if err := netrelay.EndFollowOnUninstall(); err != nil {
+		return fmt.Errorf("请先在邻桌中解除机器级 WinHTTP 联动：%w", err)
+	}
 	_ = stopServiceAndWait(s, 8*time.Second)
 	if err := s.Delete(); err != nil {
 		return fmt.Errorf("删除无人值守系统服务失败：%w", err)
@@ -1261,10 +1265,14 @@ func runServiceAgent() error {
 	log.Printf("=== Linzhuo %s 无人值守系统代理启动 (pid=%d, build=%s logIO=async display=%s) ===",
 		update.BuildVersion, os.Getpid(), update.BuildID, capture.DesktopDiagnostics().Format())
 	go logConsoleComponents()
+	if desktopInstall == "once" {
+		go finishDesktopInstall()
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	go netrelay.WatchMachineFollow(ctx)
 	stopPtr, _ := windows.UTF16PtrFromString(serviceAgentStopEventName)
 	stopEv, evErr := windows.CreateEvent(nil, 1, 0, stopPtr)
 	if evErr == nil && stopEv != 0 {

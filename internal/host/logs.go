@@ -91,7 +91,7 @@ func (h *host) nodeReport(mode string, linesLimit int) diag.NodeReport {
 		peers = h.options.peers()
 	}
 	lines, total := diag.ReadLines(mode, linesLimit)
-	return diag.NodeReport{
+	report := diag.NodeReport{
 		Device:      name,
 		Version:     update.BuildVersion,
 		BuildID:     update.BuildID,
@@ -116,6 +116,10 @@ func (h *host) nodeReport(mode string, linesLimit int) diag.NodeReport {
 		Peers:       peers,
 		Lines:       lines,
 	}
+	if h.options.serviceMode && report.ServiceMode {
+		report.Console, _ = diag.ReadConsole(update.BuildVersion, update.BuildID)
+	}
+	return report
 }
 
 func discoveryPeers(search *discovery.Service) []diag.PeerInfo {

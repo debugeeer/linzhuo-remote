@@ -9,7 +9,8 @@
     [string]$ServiceManifestURL = '',
     [string]$PublicKey = '',
     [ValidateSet('trial', 'diagnostic', 'release')]
-    [string]$BuildKind = 'release'
+    [string]$BuildKind = 'release',
+    [switch]$DesktopInstall
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,6 +23,10 @@ if ((Test-Path -LiteralPath (Join-Path $repo '.git')) -and (Get-Command git -Err
     $changes = git -C $repo status --porcelain -- cmd internal assets scripts go.mod go.sum
     if ($LASTEXITCODE -ne 0) { throw 'Could not check source status.' }
     if ($changes) { $buildId += '-dirty' }
+}
+if ($DesktopInstall) {
+    if ($BuildKind -ne 'trial') { throw 'Desktop repair requires an explicit trial build.' }
+    $buildId += '-desktop-install'
 }
 if ($ManifestURL -eq '') { $ManifestURL = "https://yl.zj-ai.cn/linzhuo/updates/windows-$Arch.json" }
 if ($ServiceManifestURL -eq '') { $ServiceManifestURL = "https://yl.zj-ai.cn/linzhuo/updates/windows-$Arch-service.json" }
@@ -54,8 +59,11 @@ try {
     New-Item -Path ([IO.Path]::GetDirectoryName($outputPath)) -ItemType Directory -Force | Out-Null
     $flags = "-H=windowsgui -s -w -X lanremote/internal/update.BuildVersion=$Version -X lanremote/internal/update.ManifestURL=$ManifestURL -X lanremote/internal/update.ServiceManifestURL=$ServiceManifestURL"
     $flags += " -X lanremote/internal/update.BuildID=$buildId"
+    if ($DesktopInstall) { $flags += " -X main.desktopInstall=once" }
     if ($PublicKey -ne '') { $flags += " -X lanremote/internal/update.PublicKey=$PublicKey" }
-    & go build -trimpath -ldflags $flags -o $outputPath ./cmd/lanremote-desktop
+    $extraTags = @()
+    if ($BuildKind -eq 'trial') { $extraTags = @('-tags=relaytrial') }
+    & go build @extraTags -trimpath -ldflags $flags -o $outputPath ./cmd/lanremote-desktop
     if ($LASTEXITCODE -ne 0) { throw 'Linzhuo build failed.' }
     $exe = Get-Item -LiteralPath $outputPath
     if ($exe.VersionInfo.FileVersion -ne "$Version.0" -or $exe.VersionInfo.ProductVersion -ne "$Version.0" -or

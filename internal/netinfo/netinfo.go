@@ -27,11 +27,14 @@ const (
 
 // Interface is one private/overlay network address on an active local interface.
 type Interface struct {
-	Name    string
-	Addr    netip.Addr
-	Prefix  netip.Prefix
-	Link    Link
-	Gateway bool
+	Name        string
+	Addr        netip.Addr
+	Prefix      netip.Prefix
+	Link        Link
+	Gateway     bool
+	NetworkID   string
+	IfIndex     uint32
+	IPv4Gateway netip.Addr
 }
 
 // virtualHints match adapters created by hypervisors, VPNs, proxies and

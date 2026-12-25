@@ -3,10 +3,13 @@ package main
 import (
 	"errors"
 	"log"
+	"os"
 	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"lanremote/internal/diag"
+	"lanremote/internal/update"
 )
 
 // Single-instance coordination.
@@ -124,6 +127,11 @@ func acquireInstance() (*instanceGuard, error) {
 			result, _ := windows.WaitForSingleObject(activated, 8000)
 			_ = windows.CloseHandle(activated)
 			if result == waitObject0 {
+				// A service upgrade can rename the running image. Opening the
+				// replacement should not silently send the user back to it.
+				if !hasMinimizedArg(os.Args[1:]) && guard.waitForUpdatedDesktop() {
+					return guard, nil
+				}
 				_ = windows.CloseHandle(mutex)
 				return nil, errAlreadyRunning
 			}
@@ -149,6 +157,51 @@ func acquireInstance() (*instanceGuard, error) {
 	}
 	_ = windows.CloseHandle(mutex)
 	return nil, errors.New("邻桌已在后台运行但无法切换到当前桌面。请在任务管理器中结束 Linzhuo.exe 后重新打开。")
+}
+
+func needsDesktopRestart(c *diag.ConsoleReport, version string) bool {
+	if c == nil || c.RelayAdvertised || c.RelayStatusRead {
+		return false
+	}
+	if c.State == "replaced" && c.ImageVersion == "" {
+		return true
+	}
+	return (c.State == "candidate" || c.State == "replaced") &&
+		update.IsNewerVersion(version, strings.TrimSuffix(c.ImageVersion, ".0"))
+}
+
+// Only a local, interactive launch may ask the user to exit their old copy.
+// Never terminate another process or start a second profile concurrently.
+func (g *instanceGuard) waitForUpdatedDesktop() bool {
+	c, _ := diag.ReadConsole(update.BuildVersion, update.BuildID)
+	if !needsDesktopRestart(c, update.BuildVersion) {
+		return false
+	}
+	const mbRetryCancel, mbIconInformation, idRetry = 5, 0x40, 4
+	title, _ := windows.UTF16PtrFromString("打开新版邻桌")
+	msg, _ := windows.UTF16PtrFromString("旧版邻桌仍在运行。请在任务栏右下角右键邻桌图标，选择「退出邻桌」，再点「重试」打开 v" + update.BuildVersion + "。\n\n只关闭窗口会保留旧版。点「取消」可继续使用当前版本。")
+	delay := uint32(250)
+	for {
+		result, err := windows.WaitForSingleObject(g.mutex, delay)
+		if result == waitObject0 || result == waitAbandoned {
+			g.createEvents()
+			return true
+		}
+		if err != nil || result != waitTimeout {
+			return false
+		}
+		if delay != 250 {
+			c, _ = diag.ReadConsole(update.BuildVersion, update.BuildID)
+			if !needsDesktopRestart(c, update.BuildVersion) {
+				return false
+			}
+		}
+		answer, _, _ := user32.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(msg)), uintptr(unsafe.Pointer(title)), mbRetryCancel|mbIconInformation)
+		if answer != idRetry {
+			return false
+		}
+		delay = 2500
+	}
 }
 
 func (g *instanceGuard) createEvents() {

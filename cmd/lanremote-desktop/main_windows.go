@@ -23,6 +23,7 @@ import (
 	"lanremote/internal/diag"
 	"lanremote/internal/host"
 	"lanremote/internal/input"
+	"lanremote/internal/netrelay"
 	"lanremote/internal/update"
 	"lanremote/internal/viewer"
 )
@@ -32,6 +33,16 @@ const appTitle = "邻桌 Linzhuo"
 var user32 = windows.NewLazySystemDLL("user32.dll")
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--confirm-machine-winhttp" {
+		if len(os.Args) != 4 {
+			os.Exit(1)
+		}
+		if err := netrelay.ConfirmMachineProxy(os.Args[2], os.Args[3]); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(netrelay.MachineProxyExitCode(err))
+		}
+		return
+	}
 	if handled, err := maybeRunSpecialMode(os.Args[1:]); handled {
 		if err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, err)
@@ -66,6 +77,35 @@ func run() error {
 	}
 	closeLog := initDesktopLog(cache, version)
 	defer closeLog()
+	autoStart := repairAutoStart()
+	if autoStart == autoStartRepaired {
+		log.Print("[autostart] 已修复失效的邻桌开机自启项")
+	}
+	if desktopInstall == "once" && len(os.Args) == 2 && os.Args[1] == "--finish-desktop-install" && installedDesktopImage() {
+		lease, same := reportInstallProxy(autoStart)
+		if lease == installUnknown {
+			log.Print("[install] 代理状态不明，保留当前桌面会话")
+			return nil
+		}
+		if lease != installIdle {
+			// Leave an active user's system proxy alone. The regular installer
+			// can continue only with a local decision and a fresh safety check.
+			title, _ := windows.UTF16PtrFromString("邻桌已更新")
+			if lease == installHeld && same {
+				msg, _ := windows.UTF16PtrFromString("当前系统代理与邻桌上次选择的地址一致。现在重新打开新版邻桌吗？\n\n系统代理将保持原样。打开新版后，请在「网络出口」里重新选择是否接入。取消可继续使用旧版。")
+				const mbOKCancel, mbIconInformation, idOK = 1, 0x40, 1
+				answer, _, _ := user32.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(msg)), uintptr(unsafe.Pointer(title)), mbOKCancel|mbIconInformation)
+				if answer != idOK || !canFinishUserInstall(true) {
+					return nil
+				}
+			} else {
+				msg, _ := windows.UTF16PtrFromString("新版已安装，当前代理会话已保留。准备好切换时，请在旧版「网络出口」断开，从托盘完全退出邻桌，再双击桌面「邻桌」。接入后展开「机器级 WinHTTP」可授权全机联动。")
+				user32.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(msg)), uintptr(unsafe.Pointer(title)), 0x40)
+				return nil
+			}
+		}
+		finishReplacedDesktop(lease == installHeld && same)
+	}
 	guard, err := acquireInstance()
 	if errors.Is(err, errAlreadyRunning) {
 		log.Printf("邻桌已在运行，已切换到现有窗口 (pid=%d)", os.Getpid())
@@ -89,8 +129,12 @@ func run() error {
 	defer cancel()
 	go update.CleanupOldStages()
 	go host.CleanupClipboardCache()
+	relayReport := diag.NewRelayReport(update.BuildVersion, update.BuildID)
+	defer relayReport.Close()
 	launchURL, desktopHost, stop, err := viewer.StartDesktopWithOptions(ctx, viewer.DesktopOptions{
-		ServiceBridge: &winServiceBridge{},
+		ServiceBridge:    &winServiceBridge{},
+		ReportRelay:      relayReport.Record,
+		ReportRelayState: relayReport.RecordState,
 	})
 	if err != nil {
 		return fmt.Errorf("无法启动本机界面：%w", err)
@@ -179,6 +223,11 @@ func bindClipboard(window webview.WebView, launchURL string) error {
 				return "1", nil
 			}
 			return "0", nil
+		case "has-image":
+			if device.ClipboardHasImage() {
+				return "1", nil
+			}
+			return "0", nil
 		case "read":
 			got, err := device.ClipboardRead(ctx)
 			if err != nil {
@@ -215,9 +264,9 @@ func desktopLogPath(cache string) string {
 }
 
 // ensureWebViewBrowserArgs configures WebView2 startup flags:
-// - --use-fake-ui-for-media-stream: auto-grant local mic stream without popup.
-// - --disable-features=CalculateNativeWinOcclusion: prevent Win11 frameless
-//   (WM_NCCALCSIZE) windows from staying stuck occluded/black after minimize -> restore.
+//   - --use-fake-ui-for-media-stream: auto-grant local mic stream without popup.
+//   - --disable-features=CalculateNativeWinOcclusion: prevent Win11 frameless
+//     (WM_NCCALCSIZE) windows from staying stuck occluded/black after minimize -> restore.
 func ensureWebViewBrowserArgs() {
 	flags := []string{
 		"--use-fake-ui-for-media-stream",

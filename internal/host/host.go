@@ -220,6 +220,7 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 	routes.HandleFunc("POST /disconnect", h.disconnect)
 	if !options.restrictedHost {
 		routes.HandleFunc("GET /logs", h.logs)
+		h.registerTrialChecks(routes)
 		routes.HandleFunc("GET /update", h.getUpdate)
 		routes.HandleFunc("POST /update", h.postUpdate)
 	}
@@ -238,6 +239,8 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 		routes.HandleFunc("POST "+ClipboardGrantPath, h.clipboardGrant)
 		routes.HandleFunc("GET "+ClipboardStreamPath, h.clipboardStream)
 		routes.HandleFunc("POST "+ClipboardDirectPath, h.clipboardDirect)
+		routes.HandleFunc("POST "+ClipboardImagePath, h.clipboardImageUpload)
+		routes.HandleFunc("GET "+ClipboardImagePath, h.clipboardImageDownload)
 	}
 	server := signaling.Server(listeners.requirePeer(routes))
 	if options.approvals || options.confirmRequests {

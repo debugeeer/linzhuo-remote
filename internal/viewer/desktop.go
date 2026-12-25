@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"runtime"
 	"strconv"
+	"sync"
 	"time"
 
 	"lanremote/internal/diag"
@@ -19,6 +20,11 @@ import (
 // DesktopOptions configures optional platform integrations for StartDesktopWithOptions.
 type DesktopOptions struct {
 	ServiceBridge host.ServiceBridge
+	// ReportRelay records that this instance advertised the feature, or
+	// successfully handled a status request from the authenticated settings tab.
+	ReportRelay func(statusRead bool)
+	// ReportRelayState receives only diagnostic enums and presence, never proxy details.
+	ReportRelayState func(state, verification string, proxyAppRunning bool)
 }
 
 // StartDesktop starts the loopback server for the desktop shell and its host controls.
@@ -36,6 +42,8 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 		dHost.SetServiceBridge(opts.ServiceBridge)
 	}
 	desktop := &desktopEndpoints{key: rand.Text(), host: dHost, linuxDesktop: runtime.GOOS == "linux"}
+	desktop.reportRelay = opts.ReportRelay
+	desktop.reportRelayState = opts.ReportRelayState
 	const preferredDesktopPort = 48733
 	server, listener, origin, err := localServer(preferredDesktopPort, desktop)
 	if err != nil {
@@ -47,6 +55,7 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 		return "", nil, nil, err
 	}
 	server.WriteTimeout = 30 * time.Second
+	dHost.InitRelay()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -67,15 +76,23 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 }
 
 type desktopEndpoints struct {
-	clipboardPace transfer.ClipboardPacer
-	key           string
-	host          *host.Desktop
-	linuxDesktop  bool
+	reportRelay      func(bool)
+	reportRelayState func(string, string, bool)
+	relayReportMu    sync.Mutex
+	relayReadID      uint64
+	clipboardPace    transfer.ClipboardPacer
+	key              string
+	host             *host.Desktop
+	linuxDesktop     bool
 }
 
 func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 	routes.HandleFunc("GET /api/host/status", d.authorized(origin, func(w http.ResponseWriter, r *http.Request) {
-		writeDesktopStatus(w, d.host.Status())
+		st := d.host.Status()
+		writeDesktopStatus(w, st)
+		if st.RelayAvailable && d.reportRelay != nil {
+			d.reportRelay(false)
+		}
 	}))
 	routes.HandleFunc("POST /api/host/stop", d.authorized(origin, desktopAction(d.host.Stop)))
 	routes.HandleFunc("POST /api/host/request", d.authorized(origin, d.request))
@@ -83,6 +100,11 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 	routes.HandleFunc("POST /api/host/forget-controllers", d.authorized(origin, d.forgetControllers))
 	routes.HandleFunc("POST /api/host/network", d.authorized(origin, d.setNetwork))
 	routes.HandleFunc("GET /api/host/logs", d.authorized(origin, d.logs))
+	if !d.linuxDesktop || runtime.GOOS == "linux" {
+		d.registerRelay(routes, origin)
+	} else {
+		routes.Handle("GET /api/host/relay/", http.NotFoundHandler())
+	}
 	if d.linuxDesktop || runtime.GOOS == "windows" {
 		routes.HandleFunc("POST /api/host/share-on-launch", d.authorized(origin, d.setShareOnLaunch))
 	}
@@ -100,6 +122,8 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 	routes.HandleFunc("POST /api/host/clipboard/pull-files", d.authorized(origin, d.clipboardPullFiles))
 	routes.HandleFunc("POST /api/host/clipboard/quality", d.authorized(origin, d.clipboardQuality))
 	routes.HandleFunc("POST /api/host/clipboard/direct-files", d.authorized(origin, d.clipboardDirectFiles))
+	routes.HandleFunc("POST /api/host/clipboard/pull-image", d.authorized(origin, d.clipboardPullImage))
+	routes.HandleFunc("POST /api/host/clipboard/paste-image", d.authorized(origin, d.clipboardPasteImage))
 	routes.HandleFunc("GET /api/host/sync-update", d.authorized(origin, d.syncUpdateStatus))
 	routes.HandleFunc("POST /api/host/sync-update", d.authorized(origin, d.syncUpdateTrigger))
 	routes.HandleFunc("POST /api/host/mic/install", d.authorized(origin, d.installVirtualMic))

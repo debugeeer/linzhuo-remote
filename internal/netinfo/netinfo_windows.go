@@ -82,6 +82,23 @@ func windowsInterfaces() []windowsInterface {
 			}
 		}
 		gateway := adapter.FirstGatewayAddress != nil
+		var gateway4 netip.Addr
+		for g := adapter.FirstGatewayAddress; g != nil; g = g.Next {
+			if g.Address.Sockaddr == nil {
+				continue
+			}
+			sa, err := g.Address.Sockaddr.Sockaddr()
+			if ip, ok := sa.(*syscall.SockaddrInet4); err == nil && ok {
+				gateway4 = netip.AddrFrom4(ip.Addr)
+				if gateway4.IsGlobalUnicast() {
+					break
+				}
+			}
+		}
+		networkID := ""
+		if adapter.NetworkGuid != (windows.GUID{}) {
+			networkID = adapter.NetworkGuid.String()
+		}
 		for unicast := adapter.FirstUnicastAddress; unicast != nil; unicast = unicast.Next {
 			if unicast.DadState != windows.IpDadStatePreferred {
 				continue
@@ -115,7 +132,8 @@ func windowsInterfaces() []windowsInterface {
 				index = adapter.Ipv6IfIndex
 			}
 			link := windowsLink(adapter.IfType, adapter.Luid, index, &row, addr, friendly, description)
-			nic := Interface{Name: friendly, Addr: addr, Prefix: prefix, Link: link, Gateway: gateway}
+			nic := Interface{Name: friendly, Addr: addr, Prefix: prefix, Link: link, Gateway: gateway,
+				NetworkID: networkID, IfIndex: index, IPv4Gateway: gateway4}
 			result = append(result, windowsInterface{Interface: nic, index: index, luid: adapter.Luid})
 		}
 	}

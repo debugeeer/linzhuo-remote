@@ -51,6 +51,19 @@ type PeerInfo struct {
 	MAC         string `json:"mac,omitempty"`
 }
 
+// ConsoleReport is a point-in-time observation in the service agent's session.
+// A file version alone does not prove the corresponding GUI finished starting.
+type ConsoleReport struct {
+	State             string `json:"state"`
+	PID               uint32 `json:"pid,omitempty"`
+	ImageVersion      string `json:"imageVersion,omitempty"`
+	RelayAdvertised   bool   `json:"relayAdvertised,omitempty"`
+	RelayStatusRead   bool   `json:"relayStatusRead,omitempty"`
+	RelayState        string `json:"relayState,omitempty"`
+	RelayVerification string `json:"relayVerification,omitempty"`
+	ProxyAppRunning   *bool  `json:"proxyAppRunning,omitempty"`
+}
+
 // NodeReport is the diagnostic payload returned by GET /logs on any LAN node.
 type NodeReport struct {
 	Device      string                      `json:"device"`
@@ -67,6 +80,7 @@ type NodeReport struct {
 	Display     string                      `json:"display,omitempty"`
 	VDD         string                      `json:"vdd,omitempty"`
 	ServiceMode bool                        `json:"serviceMode,omitempty"`
+	Console     *ConsoleReport              `json:"console,omitempty"`
 	MicDevice   string                      `json:"micDevice,omitempty"`
 	MicProblem  string                      `json:"micProblem,omitempty"`
 	UptimeSec   int64                       `json:"uptimeSec"`

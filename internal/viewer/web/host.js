@@ -5,6 +5,7 @@ import { initializeWake, updateWake } from "./wake.js";
 import { updateTargetShare } from "./file-inbox.js";
 import { initializeUpdates, setSyncPeerCount, setUpdateBusy } from "./updates.js";
 import { initializeLanLogs, logClient } from "./logs.js";
+import { createRelayControls } from "./relay.js";
 import {
   SHORTCUT_LABELS, SHORTCUT_SLOTS, formatShortcut, loadShortcuts, platformShortcuts,
   resetShortcuts, sameShortcut, saveShortcuts, setShortcutRecording, shortcutFromEvent,
@@ -48,6 +49,8 @@ const outgoingState = document.querySelector("#outgoing-state");
 const cancelButton = document.querySelector("#cancel-request");
 const connectError = document.querySelector("#error");
 const discoveryError = document.querySelector("#discovery-error");
+const relayNotice = document.querySelector("#relay-notice");
+const relayTab = document.querySelector('[data-settings-tab="relay"]');
 const requestFeedback = document.querySelector("#request-feedback");
 const connectButton = document.querySelector("#connect");
 const hostSettings = document.querySelector("#host-settings");
@@ -199,6 +202,7 @@ let requestFeedbackTimer = 0;
 let hostAction = "";
 let hostActionError = "";
 let networkSnapshot = "";
+let relayControls;
 let micInstalling = false;
 let headlessBusy = false;
 let localNameEditing = false;
@@ -217,7 +221,9 @@ const scopeLabels = {
 };
 
 function setSettingsTab(tab) {
-  const target = desktopKey ? (tab || activeSettingsTab || "general") : "input";
+  let target = tab || activeSettingsTab || "general";
+  if (!desktopKey && !(shareKey && relayControls && target === "relay")) target = "input";
+  if (target === "relay" && !relayControls) target = "general";
   activeSettingsTab = target;
   for (const btn of settingsNavButtons) {
     btn.setAttribute("aria-selected", String(btn.dataset.settingsTab === target));
@@ -225,6 +231,7 @@ function setSettingsTab(tab) {
   for (const pane of settingsPanes) {
     pane.hidden = pane.dataset.settingsPane !== target;
   }
+  relayControls?.setVisible(!settingsBackdrop.hidden && target === "relay");
 }
 
 function renderKeymapControls() {
@@ -295,6 +302,7 @@ function setSettingsOpen(open, tab = "") {
       }
       void syncAutoStart();
     } else {
+      relayControls?.setVisible(false);
       stopShortcutRecording(true);
       openSettingsBtn?.focus();
     }
@@ -1089,6 +1097,10 @@ async function hostRequest(path, payload, signal) {
   if (!response.ok) {
     const error = new Error(result?.error || "本机远控服务请求失败。");
     error.status = response.status;
+    if (path === "relay/config" && response.status === 409 && typeof result?.confirmation === "string") {
+      error.confirmation = result.confirmation;
+      error.adoption = result.adoption === true;
+    }
     throw error;
   }
   return result;
@@ -1099,6 +1111,31 @@ function updateStatus(result) {
     throw new Error("无法读取本机远控状态。");
   }
   status = { ...result, devices: Array.isArray(result.devices) ? result.devices : [] };
+  if (!nearbyOnly && (desktopKey || shareKey)) {
+    showMessage(relayNotice, result.relayNotice ? "网络出口 · " + result.relayNotice : "");
+  }
+  if (!nearbyOnly && (desktopKey || shareKey) && result.relayAvailable === true) {
+    if (!relayControls) {
+      relayControls = createRelayControls(hostRequest);
+      relayTab.hidden = false;
+      if (!desktopKey) {
+        const title = "键鼠与网络设置";
+        document.querySelector("#settings-title").textContent = title;
+        openSettingsBtn.title = title;
+        openSettingsBtn.setAttribute("aria-label", title);
+        delete settingsModal.dataset.viewerOnly;
+        for (const btn of settingsNavButtons) {
+          const tab = btn.dataset.settingsTab;
+          btn.hidden = tab !== "input" && tab !== "relay";
+          if (!btn.hidden) btn.addEventListener("click", () => setSettingsTab(tab));
+        }
+        settingsNav.hidden = false;
+      }
+    }
+    if (activeSettingsTab === "relay" && !settingsBackdrop.hidden && !document.hidden) {
+      void relayControls.refresh();
+    }
+  }
   render();
 }
 

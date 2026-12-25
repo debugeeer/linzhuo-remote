@@ -91,7 +91,11 @@ func (d *Desktop) discoveryProbeTargets(ctx context.Context, scope pairing.Netwo
 		return nil
 	}
 	return func() []netip.Addr {
-		d.mu.Lock()
+		// stopPassive closes the shared discovery listener under d.mu.
+		// Do not block its shutdown waiting for the same lock.
+		if !d.mu.TryLock() {
+			return nil
+		}
 		saved := slices.Clone(d.overlayPeers)
 		d.mu.Unlock()
 		ts := discovery.TailscalePeerIPs(ctx)

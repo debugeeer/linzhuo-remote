@@ -57,6 +57,8 @@ type ServiceStatusSnapshot struct {
 }
 
 type DesktopStatus struct {
+	RelayAvailable                 bool                     `json:"relayAvailable,omitempty"`
+	RelayNotice                    string                   `json:"relayNotice,omitempty"`
 	PairedPeerCount                int                      `json:"pairedPeerCount,omitempty"`
 	SyncUpdatePeerCount            int                      `json:"syncUpdatePeerCount,omitempty"`
 	Available                      bool                     `json:"available"`
@@ -96,6 +98,7 @@ type DesktopStatus struct {
 
 // Desktop manages the discoverable host listener and its current session.
 type Desktop struct {
+	relay          relayRuntime
 	ctx            context.Context
 	cancel         context.CancelFunc
 	defaultName    string
@@ -284,6 +287,10 @@ func (d *Desktop) Status() DesktopStatus {
 		}
 	}
 	status.AppVersion = update.BuildVersion
+	status.RelayAvailable = d.relay.enabled.Load()
+	if notice := d.relay.notice.Load(); notice != nil {
+		status.RelayNotice = *notice
+	}
 	status.RememberedControllers = d.remembered.count()
 	status.Platform = runtime.GOOS
 	status.ScreenPermission = screenOK
@@ -810,6 +817,7 @@ func (d *Desktop) statusFor(state string) DesktopStatus {
 }
 
 func (d *Desktop) Close() {
+	d.closeRelay()
 	d.cancel()
 	d.mu.Lock()
 	run := d.run

@@ -153,6 +153,7 @@
       <div class="stage-body">
         <p id="error" class="alert-banner alert-error" role="alert" hidden></p>
         <p id="discovery-error" class="alert-banner alert-warn" role="status" hidden></p>
+        <p id="relay-notice" class="alert-banner alert-warn" role="status" hidden></p>
         <p id="request-feedback" class="alert-banner" role="status" hidden></p>
 
         <!-- macOS 被控权限一键引导（仅 macOS 且存在未授权项时显示） -->
@@ -581,6 +582,14 @@
             </svg>
             <span>键鼠与快捷</span>
           </button>
+          <button class="settings-nav-item" type="button" role="tab" data-settings-tab="relay" aria-selected="false" hidden>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="2" y1="12" x2="22" y2="12"></line>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+            </svg>
+            <span>网络出口</span>
+          </button>
           <button class="settings-nav-item" type="button" role="tab" data-settings-tab="about" aria-selected="false">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="23 4 23 10 17 10"></polyline>
@@ -791,6 +800,90 @@
                 </div>
               </div>
               <p id="shortcut-error" class="alert-banner alert-error" role="alert" hidden></p>
+            </section>
+          </div>
+
+          <div class="settings-pane" data-settings-pane="relay" role="tabpanel" hidden>
+            <section id="relay-settings" class="settings-block" aria-labelledby="relay-title" hidden>
+              <div class="settings-block-head">
+                <h3 id="relay-title">网络出口</h3>
+                <span id="relay-state" class="version-tag" role="status">正在读取…</span>
+              </div>
+              <p id="relay-error" class="alert-banner alert-error" role="alert" hidden></p>
+              <p id="relay-apps" class="section-desc" hidden></p>
+              <p id="relay-reconnecting" class="section-desc" role="status" hidden></p>
+              <div id="relay-active" hidden>
+                <p id="relay-peer"></p>
+                <p id="relay-policy" class="section-desc"></p>
+                <p id="relay-enabled" class="section-desc" hidden></p>
+                <p id="relay-verification" class="copy-feedback" role="status" hidden></p>
+                <p id="relay-verify-note" class="section-desc">验证会核对系统代理，并通过它连接 www.example.com。自行直连的应用和 UDP 不在验证范围内。</p>
+              </div>
+              <fieldset id="relay-options" disabled hidden>
+                <legend class="sr-only">连接局域网代理</legend>
+                <p class="section-desc">先在主机的 VPN 软件中开启「允许局域网连接」。选择信任的主机，或直接填写它的 IP 和代理端口。</p>
+                <p id="relay-no-network" class="alert-banner alert-warn" hidden>尚未识别到可用的局域网，请检查有线或 Wi-Fi 连接。</p>
+                <label class="relay-field">局域网主机
+                  <select id="relay-device"></select>
+                </label>
+                <div class="relay-endpoint">
+                  <label class="relay-field">主机 IPv4 地址
+                    <input id="relay-host" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="例如 192.168.1.6" maxlength="15" required>
+                  </label>
+                  <label class="relay-field">HTTP / 混合端口
+                    <input id="relay-port" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="7890" required>
+                  </label>
+                </div>
+                <div id="relay-presets" class="relay-row" role="group" aria-label="常用端口">
+                  <span>常用端口</span>
+                  <button type="button" class="btn-subtle btn-xs" data-port="7890">7890</button>
+                  <button type="button" class="btn-subtle btn-xs" data-port="10809">10809</button>
+                  <button type="button" class="btn-subtle btn-xs" data-port="8080">8080</button>
+                </div>
+                <p id="relay-hint" class="section-desc" hidden></p>
+                <p class="section-desc">切换后，系统代理直接指向这台主机。UDP、独立 DNS 和忽略系统代理的应用仍可能直连。</p>
+                <div id="relay-auto-row" hidden>
+                  <label class="relay-check"><input type="checkbox" id="relay-auto" aria-describedby="relay-auto-note">登录后自动重连</label>
+                  <p id="relay-auto-note" class="section-desc">邻桌启动后仅在上次的局域网重连。遇到冲突会等待确认。手动断开后，下次手动连接才会重新生效。</p>
+                </div>
+                <details id="relay-advanced">
+                  <summary>高级设置</summary>
+                  <label class="relay-check" id="relay-env-row" hidden><input type="checkbox" id="relay-env">同步代理环境变量</label>
+                  <p id="relay-scope" class="section-desc"></p>
+                  <label class="relay-check" id="relay-win-row" hidden><input type="checkbox" id="relay-win" aria-describedby="relay-win-note" disabled>同步当前用户 WinHTTP</label>
+                  <p id="relay-win-note" class="section-desc" hidden></p>
+                  <label class="relay-check"><input type="checkbox" id="relay-wait">主机离线时保留代理，等待重连</label>
+                  <p id="relay-fallback" class="section-desc"></p>
+                </details>
+            <p class="section-desc">检查和切换都会通过所选代理连接 www.example.com 验证 HTTPS。检查不会更改设置。</p>
+                <div class="relay-row relay-actions">
+              <button type="button" id="relay-test" class="btn-subtle" disabled>检查连接</button>
+                  <button type="button" id="relay-start" class="btn-primary" disabled>切换出口</button>
+                </div>
+              </fieldset>
+              <div id="relay-conflict" role="group" aria-labelledby="relay-conflict-text" hidden>
+                <p id="relay-conflict-text" class="alert-banner alert-warn" role="alert"></p>
+                <div class="relay-row">
+                  <button type="button" id="relay-cancel" class="btn-subtle">取消</button>
+                  <button type="button" id="relay-temporary" class="btn-subtle" hidden>仅临时使用</button>
+                  <button type="button" id="relay-replace" class="btn-primary">临时替换并切换</button>
+                </div>
+              </div>
+              <div class="relay-row">
+                <button type="button" id="relay-verify" class="btn-subtle" hidden>验证出口</button>
+                <button type="button" id="relay-reclaim" class="btn-primary" hidden>重新接管</button>
+                <button type="button" id="relay-stop" class="btn-danger-subtle" hidden>关闭</button>
+                <button type="button" id="relay-refresh" class="btn-subtle btn-sm" hidden>刷新状态</button>
+              </div>
+              <details id="relay-maintenance" hidden>
+                <summary id="relay-maintenance-title">机器级 WinHTTP</summary>
+                <p id="relay-machine-note" class="section-desc" hidden></p>
+            <button type="button" id="relay-follow" class="btn-primary btn-sm" hidden>联动机器级 WinHTTP</button>
+            <button type="button" id="relay-unfollow" class="btn-subtle btn-sm" hidden>解除联动并恢复备份</button>
+                <button type="button" id="relay-machine" class="btn-subtle btn-sm" hidden></button>
+                <button type="button" id="relay-restore" class="btn-subtle btn-sm" hidden>恢复接管前的配置</button>
+              </details>
+              <p id="relay-message" class="copy-feedback" role="status" hidden></p>
             </section>
           </div>
 
