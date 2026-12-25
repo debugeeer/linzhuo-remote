@@ -2,76 +2,101 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#f7f9fc">
-  <meta name="description" content="邻桌 Linzhuo 官方下载镜像。获取 Windows、macOS、Linux 和 Android 安装包，核对 SHA-256，查看鸿蒙手机版邀请测试安装步骤。">
+  <meta name="theme-color" content="#f4f7fc">
+  <meta name="description" content="邻桌 Linzhuo 官方下载镜像。获取 Windows、macOS、Linux 和 Android 安装包，核对 SHA-256，查看 iOS / iPadOS 与鸿蒙测试版安装方法。">
   <link rel="canonical" href="https://yl.zj-ai.cn/linzhuo/">
   <link rel="icon" type="image/png" href="https://lz.zj-ai.cn/assets/linzhuo-app-icon.png?v=offline1">
   <title>下载中心 · 邻桌 Linzhuo</title>
   <style>
     :root {
       color-scheme: light;
-      --bg: #f7f9fc;
-      --surface: #ffffff;
-      --surface-tint: #edf2fa;
+      --surface-canvas: #f4f7fc;
+      --surface-lowest: #ffffff;
+      --surface-low: #eef3fa;
+      --surface-container: #e6edf7;
       --ink: #0f1b2d;
-      --muted: #495a72;
-      --line: #d6e0ec;
+      --ink-secondary: #2d3e56;
+      --muted: #4a5b73;
+      --line: #dbe4f0;
+      --line-strong: #bccadd;
       --accent: #2254d0;
       --accent-hover: #173fa6;
+      --accent-wash: #e8f0ff;
       --status-ok-fg: #0b6e4f;
       --status-ok-bg: #e5f6ef;
-      --status-wip-fg: #94520c;
-      --status-wip-bg: #fef3e4;
+      --status-wip-fg: #8c4d08;
+      --status-wip-bg: #fef3e2;
       --font-sans: "HarmonyOS Sans SC", "PingFang SC", "Hiragino Sans GB", "Segoe UI Variable Text", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
-      --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
-      --text-heading: clamp(1.45rem, 2.5vw, 1.95rem);
+      --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+      --text-heading: clamp(1.35rem, 2.3vw, 1.85rem);
       --text-body: 1rem;
       --text-sm: 0.875rem;
+      --header-h: 4rem;
+      --pane-spacer: 1.5rem;
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
     }
     *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
     body {
       margin: 0;
       font-family: var(--font-sans);
       font-size: var(--text-body);
       line-height: 1.68;
       color: var(--ink);
-      background: var(--bg);
+      background: var(--surface-canvas);
       font-variant-numeric: tabular-nums;
       -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
     }
-    :where(h1, h2, h3, p, dl, dd) { margin: 0; }
-    a { color: var(--accent); text-underline-offset: 0.22em; transition: color 160ms var(--ease); }
+    :where(h1, h2, h3, h4, p, dl, dd, ul, ol) { margin: 0; }
+    a { color: var(--accent); text-underline-offset: 0.22em; transition: color 160ms var(--ease), background-color 160ms var(--ease), border-color 160ms var(--ease); }
     a:hover { color: var(--accent-hover); }
-    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-    [id] { scroll-margin-top: 1.5rem; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    [id] { scroll-margin-top: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 1rem); }
     code {
       font-family: var(--font-mono);
-      font-size: 0.9em;
-      padding: 0.1em 0.35em;
-      border-radius: 5px;
-      background: var(--surface-tint);
+      font-size: 0.88em;
+      padding: 0.1em 0.38em;
+      border-radius: 6px;
+      background: var(--surface-container);
+      color: var(--ink);
       overflow-wrap: anywhere;
     }
-    .wrap { width: min(74rem, calc(100% - clamp(2rem, 6vw, 5rem))); margin-inline: auto; }
+    .wrap {
+      width: min(75rem, calc(100% - 3rem));
+      margin-inline: auto;
+      padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+    }
     .skip {
       position: fixed;
-      top: 0.75rem;
-      left: 0.75rem;
-      z-index: 50;
-      transform: translateY(-200%);
-      padding: 0.6rem 1rem;
+      top: calc(0.75rem + env(safe-area-inset-top, 0px));
+      left: calc(0.75rem + env(safe-area-inset-left, 0px));
+      z-index: 60;
+      display: inline-flex;
+      align-items: center;
+      min-height: 2.75rem;
+      transform: translateY(-220%);
+      padding: 0.5rem 1rem;
       border-radius: 8px;
       background: var(--ink);
       color: #ffffff;
       text-decoration: none;
       font-size: var(--text-sm);
+      font-weight: 600;
     }
     .skip:focus { transform: none; color: #ffffff; }
+
+    /* Translucent Sticky App Bar */
     .masthead {
-      background: var(--surface);
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      padding-top: env(safe-area-inset-top, 0px);
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: saturate(180%) blur(16px);
+      -webkit-backdrop-filter: saturate(180%) blur(16px);
       border-bottom: 1px solid var(--line);
     }
     .masthead .wrap, footer .wrap {
@@ -79,44 +104,68 @@
       align-items: center;
       justify-content: space-between;
       flex-wrap: wrap;
-      gap: 0.65rem 1.5rem;
+      gap: 0.75rem 1.5rem;
     }
-    .masthead .wrap { min-height: 4.25rem; }
+    .masthead .wrap { min-height: var(--header-h); }
     .brand {
       display: inline-flex;
       align-items: center;
-      gap: 0.55rem;
+      gap: 0.6rem;
+      min-height: 2.75rem;
       color: var(--ink);
       text-decoration: none;
     }
     .brand img { border-radius: 8px; display: block; }
-    .brand b { font-size: 1.35rem; letter-spacing: -0.015em; }
+    .brand b { font-size: 1.3rem; letter-spacing: -0.015em; }
     .brand span { font-size: 0.95rem; font-weight: 600; color: var(--muted); }
-    .utility { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
+    .utility { display: flex; flex-wrap: wrap; gap: 0.5rem; }
     .utility a {
       display: inline-flex;
       align-items: center;
-      min-height: 2.5rem;
-      color: var(--ink);
+      min-height: 2.75rem;
+      padding: 0 0.8rem;
+      border-radius: 8px;
+      color: var(--ink-secondary);
       text-decoration: none;
       font-size: var(--text-sm);
-      font-weight: 500;
+      font-weight: 600;
     }
-    .utility a:hover { color: var(--accent); }
+    .utility a:hover { color: var(--accent); background: var(--surface-low); }
+
     .intro {
-      padding: clamp(2.25rem, 4.8vw, 3.8rem) 0 clamp(1.75rem, 3.2vw, 2.5rem);
+      padding: clamp(2rem, 4.5vw, 3.25rem) 0 clamp(1.5rem, 3vw, 2.25rem);
     }
     .intro h1 {
-      font-size: clamp(2rem, 4vw, 3rem);
+      font-size: clamp(1.9rem, 3.8vw, 2.75rem);
       line-height: 1.18;
       letter-spacing: -0.02em;
       font-weight: 700;
     }
     .intro p {
-      margin-top: 0.75rem;
+      margin-top: 0.65rem;
       color: var(--muted);
-      max-width: 44rem;
+      max-width: 62ch;
     }
+    .intro-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-top: 1rem;
+    }
+    .intro-links a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 2.75rem;
+      padding: 0 0.9rem;
+      border-radius: 999px;
+      background: var(--surface-lowest);
+      color: var(--ink-secondary);
+      font-size: var(--text-sm);
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .intro-links a:hover { background: var(--accent-wash); color: var(--accent); }
+
     h2 {
       font-size: var(--text-heading);
       line-height: 1.25;
@@ -124,52 +173,65 @@
       font-weight: 700;
     }
     h3 {
-      font-size: var(--text-body);
+      font-size: 1.0625rem;
       line-height: 1.45;
       font-weight: 700;
     }
+
+    /* Canonical Supporting Pane: Sticky TOC + Flexible Catalog */
     .layout {
       display: grid;
-      grid-template-columns: minmax(11rem, 13.5rem) minmax(0, 1fr);
-      gap: clamp(1.75rem, 4.5vw, 4rem);
-      padding-bottom: 4.25rem;
+      grid-template-columns: 14.5rem minmax(0, 1fr);
+      gap: var(--pane-spacer);
+      padding-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0px));
       align-items: start;
     }
     .index {
       position: sticky;
-      top: 1.5rem;
-      padding: 1.1rem 1.25rem;
-      border-radius: 14px;
-      background: var(--surface);
-      border: 1px solid var(--line);
+      top: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 1.25rem);
+      padding: 1rem;
+      border-radius: 16px;
+      background: var(--surface-lowest);
     }
     .index h2 {
       font-size: var(--text-sm);
       color: var(--muted);
       font-weight: 600;
-      margin-bottom: 0.6rem;
+      padding: 0 0.5rem 0.5rem;
+    }
+    .index nav {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
     }
     .index a {
       display: flex;
       align-items: center;
-      min-height: 2.55rem;
-      border-top: 1px solid var(--line);
+      min-height: 2.75rem;
+      padding: 0 0.75rem;
+      border-radius: 10px;
       text-decoration: none;
-      color: var(--ink);
+      color: var(--ink-secondary);
       font-size: var(--text-sm);
-      font-weight: 500;
+      font-weight: 600;
     }
-    .index a:hover { color: var(--accent); }
+    .index a:hover { color: var(--accent); background: var(--surface-low); }
+    .index a[aria-current="location"] {
+      color: var(--accent);
+      background: var(--accent-wash);
+    }
+
     .catalog {
-      display: grid;
-      gap: 1.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: var(--pane-spacer);
+      min-width: 0;
     }
     section {
       min-width: 0;
-      padding: clamp(1.35rem, 2.8vw, 2rem);
-      border-radius: 16px;
-      background: var(--surface);
-      border: 1px solid var(--line);
+      padding: clamp(1.25rem, 2.8vw, 2rem);
+      border-radius: 18px;
+      background: var(--surface-lowest);
     }
     .section-title {
       display: flex;
@@ -177,11 +239,13 @@
       align-items: center;
       flex-wrap: wrap;
       gap: 0.5rem 1.25rem;
-      margin-bottom: 1.15rem;
+      margin-bottom: 1rem;
     }
     .version {
-      padding: 0.16rem 0.6rem;
-      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      padding: 0.2rem 0.65rem;
+      border-radius: 7px;
       background: var(--status-ok-bg);
       color: var(--status-ok-fg);
       font-size: var(--text-sm);
@@ -191,59 +255,95 @@
       background: var(--status-wip-bg);
       color: var(--status-wip-fg);
     }
+
+    /* Aligned Download Rows (single vertical ruler) */
     .platform {
-      display: flex;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
       align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 0.85rem 1.5rem;
-      padding-block: 1.05rem;
+      gap: 1rem 1.5rem;
+      padding-block: 1.1rem;
       border-top: 1px solid var(--line);
     }
+    .platform-copy { min-width: 0; }
     .platform p, .note, .package-choices dd, details p, .update-steps dd {
-      margin-top: 0.3rem;
+      margin-top: 0.35rem;
       color: var(--muted);
       font-size: var(--text-sm);
+      max-width: 62ch;
     }
     .actions {
       display: flex;
       align-items: center;
       flex-wrap: wrap;
-      gap: 0.45rem 1.25rem;
+      justify-content: flex-end;
+      gap: 0.5rem;
     }
     .actions a {
       display: inline-flex;
       align-items: center;
-      min-height: 2.6rem;
+      justify-content: center;
+      min-height: 2.75rem;
+      padding: 0.45rem 0.9rem;
+      border-radius: 9px;
       font-size: var(--text-sm);
       font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+      border: 1px solid var(--line);
+      background: var(--surface-canvas);
+      color: var(--ink-secondary);
+    }
+    .actions a:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-wash);
     }
     .actions .primary {
-      padding: 0.48rem 1.05rem;
-      border-radius: 9px;
+      border-color: transparent;
+      background: var(--accent-wash);
+      color: var(--accent);
+    }
+    .actions .primary:hover {
       background: var(--accent);
       color: #ffffff;
-      text-decoration: none;
-      transition: background-color 160ms var(--ease);
     }
-    .actions .primary:hover { background: var(--accent-hover); color: #ffffff; }
+    /* Single focal filled CTA per page (dynamically moved to detected OS) */
+    .actions .primary.is-recommended {
+      min-height: 3rem;
+      padding: 0.55rem 1.2rem;
+      background: var(--accent);
+      color: #ffffff;
+      box-shadow: 0 6px 16px -6px rgba(34, 84, 208, 0.45);
+    }
+    .actions .primary.is-recommended:hover {
+      background: var(--accent-hover);
+      color: #ffffff;
+    }
     .actions.secondary {
+      justify-content: flex-start;
       border-top: 1px solid var(--line);
-      padding-top: 0.55rem;
+      padding-top: 0.85rem;
+      margin-top: 0.5rem;
     }
+    .actions.left {
+      justify-content: flex-start;
+      margin-top: 0.85rem;
+    }
+
     .package-choices {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 0.85rem;
+      gap: 0.75rem;
       margin: 0.75rem 0 1.5rem;
     }
     .package-choices div {
-      padding: 0.9rem 1rem;
-      border-radius: 11px;
-      border: 1px solid var(--line);
-      background: var(--bg);
+      padding: 1rem;
+      border-radius: 12px;
+      background: var(--surface-low);
     }
-    dt { font-weight: 700; font-size: var(--text-sm); }
+    dt { font-weight: 700; font-size: var(--text-sm); color: var(--ink); }
+
     .table-scroll {
       width: 100%;
       overflow-x: auto;
@@ -256,17 +356,20 @@
       font-size: var(--text-sm);
     }
     .download-table th, .download-table td {
-      padding: 0.58rem 0.75rem;
+      padding: 0.5rem 0.75rem;
       border-bottom: 1px solid var(--line);
       vertical-align: middle;
     }
     .download-table th { text-align: left; }
     .download-table thead th {
-      background: var(--surface-tint);
-      color: var(--muted);
+      background: var(--surface-low);
+      color: var(--ink-secondary);
       font-weight: 600;
       white-space: nowrap;
+      padding-block: 0.75rem;
     }
+    .download-table tbody tr:last-child th,
+    .download-table tbody tr:last-child td { border-bottom: 0; }
     .download-table th:not(:first-child), .download-table td { text-align: center; }
     .download-table small {
       display: block;
@@ -278,76 +381,162 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-height: 2.35rem;
-      min-width: 2.75rem;
+      min-height: 2.75rem;
+      min-width: 3rem;
+      padding-inline: 0.5rem;
+      border-radius: 8px;
       font-weight: 600;
       text-decoration: none;
     }
-    .download-table a:hover { text-decoration: underline; }
-    #linux-update { margin: 1.65rem 0 0.4rem; }
+    .download-table a:hover { background: var(--accent-wash); text-decoration: none; }
+
+    #linux-update { margin: 1.5rem 0 0.4rem; }
     .update-steps { margin: 0.75rem 0; }
     .update-steps > div { padding: 0.75rem 0; border-bottom: 1px solid var(--line); }
+    .update-steps > div:last-child { border-bottom: 0; }
+
+    .release-box {
+      margin-top: 1.15rem;
+      padding: 1rem 1.15rem;
+      border-radius: 12px;
+      background: var(--surface-low);
+    }
+    .release-box-title {
+      font-size: var(--text-sm);
+      font-weight: 700;
+      color: var(--ink);
+      margin-bottom: 0.5rem;
+    }
     .release-list {
-      margin: 0.9rem 0 0.75rem;
-      padding: 0.85rem 1rem 0.85rem 1.8rem;
-      border-radius: 11px;
-      background: var(--bg);
-      border: 1px solid var(--line);
+      margin: 0;
+      padding-left: 1.25rem;
       font-size: var(--text-sm);
       color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
     }
-    .release-list li + li { margin-top: 0.45rem; }
     .release-list strong { color: var(--ink); }
+
     .command {
       display: inline-block;
       margin-top: 0.4rem;
       padding: 0.25rem 0.55rem;
       color: var(--ink);
-      background: var(--surface-tint);
+      background: var(--surface-container);
     }
-    details { border-top: 1px solid var(--line); margin-top: 1rem; }
+
+    details {
+      margin-top: 1rem;
+      border-radius: 12px;
+      background: var(--surface-low);
+      padding: 0 1rem;
+    }
+    .release-box details {
+      margin-top: 0.75rem;
+      background: var(--surface-lowest);
+    }
     summary {
-      padding: 0.9rem 0;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      min-height: 3rem;
+      padding: 0.6rem 0;
       cursor: pointer;
       font-weight: 600;
       font-size: var(--text-sm);
+      color: var(--ink-secondary);
     }
-    details p:last-child { padding-bottom: 0.5rem; }
-    .harmony dl { display: grid; gap: 0.75rem; margin-top: 1rem; }
-    .harmony dl > div {
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: "+"; font-size: 1.15rem; color: var(--accent); flex-shrink: 0; }
+    details[open] > summary::after { content: "−"; }
+    details p:last-child,
+    details .release-list { padding-bottom: 0.9rem; }
+
+    .step-ol {
+      margin-top: 0.75rem;
+      padding-left: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+      color: var(--muted);
+      font-size: var(--text-sm);
+      max-width: 62ch;
+    }
+    .step-ol strong { color: var(--ink); }
+
+    .ios-cards {
       display: grid;
-      grid-template-columns: 7.5rem 1fr;
-      gap: 0.75rem;
-      padding-top: 0.85rem;
-      border-top: 1px solid var(--line);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.85rem;
+      margin-top: 1rem;
     }
-    .harmony dd { color: var(--muted); font-size: var(--text-sm); }
+    .ios-card {
+      padding: 1rem;
+      border-radius: 12px;
+      background: var(--surface-low);
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+    .ios-card h3 { font-size: var(--text-sm); }
+    .ios-card p { font-size: var(--text-sm); color: var(--muted); }
+
     footer {
-      background: var(--surface);
+      background: var(--surface-lowest);
       border-top: 1px solid var(--line);
     }
     footer .wrap {
-      padding-block: 1.4rem;
+      padding-block: 1.5rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
       font-size: var(--text-sm);
       color: var(--muted);
     }
-    @media (max-width: 52rem) {
+    footer a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 2.75rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    /* M3 Medium (600–839px) */
+    @media (max-width: 839px) {
       .layout { grid-template-columns: 1fr; }
       .index { position: static; }
-      .index nav { display: flex; flex-wrap: wrap; gap: 0.45rem; }
-      .index a {
-        border: 1px solid var(--line);
-        border-radius: 8px;
-        padding: 0.3rem 0.75rem;
-        min-height: 2.3rem;
-        background: var(--bg);
+      .index nav {
+        flex-direction: row;
+        flex-wrap: wrap;
+        gap: 0.5rem;
       }
-      .package-choices { grid-template-columns: 1fr; }
+      .index a {
+        background: var(--surface-low);
+        padding: 0 0.9rem;
+      }
+      .package-choices,
+      .ios-cards { grid-template-columns: 1fr; }
     }
-    @media (max-width: 32rem) {
+
+    /* M3 Compact (< 600px) */
+    @media (max-width: 599px) {
+      :root { --header-h: 3.5rem; }
       .wrap { width: calc(100% - 2rem); }
-      .platform { align-items: flex-start; flex-direction: column; }
-      .harmony dl > div { grid-template-columns: 1fr; gap: 0.2rem; }
+      .platform {
+        grid-template-columns: 1fr;
+        gap: 0.85rem;
+      }
+      .actions {
+        justify-content: flex-start;
+      }
+      .actions .primary.is-recommended {
+        width: 100%;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: 0.01ms !important; }
     }
   </style>
 </head>
@@ -365,95 +554,105 @@
       </nav>
     </div>
   </header>
+
   <main class="wrap" id="main">
     <div class="intro">
-      <h1>下载邻桌</h1>
-      <p>按操作系统与处理器架构选择安装包。桌面版与 Android 版分别发布，所有安装包均提供 SHA-256 校验文件。</p>
-      <p><a href="https://lz.zj-ai.cn/offline/">离线完整安装包</a>可复制到没有互联网的局域网设备上安装。</p>
+      <h1>下载中心</h1>
+      <p>按操作系统与处理器架构选择安装包。桌面版、Android、iOS 与鸿蒙独立发布，所有正式安装包均提供 SHA-256 校验。</p>
+      <div class="intro-links">
+        <a href="https://lz.zj-ai.cn/offline/">纯内网离线完整安装包 ↗</a>
+        <a href="downloads/SHA256SUMS.txt">桌面版 SHA-256 校验清单</a>
+      </div>
     </div>
+
     <div class="layout">
       <aside class="index">
         <h2 id="platform-index">下载目录</h2>
         <nav aria-labelledby="platform-index">
-          <a href="#desktop">Windows / macOS</a>
-          <a href="#android">Android</a>
+          <a href="#desktop" aria-current="location">Windows / macOS</a>
           <a href="#linux">Linux</a>
-          <a href="#harmony">鸿蒙手机试用</a>
+          <a href="#android">Android</a>
+          <a href="#ios">iOS / iPadOS</a>
+          <a href="#harmony">HarmonyOS 鸿蒙</a>
           <a href="#checksums">校验与历史版本</a>
         </nav>
       </aside>
+
       <div class="catalog">
         <section id="desktop" aria-labelledby="desktop-title">
-          <div class="section-title"><h2 id="desktop-title">桌面版</h2></div>
+          <div class="section-title"><h2 id="desktop-title">Windows 与 macOS</h2><span class="version">Win v1.0.76 · Mac v1.0.32</span></div>
           <div class="platform">
-            <div><h3>Windows 联网安装器</h3><p>自动选择 Windows 10 / 11 x64、Windows 10 32 位（x86）正式版 v1.0.76，或 Windows 7 SP1 32 / 64 位兼容预览版。</p></div>
+            <div class="platform-copy">
+              <h3>Windows 联网安装器</h3>
+              <p>自动选择 Windows 10 / 11 x64、Windows 10 32 位（x86）正式版 v1.0.76，或 Windows 7 SP1 32 / 64 位兼容预览版。</p>
+            </div>
             <div class="actions">
-              <a class="primary" href="downloads/Linzhuo-1.0.76-windows-online-setup.exe">下载 Windows 联网安装器</a>
-              <a href="downloads/Linzhuo-1.0.76-windows-x64.exe">Win10/11 x64 绿色版</a>
+              <a class="primary is-recommended" data-os-cta="windows" href="downloads/Linzhuo-1.0.76-windows-online-setup.exe">下载 Windows 联网安装器</a>
+              <a href="downloads/Linzhuo-1.0.76-windows-x64.exe">x64 绿色版</a>
               <a href="downloads/Linzhuo-1.0.76-windows-x86.exe">Win10 32 位绿色版</a>
             </div>
           </div>
           <div class="platform">
-            <div><h3>macOS v1.0.32</h3><p>macOS 12.0 及以上 · Apple 芯片与 Intel 通用</p></div>
+            <div class="platform-copy">
+              <h3>macOS v1.0.32</h3>
+              <p>macOS 12.0 及以上 · Apple 芯片与 Intel 通用。采用固定项目签名证书，应用内更新保留录屏与辅助功能权限。</p>
+            </div>
             <div class="actions">
-              <a class="primary" href="downloads/Linzhuo-1.0.32-macos-universal.dmg">下载通用 DMG</a>
+              <a class="primary" data-os-cta="macos" href="downloads/Linzhuo-1.0.32-macos-universal.dmg">下载通用 DMG</a>
               <a href="downloads/v1.0.32/Linzhuo-1.0.32-macos-universal.zip">ZIP 压缩包</a>
             </div>
           </div>
-          <p class="note">Windows 10 / 11 和 Mac 用户可在顶栏或「设置 → 更新与诊断」检查更新（支持同局域网一键同步更新）；Mac 版使用固定项目签名证书，应用内更新保留录屏与辅助功能权限。Windows 7 SP1 兼容预览版支持自动及空闲时安装更新。<a href="https://lz.zj-ai.cn/#updates">查看升级说明</a></p>
-          <ul class="release-list" aria-label="v1.0 系列近期更新要点">
-            <li><strong>v1.0.76</strong> · Windows 新增局域网网络出口。选择已开启代理的主机后，即可切换系统代理，同步用户环境变量和 WinHTTP。支持登录后自动重连，机器级联动需管理员授权。改善浅色界面文字的可读性。部分设备连续升级后可能仍在运行旧版，退出后可能无法重新打开。请先保存工作，避免强制结束正在使用的远控服务。</li>
-            <li><strong>v1.0.61</strong> · 修复切换远程电脑后，粘贴时仍使用上一台电脑剪贴板内容的问题。在新电脑上用快捷键、右键菜单或应用内的复制按钮复制后，粘贴会使用新内容。如果没有重新复制，仍可直接粘贴上一台电脑复制的内容。</li>
-            <li><strong>v1.0.60</strong> · 修复多网卡或代理环境下局域网直连识别不准的问题，改进无人值守服务升级流程和连接提示。64 位 Windows 10（1903 及以上）和 Windows 11 可按需开启无屏自动恢复。缺少虚拟显示驱动时，邻桌会从自有 CDN 下载并校验驱动安装包。</li>
-            <li><strong>v1.0.32</strong> · 支持跨设备多文件与文件夹直连复制粘贴（粘贴时居中确认并可选全速或流畅远控优先）；新增 Windows 零延迟本地硬件光标同步、多设备标签切换 3 分钟热待命与升级后多会话自动重连；Windows 安装包默认开启系统级远控服务以控制管理员弹窗与锁屏，新增高权限窗口及安全软件自保护实时提示；优化 Wi-Fi 弱网抗抖动与 macOS 无线环境体检。</li>
-            <li><strong>v1.0.18</strong> · 同物理局域网免配对直连 Windows 无人值守服务（含锁屏）并支持免配对同步更新与脱敏日志；远控剪贴板升级 4 MiB 大文本分片；优化旧款 Intel Mac 默认起步画质；修复 Windows 覆盖安装托盘残留，隐藏远控左侧常驻竖条。</li>
-            <li><strong>v1.0.11</strong> · Windows 版修复升级后被控意外暂停和无人值守服务启动失败的问题，改进已配对设备重连及解锁后的连接确认。</li>
-            <li><strong>v1.0.10</strong> · 邻桌 v1.0.10 桌面版。本次更新改进 Windows、macOS 和 Linux 安装包的构建与发布校验，增强剪贴板文件传输取消场景的自动化测试。沿用 v1.0.9 的连接和配对方式。</li>
-            <li><strong>v1.0.9</strong> · Windows 无人值守支持机主在解锁后确认同一局域网内的本次连接，锁屏即断开。有效配对仍可直连。请同时更新主控桌面端和 Windows 被控服务。</li>
-            <li><strong>v1.0.8：</strong>优化 Windows 无人值守系统服务连接体验（首次用配对链接连过一次后，后续直接点击附近设备即可自动复用配对链接并适配最新 IP 秒连，未配对时返回明确提示）；修复 Windows 桌面端更新重启或启动后默认未开启被控的问题。</li>
-            <li><strong>v1.0.7：</strong>新增 Windows 10 32 位（x86）正式版（绿色版与离线安装器），统一联网安装器自动识别 Win10 32 位下发对应包，并配套 32 位 FFmpeg 国内镜像源与独立签名在线更新通道。</li>
-            <li><strong>v1.0.6：</strong>彻底修复 Windows 11 最大化后最小化再恢复整窗黑屏（含多屏与自动隐藏任务栏）：WM_NCCALCSIZE 改用 MonitorFromRect 按目标矩形取屏、work == monitor 自动缩进 1px 防全屏 Direct Flip 丢帧、主窗口补齐 WS_CLIPCHILDREN 与 WM_ERASEBKGND 保护，并将还原刷新升级为动画完成后的三阶段跨帧异步提交。</li>
-            <li><strong>v1.0.5：</strong>修复 Windows 11 窗口最大化后最小化到任务栏、过一段时间再恢复时整窗（含菜单栏）黑屏的问题（接管 WebView2 最小化可见性与恢复重绘，禁用原生窗口遮挡误判，并新增 WebView2 GPU / 渲染进程异常自动恢复与生命周期日志）。</li>
-            <li><strong>v1.0.4：</strong>优化 macOS 主控进入无边框远控全屏的流畅度与光标追踪（修复切换失焦竞态、首帧同步远端光标、全屏直收侧边栏并停用视频上方实时模糊）；恢复 macOS 绿灯原生窗口全屏与软件无边框全屏互相独立；收紧主控端掉帧降档阈值，避免 Apple Silicon 因偶发掉帧被误降为 30fps / 720p。</li>
-            <li><strong>v1.0.3：</strong>将远控工具栏整体重构为左侧边缘悬浮磨砂侧边栏（鼠标移入左边缘自动滑出、移开自动收起，彻底避开 macOS 全屏顶部菜单栏与右侧滚动条，按主控/被控系统精简交互项并将快捷键收纳进折叠速查）；修复 macOS 首次弹窗授权麦克风因 4 秒超时报错的问题。</li>
-            <li><strong>v1.0.2：</strong>macOS 远控窗口绿灯等同无边框远控全屏；三端原生习惯快捷键，全部 6 项支持在「设置 → 键鼠与快捷」自由自定义。</li>
-            <li><strong>v1.0.1：</strong>恢复同物理局域网一键全网同步更新（强制 Ed25519 验签与 SHA-256 校验，重启自动重连），并持久化保存机主配对链接。</li>
-            <li><strong>v1.0.0：</strong>新增网络范围设置与私有组网（Tailscale / ZeroTier / EasyTier / VPN）自动发现、2.5K60 档位、无重启 90kHz 动态限帧与主控解码帧率闭环、流式不限大小文件互传、四标签精简设置面板及中文输入法标点修复。</li>
-          </ul>
-        </section>
+          <p class="note">Windows 10 / 11 和 Mac 可在顶栏或「设置 → 更新与诊断」一键检查并同步更新同局域网设备；Windows 7 SP1 兼容预览版支持空闲时自动安装更新。<a href="https://lz.zj-ai.cn/#updates">查看升级说明</a></p>
 
-        <section id="android" aria-labelledby="android-title">
-          <div class="section-title"><h2 id="android-title">Android</h2><span class="version">v0.2.0</span></div>
-          <div class="platform">
-            <div><h3>通用 APK</h3><p>Android 10（API 29）及以上 · 含 ARM64 / ARMv7 / x86-64 / x86</p></div>
-            <div class="actions">
-              <a class="primary" href="downloads/Linzhuo-android-0.2.0.apk?build=a6b348180a67">下载 Android APK</a>
-              <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.2.0/Linzhuo-android-0.2.0.apk">GitHub 备用下载</a>
-            </div>
-          </div>
-          <div class="actions secondary">
-            <a href="https://lz.zj-ai.cn/#android">安装与连接说明</a>
-            <a href="downloads/Linzhuo-android-0.2.0.apk.sha256">APK SHA-256</a>
-            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.2.0/Linzhuo-android-0.2.0.apk.sha256">GitHub 校验文件</a>
+          <div class="release-box">
+            <p class="release-box-title">近期桌面版重点更新</p>
+            <ul class="release-list" aria-label="近期桌面版重点更新">
+              <li><strong>v1.0.76</strong> · Windows 新增局域网网络出口：选定已开启代理的主机即可一键切换系统代理、同步用户环境变量与 WinHTTP，支持登录后自动重连与管理员授权机器级联动，并改善浅色界面文字可读性。</li>
+              <li><strong>v1.0.61</strong> · 修复切换远程电脑后，粘贴时仍使用上一台电脑剪贴板内容的问题。在新电脑复制后即刻生效，未重新复制时保留上一台内容方便跨机粘贴。</li>
+              <li><strong>v1.0.60</strong> · 修复多网卡或代理环境下局域网直连识别不准的问题，改进无人值守服务升级流程；64 位 Win10（1903+）/ Win11 支持按需开启无屏自动恢复并从自有 CDN 校验下载虚拟屏驱动。</li>
+            </ul>
+            <details>
+              <summary>展开更早的 v1.0.0 – v1.0.32 历史记录（14 项）</summary>
+              <ul class="release-list">
+                <li><strong>v1.0.32</strong> · 支持跨设备多文件与文件夹直连复制粘贴（可选全速或流畅远控优先）；新增 Windows 零延迟本地硬件光标、切屏 3 分钟热待命与升级后多会话自动重连；安装包默认开启系统级远控服务。</li>
+                <li><strong>v1.0.18</strong> · 同物理局域网免配对直连 Windows 无人值守服务并支持免配对同步更新与脱敏日志；剪贴板升级 4 MiB 大文本分片；优化旧款 Intel Mac 默认起步画质；隐藏远控左侧常驻竖条。</li>
+                <li><strong>v1.0.11</strong> · Windows 版修复升级后被控意外暂停和无人值守服务启动失败的问题，改进已配对设备重连及解锁后连接确认。</li>
+                <li><strong>v1.0.10</strong> · 改进 Windows、macOS 和 Linux 安装包构建发布校验，增强剪贴板文件传输取消场景的自动化测试。</li>
+                <li><strong>v1.0.9</strong> · Windows 无人值守支持机主在解锁后确认同一局域网内的本次连接，锁屏即断开；有效配对仍可直连。</li>
+                <li><strong>v1.0.8</strong> · 首次配对后点击附近设备自动复用链接并跟随最新 IP 秒连；修复 Windows 桌面端启动后默认未开启被控的问题。</li>
+                <li><strong>v1.0.7</strong> · 新增 Windows 10 32 位（x86）正式版，统一联网安装器自动识别下发并配套独立签名在线更新通道。</li>
+                <li><strong>v1.0.6</strong> · 彻底修复 Windows 11 最大化最小化恢复黑屏，覆盖多屏与自动隐藏任务栏场景。</li>
+                <li><strong>v1.0.5</strong> · 重构 Windows 11 最小化与休眠唤醒重绘，新增渲染进程异常自动恢复与生命周期日志。</li>
+                <li><strong>v1.0.4</strong> · 优化 macOS 无边框全屏光标追踪与首帧同步，恢复绿灯原生窗口全屏与软件全屏互相独立，收紧 Apple Silicon 降档阈值。</li>
+                <li><strong>v1.0.3</strong> · 远控工具栏重构为左侧边缘悬浮磨砂侧边栏，避开 macOS 全屏菜单栏与右侧滚动条；修复首次麦克风授权超时。</li>
+                <li><strong>v1.0.2</strong> · 三端原生习惯快捷键，全部 6 项支持在「设置 → 键鼠与快捷」自由自定义与一键恢复默认。</li>
+                <li><strong>v1.0.1</strong> · 恢复同物理局域网一键全网同步更新（Ed25519 验签 + SHA-256 校验，重启自动重连）与机主配对链接持久化。</li>
+                <li><strong>v1.0.0</strong> · 新增网络范围设置与私有组网（Tailscale / ZeroTier / EasyTier / VPN）自动发现、2.5K60 档位、流式不限大小文件互传、四标签精简设置及中文标点修复。</li>
+              </ul>
+            </details>
           </div>
         </section>
 
         <section id="linux" aria-labelledby="linux-title">
-          <div class="section-title"><h2 id="linux-title">Linux</h2><span class="version">v1.0.32</span></div>
+          <div class="section-title"><h2 id="linux-title">Linux 与信创系统</h2><span class="version">v1.0.32</span></div>
           <div class="platform">
-            <div><h3>Ubuntu / Debian 联网安装</h3><p>适用于 Ubuntu 24.04、26.04 和 Debian 13 的 amd64 / arm64 系统。</p></div>
-            <div class="actions"><a class="primary" href="downloads/linzhuo-linux-install.sh">下载联网安装脚本</a></div>
+            <div class="platform-copy">
+              <h3>Ubuntu / Debian 联网安装脚本</h3>
+              <p>适用于 Ubuntu 24.04、26.04 和 Debian 13 的 amd64 / arm64 系统，下载目录运行 <code>sudo bash ./linzhuo-linux-install.sh</code> 接入签名 APT 自动更新。</p>
+            </div>
+            <div class="actions">
+              <a class="primary" data-os-cta="linux" href="downloads/linzhuo-linux-install.sh">下载联网安装脚本</a>
+            </div>
           </div>
-          <p class="note">在下载目录运行 <code>sudo bash ./linzhuo-linux-install.sh</code>。脚本会按系统和架构安装，并通过邻桌签名 APT 仓库接收更新。已安装官方 DEB（含 v0.9.5 离线版）的电脑可直接运行此脚本，原位升级。</p>
-          <h3>选择软件包格式</h3>
+
           <dl class="package-choices">
-            <div><dt>DEB</dt><dd>适合 Ubuntu、Debian、银河麒麟桌面 V10 等使用 APT 的发行版。</dd></div>
-            <div><dt>RPM</dt><dd>适合 Fedora、RHEL、openEuler 等使用 RPM 的发行版。更新时沿用原有格式。</dd></div>
-            <div><dt>便携版 tar.gz</dt><dd>适合统信 UOS 默认签名策略拒绝 DEB、无系统安装权限或其他发行版。解压后普通用户运行。</dd></div>
+            <div><dt>DEB</dt><dd>Ubuntu、Debian、银河麒麟桌面 V10 等 APT 发行版。</dd></div>
+            <div><dt>RPM</dt><dd>Fedora、RHEL、openEuler 等 RPM 发行版。</dd></div>
+            <div><dt>便携版 tar.gz</dt><dd>统信 UOS V20（默认签名策略拒装 DEB）或免安装场景，解压后普通用户运行 <code>./linzhuo</code>。</dd></div>
           </dl>
 
-          <h3 id="linux-architectures">按架构下载</h3>
-          <p class="note">使用 <code>uname -m</code> 查看架构。安装 DEB 前也可运行 <code>dpkg --print-architecture</code> 核对，安装 RPM 前可运行 <code>rpm --eval '%{_arch}'</code>。</p>
+          <h3 id="linux-architectures">按 5 种架构下载</h3>
+          <p class="note">终端执行 <code>uname -m</code> 核对架构；APT 系统也可用 <code>dpkg --print-architecture</code>。</p>
           <div class="table-scroll">
             <table class="download-table" aria-labelledby="linux-architectures">
               <thead>
@@ -473,7 +672,7 @@
                   <td><a href="downloads/Linzhuo-1.0.32-linux-arm64.tar.gz" aria-label="下载 Linux arm64 便携版 tar.gz">tar.gz</a></td>
                 </tr>
                 <tr>
-                  <th scope="row">loong64<small><code>loongarch64</code> · 上游 LoongArch Linux ABI，如龙芯 3A5000 / 3A6000</small></th>
+                  <th scope="row">loong64<small><code>loongarch64</code> · 龙芯 3A5000 / 3A6000 新世界 ABI</small></th>
                   <td><a href="downloads/Linzhuo-1.0.32-linux-loong64.deb" aria-label="下载 Linux loong64 DEB">DEB</a></td>
                   <td><a href="downloads/Linzhuo-1.0.32-linux-loong64.rpm" aria-label="下载 Linux loong64 RPM">RPM</a></td>
                   <td><a href="downloads/Linzhuo-1.0.32-linux-loong64.tar.gz" aria-label="下载 Linux loong64 便携版 tar.gz">tar.gz</a></td>
@@ -493,69 +692,147 @@
               </tbody>
             </table>
           </div>
-          <p class="note">若 <code>uname -m</code> 只显示 <code>mips64</code>，请先确认系统使用小端 ABI。arm64、loong64、mips64le 与 riscv64 软件包已完成构建，具体机型待实机验证。</p>
-
-          <h3 id="linux-update">Linux 安装与更新</h3>
-          <p class="note">Linux 桌面版支持「允许并记住」常用主控、双向纯文本剪贴板，以及 Wayland 编码前帧率限制。手动升级时请先退出正在运行的邻桌，再安装同架构同格式的新包（下列命令以 amd64 为例）。</p>
-          <dl class="update-steps">
-            <div><dt>DEB</dt><dd>在下载目录运行 APT 安装，已有旧版时覆盖升级。<br><code class="command">sudo apt install ./Linzhuo-1.0.32-linux-amd64.deb</code></dd></div>
-            <div><dt>RPM</dt><dd>在 DNF 发行版下载目录运行以下命令安装或升级。<br><code class="command">sudo dnf install ./Linzhuo-1.0.32-linux-amd64.rpm</code></dd></div>
-            <div><dt>便携版 tar.gz</dt><dd>将新版解压到独立目录，进入目录后以普通用户运行 <code>./linzhuo</code>。</dd></div>
-          </dl>
+          <p class="note">arm64、loong64、mips64le 与 riscv64 软件包已完成构建，具体机型待实机验证。</p>
 
           <details>
-            <summary>银河麒麟、统信 UOS 与 Ubuntu 实测记录</summary>
-            <p><strong>银河麒麟桌面 V10 SP1 2503</strong> 的 amd64 X11 虚拟机已用 v0.9.0 通过 APT 安装；<strong>统信 UOS V20 专业版 1070</strong> 默认签名策略拒绝 DEB，amd64 桌面推荐便携版。两套桌面均验证了 H.264 画面、键鼠和断线重连。</p>
-            <p><strong>Ubuntu 26.04.1 LTS</strong> 的 amd64 虚拟机已验证 GNOME 50 Wayland 画面共享、100% / 150% / 200% 缩放键鼠映射和浏览器主控。</p>
-            <p>自 v0.9.1 起，Linux 开启被控后可从主控端「附近设备」选择此机并由 Linux 机主点击「允许」，也可使用配对链接。若防火墙拦截连接，仅对可信主控 IP 放行配对端口（默认 48731）的 TCP 与 UDP。</p>
+            <summary>手动安装命令与银河麒麟 / 统信 UOS / Ubuntu 实测记录</summary>
+            <dl class="update-steps">
+              <div><dt>DEB</dt><dd><code class="command">sudo apt install ./Linzhuo-1.0.32-linux-amd64.deb</code></dd></div>
+              <div><dt>RPM</dt><dd><code class="command">sudo dnf install ./Linzhuo-1.0.32-linux-amd64.rpm</code></dd></div>
+              <div><dt>便携版 tar.gz</dt><dd>解压至独立目录，普通用户执行 <code>./linzhuo</code>。</dd></div>
+            </dl>
+            <p><strong>银河麒麟 V10 SP1 2503</strong>（APT 装 DEB）、<strong>统信 UOS V20 1070</strong>（便携版免改签名策略）与 <strong>Ubuntu 26.04.1 LTS</strong>（GNOME Wayland 100%/150%/200% 缩放）均已实测通过。防火墙拦截时向可信主控 IP 放行配对端口（默认 <code>48731</code>）TCP 与 UDP。</p>
           </details>
         </section>
 
-        <section id="harmony" class="harmony" aria-labelledby="harmony-title">
-          <div class="section-title"><h2 id="harmony-title">鸿蒙手机版</h2><span class="version is-wip">v0.1.0 邀请测试</span></div>
-          <p class="note">首轮面向 HarmonyOS API 26 及以上的鸿蒙手机。北京时间 <time datetime="2026-12-09T00:00:00+08:00">2026 年 12 月 9 日 00:00</time> 起可安装，首轮限 30 人。</p>
-          <div class="actions">
-            <a class="primary" href="https://appgallery.huawei.com/link/invite-test-wap?taskId=e5c597005b25861c68e27b4c875045da&amp;invitationCode=AU3a8yBwWJz">加入鸿蒙试用 <span aria-hidden="true">↗</span></a>
+        <section id="android" aria-labelledby="android-title">
+          <div class="section-title"><h2 id="android-title">Android</h2><span class="version">v0.2.0</span></div>
+          <div class="platform">
+            <div class="platform-copy">
+              <h3>通用 APK</h3>
+              <p>Android 10（API 29）及以上 · 含 ARM64 / ARMv7 / x86-64 / x86，支持手机控电脑与电脑控手机双向远控。</p>
+            </div>
+            <div class="actions">
+              <a class="primary" data-os-cta="android" href="downloads/Linzhuo-android-0.2.0.apk?build=a6b348180a67">下载 Android APK</a>
+              <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.2.0/Linzhuo-android-0.2.0.apk">GitHub 备用下载</a>
+            </div>
           </div>
-          <ol>
+          <div class="actions secondary">
+            <a href="https://lz.zj-ai.cn/#android">安装与双向连接说明</a>
+            <a href="downloads/Linzhuo-android-0.2.0.apk.sha256">APK SHA-256</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.2.0/Linzhuo-android-0.2.0.apk.sha256">GitHub 校验文件</a>
+          </div>
+        </section>
+
+        <section id="ios" aria-labelledby="ios-title">
+          <div class="section-title"><h2 id="ios-title">iOS / iPadOS</h2><span class="version is-wip">v0.1.1 预览测试</span></div>
+          <div class="platform">
+            <div class="platform-copy">
+              <h3>iPhone / iPad 主控端（IPA）</h3>
+              <p>iOS / iPadOS 15.0 及以上，直连操控 Windows、macOS、Linux（支持局域网与 Tailscale / WireGuard）。当前由 GitHub Actions 云端自动构建产出两个 <code>.ipa</code> 包。</p>
+            </div>
+            <div class="actions">
+              <a class="primary" data-os-cta="ios" href="https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml">前往 Actions 获取 IPA ↗</a>
+              <a href="https://github.com/manibookmark/linzhuo-remote/blob/ios/v0.1.0-ipa/ios/README.md">完整安装与联调说明 ↗</a>
+            </div>
+          </div>
+          <div class="ios-cards">
+            <div class="ios-card">
+              <h3>方式一：巨魔商店 TrollStore（永久安装，推荐）</h3>
+              <p>适用 iOS 15.0–16.6.1 / 16.7 RC / 17.0 已装巨魔的设备。下载 artifact <code>linzhuo-ios-0.1.1</code> 解压得到 <code>Linzhuo-0.1.1-ios-trollstore.ipa</code>，在「文件」中共享至 TrollStore 安装，永久有效且自带局域网自动发现。</p>
+            </div>
+            <div class="ios-card">
+              <h3>方式二：Sideloadly / AltStore 自签</h3>
+              <p>适用 iOS 17.0.1+ / 18+ 未装巨魔的设备。取 <code>Linzhuo-0.1.1-ios-sideload.ipa</code> 在电脑签名安装（免费 Apple ID 每 7 天续签一次），在系统设置信任证书后，复制电脑端 <code>lanremote://</code> 配对链接即可直连。</p>
+            </div>
+          </div>
+          <p class="note">连接方法：被控电脑开启被控并放通端口（默认 <code>48731</code> TCP/UDP）；巨魔版同 Wi-Fi 从「附近设备」直接点选，自签版或跨网 Tailscale 粘贴 <code>lanremote://</code> 配对链接即可。<a href="https://lz.zj-ai.cn/#ios">查看官网完整步骤</a></p>
+        </section>
+
+        <section id="harmony" aria-labelledby="harmony-title">
+          <div class="section-title"><h2 id="harmony-title">HarmonyOS 鸿蒙手机版</h2><span class="version is-wip">v0.1.0 邀请测试</span></div>
+          <div class="platform">
+            <div class="platform-copy">
+              <h3>华为应用市场首轮邀请测试</h3>
+              <p>面向 HarmonyOS API 26 及以上手机，北京时间 <time datetime="2026-12-09T00:00:00+08:00">2026 年 12 月 9 日</time> 起开放，限 30 人，<time datetime="2027-01-07T10:54:00+08:00">2027 年 1 月 7 日 10:54</time> 截止加入。</p>
+            </div>
+            <div class="actions">
+              <a class="primary" data-os-cta="harmony" href="https://appgallery.huawei.com/link/invite-test-wap?taskId=e5c597005b25861c68e27b4c875045da&amp;invitationCode=AU3a8yBwWJz">加入鸿蒙试用 ↗</a>
+              <a href="https://lz.zj-ai.cn/#harmony">设备要求与实测记录</a>
+            </div>
+          </div>
+          <ol class="step-ol">
             <li>在鸿蒙手机的华为浏览器打开本页，点击上方「加入鸿蒙试用」，再点「开始测试」。</li>
-            <li>按提示登录华为账号，首次加入时点击「同意」。</li>
+            <li>按提示登录华为账号，首次加入点击「同意」。</li>
             <li>进入华为应用市场的测试详情页，点击「安装」。</li>
           </ol>
-          <p class="note"><a href="https://lz.zj-ai.cn/#harmony">查看设备要求与完整试用时间</a></p>
         </section>
 
         <section id="checksums" aria-labelledby="checksums-title">
           <div class="section-title"><h2 id="checksums-title">校验与历史版本</h2></div>
-          <p class="note">下载后核对校验清单中对应文件名的 SHA-256 哈希值。</p>
-          <div class="actions">
+          <p class="note">下载后可核对校验清单中对应文件名的 SHA-256 哈希值。</p>
+          <div class="actions left">
             <a href="downloads/SHA256SUMS.txt">桌面版 SHA-256 清单</a>
             <a href="downloads/Linzhuo-android-0.2.0.apk.sha256">Android 校验文件</a>
-            <a href="https://github.com/manibookmark/linzhuo-remote/releases">GitHub 历史版本与发布说明 <span aria-hidden="true">↗</span></a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases">GitHub 历史版本与发布说明 ↗</a>
           </div>
         </section>
       </div>
     </div>
   </main>
+
   <footer>
     <div class="wrap">
       <span>邻桌 Linzhuo · 官方下载镜像</span>
       <a href="#main">返回顶部 ↑</a>
     </div>
   </footer>
+
   <script>
     (() => {
-      const combined = (navigator.userAgentData?.platform || navigator.platform || "") + " " + (navigator.userAgent || "");
-      let targetId = "";
-      if (/HarmonyOS|OpenHarmony/i.test(combined)) targetId = "harmony";
-      else if (/Android/i.test(combined)) targetId = "android";
-      else if (/Linux|X11/i.test(combined) && !/Win|Mac/i.test(combined)) targetId = "linux";
-      if (!targetId) return;
-      const index = document.querySelector(".index nav");
-      const link = index?.querySelector(`a[href="#${targetId}"]`);
-      const section = document.getElementById(targetId);
-      if (index && link) index.prepend(link);
-      if (section) document.querySelector(".catalog")?.prepend(section);
+      const platform = navigator.userAgentData?.platform || navigator.platform || "";
+      const ua = navigator.userAgent || "";
+      const combined = platform + " " + ua;
+      const touchPoints = navigator.maxTouchPoints || 0;
+      const isIpad = /Mac/i.test(platform) && touchPoints > 1 && "ontouchend" in document && /Safari/i.test(ua) && !/Chrome|Chromium|Edg|Firefox/i.test(ua);
+
+      let os = "windows";
+      let sectionId = "";
+      if (/HarmonyOS|OpenHarmony/i.test(combined)) { os = "harmony"; sectionId = "harmony"; }
+      else if (/Android/i.test(combined)) { os = "android"; sectionId = "android"; }
+      else if (/iPhone|iPad|iPod/i.test(combined) || isIpad) { os = "ios"; sectionId = "ios"; }
+      else if (/Mac/i.test(combined)) { os = "macos"; }
+      else if (/Linux|X11/i.test(combined) && !/Win/i.test(combined)) { os = "linux"; sectionId = "linux"; }
+
+      // Keep exactly ONE filled primary CTA matching visitor OS
+      const ctas = document.querySelectorAll("[data-os-cta]");
+      ctas.forEach(btn => btn.classList.toggle("is-recommended", btn.dataset.osCta === os));
+
+      // Promote matching non-desktop section to top of catalog
+      if (sectionId) {
+        const index = document.querySelector(".index nav");
+        const link = index?.querySelector(`a[href="#${sectionId}"]`);
+        const section = document.getElementById(sectionId);
+        if (index && link) index.prepend(link);
+        if (section) document.querySelector(".catalog")?.prepend(section);
+      }
+
+      // Active scroll-spy for sticky TOC
+      const tocLinks = Array.from(document.querySelectorAll(".index nav a"));
+      const sections = tocLinks.map(a => document.getElementById(a.hash.slice(1))).filter(Boolean);
+      function syncToc() {
+        let activeId = sections[0]?.id || "";
+        const threshold = Math.max(120, window.innerHeight * 0.25);
+        for (const s of sections) {
+          if (s.getBoundingClientRect().top <= threshold) activeId = s.id;
+        }
+        tocLinks.forEach(a => {
+          if (a.hash === `#${activeId}`) a.setAttribute("aria-current", "location");
+          else a.removeAttribute("aria-current");
+        });
+      }
+      syncToc();
+      window.addEventListener("scroll", syncToc, { passive: true });
     })();
   </script>
 </body>

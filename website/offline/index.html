@@ -2,76 +2,144 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7fc">
   <title>离线完整安装包 · 邻桌 Linzhuo</title>
-  <meta name="description" content="按系统下载邻桌的独立离线安装包，可通过 U 盘或局域网复制到设备上安装。">
+  <meta name="description" content="按系统下载邻桌的独立离线完整安装包，可通过 U 盘或局域网复制到无互联网的设备上安装。">
   <link rel="canonical" href="https://lz.zj-ai.cn/offline/">
   <link rel="icon" type="image/png" href="/assets/linzhuo-app-icon.png?v=offline1">
-  <link rel="stylesheet" href="/styles.css?v=0.9.5">
-  <link rel="stylesheet" href="./offline.css?v=1">
+  <link rel="stylesheet" href="/styles.css?v=1.0.76-r1">
+  <link rel="stylesheet" href="./offline.css?v=2">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到下载列表</a>
-  <header class="offline-header">
+
+  <header class="site-header is-scrolled">
     <div class="wrap header-inner">
       <a class="brand" href="/" aria-label="邻桌 Linzhuo 首页">
-        <img src="/assets/linzhuo-app-icon.png?v=offline1" width="38" height="38" alt="">
-        <span class="brand-wordmark"><span class="brand-cn">邻桌</span> <span class="brand-en" lang="en">Linzhuo</span></span>
+        <img src="/assets/linzhuo-app-icon.png?v=offline1" width="36" height="36" alt="">
+        <span class="brand-wordmark">
+          <span class="brand-cn">邻桌</span>
+          <span class="brand-en" lang="en">Linzhuo</span>
+        </span>
       </a>
-      <a class="inline-link" href="/#download">普通版下载</a>
+      <nav class="site-nav" aria-label="页面导航">
+        <a href="/#download">在线版下载</a>
+        <a href="./sources.html">组件源码与许可</a>
+        <a class="nav-github" href="https://github.com/manibookmark/linzhuo-remote">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
     </div>
   </header>
+
   <main id="main" class="offline-main wrap">
-    <h1>离线完整安装包</h1>
-    <p class="lede">请在能访问 GitHub 的设备上下载对应系统的安装包，再通过 U 盘或局域网复制到目标设备安装。各平台的联网更新方式见下方说明。</p>
+    <div class="offline-intro">
+      <h1>离线完整安装包</h1>
+      <p class="lede">在能访问 GitHub 的设备上下载对应系统的离线包，再通过 U 盘或局域网复制到无互联网的目标电脑上直接安装。</p>
+      <p class="version-notice"><strong>版本说明：</strong>本页归档基线为 <code>v0.9.5</code>（内含 FFmpeg、WebView2、浏览器等全部运行依赖，纯内网可直接运行）；目标设备如日后恢复联网，可在应用内一键升级至当前最新正式版（Windows v1.0.76 / macOS 与 Linux v1.0.32）。</p>
+    </div>
+
     <div class="downloads">
       <section>
-        <div>
+        <div class="download-copy">
           <h2>Windows 10 / 11</h2>
-          <p>v0.9.5 · 64 位 Intel / AMD。自带 FFmpeg 和 WebView2，联网后可在邻桌内检查更新。</p>
-          <p>无显示器主机如需虚拟屏，请在断网前从 <a href="https://support.parsec.app/hc/en-us/articles/32381178803604-VDD-Overview-Prerequisites-and-Installation">Parsec 官网</a>另存可选驱动安装器。</p>
+          <p>v0.9.5 · 64 位 Intel / AMD。自带 FFmpeg 和 WebView2，恢复联网后可在邻桌内检查更新。</p>
+          <p>无显示器主机如需虚拟屏，请在断网前从 <a href="https://support.parsec.app/hc/en-us/articles/32381178803604-VDD-Overview-Prerequisites-and-Installation">Parsec 官网</a> 另存可选驱动安装器。</p>
         </div>
-        <div class="files"><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-windows-x64-public-offline-setup.exe">x64 .exe</a></div>
+        <div class="files">
+          <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-windows-x64-public-offline-setup.exe">下载 x64 .exe</a>
+        </div>
       </section>
+
       <section>
-        <div>
+        <div class="download-copy">
           <h2>macOS</h2>
-          <p>v0.9.5 · macOS 12 及以上，Intel 与 Apple 芯片通用。安装后可在邻桌内检查更新。</p>
-          <p>需要将远端麦克风用作本机输入时，请提前从 <a href="https://existential.audio/blackhole/">BlackHole 官网</a>取得 2ch 驱动。此 PKG 未经 Apple 公证。</p>
+          <p>v0.9.5 · macOS 12 及以上，Apple 芯片与 Intel 通用。安装后联网可在邻桌内检查更新。</p>
+          <p>需要将远端麦克风用作本机输入时，请提前从 <a href="https://existential.audio/blackhole/">BlackHole 官网</a> 取得 2ch 驱动。此 PKG 未经 Apple 公证。</p>
         </div>
-        <div class="files"><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-macos-universal-public-offline.pkg">通用 .pkg</a></div>
+        <div class="files">
+          <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-macos-universal-public-offline.pkg">下载通用 .pkg</a>
+        </div>
       </section>
-      <section>
-        <div>
-          <h2>Linux</h2>
-          <p>v0.9.5 · 选择与发行版和处理器匹配的文件，运行 <code>sudo bash ./文件名.run</code>。包内含 Chromium、FFmpeg 和 GStreamer。联网后可在应用菜单中选择「检查邻桌更新」。</p>
-          <p>这些电脑恢复联网后，可下载<a href="https://yl.zj-ai.cn/linzhuo/downloads/linzhuo-linux-install.sh">Ubuntu / Debian 联网安装脚本</a>，在下载目录运行 <code>sudo bash ./linzhuo-linux-install.sh</code>。脚本会将已安装的邻桌接入签名 APT 仓库，并默认启用自动更新。</p>
+
+      <section class="download-linux">
+        <div class="download-copy">
+          <h2>Linux（Ubuntu / Debian）</h2>
+          <p>v0.9.5 · 选择与发行版和处理器匹配的文件，运行 <code>sudo bash ./文件名.run</code>。包内含 Chromium、FFmpeg 和 GStreamer。</p>
+          <p>恢复联网后可下载 <a href="https://yl.zj-ai.cn/linzhuo/downloads/linzhuo-linux-install.sh">Ubuntu / Debian 联网安装脚本</a> 并运行 <code>sudo bash ./linzhuo-linux-install.sh</code>，自动接入签名 APT 仓库接收后续更新。</p>
         </div>
         <dl class="linux-files">
-          <div><dt>Ubuntu 24.04</dt><dd class="files"><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-ubuntu-24.04-amd64-full.run" aria-label="ubuntu 24.04 x64 安装包">x64 .run</a><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-ubuntu-24.04-arm64-full.run" aria-label="ubuntu 24.04 ARM64 安装包">ARM64 .run</a></dd></div>
-          <div><dt>Ubuntu 26.04</dt><dd class="files"><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-ubuntu-26.04-amd64-full.run" aria-label="ubuntu 26.04 x64 安装包">x64 .run</a><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-ubuntu-26.04-arm64-full.run" aria-label="ubuntu 26.04 ARM64 安装包">ARM64 .run</a></dd></div>
-          <div><dt>Debian 13</dt><dd class="files"><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-debian-13-amd64-full.run" aria-label="debian 13 x64 安装包">x64 .run</a><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-debian-13-arm64-full.run" aria-label="debian 13 ARM64 安装包">ARM64 .run</a></dd></div>
+          <div>
+            <dt>Ubuntu 24.04</dt>
+            <dd class="files">
+              <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-ubuntu-24.04-amd64-full.run" aria-label="Ubuntu 24.04 x64 安装包">x64 .run</a>
+              <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-ubuntu-24.04-arm64-full.run" aria-label="Ubuntu 24.04 ARM64 安装包">ARM64 .run</a>
+            </dd>
+          </div>
+          <div>
+            <dt>Ubuntu 26.04</dt>
+            <dd class="files">
+              <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-ubuntu-26.04-amd64-full.run" aria-label="Ubuntu 26.04 x64 安装包">x64 .run</a>
+              <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-ubuntu-26.04-arm64-full.run" aria-label="Ubuntu 26.04 ARM64 安装包">ARM64 .run</a>
+            </dd>
+          </div>
+          <div>
+            <dt>Debian 13</dt>
+            <dd class="files">
+              <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-debian-13-amd64-full.run" aria-label="Debian 13 x64 安装包">x64 .run</a>
+              <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-debian-13-arm64-full.run" aria-label="Debian 13 ARM64 安装包">ARM64 .run</a>
+            </dd>
+          </div>
         </dl>
       </section>
+
       <section>
-        <div>
+        <div class="download-copy">
           <h2>Android</h2>
-          <p>v0.2.0 · Android 10 及以上。官方签名 APK 自带 WebRTC，使用系统 WebView。联网后可用新版官方 APK 覆盖安装。</p>
+          <p>v0.2.0 · Android 10 及以上。官方签名 APK 自带 WebRTC，使用系统 WebView，联网后可用新版 APK 覆盖安装。</p>
         </div>
-        <div class="files"><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-android-0.2.0.apk">通用 .apk</a></div>
+        <div class="files">
+          <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-android-0.2.0.apk">下载通用 .apk</a>
+        </div>
       </section>
+
       <section>
-        <div>
+        <div class="download-copy">
           <h2>Windows 7 SP1</h2>
-          <p>兼容预览版 2026.12.10 · 按系统位数选择。启动后会自动检查更新。可在「帮助」中勾选「空闲时自动安装更新」，远控结束且本机共享已暂停时自动安装并重启。</p>
+          <p>兼容预览版 2026.12.10 · 按系统位数选择。启动后自动检查更新，可在「帮助」中开启「空闲时自动安装更新」。</p>
         </div>
-        <div class="files"><a aria-label="Windows 7 64 位安装包" href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-2026.12.10-win7-SP1-x64-setup.exe">64 位 .exe</a><a aria-label="Windows 7 32 位安装包" href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-2026.12.10-win7-SP1-x86-setup.exe">32 位 .exe</a><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Win7-SHA256SUMS.txt">Win7 SHA-256</a></div>
+        <div class="files">
+          <a aria-label="Windows 7 64 位安装包" href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-2026.12.10-win7-SP1-x64-setup.exe">64 位 .exe</a>
+          <a aria-label="Windows 7 32 位安装包" href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-2026.12.10-win7-SP1-x86-setup.exe">32 位 .exe</a>
+          <a class="file-muted" href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Win7-SHA256SUMS.txt">Win7 SHA-256</a>
+        </div>
       </section>
     </div>
-    <footer class="offline-footer">
-      <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/SHA256SUMS.txt">SHA-256 校验值</a>
-      <a href="./sources.html">组件源码与许可</a>
-    </footer>
+
+    <div class="offline-actions">
+      <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/SHA256SUMS.txt">全部离线包 SHA-256 校验值</a>
+      <a href="./sources.html">组件源码与许可 →</a>
+    </div>
   </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="/" aria-label="邻桌 Linzhuo 首页">
+          <img src="/assets/linzhuo-app-icon.png?v=offline1" width="32" height="32" alt="" loading="lazy">
+          <span class="brand-wordmark">
+            <span class="brand-cn">邻桌</span>
+            <span class="brand-en" lang="en">Linzhuo</span>
+          </span>
+        </a>
+        <p>MIT 协议开源 · 离线归档与合规源码分发</p>
+      </div>
+      <nav class="footer-nav" aria-label="相关链接">
+        <a href="/">返回官网</a>
+        <a href="https://yl.zj-ai.cn/linzhuo/">下载镜像</a>
+        <a href="./sources.html">组件源码与许可</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote">GitHub</a>
+      </nav>
+    </div>
+  </footer>
 </body>
 </html>

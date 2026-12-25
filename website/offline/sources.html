@@ -2,48 +2,118 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>离线安装包组件源码 · 邻桌 Linzhuo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7fc">
+  <title>离线安装包组件源码与许可 · 邻桌 Linzhuo</title>
+  <meta name="description" content="获取邻桌离线完整安装包对应的第三方组件源码、补丁、构建说明和开源许可文件。">
   <link rel="canonical" href="https://lz.zj-ai.cn/offline/sources.html">
-  <link rel="icon" href="https://lz.zj-ai.cn/assets/linzhuo-app-icon.png?v=offline1">
-  <link rel="stylesheet" href="https://lz.zj-ai.cn/styles.css?v=0.9.5">
-  <link rel="stylesheet" href="https://lz.zj-ai.cn/offline/offline.css?v=1">
+  <link rel="icon" type="image/png" href="/assets/linzhuo-app-icon.png?v=offline1">
+  <link rel="stylesheet" href="/styles.css?v=1.0.76-r1">
+  <link rel="stylesheet" href="./offline.css?v=2">
 </head>
 <body>
-  <main class="offline-main wrap">
-    <a class="inline-link" href="https://lz.zj-ai.cn/offline/">← 离线完整安装包</a>
-    <h1>组件源码与许可</h1>
-    <p class="lede">以下链接可从 GitHub 下载离线安装包对应的组件源码、补丁、构建说明和许可文件。安装邻桌只需下载对应系统的安装程序。</p>
+  <a class="skip-link" href="#main">跳到源码列表</a>
+
+  <header class="site-header is-scrolled">
+    <div class="wrap header-inner">
+      <a class="brand" href="/" aria-label="邻桌 Linzhuo 首页">
+        <img src="/assets/linzhuo-app-icon.png?v=offline1" width="36" height="36" alt="">
+        <span class="brand-wordmark">
+          <span class="brand-cn">邻桌</span>
+          <span class="brand-en" lang="en">Linzhuo</span>
+        </span>
+      </a>
+      <nav class="site-nav" aria-label="页面导航">
+        <a href="./">← 离线完整安装包</a>
+        <a href="/#download">在线版下载</a>
+        <a class="nav-github" href="https://github.com/manibookmark/linzhuo-remote">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="offline-main wrap">
+    <div class="offline-intro">
+      <h1>组件源码与许可</h1>
+      <p class="lede">以下链接可从 GitHub 下载离线安装包对应的组件源码、补丁、构建说明和许可文件。仅安装使用邻桌只需下载对应系统的安装程序。</p>
+    </div>
+
     <div class="downloads source-notes">
       <section>
-        <div>
+        <div class="download-copy">
           <h2>Windows</h2>
-          <p class="source-links"><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/windows-media-source.zip">Windows 10 / 11 媒体组件源码和构建脚本</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/windows7-media-source.zip">Windows 7 兼容版媒体组件源码</a></p>
-          <p>Windows 10 / 11 包内的可选虚拟声卡 VB-CABLE 由 VB-Audio 以捐赠软件形式提供。<a href="https://vb-audio.com/Services/licensing.htm">许可与捐赠</a></p>
+          <p>Windows 10 / 11 包内的可选虚拟声卡 VB-CABLE 由 VB-Audio 以捐赠软件形式提供。<a href="https://vb-audio.com/Services/licensing.htm">查看许可与捐赠说明</a></p>
+          <div class="source-links">
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/windows-media-source.zip">Win10 / 11 媒体组件源码与构建脚本</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/windows7-media-source.zip">Windows 7 兼容版媒体组件源码</a>
+          </div>
         </div>
       </section>
+
       <section>
-        <div>
+        <div class="download-copy">
           <h2>macOS</h2>
-          <p><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-macos-universal-public-offline-sources.tar.gz">下载 FFmpeg、x264、Opus 源码和构建脚本</a></p>
+          <div class="source-links">
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-macos-universal-public-offline-sources.tar.gz">FFmpeg、x264、Opus 源码与构建脚本</a>
+          </div>
         </div>
       </section>
+
       <section>
-        <div>
+        <div class="download-copy">
           <h2>Ubuntu 与 Debian</h2>
-          <p>源码共五份 TAR，包含六个 Linux 安装包对应的软件包源码、发行版补丁和构建规则。可按软件名和精确版本提取。</p>
-          <p class="source-links"><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-linux-source-01.tar">源码包 1</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-linux-source-02.tar">源码包 2</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-linux-source-03.tar">源码包 3</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-linux-source-04.tar">源码包 4</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-linux-source-05.tar">源码包 5</a></p>
-          <p class="source-links"><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/linux-README.md">提取说明</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/source-index.json">版本与源码索引</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/source-volumes.py">提取工具</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/linux-source-SHA256SUMS.txt">源码校验值</a></p>
-          <p class="source-links"><a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/linzhuo-installer-source.tar.gz">安装器源码</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/component-notices.zip">组件许可</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/archive-source-indexes.tar">发行版签名索引</a></p>
+          <p>源码共五份 TAR，包含六个 Linux 安装包对应的软件包源码、发行版补丁和构建规则，可按软件名与精确版本提取。</p>
+          <div class="source-links">
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-linux-source-01.tar">源码包 1</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-linux-source-02.tar">源码包 2</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-linux-source-03.tar">源码包 3</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-linux-source-04.tar">源码包 4</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/Linzhuo-0.9.5-linux-source-05.tar">源码包 5</a>
+          </div>
+          <div class="source-links">
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/linux-README.md">提取说明</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/source-index.json">版本与源码索引</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/source-volumes.py">提取工具</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/linux-source-SHA256SUMS.txt">源码校验值</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/linzhuo-installer-source.tar.gz">安装器源码</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/component-notices.zip">组件许可</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/archive-source-indexes.tar">发行版签名索引</a>
+          </div>
         </div>
       </section>
+
       <section>
-        <div>
+        <div class="download-copy">
           <h2>Android</h2>
-          <p class="source-links"><a href="https://github.com/manibookmark/linzhuo-remote/tree/73114d44780056faef3dc3794295861a2a38d004">应用源码</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/android-README.md">构建版本与组件来源</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/WebRTC-LICENSE.md">WebRTC 许可</a> <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/OFL-Yongle.txt">字体许可</a></p>
+          <div class="source-links">
+            <a href="https://github.com/manibookmark/linzhuo-remote/tree/73114d44780056faef3dc3794295861a2a38d004">应用源码</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/android-README.md">构建版本与组件来源</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/WebRTC-LICENSE.md">WebRTC 许可</a>
+            <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/offline-0.9.5-r1/OFL-Yongle.txt">字体许可</a>
+          </div>
         </div>
       </section>
     </div>
   </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="/" aria-label="邻桌 Linzhuo 首页">
+          <img src="/assets/linzhuo-app-icon.png?v=offline1" width="32" height="32" alt="" loading="lazy">
+          <span class="brand-wordmark">
+            <span class="brand-cn">邻桌</span>
+            <span class="brand-en" lang="en">Linzhuo</span>
+          </span>
+        </a>
+        <p>MIT 协议开源 · 离线归档与合规源码分发</p>
+      </div>
+      <nav class="footer-nav" aria-label="相关链接">
+        <a href="./">离线完整安装包</a>
+        <a href="/">返回官网</a>
+        <a href="https://yl.zj-ai.cn/linzhuo/">下载镜像</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote">GitHub</a>
+      </nav>
+    </div>
+  </footer>
 </body>
 </html>

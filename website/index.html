@@ -2,37 +2,36 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f9fc">
-  <meta name="description" content="邻桌 Linzhuo 是 MIT 开源的局域网远控软件，支持 Windows、macOS、Linux（含银河麒麟与统信 UOS）与 Android。查看鸿蒙手机版 0.1.0 的华为应用市场邀请测试安装步骤。">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7fc">
+  <meta name="description" content="邻桌 Linzhuo 是 MIT 开源的局域网远控软件，支持 Windows、macOS、Linux（含银河麒麟与统信 UOS）、Android、iOS / iPadOS 与鸿蒙跨设备直连。">
   <meta property="og:title" content="邻桌 Linzhuo · 开源跨设备局域网远控">
-  <meta property="og:description" content="同一局域网，电脑与手机如在邻桌。获取 Windows、macOS、Linux、Android 版本，查看鸿蒙手机版 0.1.0 邀请测试的安装步骤。">
+  <meta property="og:description" content="同一局域网，电脑与手机如在邻桌。支持 Windows、macOS、Linux、Android、iOS / iPadOS 与鸿蒙免账号局域网与私有组网直连。">
   <meta property="og:image" content="https://lz.zj-ai.cn/assets/linzhuo-app-icon.png?v=offline1">
   <meta property="og:url" content="https://lz.zj-ai.cn/">
   <title>邻桌 Linzhuo · 开源跨设备局域网远控</title>
   <link rel="canonical" href="https://lz.zj-ai.cn/">
   <link rel="icon" type="image/png" href="./assets/linzhuo-app-icon.png?v=offline1">
-  <link rel="stylesheet" href="./styles.css?v=1.0.32">
-  <script src="./platforms.js?v=1.0.76" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=1.0.76-r1">
+  <script src="./platforms.js?v=1.0.76-r1" defer></script>
 </head>
-<body>
+<body id="top">
   <a class="skip-link" href="#main">跳到正文</a>
 
   <header class="site-header" id="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="./" aria-label="邻桌 Linzhuo 首页">
-        <img src="./assets/linzhuo-app-icon.png?v=offline1" width="38" height="38" alt="">
+        <img src="./assets/linzhuo-app-icon.png?v=offline1" width="36" height="36" alt="">
         <span class="brand-wordmark">
           <span class="brand-cn">邻桌</span>
           <span class="brand-en" lang="en">Linzhuo</span>
         </span>
       </a>
       <nav class="site-nav" aria-label="主导航">
-        <a href="#download">下载</a>
-        <a class="nav-desktop-only" href="#features">核心能力</a>
-        <a class="nav-desktop-only" href="#cross-platform">Linux 与移动端</a>
-        <a href="#guide">连接指南</a>
-        <a href="#faq">常见问题</a>
+        <a class="nav-link" href="#download">下载</a>
+        <a class="nav-link" href="#features">核心能力</a>
+        <a class="nav-link" href="#guide">连接指南</a>
+        <a class="nav-link" href="#updates">更新与问答</a>
         <a class="nav-github" href="https://github.com/manibookmark/linzhuo-remote">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
     </div>
@@ -44,16 +43,16 @@
       <div class="wrap hero-inner">
         <div class="hero-copy">
           <h1 id="hero-title"><span class="phrase">同一局域网，</span><span class="phrase">电脑与手机如在邻桌</span></h1>
-          <p class="hero-subtitle">开源、免账号、局域网与私有组网直连，<span class="phrase">支持 Windows、macOS、Linux 与 Android 双向远控。</span><a class="phrase" href="#harmony">鸿蒙手机版邀请试用</a></p>
+          <p class="hero-subtitle">开源、免账号、局域网与私有组网直连，覆盖 <span class="phrase">Windows、macOS、Linux</span> 与 <span class="phrase">Android、iOS、鸿蒙。</span></p>
           <div class="hero-cta-group">
             <a class="btn-primary" id="hero-primary-cta" href="#download">选择平台下载 <span aria-hidden="true">↓</span></a>
-            <p class="hero-meta">
-              <span id="hero-meta-release">Windows v1.0.76 · macOS / Linux v1.0.32 · Android v0.2.0</span>
-              <span class="hero-meta-sep" aria-hidden="true">·</span>
-              <a href="#download">全部 5 个平台</a>
-              <span class="hero-meta-sep" aria-hidden="true">·</span>
+            <p class="hero-release-note" id="hero-meta-release">Windows v1.0.76 · macOS / Linux v1.0.32 · Android v0.2.0 · iOS / 鸿蒙测试中</p>
+            <div class="hero-quick-links" aria-label="快捷入口">
+              <a href="#download">全部 6 个平台</a>
               <a href="/offline/">离线完整安装包</a>
-            </p>
+              <a href="#ios">iOS 安装方法</a>
+              <a href="#harmony">鸿蒙试用</a>
+            </div>
           </div>
         </div>
 
@@ -61,8 +60,8 @@
           <div class="stage-switcher" role="tablist" aria-label="切换跨端使用场景">
             <button type="button" class="stage-tab" role="tab" id="scene-tab-desktop" aria-controls="scene-desktop" aria-selected="true" data-scene="desktop">桌面多机互控</button>
             <button type="button" class="stage-tab" role="tab" id="scene-tab-linux" aria-controls="scene-linux" aria-selected="false" data-scene="linux" tabindex="-1">Linux 与信创</button>
-            <button type="button" class="stage-tab" role="tab" id="scene-tab-android" aria-controls="scene-android" aria-selected="false" data-scene="android" tabindex="-1">Android 双向远控</button>
-            <button type="button" class="stage-tab" role="tab" id="scene-tab-harmony" aria-controls="scene-harmony" aria-selected="false" data-scene="harmony" tabindex="-1">鸿蒙实测进展</button>
+            <button type="button" class="stage-tab" role="tab" id="scene-tab-android" aria-controls="scene-android" aria-selected="false" data-scene="android" tabindex="-1">Android 双向</button>
+            <button type="button" class="stage-tab" role="tab" id="scene-tab-mobile" aria-controls="scene-mobile" aria-selected="false" data-scene="mobile" tabindex="-1">iOS 与鸿蒙</button>
           </div>
 
           <div class="stage-frame">
@@ -81,14 +80,14 @@
                   </div>
                   <div class="mock-win-actions" aria-hidden="true">
                     <span>4K60 · 自动</span>
-                    <span>左侧悬停磨砂侧边栏</span>
+                    <span>左侧悬浮控制栏</span>
                   </div>
                 </div>
-                <div class="mock-canvas mock-canvas-desktop">
+                <div class="mock-canvas">
                   <div class="mock-hud" aria-hidden="true">
                     <strong>书房台式机</strong>
                     <span>DXGI + NVENC 零拷贝</span>
-                    <span>左缘移入滑出 · 离开自动收起</span>
+                    <span>左缘移入滑出 · 移开自动收起</span>
                     <span>6 项快捷键可自定义</span>
                   </div>
                   <div class="mock-desk-layout">
@@ -110,7 +109,7 @@
                         </span>
                         <div>
                           <strong>工作 MacBook</strong>
-                          <small>macOS · 后台暂停省资源</small>
+                          <small>macOS · 后台热待命省资源</small>
                         </div>
                         <span class="peer-state">待命</span>
                       </div>
@@ -132,21 +131,21 @@
                           <span>音轨驻留中</span>
                         </div>
                         <div class="mock-remote-grid">
-                          <div class="mock-block mock-block-main">
+                          <div class="mock-block">
                             <span class="mock-line w-60"></span>
                             <span class="mock-line w-85"></span>
                             <span class="mock-line w-45"></span>
                             <span class="mock-line w-75"></span>
                           </div>
-                          <div class="mock-block mock-block-side">
+                          <div class="mock-block">
                             <span class="mock-line w-70"></span>
                             <span class="mock-line w-50"></span>
                             <span class="mock-line w-85"></span>
                           </div>
                         </div>
                         <div class="mock-toast">
-                          <span>剪贴板文件流式批量互传（不限总大小）</span>
-                          <span>跨平台原生快捷键 · 支持自由定制</span>
+                          <span>剪贴板多文件与文件夹直连互传（不限总大小）</span>
+                          <span>三端原生快捷键 · 全量可自定义</span>
                         </div>
                       </div>
                     </div>
@@ -156,7 +155,7 @@
                   <span>局域网与私有组网发现</span>
                   <span>TLS 证书指纹校验</span>
                   <span>ScreenCaptureKit / DXGI 零拷贝</span>
-                  <span>三端原生快捷键 · 全部可自定义</span>
+                  <span>硬件光标同步</span>
                 </div>
               </div>
             </div>
@@ -173,17 +172,17 @@
                     <p class="mock-approval-title">工作 MacBook 请求连接这台电脑</p>
                     <p class="mock-approval-desc">桌面门户已授权所选显示器与键鼠输入，Ubuntu 26.04 100% / 150% / 200% 缩放准确映射。</p>
                     <div class="mock-approval-actions" aria-hidden="true">
-                      <span class="mock-btn-allow">允许本次连接</span>
+                      <span class="mock-btn-allow">允许并记住</span>
                       <span class="mock-btn-deny">拒绝</span>
                     </div>
                   </div>
                   <dl class="mock-kv">
                     <div><dt>已实测系统</dt><dd>Ubuntu 26.04.1 GNOME Wayland、银河麒麟 V10 SP1 2503、统信 UOS V20 1070</dd></div>
-                    <div><dt>软件包与架构</dt><dd>DEB / RPM / tar.gz · amd64、arm64、loong64、mips64le、riscv64</dd></div>
-                    <div><dt>日常协作</dt><dd>支持「允许并记住」常用主控、双向纯文本剪贴板、启动时自动开启被控与签名 APT 自动更新</dd></div>
+                    <div><dt>包型与架构</dt><dd>DEB / RPM / tar.gz · amd64、arm64、loong64、mips64le、riscv64</dd></div>
+                    <div><dt>日常协作</dt><dd>记住常用主控、双向纯文本剪贴板、启动时自动开启被控与签名 APT 自动更新</dd></div>
                   </dl>
                 </div>
-                <div class="mock-pane mock-pane-browser">
+                <div class="mock-pane">
                   <div class="mock-pane-head">
                     <strong>Linux 主控端 · 本机浏览器直连</strong>
                     <span>127.0.0.1</span>
@@ -195,8 +194,8 @@
                     <p class="mock-term-out">附近设备发现已就绪（UDP 48732）· 端口 48731</p>
                   </div>
                   <div class="mock-compat-notes">
-                    <p><strong>统信 UOS 提示：</strong>系统默认签名策略拦截 DEB 时，解压 amd64 便携包直接以普通用户运行 <code>./linzhuo</code>。</p>
-                    <p><strong>能力边界：</strong>支持画面、键鼠、双向纯文本剪贴板与可选系统声音回传。首次连接可选「允许并记住」。</p>
+                    <p><strong>统信 UOS 提示：</strong>默认签名策略拦截 DEB 时，解压 amd64 便携包直接以普通用户运行 <code>./linzhuo</code>。</p>
+                    <p><strong>能力边界：</strong>支持画面、键鼠、双向纯文本剪贴板与可选系统声音回传，首次连接可选「允许并记住」。</p>
                   </div>
                 </div>
               </div>
@@ -204,7 +203,7 @@
 
             <!-- Scene 3: Android Two-Way -->
             <div class="stage-panel" id="scene-android" role="tabpanel" aria-labelledby="scene-tab-android" hidden>
-              <div class="mock-android-stage">
+              <div class="mock-split">
                 <div class="mock-pane">
                   <div class="mock-pane-head">
                     <strong>方向一：Android 手机控制电脑</strong>
@@ -234,8 +233,8 @@
                     <div class="mock-android-points">
                       <p>安装 APK 后连入同一 Wi-Fi，免账号、免 USB 调试，在「附近设备」点选电脑或粘贴配对链接，意外断线自动重试连回（最多 3 次）。</p>
                       <ul>
-                        <li><strong>当前 v0.2.0 正式版：</strong>支持左键点按与拖动、右键、页面滚轮、中文/纯文本输入，以及记忆证书指纹后的意外断线自动重连。</li>
-                        <li><strong>即将随新版 APK 推送：</strong>直触/触控板虚拟光标、双指缩放与滚轮、完整扩展键盘（含 <code>F1–F12</code> 与 <code>Ctrl+Alt+Del</code>）、反向读取电脑剪贴板、横竖屏切换与防熄屏。</li>
+                        <li><strong>当前 v0.2.0 正式版：</strong>左键点按与拖动、右键、滚轮、中文与纯文本输入、记忆证书指纹自动重连。</li>
+                        <li><strong>新版预告：</strong>触控板虚拟光标、双指缩放、扩展键盘、反向剪贴板与横竖屏切换将随下一版 APK 推送。</li>
                       </ul>
                     </div>
                   </div>
@@ -249,7 +248,7 @@
                     <p>手机点击「开启共享」并授权录屏后，电脑从「附近设备」发起请求，手机端核对设备并决定本次权限。</p>
                     <ul>
                       <li><strong>默认只读观看：</strong>无需无障碍权限，先验证画面连通。</li>
-                      <li><strong>开启远程触控：</strong>勾选「允许电脑操作手机」并启用「邻桌远程操作」无障碍服务，电脑左键点按/拖动、滚轮滑动，右键或 <code>Esc</code> 返回，<code>Home</code> 回桌面。</li>
+                      <li><strong>开启远程触控：</strong>勾选「允许电脑操作手机」并启用「邻桌远程操作」无障碍服务，支持左键点击拖动、滚轮滑动，右键或 <code>Esc</code> 返回、<code>Home</code> 回桌面。</li>
                       <li><strong>即时失效保护：</strong>停止共享、锁屏或熄屏即刻断开，原配对链接立即作废。</li>
                     </ul>
                     <p class="mock-verified-line">已在 Redmi Note 12R（Android 15）同一 Wi-Fi 完成双向附近连接与断线重连实测。</p>
@@ -258,30 +257,37 @@
               </div>
             </div>
 
-            <!-- Scene 4: HarmonyOS Progress -->
-            <div class="stage-panel" id="scene-harmony" role="tabpanel" aria-labelledby="scene-tab-harmony" hidden>
-              <div class="mock-harmony-grid">
-                <div class="mock-harmony-card is-verified">
-                  <div class="mock-harmony-head">
-                    <strong>鸿蒙手机 · v0.1.0 邀请测试</strong>
-                    <span>Pura X · HarmonyOS 7.0.0.111</span>
+            <!-- Scene 4: iOS / iPadOS & HarmonyOS -->
+            <div class="stage-panel" id="scene-mobile" role="tabpanel" aria-labelledby="scene-tab-mobile" hidden>
+              <div class="mock-split">
+                <div class="mock-pane is-highlight">
+                  <div class="mock-pane-head">
+                    <strong>iOS / iPadOS 主控端 · v0.1.1</strong>
+                    <span>预览测试 · iOS 15+</span>
                   </div>
-                  <p>调试签名原生应用已在同一 Wi-Fi 通过广播发现 Windows 电脑，解码 2560 × 1440 H.264 画面并完成触屏点击，无需 USB 转发；并已同步接入触控板虚拟光标、双指缩放、扩展键盘、横竖屏切换、防熄屏与附近设备自动重连。</p>
-                  <p>反向共享的 796 × 1280 只读手机画面已由 Windows 测试接收器解码，Windows 邻桌主控界面的完整接入仍待复测。</p>
+                  <div class="mock-android-points">
+                    <p>面向 iPhone 与 iPad 的原生 Swift 客户端，使用 <code>TLS 1.3 + SHA-256</code> 证书指纹固定校验与 WebRTC 直连 Windows、macOS、Linux。</p>
+                    <ul>
+                      <li><strong>两种安装方式：</strong>巨魔商店（TrollStore）永久安装且自带局域网自动发现；iOS 17/18+ 可用 Sideloadly / AltStore 自签并通过配对链接直连。</li>
+                      <li><strong>完整移动触控：</strong>直触/触控板虚拟光标、双指缩放滚轮、扩展键盘、中文输入与仅复制剪贴板、横竖屏、声音回传（绕过静音键）与一键脱敏诊断日志。</li>
+                      <li><strong>跨网支持：</strong>原生支持 Tailscale <code>100.64.0.0/10</code>、IPv6 ULA 与 MagicDNS，展开「使用其他地址」即可覆盖目标。</li>
+                    </ul>
+                    <p class="mock-verified-line"><a class="mock-inline-link" href="#ios">查看 iOS 详细安装与连接步骤 ↓</a></p>
+                  </div>
                 </div>
-                <div class="mock-harmony-card">
-                  <div class="mock-harmony-head">
-                    <strong>鸿蒙平板 · 共享移动端交互</strong>
-                    <span>API 26 · 待真机验证</span>
+                <div class="mock-pane">
+                  <div class="mock-pane-head">
+                    <strong>HarmonyOS 鸿蒙 · v0.1.0 邀请测试</strong>
+                    <span>Pura X 已真机联调</span>
                   </div>
-                  <p>与鸿蒙手机共用全套触屏与键盘远控工具栏、TLS 证书指纹校验、WebRTC 串流及经授权的只读屏幕共享，实机体验待验证。</p>
-                </div>
-                <div class="mock-harmony-card">
-                  <div class="mock-harmony-head">
-                    <strong>鸿蒙电脑 2in1 · 保留桌面键鼠体验</strong>
-                    <span>PC 专用构建 · 待真机验证</span>
+                  <div class="mock-android-points">
+                    <p>通用工程覆盖手机、平板与电脑（<code>2in1</code>），共用 ArkWeb 主控界面与 WebRTC 直连，目前手机版已开启华为应用市场首轮 30 人邀请测试。</p>
+                    <ul>
+                      <li><strong>鸿蒙手机（已验证）：</strong>Pura X（HarmonyOS 7.0.0.111）同 Wi-Fi 自动发现 Windows 并解码 2560 × 1440 H.264 画面完成触控；反向只读共享已验证解码。</li>
+                      <li><strong>平板与鸿蒙电脑（联调中）：</strong>平板共享移动端触控工具栏；<code>2in1</code> 电脑保留完整桌面键鼠界面，接受远控需 <code>pc</code> 专用构建与华为受限权限。</li>
+                    </ul>
+                    <p class="mock-verified-line"><a class="mock-inline-link" href="#harmony">查看鸿蒙手机试用加入步骤 ↓</a></p>
                   </div>
-                  <p>通用版在 <code>2in1</code> 电脑上自动保持完整桌面键鼠界面，可作主控或经授权共享画面。允许远端操作鸿蒙电脑键鼠需 <code>pc</code> 专用构建、共享单个完整显示器并获批华为受限权限 <code>ohos.permission.CONTROL_DEVICE</code>。目前尚无公开 HAP 下载。</p>
                 </div>
               </div>
             </div>
@@ -295,8 +301,8 @@
       <div class="wrap">
         <div class="section-head">
           <div>
-            <h2 id="download-title">下载邻桌</h2>
-            <p class="section-desc">按设备选择安装方式。设备无法访问互联网时，请选<a href="/offline/">离线完整安装包</a>。鸿蒙手机版通过华为应用市场邀请测试安装。</p>
+            <h2 id="download-title">下载与安装指南</h2>
+            <p class="section-desc">按设备选择对应版本。纯内网无互联网环境请使用<a href="/offline/">离线完整安装包</a>，iOS 与鸿蒙测试版提供分步安装说明。</p>
           </div>
           <a class="inline-link" href="https://yl.zj-ai.cn/linzhuo/">访问完整下载镜像 <span aria-hidden="true">↗</span></a>
         </div>
@@ -306,7 +312,8 @@
           <a id="tab-macos" href="#macos">macOS</a>
           <a id="tab-linux" href="#linux">Linux</a>
           <a id="tab-android" href="#android">Android</a>
-          <a id="tab-harmony" href="#harmony">HarmonyOS 鸿蒙</a>
+          <a id="tab-ios" href="#ios">iOS / iPadOS</a>
+          <a id="tab-harmony" href="#harmony">HarmonyOS</a>
         </nav>
 
         <div class="platform-panels">
@@ -315,20 +322,20 @@
             <div class="platform-summary">
               <h3>Windows 桌面客户端</h3>
               <p class="platform-release">Windows 10 / 11（64 位与 Win10 32 位）正式版 v1.0.76 · Windows 7 SP1 兼容预览版</p>
-              <p>在目标电脑上运行联网安装器，它会识别 Windows 版本和系统位数（含 Windows 10 32 位与 Windows 7 SP1 32/64 位），自动下载对应版本。</p>
+              <p>在目标电脑运行联网安装器，自动识别系统版本与位数（含 Windows 10 32 位与 Windows 7 SP1 32 / 64 位）并下载对应正式包。</p>
               <div class="platform-actions">
                 <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.76-windows-online-setup.exe">下载 Windows 联网安装器 <span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.76-windows-x64.exe">Windows 10 / 11 x64 绿色版</a>
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.76-windows-x86.exe">Windows 10 32 位（x86）绿色版</a>
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验清单</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.76-windows-x64.exe">Win10 / 11 x64 绿色版</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.76-windows-x86.exe">Win10 32 位绿色版</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验</a>
                 </div>
               </div>
             </div>
             <dl class="platform-facts">
-              <div><dt>双向互联</dt><dd>可控制 Windows、macOS、Linux 与已授权的 Android 手机；开启被控后也可由电脑或手机接入。</dd></div>
-              <div><dt>正式版运行依赖</dt><dd>Windows 10 / 11 桌面界面使用 Edge WebView2。首次运行若缺少 FFmpeg，会自动下载并校验约 39 MB 视频组件。组件就绪后即可断网在局域网内使用。</dd></div>
-              <div><dt>正式版高级能力</dt><dd>Windows 10 / 11 可启用 <code>LinzhuoService</code> 支持锁屏登录、发送 <code>Ctrl+Alt+Del</code> 与操作 UAC 窗口。无显示器时可安装 Parsec VDD（需 Win10 1903+ 或 Win11）。</dd></div>
+              <div><dt>双向互联</dt><dd>可控制 Windows、macOS、Linux 与已授权的 Android 手机；开启被控后可由桌面端、Android、iOS 或鸿蒙接入。</dd></div>
+              <div><dt>运行依赖</dt><dd>Windows 10 / 11 使用系统内置 Edge WebView2。首次运行若缺 FFmpeg，会自动下载并校验约 39 MB 组件，就绪后可纯离线使用。</dd></div>
+              <div><dt>服务与出口</dt><dd>默认启用 <code>LinzhuoService</code> 支持锁屏登录、UAC 与 <code>Ctrl+Alt+Del</code>，无屏可自动装 Parsec VDD；内置「网络出口」可将局域网多台电脑的代理便捷指向同一台已开代理的主机。</dd></div>
             </dl>
           </section>
 
@@ -336,53 +343,52 @@
           <section class="platform-panel" id="macos" aria-labelledby="tab-macos">
             <div class="platform-summary">
               <h3>macOS 通用客户端</h3>
-              <p class="platform-release">v1.0.32 · macOS 12.0 及以上（Apple 芯片与 Intel 通用）</p>
-              <p>macOS 12.3+ 原生采用 ScreenCaptureKit 与 VideoToolbox 零拷贝直推 H.264，自动按硬件性能选档；保留原生窗口全屏空间并与无边框远控全屏互相独立，支持 macOS 原生快捷键与全量自定义。</p>
+              <p class="platform-release">正式版 v1.0.32 · macOS 12.0 及以上（Apple 芯片与 Intel 通用）</p>
+              <p>macOS 12.3+ 采用原生 ScreenCaptureKit + VideoToolbox 零拷贝直推 H.264，按硬件性能自动选档；原生绿灯窗口全屏与无边框远控全屏互相独立。</p>
               <div class="platform-actions">
                 <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.32-macos-universal.dmg">下载通用 DMG 安装包 <span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
                   <a href="https://yl.zj-ai.cn/linzhuo/downloads/v1.0.32/Linzhuo-1.0.32-macos-universal.zip">ZIP 压缩包</a>
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验清单</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验</a>
                 </div>
               </div>
             </div>
             <dl class="platform-facts">
-              <div><dt>双向互联</dt><dd>支持作为主控端与被控端；系统声音共享需 macOS 13.0+，设置内支持一键安装 BlackHole 2ch 虚拟麦克风。</dd></div>
-              <div><dt>首次打开</dt><dd>将 <code>Linzhuo.app</code> 拖入「应用程序」。若提示未公证拦截，在「隐私与安全性」点「仍要打开」，或终端运行 <code>xattr -cr /Applications/Linzhuo.app</code>。</dd></div>
-              <div><dt>权限与升级</dt><dd>请允许本地网络访问；仅作主控时无需录屏与辅助功能权限。官方包采用固定项目签名证书，应用内更新保留已有系统授权。</dd></div>
+              <div><dt>双向互联</dt><dd>同时支持主控端与被控端；系统声音共享需 macOS 13.0+，设置内一键安装 BlackHole 2ch 虚拟麦克风。</dd></div>
+              <div><dt>首次打开</dt><dd>将 <code>Linzhuo.app</code> 拖入「应用程序」。若提示未公证拦截，在「隐私与安全性」点「仍要打开」，或终端执行 <code>xattr -cr /Applications/Linzhuo.app</code>。</dd></div>
+              <div><dt>权限与升级</dt><dd>请允许本地网络访问；仅当主控时无需录屏与辅助功能权限。官方包采用固定项目签名证书，应用内更新保留已有系统授权。</dd></div>
             </dl>
           </section>
 
           <!-- Linux -->
-          <section class="platform-panel platform-panel-linux" id="linux" aria-labelledby="tab-linux">
+          <section class="platform-panel platform-panel-wide" id="linux" aria-labelledby="tab-linux">
             <div class="platform-summary">
-              <h3>Linux 桌面版与信创包</h3>
-              <p class="platform-release">桌面版 v1.0.32 · DEB / RPM / 便携包 · 5 种 CPU 架构</p>
-              <p>主控界面在本机浏览器打开，被控端支持 X11 与具备 RemoteDesktop / ScreenCast 门户的 Wayland 桌面。在 Ubuntu 允许并记住常用主控后，可从「附近设备」重连，也可在两端复制、粘贴纯文本。</p>
+              <h3>Linux 桌面版与信创系统</h3>
+              <p class="platform-release">正式版 v1.0.32 · DEB / RPM / 便携包 · 5 种 CPU 架构</p>
+              <p>主控端在支持 WebRTC 与 H.264 的本机浏览器运行，被控端支持 X11 与具备 RemoteDesktop / ScreenCast 门户的 Wayland 桌面。</p>
               <div class="platform-actions">
                 <a class="btn-primary" id="linux-primary-cta" href="https://yl.zj-ai.cn/linzhuo/downloads/linzhuo-linux-install.sh">下载 Ubuntu / Debian 联网安装脚本 <span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
-                  <a href="#linux-packages">其他发行版与架构</a>
+                  <a href="#linux-packages">按 5 种架构选包</a>
                   <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.32-linux-amd64.tar.gz">统信 UOS 推荐（amd64 便携包）</a>
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验清单</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验</a>
                 </div>
               </div>
             </div>
             <dl class="platform-facts">
-              <div><dt>联网安装与更新</dt><dd>Ubuntu 24.04 / 26.04、Debian 13 的 amd64 和 arm64 电脑可用同一脚本。在下载目录运行 <code>sudo bash ./linzhuo-linux-install.sh</code>，脚本会按系统和架构安装，并通过邻桌签名 APT 仓库接收更新。已安装官方 DEB（含 v0.9.5 离线版）的电脑可直接运行此脚本，原位升级。</dd></div>
-              <div><dt>按发行版选包</dt><dd>Ubuntu、Debian、银河麒麟桌面 V10 选 <strong>DEB</strong>；Fedora、RHEL、openEuler 选 <strong>RPM</strong>；统信 UOS V20 1070（默认签名策略拒绝 DEB）及免安装场景选 <strong>tar.gz 便携包</strong>。</dd></div>
-              <div><dt>安装与启动</dt><dd>下载目录运行 <code>sudo apt install ./Linzhuo-1.0.32-linux-amd64.deb</code> 或 <code>sudo dnf install ./Linzhuo-1.0.32-linux-amd64.rpm</code>；便携包解压后普通用户运行 <code>./linzhuo</code>。</dd></div>
-              <div><dt>架构确认</dt><dd>终端运行 <code>uname -m</code> 核对 CPU 架构，APT 系统也可用 <code>dpkg --print-architecture</code>。</dd></div>
+              <div><dt>联网自动更新</dt><dd>Ubuntu 24.04 / 26.04、Debian 13（amd64 / arm64）在下载目录执行 <code>sudo bash ./linzhuo-linux-install.sh</code>，自动接入签名 APT 仓库接收更新；已有官方 DEB 可直接原位升级。</dd></div>
+              <div><dt>按发行版选包</dt><dd>Ubuntu、Debian、银河麒麟桌面 V10 选 <strong>DEB</strong>；Fedora、RHEL、openEuler 选 <strong>RPM</strong>；统信 UOS V20 1070（默认签名策略拒装 DEB）及免安装场景选 <strong>tar.gz 便携包</strong>。</dd></div>
+              <div><dt>实测与协作</dt><dd>Ubuntu 26.04.1 Wayland（100% / 150% / 200% 缩放）、银河麒麟 V10 SP1 2503 与统信 UOS V20 1070 均已实测通过；支持「允许并记住」、双向纯文本剪贴板与可选系统声音回传。</dd></div>
             </dl>
 
-            <div class="linux-matrix" id="linux-packages">
+            <div class="panel-extra" id="linux-packages">
               <div class="table-scroll">
                 <table class="data-table">
-                  <caption>全部 5 种 CPU 架构与 3 种打包格式（v1.0.32）</caption>
+                  <caption>全部 5 种 CPU 架构与 3 种打包格式（v1.0.32）· 终端执行 <code>uname -m</code> 核对架构</caption>
                   <thead>
                     <tr>
                       <th scope="col">架构标识</th>
-                      <th scope="col">对应处理器与环境</th>
+                      <th scope="col">对应处理器与验证范围</th>
                       <th scope="col">DEB</th>
                       <th scope="col">RPM</th>
                       <th scope="col">便携包</th>
@@ -405,7 +411,7 @@
                     </tr>
                     <tr>
                       <th scope="row"><code>loong64</code></th>
-                      <td>loongarch64（龙芯 3A5000 / 3A6000 上游新世界 ABI）· 已构建待实机验证</td>
+                      <td>loongarch64（龙芯 3A5000 / 3A6000 新世界 ABI）· 已构建待实机验证</td>
                       <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.32-linux-loong64.deb" aria-label="下载 loong64 DEB">DEB</a></td>
                       <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.32-linux-loong64.rpm" aria-label="下载 loong64 RPM">RPM</a></td>
                       <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.32-linux-loong64.tar.gz" aria-label="下载 loong64 便携包">tar.gz</a></td>
@@ -434,8 +440,8 @@
           <section class="platform-panel" id="android" aria-labelledby="tab-android">
             <div class="platform-summary">
               <h3>Android 手机客户端</h3>
-              <p class="platform-release">手机版 v0.2.0 · Android 10（API 29）及以上 · 通用 APK</p>
-              <p>手机直接控制局域网电脑，也支持把手机屏幕共享给电脑观看或操作。包含 ARM64、ARMv7、x86-64 与 x86，免账号免 USB 调试。</p>
+              <p class="platform-release">正式版 v0.2.0 · Android 10（API 29）及以上 · 通用 APK</p>
+              <p>免账号、免 USB 调试。既能用手机直接操控局域网电脑，也能把手机屏幕共享给电脑只读观看或键鼠操作。</p>
               <div class="platform-actions">
                 <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.2.0.apk?build=a6b348180a67">下载 Android APK（v0.2.0）<span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
@@ -446,10 +452,84 @@
               </div>
             </div>
             <dl class="platform-facts">
-              <div><dt>手机控电脑</dt><dd>同一 Wi-Fi 下从「附近设备」点选电脑或粘贴配对链接，意外断线自动重试连回。当前公开 v0.2.0 正式版支持点击、拖动、右键、滚轮与文字输入；触控板虚拟光标、双指缩放、扩展键盘、反向读取剪贴板与横竖屏控制等增强交互将随下一版 APK 推送。</dd></div>
-              <div><dt>电脑控手机</dt><dd>手机点「开启共享」授权录屏，默认只读观看；勾选「允许电脑操作手机」并启用「邻桌远程操作」无障碍服务后，电脑可键鼠点击、拖动与滚轮导航。</dd></div>
-              <div><dt>实测与边界</dt><dd>Redmi Note 12R（Android 15）已完成双向实测。需支持 WebRTC 与 H.264 的系统 WebView；手机共享当前仅传画面，受保护窗口可能显示空白。</dd></div>
+              <div><dt>手机控电脑</dt><dd>同 Wi-Fi 下从「附近设备」点选或粘贴配对链接，记忆证书指纹并在断线时自动重试（最多 3 次）。当前 v0.2.0 支持点击、拖动、右键、滚轮与文字输入；触控板虚拟光标、双指缩放、扩展键盘与横竖屏将随新版推送。</dd></div>
+              <div><dt>电脑控手机</dt><dd>手机点「开启共享」授权录屏，默认只读；勾选「允许电脑操作手机」并开启「邻桌远程操作」无障碍服务后，电脑可键鼠操作，锁屏或熄屏即刻断开。</dd></div>
+              <div><dt>实测与要求</dt><dd>含 ARM64 / ARMv7 / x86-64 / x86，Redmi Note 12R（Android 15）已完成双向实测。需系统 WebView 支持 WebRTC 与 H.264，受保护窗口共享时可能显示空白。</dd></div>
             </dl>
+          </section>
+
+          <!-- iOS / iPadOS -->
+          <section class="platform-panel platform-panel-wide" id="ios" aria-labelledby="tab-ios">
+            <div class="platform-summary">
+              <h3>iOS / iPadOS 主控客户端</h3>
+              <p class="platform-release is-amber">预览测试 v0.1.1 · iOS / iPadOS 15.0 及以上 · 暂未上架 App Store</p>
+              <p>用 iPhone 或 iPad 通过局域网或私有组网（Tailscale / WireGuard）直连操控 Windows、macOS 与 Linux 电脑。当前通过 GitHub Actions 云端自动构建两个 <code>.ipa</code> 安装包，支持巨魔永久安装与电脑自签安装。</p>
+              <div class="platform-actions">
+                <a class="btn-primary" href="https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml">前往 GitHub Actions 下载 IPA <span aria-hidden="true">↗</span></a>
+                <div class="secondary-links">
+                  <a href="https://github.com/manibookmark/linzhuo-remote/blob/ios/v0.1.0-ipa/ios/README.md">完整构建与联调文档 ↗</a>
+                  <a href="https://github.com/manibookmark/linzhuo-remote/tree/ios/v0.1.0-ipa/ios">查看 iOS 源码 ↗</a>
+                </div>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>交互体验</dt><dd>内嵌移动端远控界面，支持直触与触控板虚拟光标切换、双指缩放与滚轮、扩展键盘抽屉、中文输入与仅复制剪贴板、横竖屏切换，以及绕过物理静音键的远程声音回传。</dd></div>
+              <div><dt>信令与网络</dt><dd>原生 Swift <code>Network.framework</code> 实现 <strong>TLS 1.3 + SHA-256 证书指纹固定校验</strong>，完整支持局域网、Tailscale（<code>100.64.0.0/10</code>）、IPv6 ULA 与 MagicDNS 主机名。</dd></div>
+              <div><dt>能力边界</dt><dd>当前仅作为<strong>主控端</strong>控制电脑，不支持反向被控。未获多播权限的普通自签环境会自动提示改用配对链接，不阻塞连接。</dd></div>
+            </dl>
+
+            <div class="panel-extra ios-guide">
+              <div class="ios-guide-grid">
+                <div class="guide-card">
+                  <h4>第一步 · 按设备环境选择 IPA 安装方式</h4>
+                  <p class="guide-card-lead">打开上方 <a href="https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml">Build iOS IPA</a> 页面，点进最新绿色成功记录，在页面底部的 <strong>Artifacts</strong> 下载 <code>linzhuo-ios-0.1.1</code> 压缩包并解压（需要登录 GitHub 账号；有 macOS 也可按 README 用 XcodeGen 本地编译）。</p>
+                  <div class="install-methods">
+                    <div class="install-method">
+                      <div class="method-head">
+                        <strong>方式一：巨魔商店 TrollStore（永久有效，推荐）</strong>
+                        <span class="status-cell status-ready">自带局域网自动发现</span>
+                      </div>
+                      <p>适用已安装 TrollStore 的设备（iOS 15.0–16.6.1、16.7 RC、17.0）。</p>
+                      <ol>
+                        <li>选用解压出的 <code>Linzhuo-0.1.1-ios-trollstore.ipa</code> 传到 iPhone / iPad。</li>
+                        <li>在系统「文件」App 中选中该文件，点左下角「共享 → TrollStore」完成安装。</li>
+                        <li>安装后永久有效、无需续签，且默认包含局域网 UDP <code>48732</code> 附近设备自动发现权限。</li>
+                      </ol>
+                    </div>
+                    <div class="install-method">
+                      <div class="method-head">
+                        <strong>方式二：Sideloadly / AltStore 自签安装</strong>
+                        <span class="status-cell status-wip">需每 7 天续签</span>
+                      </div>
+                      <p>适用 iOS 17.0.1+ / iOS 18+ 未装巨魔的设备。</p>
+                      <ol>
+                        <li>选用解压出的 <code>Linzhuo-0.1.1-ios-sideload.ipa</code>。</li>
+                        <li>用数据线连接电脑，打开 <strong>Sideloadly</strong> 或 <strong>AltStore</strong>，登录普通 Apple ID 签名安装（免费个人账号每 7 天续签一次；如有付费开发者账号可自行重签发 TestFlight）。</li>
+                        <li>首次打开前，前往 iPhone「设置 → 通用 → VPN 与设备管理」信任自己的签名证书；如遇局域网发现受限提示，直接用下方配对链接连接即可。</li>
+                      </ol>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="guide-card">
+                  <h4>第二步 · 连接局域网或跨网（Tailscale）电脑</h4>
+                  <ol class="step-list-compact">
+                    <li>
+                      <strong>被控电脑开启共享</strong>
+                      <p>在 Windows / macOS / Linux 打开邻桌，确认被控网络范围为默认的「局域网与私有组网」，点击「开启被控」，确保防火墙放行被控端口（默认 <code>48731</code> 的 TCP 与 UDP）。跨公网使用时，两端先接入同一 Tailscale 或 WireGuard 组网。</p>
+                    </li>
+                    <li>
+                      <strong>在 iPhone / iPad 发起连接</strong>
+                      <p>巨魔版在同一 Wi-Fi 下可直接从「附近设备」点选电脑；自签版或跨网连接时，在电脑「本机配对链接」选择局域网 IP 或 Tailscale <code>100.x.y.z</code> 对应的 <code>lanremote://...</code> 链接，粘贴到邻桌 iOS「使用配对链接连接」（或直接点击链接唤起邻桌预填）。如需改用 MagicDNS 主机名或其他私有 IP，展开「使用其他地址」填写 <code>host:port</code>。</p>
+                    </li>
+                    <li>
+                      <strong>控制与排障</strong>
+                      <p>连接后可在底部工具栏切换直触/触控板、展开扩展键盘、开关远程声音与切换横竖屏。若遇连接超时、黑屏或断流，直接点击首页「复制诊断日志」（已自动脱敏配对密钥）反馈排查。</p>
+                    </li>
+                  </ol>
+                </div>
+              </div>
+            </div>
           </section>
 
           <!-- HarmonyOS -->
@@ -457,29 +537,29 @@
             <div class="platform-summary">
               <h3>HarmonyOS 鸿蒙手机版</h3>
               <p class="platform-release is-amber">v0.1.0 · 华为应用市场邀请测试 · HarmonyOS API 26 及以上</p>
-              <p>北京时间 <time datetime="2026-12-09T00:00:00+08:00">2026 年 12 月 9 日 00:00</time> 起可安装，首轮限 30 人。</p>
+              <p>北京时间 <time datetime="2026-12-09T00:00:00+08:00">2026 年 12 月 9 日 00:00</time> 起开放安装，首轮限 30 人。</p>
               <div class="platform-actions">
-                <a class="btn-primary" href="https://appgallery.huawei.com/link/invite-test-wap?taskId=e5c597005b25861c68e27b4c875045da&amp;invitationCode=AU3a8yBwWJz">加入鸿蒙试用 <span aria-hidden="true">↗</span></a>
+                <a class="btn-primary" href="https://appgallery.huawei.com/link/invite-test-wap?taskId=e5c597005b25861c68e27b4c875045da&amp;invitationCode=AU3a8yBwWJz">加入鸿蒙邀请试用 <span aria-hidden="true">↗</span></a>
+                <div class="secondary-links">
+                  <a href="#harmony-record">查看 Pura X 实测记录</a>
+                  <a href="https://developer.huawei.com/consumer/cn/doc/App/agc-help-appgallery-invite-testuser-0000002292624413/">华为官方试用安装说明 ↗</a>
+                </div>
               </div>
-              <ol>
-                <li>在鸿蒙手机的华为浏览器打开本页，点击上方「加入鸿蒙试用」，再点「开始测试」。</li>
-                <li>按提示登录华为账号，首次加入时点击「同意」。</li>
-                <li>进入华为应用市场的测试详情页，点击「安装」。</li>
+              <ol class="harmony-steps">
+                <li>在鸿蒙手机的华为浏览器打开本页，点击上方「加入鸿蒙邀请试用」，再点「开始测试」。</li>
+                <li>按提示登录华为账号，首次加入点击「同意」。</li>
+                <li>自动跳转至华为应用市场测试详情页，点击「安装」。</li>
               </ol>
-              <div class="secondary-links">
-                <a href="#harmony-record">查看详细实测记录</a>
-                <a href="https://developer.huawei.com/consumer/cn/doc/App/agc-help-appgallery-invite-testuser-0000002292624413/">华为试用安装说明 ↗</a>
-              </div>
             </div>
             <dl class="platform-facts">
-              <div><dt>首轮截止时间</dt><dd>北京时间 <time datetime="2027-01-07T10:54:00+08:00">2027 年 1 月 7 日 10:54</time> 截止加入，<time datetime="2027-01-08T00:00:00+08:00">2027 年 1 月 8 日 00:00</time> 结束测试。</dd></div>
-              <div><dt>安装后怎么测</dt><dd>让鸿蒙手机与运行邻桌的 Windows 电脑连接同一 Wi-Fi，在手机端从「附近设备」连接电脑。手机端经系统授权也可共享屏幕，电脑端只读观看。</dd></div>
-              <div><dt>适用设备</dt><dd>首轮安装包面向鸿蒙手机。平板和鸿蒙电脑仍待实机验证。</dd></div>
+              <div><dt>首轮周期</dt><dd>北京时间 <time datetime="2027-01-07T10:54:00+08:00">2027 年 1 月 7 日 10:54</time> 截止加入，<time datetime="2027-01-08T00:00:00+08:00">2027 年 1 月 8 日 00:00</time> 结束测试。</dd></div>
+              <div><dt>安装后怎么用</dt><dd>鸿蒙手机与运行邻桌的电脑接入同一 Wi-Fi，在手机端「附近设备」点选电脑或粘贴配对链接，即享触控板光标、双指缩放、扩展键盘与防熄屏；手机经授权也可共享画面供电脑只读观看。</dd></div>
+              <div><dt>多形态进展</dt><dd>首轮安装包面向鸿蒙手机（Pura X 已真机实测 2560 × 1440 画面与触控）。平板与鸿蒙电脑（<code>2in1</code>）仍待真机验证，尚无公开 HAP 下载。</dd></div>
             </dl>
           </section>
         </div>
 
-        <!-- 5-Platform Capability Matrix -->
+        <!-- 6-Platform Capability Matrix -->
         <div class="matrix-block" id="matrix">
           <h3>全平台能力一览</h3>
           <div class="table-scroll">
@@ -487,7 +567,7 @@
               <thead>
                 <tr>
                   <th scope="col">平台</th>
-                  <th scope="col">当前版本</th>
+                  <th scope="col">当前状态</th>
                   <th scope="col">作为主控端</th>
                   <th scope="col">作为被控端</th>
                   <th scope="col">声音与剪贴板文件</th>
@@ -497,16 +577,16 @@
                 <tr>
                   <th scope="row">Windows 10 / 11</th>
                   <td><span class="status-cell status-ready">v1.0.76</span></td>
-                  <td>原生客户端 · 4K60 多机快切、自定义快捷键</td>
-                  <td>DXGI 零拷贝 · 无人值守服务与 Parsec VDD</td>
-                  <td>双向语音、远程麦、流式不限大小文件互传（Win7 SP1 另有 2026.12.10 兼容预览版）</td>
+                  <td>原生客户端 · 4K60 多机快切、硬件光标同步、自定义快捷键</td>
+                  <td>DXGI 零拷贝 · 默认系统级无人值守服务与 Parsec VDD</td>
+                  <td>双向语音、远程麦、流式不限大小文件与文件夹互传（Win7 SP1 另有兼容预览版）</td>
                 </tr>
                 <tr>
                   <th scope="row">macOS 12+</th>
                   <td><span class="status-cell status-ready">v1.0.32</span></td>
                   <td>原生通用客户端 · 独立原生全屏与远控全屏、原生快捷键</td>
                   <td>ScreenCaptureKit + VideoToolbox · 硬件分级选档</td>
-                  <td>系统声（13+）、BlackHole 麦、流式不限大小文件</td>
+                  <td>系统声（13+）、BlackHole 麦、流式不限大小文件与文件夹互传</td>
                 </tr>
                 <tr>
                   <th scope="row">Linux（5 架构）</th>
@@ -520,12 +600,19 @@
                   <td><span class="status-cell status-ready">v0.2.0</span></td>
                   <td>原生 APK · 附近发现、触屏控制与断线自动重连</td>
                   <td>默认只读 · 无障碍授权后可由电脑键鼠操作</td>
-                  <td>支持文字输入与远控声音，手机共享仅传画面</td>
+                  <td>文字输入与远控声音；手机共享仅传画面</td>
                 </tr>
                 <tr>
-                  <th scope="row">HarmonyOS（API 26）</th>
-                  <td><a href="#harmony">手机版 v0.1.0 邀请测试</a></td>
-                  <td>手机触屏控制 Windows 电脑</td>
+                  <th scope="row">iOS / iPadOS 15+</th>
+                  <td><a class="status-cell status-wip" href="#ios">v0.1.1 预览</a></td>
+                  <td>巨魔 / 自签 IPA · 直触与触控板、双指缩放、扩展键盘、Tailscale 直连</td>
+                  <td>暂不支持（仅主控端）</td>
+                  <td>远程声音回传（绕过静音键）、中文输入与仅复制剪贴板</td>
+                </tr>
+                <tr>
+                  <th scope="row">HarmonyOS API 26</th>
+                  <td><a class="status-cell status-wip" href="#harmony">v0.1.0 邀请测</a></td>
+                  <td>手机触屏、触控板与扩展键盘控制电脑（Pura X 已实测）</td>
                   <td>经机主授权共享手机屏幕，电脑端只读</td>
                   <td>手机共享仅传画面</td>
                 </tr>
@@ -542,34 +629,34 @@
         <div class="section-head">
           <div>
             <h2 id="features-title">把多台设备当成一台来用</h2>
-            <p class="section-desc">围绕低延迟局域网直连、多机桌面协作与真实办公场景持续打磨，不靠账号体系，不经云端中转。</p>
+            <p class="section-desc">围绕局域网低延迟直连、多机桌面协作与真实办公场景打磨，不靠账号体系，不经云端中转。</p>
           </div>
         </div>
 
         <div class="capability-list">
           <article class="capability-item">
             <h3>局域网与私有组网点对点直连</h3>
-            <p>支持「全部私有网络（含局域网、Tailscale / ZeroTier / EasyTier / VPN）」「仅当前局域网」与「自定义网段」三种范围，多网卡与 IPv4/IPv6 同端口监听，10 年期稳定设备身份。同物理局域网一键免弹窗直连；私有组网与跨网段支持自动发现、机主确认及全平台「允许并记住」，全程免账号不中转。</p>
+            <p>支持「全部私有网络（含局域网、Tailscale / ZeroTier / EasyTier / VPN）」「仅当前局域网」与「自定义网段」三种范围，多网卡与 IPv4/IPv6 同端口监听，10 年期稳定设备身份。同物理局域网一键直连；跨网段支持自动发现、机主确认及全平台「允许并记住」。</p>
           </article>
           <article class="capability-item">
-            <h3>最高 4K 60 帧零拷贝硬编与闭环自适应</h3>
-            <p>Windows 优先启用 DXGI <code>ddagrab</code> 配合 NVENC / Quick Sync / AMF 硬件编码，macOS 12.3+ 原生采用 ScreenCaptureKit 与 VideoToolbox 直推 H.264。内置 2.5K60 独立档位、按 Mac 硬件性能分级选档、无重启 90kHz 实时帧率限流、60 秒长 GOP 配合 RTCP PLI 即时恢复关键帧，以及主控解码帧率闭环自适应。</p>
+            <h3>最高 4K60 零拷贝硬编与硬件光标</h3>
+            <p>Windows 优先使用 DXGI + NVENC / Quick Sync / AMF 硬件编码并同步零延迟本地硬件光标；macOS 12.3+ 采用 ScreenCaptureKit + VideoToolbox 直推 H.264。内置 2.5K60 独立档位、按硬件分级选档、无重启实时帧率限流与主控解码闭环自适应。</p>
           </article>
           <article class="capability-item">
-            <h3>左侧悬浮控制侧边栏与全量自定义快捷键</h3>
-            <p>远控控制区位于画面左侧垂直居中边缘，彻底避开 macOS 全屏菜单栏、远端标签页与右侧滚动条；鼠标移至左边缘自动滑出、移开自动收起，仅保留高频实用控制并按两端系统动态精简，常用快捷键收敛至折叠「快捷键速查」。macOS 原生绿灯窗口全屏与软件无边框远控全屏互相独立，方便随时切回其他 Mac 窗口；Windows / macOS / Linux 按系统习惯预置快捷键，全部 6 项均可在「设置 → 键鼠与快捷」自由重绑。</p>
+            <h3>左侧悬浮控制栏与全量自定义快捷键</h3>
+            <p>桌面端控制区收纳在画面左侧居中边缘，彻底避开 macOS 顶部菜单栏、远端标签页与右侧滚动条，鼠标移至左缘自动滑出、移开自动收起。macOS 原生绿灯窗口全屏与无边框远控全屏互相独立；Windows / macOS / Linux 全部 6 项快捷键均可自由重绑。</p>
           </article>
           <article class="capability-item">
-            <h3>多机瞬切、双向语音与流式不限大小文件互传</h3>
-            <p>单窗口同时连接多台电脑并瞬切目标，切入后台的被控端自动暂停采集省资源；系统声音智能驻留并支持一键交接，主控麦克风可作为远端语音输入（内置 VB-Cable / BlackHole 2ch 一键安装）。远程画面内直接复制粘贴文本与多文件，流式批量互传不限总大小，并自动保留至少 512 MiB 磁盘安全余量。</p>
+            <h3>多机瞬切、双向语音与文件夹直传</h3>
+            <p>单窗口同时连接多台电脑并瞬切目标，切入后台的会话保留 3 分钟热待命同时暂停视频采集省资源；系统声音智能驻留并支持一键交接，主控麦克风可直传远端（一键安装 VB-Cable / BlackHole 2ch）。剪贴板直接批量复制文本、多文件与完整文件夹，不限总大小。</p>
           </article>
           <article class="capability-item">
             <h3>锁屏登录、无头虚拟屏与远程唤醒</h3>
-            <p>Windows 启用 <code>LinzhuoService</code> 后，使用机主配对链接即可连接锁屏界面、发送 <code>Ctrl+Alt+Del</code>、操作 UAC 管理员窗口与退出 RDP 后直连控制台。无显示输出的主机可装 WHQL 签名 Parsec 虚拟屏（Win10 1903+ / Win11），连接自动建屏、断开卸载，并支持 Wake-on-LAN 唤醒。</p>
+            <p>Windows 启用 <code>LinzhuoService</code> 后可直连锁屏界面、发送 <code>Ctrl+Alt+Del</code>、操作 UAC 管理员弹窗与退出 RDP 后接管控制台。无显示输出的主机可按需自动安装 WHQL 签名 Parsec 虚拟屏（Win10 1903+ / Win11），离线电脑支持 Wake-on-LAN 唤醒。</p>
           </article>
           <article class="capability-item">
-            <h3>精简四标签设置、全网同步更新与诊断</h3>
-            <p>设置整合为「通用 / 被控 / 键鼠与快捷 / 更新与诊断」四标签双栏面板。Windows 与 macOS 更新强制校验 Ed25519 签名与 SHA-256，支持同一物理局域网内一键同步更新本机与附近设备（私有组网/跨网段支持已「允许并记住」或已持久化配对的电脑），重启后自动恢复连接，并可一键汇总全网诊断日志。</p>
+            <h3>局域网网络出口、同步更新与诊断</h3>
+            <p>Windows 新增「网络出口」：局域网中只需一台电脑开启代理或 VPN 的局域网共享，其余设备在「设置 → 网络出口」选定该主机即可一键切换系统代理、同步用户环境变量与 WinHTTP（支持登录后自动重连、断开自动还原，无需每台装代理客户端）。同时支持同局域网一键同步验签更新与脱敏日志汇总。</p>
           </article>
         </div>
 
@@ -578,8 +665,8 @@
           <div class="reference-head">
             <h3>画质档位与默认快捷键</h3>
             <div class="segmented-mini" role="tablist" aria-label="切换参考表">
-              <button type="button" role="tab" id="ref-tab-presets" aria-controls="ref-presets" aria-selected="true" data-ref="presets">画质档位（会话内不断连切换）</button>
-              <button type="button" role="tab" id="ref-tab-shortcuts" aria-controls="ref-shortcuts" aria-selected="false" data-ref="shortcuts" tabindex="-1">默认快捷键（6 项全可自定义）</button>
+              <button type="button" role="tab" id="ref-tab-presets" aria-controls="ref-presets" aria-selected="true" data-ref="presets">画质档位（在线切不断连）</button>
+              <button type="button" role="tab" id="ref-tab-shortcuts" aria-controls="ref-shortcuts" aria-selected="false" data-ref="shortcuts" tabindex="-1">默认快捷键（6 项可改）</button>
             </div>
           </div>
           <div id="ref-presets" role="tabpanel" aria-labelledby="ref-tab-presets" class="table-scroll">
@@ -648,58 +735,8 @@
                 </tbody>
               </table>
             </div>
-            <p class="ref-note"><strong>全部 6 项均可在「设置 → 键鼠与快捷」点击自定义与一键恢复默认</strong>（支持冲突检测，全屏保留 <code>Esc</code> 给远端使用）。跨设备复制粘贴使用当前映射对应的复制/粘贴键，支持文本与流式不限总大小文件互传。</p>
+            <p class="ref-note"><strong>全部 6 项均可在「设置 → 键鼠与快捷」自由重绑与一键恢复默认</strong>（支持冲突检测，全屏保留 <code>Esc</code> 给远端）。跨设备复制粘贴沿用当前键位映射，支持文本、多文件与完整文件夹。</p>
           </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- New Ecosystem Expansion: Linux, Android, HarmonyOS -->
-    <section class="ecosystem-band" id="cross-platform" aria-labelledby="ecosystem-title">
-      <div class="wrap">
-        <div class="section-head">
-          <div>
-            <h2 id="ecosystem-title">新扩展的三个平台，细节全部摊开说明</h2>
-            <p class="section-desc">从工作站、信创桌面到随身手机，各平台的连接方式、已验证范围与能力边界如实说明。</p>
-          </div>
-        </div>
-
-        <div class="ecosystem-rows">
-          <article class="ecosystem-row">
-            <div class="ecosystem-lead">
-              <h3>Linux 桌面与信创系统</h3>
-              <p>已发布 v1.0.32 · 支持 5 种 CPU 架构</p>
-              <a class="inline-link" href="#linux">选择 Linux 安装包 <span aria-hidden="true">↑</span></a>
-            </div>
-            <div class="ecosystem-detail">
-              <p>主控端在支持 WebRTC 与 H.264 的本机浏览器中运行；被控端在已登录的图形会话中工作，支持 X11（FFmpeg <code>x11grab</code> + XTEST）以及提供 RemoteDesktop 与 ScreenCast 门户的 Wayland 桌面（PipeWire + GStreamer），并在编码前限帧降低旧设备开销。</p>
-              <p>支持「附近设备」自动发现、页面确认「允许并记住」、自定义监听端口（默认 <code>48731</code>）、双向纯文本剪贴板与本机日志导出。Ubuntu 26.04.1 LTS GNOME 50 Wayland（含 100%、150%、200% 缩放）、银河麒麟桌面 V10 SP1 2503（APT 装 DEB）与统信 UOS V20 专业版 1070（便携包免改动签名策略）均已完成画面与键鼠实测。</p>
-            </div>
-          </article>
-
-          <article class="ecosystem-row">
-            <div class="ecosystem-lead">
-              <h3>Android 手机双向远控</h3>
-              <p>已发布 v0.2.0 · Android 10 及以上</p>
-              <a class="inline-link" href="#android">下载 Android APK <span aria-hidden="true">↑</span></a>
-            </div>
-            <div class="ecosystem-detail">
-              <p><strong>手机控制电脑：</strong>安装 APK 后连入同一 Wi-Fi 即可在「附近设备」发现电脑，免注册账号、免 USB 调试，并记忆对端证书指纹在意外断线后自动重试连回（最多 3 次）。当前公开 v0.2.0 正式版提供点击、拖动、右键、滚轮与文字输入；下一版 APK 将进一步带来触控板虚拟光标、双指捏合缩放、扩展键盘抽屉、反向读取电脑剪贴板、一键横竖屏、声音静音与防熄屏等完整交互体验。</p>
-              <p><strong>电脑观看或操作手机：</strong>手机开启共享并授权录屏后，电脑从附近设备选择手机，手机端逐次确认。默认只读观看；如需电脑键鼠操作，勾选「允许电脑操作手机」并启用「邻桌远程操作」无障碍服务，确认共享整个屏幕即可左键点按/拖动、滚轮滑动，右键或 <code>Esc</code> 返回、<code>Home</code> 回桌面。锁屏、熄屏或停止共享即刻断开。</p>
-            </div>
-          </article>
-
-          <article class="ecosystem-row">
-            <div class="ecosystem-lead">
-              <h3>HarmonyOS 鸿蒙多形态适配</h3>
-              <p>手机版 v0.1.0 邀请测试 · 平板和电脑联调中</p>
-              <a class="inline-link" href="#harmony">查看手机试用方式 <span aria-hidden="true">↑</span></a>
-            </div>
-            <div class="ecosystem-detail">
-              <p>鸿蒙通用版覆盖手机、平板与电脑（<code>2in1</code>），共用 ArkWeb 主控界面、同条 TLS 证书指纹校验与 WebRTC 局域网直连，支持 UDP <code>48732</code> 附近设备发现、断线自动重连与 <code>lanremote://</code> 配对链接。手机与平板同步享有与 Android 一致的触控板光标、双指缩放、扩展键盘、横竖屏旋转、防熄屏与系统返回键分层拦截；<code>2in1</code> 鸿蒙电脑自动保持完整桌面键鼠交互。</p>
-              <p>HUAWEI Pura X（HarmonyOS 7.0.0.111）已用调试签名的应用在 Wi-Fi 下发现 Windows 电脑、解码 2560 × 1440 H.264 画面并完成触屏操作。反向共享的 796 × 1280 只读手机画面已由 Windows 测试接收器解码。<a href="#harmony-record">查看实测记录</a></p>
-            </div>
-          </article>
         </div>
       </div>
     </section>
@@ -709,161 +746,129 @@
       <div class="wrap guide-layout">
         <div class="guide-intro">
           <h2 id="guide-title">三步建立局域网直连</h2>
-          <p>让两台设备接入可互访的同一局域网，Wi-Fi 与有线网可以混用。全程无需注册账号。</p>
+          <p>两台设备接入同一局域网或私有组网即可，有线与 Wi-Fi 可以混用，全程无需注册账号。</p>
         </div>
         <ol class="guide-steps">
           <li>
-            <h3>在要共享的设备上开启被控</h3>
-            <p>电脑打开邻桌点击「开启被控」，手机打开邻桌点击「开启共享」。macOS、Linux Wayland 或手机端按系统弹窗授予屏幕录制与对应输入权限。</p>
+            <h3>在被控设备开启共享</h3>
+            <p>电脑打开邻桌点击「开启被控」，Android 或鸿蒙手机点击「开启共享」。macOS、Linux Wayland 或手机端按系统提示授予屏幕录制与对应输入权限。</p>
           </li>
           <li>
-            <h3>在手边的设备上选择目标</h3>
-            <p>在「附近设备」点选对方并按对端提示确认。跨网段、访客 Wi-Fi 隔离、连接 Windows 无人值守服务或鸿蒙共享端时，直接粘贴机主提供的 <code>lanremote://</code> 配对链接。</p>
+            <h3>在主控设备选择目标</h3>
+            <p>在「附近设备」点选目标并按对端提示确认。跨网段、访客 Wi-Fi 隔离、iOS 自签版或 Tailscale 私有组网场景下，直接粘贴机主提供的 <code>lanremote://</code> 配对链接。</p>
           </li>
           <li>
             <h3>进入远程画面开始协作</h3>
-            <p>按授予的权限观看或操作，随时在顶栏切换画质、开关麦克风或收发文件。机主随时可以暂停或停止共享，结束会话后临时授权立即失效。</p>
+            <p>桌面端将鼠标移至画面左侧边缘滑出控制栏，移动端通过底部工具栏切换画质、触控模式、开关麦克风或收发文件。机主随时可暂停共享，结束后临时授权立即失效。</p>
           </li>
         </ol>
       </div>
     </section>
 
-    <!-- Updates & FAQ -->
+    <!-- Updates & FAQ (Balanced Supporting Pane) -->
     <section class="help-band" id="updates" aria-labelledby="updates-title">
       <div class="wrap help-layout">
-        <div class="help-aside">
-          <h2 id="updates-title">近期更新与常见问题</h2>
-          <div class="update-summary">
-            <ul class="release-highlights" aria-label="v1.0 系列更新亮点">
-              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.76</span><strong>Windows 局域网网络出口</strong></div><p>Windows 新增局域网网络出口。选择已开启代理的主机后，即可切换系统代理，同步用户环境变量和 WinHTTP。支持登录后自动重连，机器级联动需管理员授权。改善浅色界面文字的可读性。部分设备连续升级后可能仍在运行旧版，退出后可能无法重新打开。请先保存工作，避免强制结束正在使用的远控服务。</p></li>
-              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.61</span><strong>Windows 多设备切换时的剪贴板修复</strong></div><p>修复切换远程电脑后，粘贴时仍使用上一台电脑剪贴板内容的问题。在新电脑上用快捷键、右键菜单或应用内的复制按钮复制后，粘贴会使用新内容。如果没有重新复制，仍可直接粘贴上一台电脑复制的内容。</p></li>
-              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.60</span><strong>Windows 局域网直连与无屏自动恢复</strong></div><p>修复多网卡或代理环境下局域网直连识别不准的问题，改进无人值守服务升级流程和连接提示。64 位 Windows 10（1903 及以上）和 Windows 11 可按需开启无屏自动恢复。缺少虚拟显示驱动时，邻桌会从自有 CDN 下载并校验驱动安装包。</p></li>
-              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.32</span><strong>邻桌桌面版</strong></div><p>支持跨设备多文件与文件夹直连复制粘贴（粘贴时居中确认并可选全速或流畅远控优先）；新增 Windows 零延迟本地硬件光标同步、多设备标签切换 3 分钟热待命与升级后多会话自动重连；Windows 安装包默认开启系统级远控服务以控制管理员弹窗与锁屏，新增高权限窗口及安全软件自保护实时提示；优化 Wi-Fi 弱网抗抖动与 macOS 无线环境体检。</p></li>
-              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.18</span><strong>同局域网零障碍直连、4 MiB 剪贴板与旧款 Intel Mac 优化</strong></div><p>同物理局域网免配对直连 Windows 无人值守服务（含锁屏/无显示器）、免配对同步签名更新与读取脱敏诊断日志；远控剪贴板升级 4 MiB 自动分片传输；优化旧款 Intel Mac 起步画质档位；修复 Windows 覆盖安装前托盘旧进程未退出，并隐藏远控左侧常驻竖条（鼠标移至左边缘自动滑出）。</p></li>
-              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.11</span><strong>Windows 升级后自动恢复被控</strong></div><p>修复升级后被控意外暂停和无人值守服务启动失败的问题，改进已配对设备重连及解锁后的连接确认。</p></li>
-              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.10</span><strong>邻桌桌面版</strong></div><p>邻桌 v1.0.10 桌面版。本次更新改进 Windows、macOS 和 Linux 安装包的构建与发布校验，增强剪贴板文件传输取消场景的自动化测试。沿用 v1.0.9 的连接和配对方式。</p></li>
-              <li class="release-item">
-                <div class="release-head">
-                  <span class="release-tag">v1.0.9</span>
-                  <strong>开启无人值守后，也能在本机确认临时连接</strong>
-                </div>
-                <p>主控桌面端和 Windows 被控服务都更新后，即使旧配对已失效，也可以从同一局域网的「附近设备」发起申请。机主在已解锁的电脑上确认即可共享本次桌面，锁屏后自动断开。有效配对仍可免确认直连。</p>
-              </li>
-              <li class="release-item">
-                <div class="release-head">
-                  <span class="release-tag">v1.0.8</span>
-                  <strong>无人值守服务一键直连优化与 Windows 启动自动开启被控</strong>
-                </div>
-                <p>Windows 开启无人值守系统服务后，主控端用配对链接连过一次，后续直接点击附近设备即可自动复用已保存配对链接并跟随最新 IP 秒连，未配对时返回明确指引；同时修复 Windows 桌面版在更新重启或启动后默认未开启被控的问题，与 macOS 一致默认自动开启。</p>
-              </li>
-              <li class="release-item">
-                <div class="release-head">
-                  <span class="release-tag">v1.0.7</span>
-                  <strong>新增 Windows 10 32 位（x86）正式版支持</strong>
-                </div>
-                <p>新增 Windows 10 32 位离线安装包与单文件绿色版，统一 Windows 联网安装器自动识别 Win10 32 位并下发对应版本；配套 32 位 FFmpeg 国内镜像源、独立 Ed25519 签名在线更新通道（windows-386.json）与 64 位专属驱动自动适配。</p>
-              </li>
-              <li class="release-item">
-                <div class="release-head">
-                  <span class="release-tag">v1.0.6</span>
-                  <strong>彻底修复 Win11 最大化最小化恢复黑屏（含多屏与自动隐藏任务栏）</strong>
-                </div>
-                <p>修复 WM_NCCALCSIZE 最大化恢复阶段误用 MonitorFromWindow 取错显示器工作区的问题，改用目标矩形 MonitorFromRect 并在自动隐藏任务栏/无任务栏副屏自动缩进 1px 防 DWM 全屏 Direct Flip 丢帧；主窗口补齐 WS_CLIPCHILDREN 与 WM_ERASEBKGND 保护，并将恢复重绘升级为动画完成后的跨帧异步提交与 SWP_FRAMECHANGED。</p>
-              </li>
-              <li class="release-item">
-                <div class="release-head">
-                  <span class="release-tag">v1.0.5</span>
-                  <strong>修复 Windows 11 最大化后最小化再恢复整窗黑屏</strong>
-                </div>
-                <p>接管 Windows 端 WebView2 窗口生命周期，最小化时不再将视图区域压为 0×0，改为正确切换控制器可见性；恢复、托盘唤醒及休眠唤醒时主动刷新 DirectComposition 合成表面并禁用原生窗口遮挡误判；新增 WebView2 GPU / 渲染进程异常自动恢复与诊断日志。</p>
-              </li>
-              <li class="release-item">
-                <div class="release-head">
-                  <span class="release-tag">v1.0.4</span>
-                  <strong>macOS 全屏流畅度与光标同步优化、独立原生窗口全屏</strong>
-                </div>
-                <p>优化 macOS 进无边框全屏时的 AppKit/WebKit 光标追踪、防失焦竞态与首帧坐标同步，全屏自动收起侧边栏并停用视频上方实时模糊以保硬件直出；恢复绿灯原生窗口全屏与软件全屏互相独立，并收紧掉帧降档阈值防止 Apple Silicon 被偶发掉帧误降档。</p>
-              </li>
-              <li class="release-item">
-                <div class="release-head">
-                  <span class="release-tag">v1.0.3</span>
-                  <strong>左侧悬浮控制侧边栏与麦克风授权修复</strong>
-                </div>
-                <p>将远控工具栏整体重构为左侧居中磨砂侧边栏，彻底避开 macOS 全屏顶部菜单栏与右侧滚动条，鼠标移入左边缘自动滑出、移开自动收起，按主控与被控系统精简交互项并将快捷键收纳进折叠速查；同步修复 macOS 首次弹窗授权麦克风因 4 秒超时报错的问题。</p>
-              </li>
-              <li class="release-item">
-                <div class="release-head">
-                  <span class="release-tag">v1.0.2</span>
-                  <strong>全量自定义快捷键与 macOS 全屏统一</strong>
-                </div>
-                <p>macOS 远控窗口点击左上角绿灯等同无边框远控全屏；Windows / macOS / Linux 按系统习惯预置快捷键，全部 6 项均可在「设置 → 键鼠与快捷」自由自定义与一键恢复默认。</p>
-              </li>
-              <li class="release-item">
-                <div class="release-head">
-                  <span class="release-tag">v1.0.1</span>
-                  <strong>局域网一键全网同步更新与配对持久化</strong>
-                </div>
-                <p>在「设置 → 更新与诊断」中一键同步更新本机与同一物理局域网内的桌面设备，强制 Ed25519 验签与 SHA-256 校验，重启后自动恢复连接；私有组网支持已「允许并记住」或已持久化保存的机主配对设备。</p>
-              </li>
-              <li class="release-item">
-                <div class="release-head">
-                  <span class="release-tag">v1.0.0</span>
-                  <strong>私有组网直连、流式不限大小文件与四标签设置</strong>
-                </div>
-                <p>新增网络范围设置与 Tailscale / ZeroTier / EasyTier 自动发现、2.5K60 独立档位、macOS 无重启 90kHz 限帧与主控解码帧率闭环、不限总大小的流式文件互传（保留 512 MiB 磁盘余量）、四标签精简设置面板及跨系统中文输入法标点修复。</p>
-              </li>
-            </ul>
-            <div class="upgrade-methods">
-              <h3>各平台升级方式</h3>
-              <p><strong>Windows 10 / 11 与 macOS：</strong>点击顶栏更新提示或在「设置 → 更新与诊断」中一键升级（可同步更新局域网设备）。macOS 采用固定项目签名证书，应用内更新保留录屏与辅助功能权限。</p>
-              <p><strong>Windows 7 SP1 兼容版：</strong>自动检查同位数更新，可在「帮助」中开启「空闲时自动安装更新」。</p>
-              <p><strong>Linux 与 Android：</strong>通过联网脚本安装的 Ubuntu / Debian 默认走签名 APT 自动更新；手动安装的 Linux 包退出后覆盖安装同格式新版，便携版解压至新目录运行；Android 下载同签名新版 APK 覆盖安装。</p>
-            </div>
+        <aside class="help-aside" aria-label="近期更新与升级方式">
+          <div class="help-aside-head">
+            <h2 id="updates-title">近期更新</h2>
+            <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/releases">全部版本 ↗</a>
           </div>
-        </div>
+          <div class="update-summary">
+            <ul class="release-highlights" aria-label="近期桌面版重点更新">
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.76</span><strong>Windows 局域网网络出口</strong></div><p>Windows 新增局域网网络出口：选定已开启局域网代理的主机即可一键切换系统代理，同步用户环境变量和 WinHTTP，支持登录后自动重连与机器级联动（需管理员授权），并改善浅色界面文字可读性。</p></li>
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.61</span><strong>Windows 多机切换剪贴板修复</strong></div><p>修复切换远程电脑后粘贴仍沿用上一台内容的问题；在新电脑通过快捷键、右键或应用内按钮复制后即刻生效，未重新复制时保留上一台内容方便跨机粘贴。</p></li>
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.60</span><strong>多网卡直连识别与无屏自动恢复</strong></div><p>修复多网卡或代理环境下的局域网直连识别，改进无人值守服务升级流程；64 位 Win10（1903+）/ Win11 支持按需开启无屏自动恢复并从自有 CDN 校验下载虚拟屏驱动。</p></li>
+            </ul>
 
-        <div class="faq-list" id="faq">
-          <details>
-            <summary>远控控制栏在哪里？快捷键与本机冲突怎么办？</summary>
-            <p>远控控制区采用<strong>左侧边缘悬浮磨砂侧边栏</strong>设计，完全避开 macOS 全屏顶部菜单栏、远端标签页与右侧滚动条。将鼠标移至画面左侧居中微弱拉手处即可自动滑出面板，移开后自动收起；窗口模式下也可点击右上角图钉固定显示。</p>
-            <p>Windows、macOS 与 Linux 分别预置了符合本机习惯的默认快捷键（例如 macOS 使用 <code>Ctrl+Cmd+F</code> 切换全屏，且点击远控窗口左上角绿色全屏按钮直接等同邻桌无边框远控全屏）。常用快捷键收纳在侧边栏底部的「快捷键速查」中，可在 <strong>设置 → 键鼠与快捷</strong> 自由修改全部 6 项远控快捷键或一键恢复默认。</p>
-          </details>
+            <details class="release-archive">
+              <summary>展开更早的 v1.0.0 – v1.0.32 更新记录（14 项）</summary>
+              <ul class="release-archive-list">
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.32</span><strong>文件夹直传、硬件光标与热待命</strong></div><p>新增多文件与文件夹双向直传（可选全速或流畅远控优先）、Windows 零延迟本地硬件光标、切屏 3 分钟热待命与升级后多会话自动重连，安装包默认启用系统级远控服务。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.18</span><strong>同局域网免配对直连与 4 MiB 剪贴板</strong></div><p>同物理局域网免配对直连 Windows 无人值守服务、免配对同步更新与读取脱敏日志；远控剪贴板升级 4 MiB 自动分片；优化旧款 Intel Mac 默认起步画质；隐藏远控左侧常驻竖条。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.11</span><strong>Windows 升级后自动恢复被控</strong></div><p>修复升级后被控意外暂停和无人值守服务启动失败的问题，改进已配对设备重连与解锁后连接确认。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.10</span><strong>构建校验与取消传输稳定性</strong></div><p>改进 Windows、macOS 与 Linux 安装包构建发布校验，增强剪贴板文件传输取消场景测试。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.9</span><strong>无人值守解锁后本机临时确认</strong></div><p>即使旧配对失效，同局域网也能发起申请并由机主在已解锁电脑上临时放行，锁屏后自动断开。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.8</span><strong>无人值守一键复用与启动自动被控</strong></div><p>首次配对后点击附近设备自动复用已存链接并跟随新 IP 秒连；Windows 桌面版默认随启动开启被控。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.7</span><strong>新增 Windows 10 32 位（x86）正式版</strong></div><p>新增 Win10 32 位离线包与单文件绿色版，统一联网安装器自动识别下发并配套独立签名更新通道。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.6</span><strong>多屏与自动隐藏任务栏恢复黑屏彻底修复</strong></div><p>修复 Windows 11 最大化后最小化再恢复的整窗黑屏，覆盖多屏与自动隐藏任务栏场景。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.5</span><strong>Win11 窗口最小化恢复与渲染异常自愈</strong></div><p>重构 Windows 端 WebView2 最小化与休眠唤醒重绘，新增 GPU / 渲染进程异常自动恢复与诊断日志。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.4</span><strong>macOS 全屏流畅度与独立原生绿灯全屏</strong></div><p>优化 macOS 无边框全屏光标追踪与首帧同步，恢复绿灯原生窗口全屏与软件全屏互相独立，收紧 Apple Silicon 降档阈值。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.3</span><strong>左侧悬浮磨砂控制侧边栏</strong></div><p>控制区移至左侧居中边缘（滑入显示、移开自动收起），避开 macOS 顶部菜单栏与右侧滚动条，并修复首次麦克风授权超时。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.2</span><strong>6 项快捷键全量自定义</strong></div><p>Windows / macOS / Linux 按系统习惯预置快捷键，全部 6 项支持自由重绑与一键恢复默认。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.1</span><strong>同局域网一键全网同步更新</strong></div><p>在「设置 → 更新与诊断」一键同步更新本机与附近桌面设备，强制 Ed25519 验签与 SHA-256 校验，重启自动重连。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.0</span><strong>私有组网发现、2.5K60 与四标签设置</strong></div><p>新增 Tailscale / ZeroTier / EasyTier 自动发现、2.5K60 档位、流式不限大小文件互传、四标签精简设置及中文标点修复。</p></li>
+              </ul>
+            </details>
 
-          <details id="harmony-record">
-            <summary>鸿蒙手机、平板和鸿蒙电脑分别验证到了哪一步？</summary>
-            <p>HUAWEI Pura X（HarmonyOS 7.0.0.111）已安装调试签名的原生鸿蒙应用，在同一 Wi-Fi 通过广播发现 Windows 电脑，解码 2560 × 1440 H.264 画面并用触屏点中远端窗口，全程无需 USB 转发。</p>
-            <p>反向共享时，Windows 测试接收器已解码 796 × 1280 的只读手机画面，停止共享后入站端口正常关闭。Windows 邻桌主控界面的完整接入仍待复测。通用版已覆盖平板与鸿蒙电脑（<code>2in1</code>）构建目标，鸿蒙电脑接受远程键鼠还需 <code>pc</code> 专用构建、共享单个完整显示器与华为受限权限 <code>ohos.permission.CONTROL_DEVICE</code>。平板与电脑仍待真机验证。</p>
-            <p><a href="#harmony">查看鸿蒙手机版邀请测试安装步骤</a></p>
-            <p><a href="https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/module-configuration-file/">华为设备类型文档</a> · <a href="https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/restricted-permissions/">华为受限权限文档</a></p>
-          </details>
+            <details class="upgrade-disclosure">
+              <summary>查看各平台升级方式</summary>
+              <div class="upgrade-methods">
+                <p><strong>Windows 10 / 11 与 macOS：</strong>点击顶栏更新提示或在「设置 → 更新与诊断」一键升级（可同步更新同局域网设备）。macOS 使用固定项目签名证书，更新保留录屏与辅助功能权限。</p>
+                <p><strong>Windows 7 SP1 兼容版：</strong>自动检查同位数更新，可在「帮助」开启「空闲时自动安装更新」。</p>
+                <p><strong>Linux / Android / iOS：</strong>Ubuntu / Debian 联网脚本默认走签名 APT 自动更新，手动包覆盖安装；Android 下载同签名新版 APK 覆盖安装；iOS 在 GitHub Actions 获取新版 IPA 覆盖安装。</p>
+              </div>
+            </details>
+          </div>
+        </aside>
 
-          <details>
-            <summary>两台设备互相找不到怎么办？</summary>
-            <p>先确认被控端已开启共享，并检查「设置 → 被控 → 网络范围」是否匹配当前网络（默认「全部私有网络」同时覆盖局域网与 Tailscale / ZeroTier / EasyTier / VPN，若仅需本网段可切换为「仅当前局域网」或配置自定义网段）。</p>
-            <p>「附近设备」同网段发现依赖 UDP <code>48732</code> 广播，访客 Wi-Fi 客户端隔离、跨网段或系统防火墙都可能导致列表为空。此时可直接使用机主提供的 <code>lanremote://</code> 配对链接连接；如银河麒麟等系统防火墙拦截入站，请向可信主控 IP 放行配对端口（Linux 默认 <code>48731</code>）的 TCP 与 UDP。</p>
-          </details>
+        <div class="faq-pane" id="faq">
+          <div class="faq-head">
+            <h2>常见问题</h2>
+          </div>
+          <div class="faq-list">
+            <details>
+              <summary>远控控制栏在哪里？macOS 全屏与快捷键怎么用？</summary>
+              <p>桌面端控制区采用<strong>左侧边缘悬浮磨砂侧边栏</strong>，避开 macOS 全屏顶部菜单栏、远端标签页与右侧滚动条。鼠标移至画面左侧居中边缘自动滑出，移开自动收起；窗口模式下也可点击图钉固定。</p>
+              <p>macOS 左上角绿色全屏按钮保持系统原生窗口全屏（方便随时在多个桌面空间间切换），与软件无边框远控全屏（默认 <code>Ctrl+Cmd+F</code>）互相独立。全部 6 项远控快捷键均可在「设置 → 键鼠与快捷」自由修改或一键恢复默认。</p>
+            </details>
 
-          <details>
-            <summary>为什么不走云端中转？能跨公网远程连接吗？</summary>
-            <p>邻桌专注局域网与私有网络高画质低延迟直连，没有账号体系也不部署中转服务器，从架构上保证你的屏幕画面、语音、剪贴板与文件不经过任何第三方服务器。如需跨公网使用，搭配自建组网（如 Tailscale、ZeroTier、EasyTier 或家庭 VPN）即可在「附近设备」自动发现并经机主确认后点对点直连（也支持「允许并记住」或粘贴配对链接）。</p>
-          </details>
+            <details>
+              <summary>多台电脑怎么共享一台设备的网络出口？</summary>
+              <p>在已运行代理或 VPN 的局域网主机上开启「允许局域网连接」并记下 HTTP / 混合代理端口（主机无需安装邻桌）。随后在其他 Windows 电脑打开邻桌「设置 → 网络出口」，从局域网列表选择该主机（或手动填入 IPv4 与常用端口如 <code>7890</code>），点「检查连接」验证通过后再点「切换出口」即可。</p>
+              <p>切换后默认同步系统代理、当前用户代理环境变量（<code>HTTP_PROXY</code> / <code>HTTPS_PROXY</code> / <code>ALL_PROXY</code>）与用户级 WinHTTP，支持登录后自动重连及授权联动机器级 WinHTTP；断开或退出邻桌时自动还原接管配置，无需每台电脑单独安装维护 VPN 客户端。详见 <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/network-relay.md">网络出口使用指南 ↗</a>。</p>
+            </details>
 
-          <details>
-            <summary>能连接锁屏或没有显示器的 Windows 电脑吗？</summary>
-            <p>可以。在被控 Windows 的邻桌设置中开启 <code>LinzhuoService</code> 无人值守服务并复制机主配对链接，即可连接锁屏电脑、操作 UAC 管理员窗口或退出 RDP 后接入控制台；如登录要求 <code>Ctrl+Alt+Del</code>，可点击远控顶部按钮或按对应快捷键（Windows 默认 <code>Ctrl+Alt+End</code>，macOS 默认 <code>Ctrl+Option+Delete</code>）发送（需系统策略允许）。无显示器主机可安装 WHQL 签名的 Parsec 虚拟显示器（需 Windows 10 1903+ 或 Windows 11），离线设备支持 Wake-on-LAN 唤醒。</p>
-          </details>
+            <details>
+              <summary>iOS / iPadOS 没有上架 App Store，怎么安装和连接最省事？</summary>
+              <p><strong>已装 TrollStore（iOS 15.0–16.6.1 / 16.7 RC / 17.0）：</strong>前往 <a href="https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml">Build iOS IPA</a> 下载最新 artifact 中的 <code>Linzhuo-0.1.1-ios-trollstore.ipa</code>，在「文件」里共享给 TrollStore 安装即可永久有效，且自带局域网自动发现。</p>
+              <p><strong>iOS 17.0.1+ / 18+ 未装巨魔：</strong>下载 <code>Linzhuo-0.1.1-ios-sideload.ipa</code>，在电脑用 Sideloadly 或 AltStore 配合普通 Apple ID 签名安装（每 7 天续签一次）。普通自签若未获多播权限，直接复制电脑端「本机配对链接」中的 <code>lanremote://</code> 链接粘贴连接即可，局域网与 Tailscale 均适用。</p>
+            </details>
 
-          <details>
-            <summary>Mac、Linux 或 Android 首次使用需要哪些权限？</summary>
-            <p><strong>macOS：</strong>若遇未公证拦截，可在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行 <code>xattr -cr /Applications/Linzhuo.app</code>。请允许本地网络访问；仅作主控端时可跳过录屏与辅助功能，作被控端时按首页引导授权并重启邻桌。官方包采用固定签名证书，后续应用内升级保留已授予权限。</p>
-            <p><strong>Linux：</strong>首次从「附近设备」接入时，请在页面选择允许本次连接，或「允许并记住」这台主控。Wayland 还需在系统门户授权共享显示器和远程交互；若 Firefox 提示缺少 H.264 解码，请联网让其自动启用 Cisco OpenH264 插件。</p>
-            <p><strong>Android：</strong>仅控制电脑或只读共享手机时无需无障碍权限。需要电脑操作手机时，须在系统无障碍中启用「邻桌远程操作」；部分 Android 13+ 机型对手动安装的 APK 会提示「受限设置」，按系统应用详情中的允许受限设置指引开启即可。</p>
-          </details>
+            <details id="harmony-record">
+              <summary>鸿蒙手机、平板和鸿蒙电脑分别验证到了哪一步？</summary>
+              <p>HUAWEI Pura X（HarmonyOS 7.0.0.111）已安装调试签名原生应用，在同一 Wi-Fi 通过广播发现 Windows 电脑，解码 2560 × 1440 H.264 画面并完成触屏点击，无需 USB 转发。</p>
+              <p>反向共享的 796 × 1280 只读手机画面已由 Windows 测试接收器解码，停止共享后入站端口正常关闭；Windows 邻桌主控界面的完整接入仍待复测。平板与鸿蒙电脑（<code>2in1</code>）已有构建目标但待真机验证，鸿蒙电脑接受远控还需 <code>pc</code> 专用构建与华为受限权限 <code>ohos.permission.CONTROL_DEVICE</code>。</p>
+              <p><a href="#harmony">查看鸿蒙手机邀请试用步骤</a> · <a href="https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/module-configuration-file/">华为设备类型文档</a> · <a href="https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/restricted-permissions/">华为受限权限文档</a></p>
+            </details>
 
-          <details>
-            <summary>第一次打开 Windows 版需要联网吗？</summary>
-            <p>联网安装器需要在目标电脑上联网下载对应版本。Windows 10 / 11 正式版使用 Microsoft Edge WebView2，首次运行若缺少 FFmpeg，还会下载并校验约 39 MB 视频组件。纯内网环境可在其他电脑下载<a href="/offline/">对应系统的离线完整安装包</a>，再复制到目标电脑安装。</p>
-          </details>
+            <details>
+              <summary>两台设备互相找不到怎么办？</summary>
+              <p>先确认被控端已开启共享，并检查「设置 → 被控 → 网络范围」（默认「全部私有网络」覆盖局域网与 Tailscale / ZeroTier / EasyTier / VPN）。</p>
+              <p>同网段发现依赖 UDP <code>48732</code> 广播，访客 Wi-Fi 隔离、跨网段或防火墙都可能导致列表为空。此时可直接使用机主提供的 <code>lanremote://</code> 配对链接；若银河麒麟等系统防火墙拦截入站，请向可信主控 IP 放行配对端口（默认 <code>48731</code>）的 TCP 与 UDP。</p>
+            </details>
+
+            <details>
+              <summary>为什么不走云端中转？能跨公网远程连接吗？</summary>
+              <p>邻桌专注局域网与私有网络高画质低延迟直连，没有账号体系也不部署中转服务器，确保画面、语音、剪贴板与文件不经过任何第三方服务器。跨公网使用时，搭配自建组网（如 Tailscale、ZeroTier、EasyTier 或家庭 VPN）即可自动发现或通过配对链接点对点直连。</p>
+            </details>
+
+            <details>
+              <summary>能连接锁屏或没有显示器的 Windows 电脑吗？</summary>
+              <p>可以。Windows 10 / 11 安装包默认启用 <code>LinzhuoService</code> 无人值守服务，支持连接锁屏电脑、操作 UAC 管理员弹窗与退出 RDP 后直连控制台；需要 <code>Ctrl+Alt+Del</code> 时，从左侧控制侧边栏点击对应按钮或按快捷键（Windows 默认 <code>Ctrl+Alt+End</code>，macOS 默认 <code>Ctrl+Option+Delete</code>）发送。无显示器主机可在设置开启无屏自动恢复并安装 WHQL 签名的 Parsec 虚拟屏（Win10 1903+ / Win11），离线电脑支持 Wake-on-LAN 唤醒。</p>
+            </details>
+
+            <details>
+              <summary>Mac、Linux 或 Android 首次使用需要哪些权限？</summary>
+              <p><strong>macOS：</strong>首次打开若遇未公证拦截，在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 <code>xattr -cr /Applications/Linzhuo.app</code>。允许本地网络访问；仅当主控无需录屏与辅助功能，被控按引导授权并重启即可。</p>
+              <p><strong>Linux：</strong>首次从附近设备接入可在页面点「允许并记住」。Wayland 需在系统门户授权共享显示器与远程输入；Firefox 提示缺少 H.264 时，联网启用 Cisco OpenH264 插件即可。</p>
+              <p><strong>Android：</strong>仅控电脑或只读共享无需无障碍权限；需要电脑操作手机时，在系统无障碍启用「邻桌远程操作」（Android 13+ 手动安装 APK 如遇「受限设置」，在应用详情右上角允许即可）。</p>
+            </details>
+
+            <details>
+              <summary>纯内网无互联网环境怎么安装？</summary>
+              <p>联网安装器与 Windows 首次缺少 FFmpeg 时会联网下载约 39 MB 视频组件。纯内网环境可在能上网的电脑提前下载<a href="/offline/">对应系统的离线完整安装包</a>，复制到目标电脑直接安装；待日后恢复联网时，应用内即可一键升至最新版。</p>
+            </details>
+          </div>
         </div>
       </div>
     </section>
@@ -879,17 +884,42 @@
             <span class="brand-en" lang="en">Linzhuo</span>
           </span>
         </a>
-        <p>MIT 协议开源 · 纯局域网直连跨设备远控软件</p>
+        <p>MIT 协议开源 · 纯局域网与私有组网直连跨设备远控</p>
       </div>
       <nav class="footer-nav" aria-label="项目资源">
         <a href="https://github.com/manibookmark/linzhuo-remote">GitHub 源码</a>
         <a href="https://github.com/manibookmark/linzhuo-remote/releases">历史版本</a>
         <a href="https://yl.zj-ai.cn/linzhuo/">下载镜像</a>
+        <a href="/offline/">离线完整包</a>
         <a href="https://github.com/manibookmark/linzhuo-remote/issues">问题反馈</a>
         <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/LICENSE">MIT 许可证</a>
         <a href="./assets/OFL-Yongle.txt">永乐字体授权</a>
       </nav>
     </div>
   </footer>
+
+  <!-- M3 Compact (< 600px) Equivalent Bottom Navigation Bar -->
+  <nav class="bottom-nav" aria-label="移动端快捷导航">
+    <a href="#top" data-nav-target="top" aria-current="location">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/></svg>
+      <span>首页</span>
+    </a>
+    <a href="#download" data-nav-target="download">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+      <span>下载</span>
+    </a>
+    <a href="#features" data-nav-target="features">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+      <span>能力</span>
+    </a>
+    <a href="#guide" data-nav-target="guide">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      <span>指南</span>
+    </a>
+    <a href="#faq" data-nav-target="faq">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.9.8c0 1.7-2.4 2-2.4 3.4"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg>
+      <span>问答</span>
+    </a>
+  </nav>
 </body>
 </html>

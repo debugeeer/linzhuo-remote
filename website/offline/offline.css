@@ -1,50 +1,211 @@
-.offline-header {
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
+/* Offline & Sources pages — aligned to Apple HIG x M3 tonal surfaces & breakpoints */
+body {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+
 .offline-main {
   max-width: 64rem;
-  padding-block: clamp(2.25rem, 5vw, 4rem);
+  padding-block: clamp(2rem, 4.5vw, 3.5rem);
 }
+
+.offline-intro {
+  margin-bottom: var(--space-6);
+}
+
 .offline-main h1 {
-  font-size: clamp(1.9rem, 4.5vw, 2.85rem);
+  font-size: clamp(1.85rem, 3.8vw, 2.65rem);
   line-height: 1.2;
+  letter-spacing: -0.02em;
 }
-.lede { max-width: 42rem; margin-block: .85rem 2rem; color: var(--muted); }
-.downloads { border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); }
+
+.lede {
+  max-width: var(--readable-measure);
+  margin-top: var(--space-3);
+  color: var(--muted);
+}
+
+.version-notice {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-low);
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+  max-width: var(--readable-measure);
+}
+
+.version-notice strong {
+  color: var(--ink);
+}
+
+.downloads {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 .downloads section {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 1rem 2rem;
-  padding: clamp(1.1rem, 2.8vw, 1.75rem);
+  gap: var(--space-4) var(--space-6);
+  padding: clamp(1.15rem, 2.6vw, 1.75rem);
+  border-radius: var(--radius-lg);
+  background: var(--surface-lowest);
 }
-.downloads section + section { border-top: 1px solid var(--line); }
-.downloads h2 { font-size: 1.25rem; }
-.downloads p { margin-top: .3rem; max-width: 40rem; color: var(--muted); }
-.files { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+
+.download-copy {
+  min-width: 0;
+}
+
+.downloads h2 {
+  font-size: 1.2rem;
+  line-height: 1.35;
+}
+
+.downloads p {
+  margin-top: var(--space-2);
+  max-width: var(--readable-measure);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .files a {
-  display: inline-block;
-  border: 1px solid var(--line-strong);
-  border-radius: .5rem;
-  padding: .48rem .85rem;
-  background: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border-radius: 10px;
+  background: var(--accent-wash);
   color: var(--accent);
-  font-weight: 650;
+  font-size: var(--text-sm);
+  font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
 }
-.files a:hover, .files a:focus-visible { border-color: var(--accent); background: var(--accent-wash); }
-.linux-files { display: grid; gap: .65rem; }
-.linux-files > div { display: grid; grid-template-columns: 7rem 1fr; align-items: center; gap: .5rem; }
-.linux-files dt { font-weight: 600; }
-.offline-footer { display: flex; flex-wrap: wrap; gap: 1rem 1.6rem; margin-top: 1.35rem; }
-.offline-main > .inline-link { margin-bottom: 1.1rem; }
-.source-notes section { grid-template-columns: 1fr; }
-.source-links { display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
-@media (max-width: 48rem) {
-  .downloads section { grid-template-columns: 1fr; }
+
+.files a:hover,
+.files a:focus-visible {
+  background: var(--accent);
+  color: #ffffff;
 }
-@media (max-width: 26rem) {
-  .linux-files > div { grid-template-columns: 1fr; gap: .15rem; }
+
+.files a.file-muted {
+  background: var(--surface-low);
+  color: var(--ink-secondary);
+}
+
+.files a.file-muted:hover,
+.files a.file-muted:focus-visible {
+  background: var(--surface-high);
+  color: var(--ink);
+}
+
+.linux-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.linux-files > div {
+  display: grid;
+  grid-template-columns: 7rem auto;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.linux-files dt {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.offline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  margin-top: var(--space-6);
+}
+
+.offline-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.offline-actions a:hover {
+  text-decoration: underline;
+}
+
+.source-notes section {
+  grid-template-columns: 1fr;
+}
+
+.source-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.source-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.85rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-low);
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.source-links a:hover {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+
+/* M3 Medium (< 840px) */
+@media (max-width: 839px) {
+  .downloads section {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* M3 Compact (< 600px) */
+@media (max-width: 599px) {
+  /* Keep offline sub-page top links accessible (no bottom nav here) */
+  .header-inner {
+    gap: 0.5rem;
+  }
+  .header-inner .brand-en {
+    display: none;
+  }
+  .site-nav {
+    gap: 0.15rem;
+  }
+  .site-nav a {
+    display: inline-flex;
+    font-size: 0.8125rem;
+    padding-inline: 0.5rem;
+  }
+  .site-nav .nav-github {
+    display: none;
+  }
+  .linux-files > div {
+    grid-template-columns: 1fr;
+    gap: var(--space-1);
+  }
 }
