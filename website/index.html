@@ -13,7 +13,7 @@
   <link rel="canonical" href="https://lz.zj-ai.cn/">
   <link rel="icon" type="image/png" href="./assets/linzhuo-app-icon.png?v=offline1">
   <link rel="stylesheet" href="./styles.css?v=1.0.76-r1">
-  <script src="./platforms.js?v=1.0.76-r1" defer></script>
+  <script src="./platforms.js?v=1.0.76-android-0.3.0" defer></script>
 </head>
 <body id="top">
   <a class="skip-link" href="#main">跳到正文</a>
@@ -46,7 +46,7 @@
           <p class="hero-subtitle">开源、免账号、局域网与私有组网直连，覆盖 <span class="phrase">Windows、macOS、Linux</span> 与 <span class="phrase">Android、iOS、鸿蒙。</span></p>
           <div class="hero-cta-group">
             <a class="btn-primary" id="hero-primary-cta" href="#download">选择平台下载 <span aria-hidden="true">↓</span></a>
-            <p class="hero-release-note" id="hero-meta-release">Windows v1.0.76 · macOS / Linux v1.0.32 · Android v0.2.0 · iOS / 鸿蒙测试中</p>
+            <p class="hero-release-note" id="hero-meta-release">Windows v1.0.76 · macOS / Linux v1.0.32 · Android v0.3.0 · iOS / 鸿蒙测试中</p>
             <div class="hero-quick-links" aria-label="快捷入口">
               <a href="#download">全部 6 个平台</a>
               <a href="/offline/">离线完整安装包</a>
@@ -206,8 +206,8 @@
               <div class="mock-split">
                 <div class="mock-pane">
                   <div class="mock-pane-head">
-                    <strong>方向一：Android 手机控制电脑</strong>
-                    <span>v0.2.0 正式版</span>
+                    <strong>Android 手机控制电脑</strong>
+                    <span>v0.3.0 正式版</span>
                   </div>
                   <div class="mock-phone-row">
                     <div class="mock-phone-frame" aria-hidden="true">
@@ -225,33 +225,33 @@
                         <div class="mock-phone-toolbar">
                           <span class="is-on">触控板</span>
                           <span>右键</span>
-                          <span>滚轮</span>
+                          <span>滚动</span>
                           <span>键盘</span>
                         </div>
                       </div>
                     </div>
                     <div class="mock-android-points">
-                      <p>安装 APK 后连入同一 Wi-Fi，免账号、免 USB 调试，在「附近设备」点选电脑或粘贴配对链接，意外断线自动重试连回（最多 3 次）。</p>
+                      <p>电脑点「开启被控」，手机连入同一 Wi-Fi，在「附近设备」点选电脑或粘贴配对链接。</p>
                       <ul>
-                        <li><strong>当前 v0.2.0 正式版：</strong>左键点按与拖动、右键、滚轮、中文与纯文本输入、记忆证书指纹自动重连。</li>
-                        <li><strong>新版预告：</strong>触控板虚拟光标、双指缩放、扩展键盘、反向剪贴板与横竖屏切换将随下一版 APK 推送。</li>
+                        <li>用「直触」点按、拖动，或切到「触控板」移动光标。还可用右键、滚动、双指缩放和横竖屏切换。</li>
+                        <li>控制 Windows 时，点「键盘」使用快捷键，点「输入」发送中文等文字。</li>
                       </ul>
                     </div>
                   </div>
                 </div>
                 <div class="mock-pane">
                   <div class="mock-pane-head">
-                    <strong>方向二：电脑观看或操作手机</strong>
-                    <span>机主逐次授权</span>
+                    <strong>Android 手机控制另一台手机</strong>
+                    <span>默认仅观看</span>
                   </div>
                   <div class="mock-android-points">
-                    <p>手机点击「开启共享」并授权录屏后，电脑从「附近设备」发起请求，手机端核对设备并决定本次权限。</p>
+                    <p>两台手机都升级至 v0.3.0，连入同一 Wi-Fi。</p>
                     <ul>
-                      <li><strong>默认只读观看：</strong>无需无障碍权限，先验证画面连通。</li>
-                      <li><strong>开启远程触控：</strong>勾选「允许电脑操作手机」并启用「邻桌远程操作」无障碍服务，支持左键点击拖动、滚轮滑动，右键或 <code>Esc</code> 返回、<code>Home</code> 回桌面。</li>
-                      <li><strong>即时失效保护：</strong>停止共享、锁屏或熄屏即刻断开，原配对链接立即作废。</li>
+                      <li>被控手机勾选「允许对方操作这台手机」，启用「邻桌远程操作」无障碍服务，再点「开启共享」并共享整个屏幕。</li>
+                      <li>主控手机在「附近设备」点「连接」。机主核对设备后点「允许操作」。</li>
+                      <li>点按、长按或单指滑动，抬手后执行。双指默认缩放本机画面，打开「双指控对方」可在对方手机上缩放。</li>
                     </ul>
-                    <p class="mock-verified-line">已在 Redmi Note 12R（Android 15）同一 Wi-Fi 完成双向附近连接与断线重连实测。</p>
+                    <p class="mock-verified-line">机主可点「改为仅观看」收回操作权限，保留共享画面。</p>
                   </div>
                 </div>
               </div>
@@ -440,21 +440,22 @@
           <section class="platform-panel" id="android" aria-labelledby="tab-android">
             <div class="platform-summary">
               <h3>Android 手机客户端</h3>
-              <p class="platform-release">正式版 v0.2.0 · Android 10（API 29）及以上 · 通用 APK</p>
-              <p>免账号、免 USB 调试。既能用手机直接操控局域网电脑，也能把手机屏幕共享给电脑只读观看或键鼠操作。</p>
+              <p class="platform-release">正式版 v0.3.0 · Android 10（API 29）及以上 · 通用 APK</p>
+              <p>两台 Android 手机可在同一局域网内互控，也支持手机与电脑双向远控。无需注册账号或开启 USB 调试。</p>
               <div class="platform-actions">
-                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.2.0.apk?build=a6b348180a67">下载 Android APK（v0.2.0）<span aria-hidden="true">↓</span></a>
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.3.0.apk?build=5525507758fd">下载 Android APK（v0.3.0）<span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
-                  <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.2.0/Linzhuo-android-0.2.0.apk">GitHub 备用下载</a>
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.2.0.apk.sha256">APK SHA-256</a>
-                  <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.2.0/Linzhuo-android-0.2.0.apk.sha256">GitHub 校验文件</a>
+                  <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.3.0/Linzhuo-android-0.3.0.apk">GitHub 备用下载</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.3.0.apk.sha256">APK SHA-256</a>
+                  <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.3.0/Linzhuo-android-0.3.0.apk.sha256">GitHub 校验文件</a>
                 </div>
               </div>
             </div>
             <dl class="platform-facts">
-              <div><dt>手机控电脑</dt><dd>同 Wi-Fi 下从「附近设备」点选或粘贴配对链接，记忆证书指纹并在断线时自动重试（最多 3 次）。当前 v0.2.0 支持点击、拖动、右键、滚轮与文字输入；触控板虚拟光标、双指缩放、扩展键盘与横竖屏将随新版推送。</dd></div>
-              <div><dt>电脑控手机</dt><dd>手机点「开启共享」授权录屏，默认只读；勾选「允许电脑操作手机」并开启「邻桌远程操作」无障碍服务后，电脑可键鼠操作，锁屏或熄屏即刻断开。</dd></div>
-              <div><dt>实测与要求</dt><dd>含 ARM64 / ARMv7 / x86-64 / x86，Redmi Note 12R（Android 15）已完成双向实测。需系统 WebView 支持 WebRTC 与 H.264，受保护窗口共享时可能显示空白。</dd></div>
+              <div><dt>手机控手机</dt><dd>被控手机开启共享后，另一台手机从「附近设备」请求连接。获准操作后可点按、长按、滑动，用「返回」「桌面」「最近任务」导航。打开「双指控对方」可缩放对方的照片或地图。</dd></div>
+              <div><dt>共享权限</dt><dd>默认仅观看。如需手机或电脑操作，先勾选「允许对方操作这台手机」，启用「邻桌远程操作」无障碍服务，再共享整个屏幕。机主可随时点「改为仅观看」。配对链接可直接连接，只发给信任的人。</dd></div>
+              <div><dt>手机控电脑</dt><dd>控制 Windows 时可切换直触与触控板，使用右键、滚动、键盘和文字输入。从附近设备连接后，意外断线时最多自动重试 3 次。</dd></div>
+              <div><dt>系统要求</dt><dd>含 ARM64 / ARMv7 / x86-64 / x86。系统 WebView 需支持 WebRTC 与 H.264，受保护窗口共享时可能显示空白。</dd></div>
             </dl>
           </section>
 
@@ -597,9 +598,9 @@
                 </tr>
                 <tr>
                   <th scope="row">Android 10+</th>
-                  <td><span class="status-cell status-ready">v0.2.0</span></td>
-                  <td>原生 APK · 附近发现、触屏控制与断线自动重连</td>
-                  <td>默认只读 · 无障碍授权后可由电脑键鼠操作</td>
+                  <td><span class="status-cell status-ready">v0.3.0</span></td>
+                  <td>控制 Android 手机或电脑，支持附近发现与断线自动重连</td>
+                  <td>默认只读，机主可授权手机或电脑操作</td>
                   <td>文字输入与远控声音；手机共享仅传画面</td>
                 </tr>
                 <tr>
@@ -861,7 +862,7 @@
               <summary>Mac、Linux 或 Android 首次使用需要哪些权限？</summary>
               <p><strong>macOS：</strong>首次打开若遇未公证拦截，在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 <code>xattr -cr /Applications/Linzhuo.app</code>。允许本地网络访问；仅当主控无需录屏与辅助功能，被控按引导授权并重启即可。</p>
               <p><strong>Linux：</strong>首次从附近设备接入可在页面点「允许并记住」。Wayland 需在系统门户授权共享显示器与远程输入；Firefox 提示缺少 H.264 时，联网启用 Cisco OpenH264 插件即可。</p>
-              <p><strong>Android：</strong>仅控电脑或只读共享无需无障碍权限；需要电脑操作手机时，在系统无障碍启用「邻桌远程操作」（Android 13+ 手动安装 APK 如遇「受限设置」，在应用详情右上角允许即可）。</p>
+              <p><strong>Android</strong> 作为主控端或只读共享时无需无障碍权限。要让另一台手机或电脑操作这台手机，先在系统无障碍中启用「邻桌远程操作」。Android 13 及以上手动安装 APK 如遇「受限设置」，请按系统授权提示处理。</p>
             </details>
 
             <details>
