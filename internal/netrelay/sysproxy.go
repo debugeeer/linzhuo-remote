@@ -597,6 +597,14 @@ func (p *SystemProxy) check() error {
 		if err != nil {
 			return err
 		}
+		// A dormant endpoint may change without affecting an active lease.
+		// Never use this relaxed comparison before writes or while suspended.
+		if active, ok := p.backend.(interface{ compareActive(string, string) error }); ok && !p.suspended && value != want {
+			if err := active.compareActive(want, value); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := p.compare(want, value); err != nil {
 			return err
 		}

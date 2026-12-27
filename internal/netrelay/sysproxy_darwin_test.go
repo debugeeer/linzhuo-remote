@@ -16,7 +16,7 @@ type macSnapshotProxy struct {
 }
 
 func (m *macSnapshotProxy) plan(r proxyRequest) ([]proxyEntry, error) {
-	return []proxyEntry{{Key: "test", Before: m.current, After: proxyJSON(macProxyValues(r.Address))}}, nil
+	return macProxyPlan("test", m.current, r.Address)
 }
 func (m *macSnapshotProxy) read(string) (string, error) { return m.current, nil }
 func (m *macSnapshotProxy) write(_, expected, raw string) error {
@@ -126,6 +126,95 @@ func TestSystemProxyMacEditDuringAuthorization(t *testing.T) {
 	}
 	if backend.current != external {
 		t.Fatal("rolled back a setting written by another app")
+	}
+}
+
+func TestSystemProxyMacInactiveSOCKS(t *testing.T) {
+	backend := &macSnapshotProxy{current: `{"SOCKSEnable":1,"SOCKSProxy":"old.invalid","SOCKSPort":1000}`}
+	p := NewSystemProxy(t.TempDir())
+	p.backend = backend
+	t.Cleanup(p.release)
+	if err := p.Apply(testProxyEndpoint, true, false, false); err != nil {
+		t.Fatal(err)
+	}
+	managed := backend.current
+	now := macSerializedSettings()
+	now["SOCKSProxy"], now["SOCKSPort"] = "new.invalid", 2000
+	backend.current = proxyJSON(now)
+	if err := p.Check(); err != nil {
+		t.Fatalf("dormant SOCKS stopped HTTP(S): %v", err)
+	}
+	if !errors.Is(p.compare(managed, backend.current), errProxyChanged) {
+		t.Fatal("write-time comparison ignored a SOCKS edit")
+	}
+	now["SOCKSEnable"] = true
+	backend.current = proxyJSON(now)
+	if !errors.Is(p.Check(), errProxyChanged) {
+		t.Fatal("enabled SOCKS was ignored")
+	}
+	delete(now, "SOCKSEnable")
+	backend.current = proxyJSON(now)
+	if err := p.Restore(); err != nil || backend.current != `{"SOCKSPort":2000,"SOCKSProxy":"new.invalid"}` {
+		t.Fatalf("external SOCKS endpoint overwritten or enabled: %s, %v", backend.current, err)
+	}
+}
+
+func TestSystemProxyMacPACRestoreGuard(t *testing.T) {
+	for _, mode := range []string{"unchanged", "url", "script", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			const url = "https://private.invalid/test.pac?secret"
+			const script = "private-script"
+			config := map[string]any{"ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": url, "ProxyAutoConfigJavaScript": script}
+			before, err := macProxySubset(config)
+			if err != nil || strings.Contains(before, "private") || strings.Contains(before, "secret") {
+				t.Fatal("invalid or unredacted PAC snapshot")
+			}
+			if mode == "legacy" {
+				before = `{"ProxyAutoConfigEnable":1}`
+			}
+			backend := &macSnapshotProxy{current: before}
+			p := NewSystemProxy(t.TempDir())
+			p.backend = backend
+			t.Cleanup(p.release)
+			if err := p.Apply(testProxyEndpoint, true, false, false); err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range macProxyValues(testProxyEndpoint) {
+				config[k] = v
+			}
+			switch mode {
+			case "url", "legacy":
+				config["ProxyAutoConfigURLString"] = "https://changed.invalid/other.pac"
+			case "script":
+				config["ProxyAutoConfigJavaScript"] = "changed-script"
+			}
+			backend.current, err = macProxySubset(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = p.Check()
+			var change *proxyChangeError
+			if mode == "unchanged" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if !errors.As(err, &change) || change.code != "pac" || strings.Contains(err.Error(), "private") {
+				t.Fatal("missing or unredacted PAC change")
+			}
+			// Recover from the on-disk journal, as after an interruption.
+			p.release()
+			if err := p.Recover(); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]any{"ProxyAutoConfigEnable": 0, "ProxyAutoConfigURLString": config["ProxyAutoConfigURLString"], "ProxyAutoConfigJavaScript": config["ProxyAutoConfigJavaScript"]}
+			if mode == "unchanged" {
+				want["ProxyAutoConfigEnable"] = 1
+			}
+			expected, err := macProxySubset(want)
+			if err != nil || backend.current != expected {
+				t.Fatal("incorrect PAC switch or target after recovery")
+			}
+		})
 	}
 }
 

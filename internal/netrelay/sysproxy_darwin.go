@@ -2,6 +2,8 @@ package netrelay
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/netip"
@@ -237,12 +239,16 @@ func (p *nativeProxy) plan(r proxyRequest) ([]proxyEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	return macProxyPlan(id, before, r.Address)
+}
+
+func macProxyPlan(id, before, address string) ([]proxyEntry, error) {
 	var current map[string]any
 	if json.Unmarshal([]byte(before), &current) != nil || current == nil {
 		return nil, errProxySnapshot
 	}
-	values := macProxyValues(r.Address)
-	for _, k := range []string{"SOCKSProxy", "SOCKSPort"} {
+	values := macProxyValues(address)
+	for _, k := range []string{"SOCKSProxy", "SOCKSPort", macPACGuard} {
 		if v, ok := current[k]; ok {
 			values[k] = v
 		}
@@ -259,7 +265,7 @@ var macProxyGroups = []struct {
 	{"http", " HTTP 代理", []string{"HTTPEnable", "HTTPProxy", "HTTPPort"}},
 	{"https", " HTTPS 代理", []string{"HTTPSEnable", "HTTPSProxy", "HTTPSPort"}},
 	{"socks", " SOCKS 代理", []string{"SOCKSEnable", "SOCKSProxy", "SOCKSPort"}},
-	{"pac", "代理自动配置（PAC）开关", []string{"ProxyAutoConfigEnable"}},
+	{"pac", "代理自动配置（PAC）设置", []string{"ProxyAutoConfigEnable"}},
 	{"auto-detect", "自动检测代理开关", []string{"ProxyAutoDiscoveryEnable"}},
 	{"bypass", "代理绕过规则", []string{"ExceptionsList", "ExcludeSimpleHostnames"}},
 }
@@ -305,10 +311,29 @@ func macField(config map[string]any, key string) string {
 }
 
 func (*nativeProxy) compare(want, current string) error {
+	return compareMacProxy(want, current, false)
+}
+
+func (*nativeProxy) compareActive(want, current string) error {
+	return compareMacProxy(want, current, true)
+}
+
+func compareMacProxy(want, current string, active bool) error {
 	var desired, actual map[string]any
 	if json.Unmarshal([]byte(want), &desired) != nil || json.Unmarshal([]byte(current), &actual) != nil || desired == nil || actual == nil {
 		return errProxySnapshot
 	}
+	if active && macField(desired, "SOCKSEnable") == "0" && macField(actual, "SOCKSEnable") == "0" {
+		for _, key := range []string{"SOCKSProxy", "SOCKSPort"} {
+			delete(desired, key)
+			delete(actual, key)
+		}
+	}
+	if macField(desired, macPACGuard) != macField(actual, macPACGuard) {
+		return &proxyChangeError{"pac", "代理自动配置（PAC）内容"}
+	}
+	delete(desired, macPACGuard)
+	delete(actual, macPACGuard)
 	for _, group := range macProxyGroups {
 		for _, k := range group.keys {
 			if macField(desired, k) != macField(actual, k) {
@@ -324,13 +349,27 @@ func (*nativeProxy) compare(want, current string) error {
 	return nil
 }
 
+// Local comparison metadata only. It must never be added to macProxyGroups
+// (the list of native keys we write), diagnostics, or status responses.
+const macPACGuard = "$linzhuoPACDigest"
+
 func macProxySubset(config map[string]any) (string, error) {
+	pac := map[string]any{}
 	for k, v := range config {
 		if (strings.Contains(k, "User") || strings.Contains(k, "Password")) && v != "" {
 			return "", &proxyChangeError{"auth", "代理认证设置"}
 		}
+		if strings.HasPrefix(k, "ProxyAutoConfig") && k != "ProxyAutoConfigEnable" {
+			pac[k] = v
+		}
 	}
 	fields := map[string]any{}
+	if len(pac) != 0 {
+		// PAC URLs can carry access tokens, and scripts can contain private
+		// hostnames. Retain only a change detector, never their contents.
+		sum := sha256.Sum256([]byte(proxyJSON(pac)))
+		fields[macPACGuard] = hex.EncodeToString(sum[:])
+	}
 	for _, group := range macProxyGroups {
 		for _, k := range group.keys {
 			if v, exists := config[k]; exists {
@@ -429,7 +468,12 @@ func (*nativeProxy) mergeRestore(e proxyEntry, current string) (string, error) {
 	}
 	// Decide ownership from the original snapshot. Looking up a port
 	// after restoring its host made the outcome depend on Go map order.
-	preserve := make(map[string]bool)
+	// The PAC target itself belongs to the user. If it changed (including
+	// a newly present target in a legacy lease), keep the current switch.
+	preserve := map[string]bool{
+		macPACGuard:             true,
+		"ProxyAutoConfigEnable": macField(old, macPACGuard) != macField(now, macPACGuard),
+	}
 	for _, prefix := range []string{"HTTP", "HTTPS", "SOCKS"} {
 		keys := []string{prefix + "Enable", prefix + "Proxy", prefix + "Port"}
 		for _, k := range keys {
