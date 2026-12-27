@@ -22,7 +22,10 @@ func TestInstallShortcutFile(t *testing.T) {
 	}
 	defer windows.CoUninitialize()
 
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	exe := filepath.Join(dir, "Linzhuo.exe")
 	if err := os.WriteFile(exe, nil, 0600); err != nil {
 		t.Fatal(err)

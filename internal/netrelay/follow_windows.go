@@ -11,6 +11,7 @@ import (
 	"slices"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -132,6 +133,26 @@ type FollowSignal struct {
 	h      windows.Handle
 }
 
+func createFollowEvent(name *uint16) (windows.Handle, error) {
+	var sa *windows.SecurityAttributes
+	var sd *windows.SECURITY_DESCRIPTOR
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err == nil && u != nil && u.User.Sid != nil {
+		if s, err := windows.NewSecurityDescriptor(); err == nil && s.SetOwner(u.User.Sid, false) == nil {
+			sd = s
+			sa = &windows.SecurityAttributes{
+				Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
+				SecurityDescriptor: sd,
+			}
+		}
+	}
+	h, err := windows.CreateEvent(sa, 1, 1, name)
+	runtime.KeepAlive(sa)
+	runtime.KeepAlive(sd)
+	runtime.KeepAlive(u)
+	return h, err
+}
+
 func (f *FollowSignal) Publish(m *Manager) {
 	next := ""
 	if m != nil && m.Active() && !m.frozen && !m.suspended && (m.online || m.config.Wait) && m.verification != "failed" {
@@ -148,7 +169,7 @@ func (f *FollowSignal) Publish(m *Manager) {
 	if !validMachineTarget(next) || !machineInteractive(false) {
 		return
 	}
-	h, err := windows.CreateEvent(nil, 1, 1, followName(next))
+	h, err := createFollowEvent(followName(next))
 	if err != nil {
 		if h != 0 {
 			windows.CloseHandle(h)
