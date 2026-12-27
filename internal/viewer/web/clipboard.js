@@ -1,5 +1,5 @@
 import { randomUUID } from "./compat.js";
-import { needsTargetCheck, observeTarget, preferTarget } from "./clipboard-priority.js";
+import { needsTargetCheck, observeTarget, preferTarget, readWindowsPaste, writeWindowsCopy } from "./clipboard-priority.js";
 import { appendResultChunk, maxTextLimit, sendChunkedPaste, sizeLimit } from "./clipboard-chunks.js";
 import { desktopKey } from "./host.js";
 import { clipboardModifier, clipboardModifierMatches, metaKeyLabel, viewerPlatform } from "./keymap.js";
@@ -431,10 +431,22 @@ async function readLocalSeq() {
   try {
     const raw = await window.lanremoteClipboard("seq", "", desktopKey);
     const seq = typeof raw === "string" || typeof raw === "number" ? String(raw).trim() : "";
-    return seq || null;
+    return seq && seq !== "0" ? seq : null;
   } catch {
     return null;
   }
+}
+
+function windowsClipboard() {
+  return hasNativeBridge() && viewerPlatform() === "windows";
+}
+
+async function writeNativeCopy(expected, text) {
+  if (windowsClipboard()) {
+    return writeWindowsCopy(window.lanremoteClipboard, desktopKey, expected, text);
+  }
+  await window.lanremoteClipboard("write", text, desktopKey);
+  return { skipped: false, seq: await readLocalSeq() };
 }
 
 async function localHasFiles(fallback) {
@@ -782,7 +794,7 @@ async function pullRemoteImage(context, job, imageId, imageBytes = 0) {
 async function writeLocal(context, job, text) {
   try {
     const expectedSeq = await job.localSeqAtStartPromise;
-    if (expectedSeq !== null) {
+    if (expectedSeq !== null && !windowsClipboard()) {
       const currentSeq = await readLocalSeq();
       if (currentSeq !== null && currentSeq !== expectedSeq) {
         // The user already copied something newer on the local machine; do not overwrite it.
@@ -792,9 +804,12 @@ async function writeLocal(context, job, text) {
     }
     if (!currentCopyJob(context, job)) return;
     if (hasNativeBridge()) {
-      await window.lanremoteClipboard("write", text, desktopKey);
-      const afterSeq = await readLocalSeq();
+      const { skipped, seq: afterSeq } = await writeNativeCopy(expectedSeq, text);
       if (!currentCopyJob(context, job)) return;
+      if (skipped) {
+        finishCopy(context, job, "本机已有新内容，已保留本机剪贴板");
+        return;
+      }
       job.written = { seq: afterSeq };
       if (afterSeq !== null) {
         context.consumedLocalSeq = afterSeq;
@@ -977,9 +992,9 @@ function syncRemoteOnLeave(ctx) {
     if (typeof probed.text === "string" && probed.text) {
       let afterSeq = null;
       if (hasNativeBridge()) {
-        await window.lanremoteClipboard("write", probed.text, desktopKey).catch(() => {});
-        afterSeq = await readLocalSeq();
-        if (!current()) return;
+        const written = await writeNativeCopy(seqBefore, probed.text).catch(() => null);
+        if (!current() || !written || written.skipped) return;
+        afterSeq = written.seq;
         if (afterSeq !== null) {
           ctx.consumedLocalSeq = afterSeq;
           ctx.anchoredLocalSeq = afterSeq;
@@ -988,7 +1003,11 @@ function syncRemoteOnLeave(ctx) {
           ctx.localSeqAtLeave = afterSeq;
         }
       } else {
-        await navigator.clipboard.writeText(probed.text).catch(() => {});
+        try {
+          await navigator.clipboard.writeText(probed.text);
+        } catch {
+          return;
+        }
         if (!current()) return;
         ctx.consumedLocalText = probed.text;
       }
@@ -1315,6 +1334,9 @@ export function clipboardShortcut(event) {
     return "copy";
   }
   if (event.code === "KeyV") {
+    // Dictation on the controller can change its clipboard without a focus
+    // event. Only the native sequence at this keypress can confirm a repeat.
+    if (windowsClipboard()) return "paste";
     if ((selectedRemote && selectedRemote.source !== clipboard) ||
         (invalidSelection && invalidSelection.sourceSession !== clipboard.session?.id)) return "paste";
     if (previousRemote && previousRemote !== clipboard && previousRemote.ready &&
@@ -1553,14 +1575,20 @@ async function performPaste(context, onRemotePasteFallback) {
     }
   }
 
-  if (context.localCheckPromise) {
-    await context.localCheckPromise;
-    if (!currentPasteJob(context, job)) {
+  let snapshot = null;
+  if (windowsClipboard()) {
+    try {
+      snapshot = await readWindowsPaste(window.lanremoteClipboard, desktopKey, context.consumedLocalSeq);
+    } catch (error) {
+      finishPaste(context, job, describeLocalClipboardError(error, "read") || "剪贴板暂不可用，请重试", true);
       return;
     }
   }
-
-  const localSeq = await readLocalSeq();
+  if (context.localCheckPromise) {
+    await context.localCheckPromise;
+    if (!currentPasteJob(context, job)) return;
+  }
+  const localSeq = snapshot ? snapshot.seq : await readLocalSeq();
   if (!currentPasteJob(context, job)) {
     return;
   }
@@ -1703,8 +1731,12 @@ async function performPaste(context, onRemotePasteFallback) {
         logClient("clipboard", `检测到来源剪贴板新截图，直接转发粘贴 bytes=${probed.imageBytes || 0}`, context.session?.name || "");
       } else if (typeof probed.text === "string" && probed.text) {
         if (hasNativeBridge()) {
-          await window.lanremoteClipboard("write", probed.text, desktopKey).catch(() => {});
-          const afterSeq = await readLocalSeq();
+          const written = await writeNativeCopy(localSeq, probed.text).catch(() => null);
+          if (!written || written.skipped) {
+            finishPaste(context, job, "剪贴板发生变化，请重新粘贴");
+            return;
+          }
+          const afterSeq = written.seq;
           if (previousRemote !== probeSource || clipboard !== context || !currentPasteJob(context, job)) {
             finishPaste(context, job);
             return;
@@ -1790,7 +1822,7 @@ async function performPaste(context, onRemotePasteFallback) {
       finishPaste(context, job, error?.message || "局域网直传失败", true);
       return;
     }
-  } else if ((job.probedImage || (typeof job.probedText !== "string" && desktopKey && context.session?.id && context.imagesSupported && await localHasImage()))) {
+  } else if ((job.probedImage || (snapshot?.kind !== "text" && typeof job.probedText !== "string" && desktopKey && context.session?.id && context.imagesSupported && await localHasImage()))) {
     if (!currentPasteJob(context, job)) return;
     if (anchor) {
       const checkResult = await checkRemoteAnchor(context, job, anchor);
@@ -1854,7 +1886,7 @@ async function performPaste(context, onRemotePasteFallback) {
   }
 
   if (!currentPasteJob(context, job)) return;
-  if (job.kind !== "paste-files" && job.kind !== "paste-image" && !job.direct && typeof job.probedText !== "string" && desktopKey && context.session?.id && await localHasFiles(context.filesSupported)) {
+  if (job.kind !== "paste-files" && job.kind !== "paste-image" && !job.direct && snapshot?.kind !== "text" && typeof job.probedText !== "string" && desktopKey && context.session?.id && await localHasFiles(context.filesSupported)) {
     if (!currentPasteJob(context, job)) {
       return;
     }
@@ -1941,7 +1973,9 @@ async function performPaste(context, onRemotePasteFallback) {
     clearTimeout(job.timer);
     job.timer = setTimeout(() => finishPaste(context, job, "剪贴板操作超时，请重试", true), 6000);
     try {
-      request.text = typeof job.probedText === "string" ? job.probedText : await readLocal();
+      // Never replace the user's original choice with text that appeared
+      // while we were resolving a file/image or waiting for the peer.
+      request.text = job.probedText ?? (snapshot ? snapshot.text || "" : await readLocal());
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error || "unknown");
       const low = detail.toLowerCase();

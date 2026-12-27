@@ -79,10 +79,11 @@ func (h *host) nodeReport(mode string, linesLimit int) diag.NodeReport {
 	h.mu.Lock()
 	state := "waiting"
 	activePeer := ""
-	if h.active != nil {
+	active := h.active
+	if active != nil {
 		state = "connected"
-		if h.active.source.IsValid() {
-			activePeer = h.active.source.String()
+		if active.source.IsValid() {
+			activePeer = active.source.String()
 		}
 	}
 	h.mu.Unlock()
@@ -120,6 +121,20 @@ func (h *host) nodeReport(mode string, linesLimit int) diag.NodeReport {
 		TotalLines:  total,
 		Peers:       peers,
 		Lines:       lines,
+	}
+	if strings.HasPrefix(update.BuildID, "trial-") {
+		report.Paste = diag.TrialPasteReport()
+	}
+	if active != nil {
+		active.micSinkMu.RLock()
+		if sink, ok := active.micSink.(interface{ RenderStats() (uint64, time.Time) }); ok {
+			frames, last := sink.RenderStats()
+			if frames > 0 && !last.IsZero() {
+				report.MicRenderFrames = frames
+				report.MicRenderAgeMS = max(0, time.Since(last).Milliseconds())
+			}
+		}
+		active.micSinkMu.RUnlock()
 	}
 	// Passive capability checks only. A receipt must never create a cover,
 	// request permissions, start capture or claim that a session is protected.

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -223,6 +224,8 @@ func bindClipboard(window webview.WebView, launchURL string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		defer cancel()
 		switch action {
+		case "paste-snapshot", "write-if-current":
+			return clipboardTextAction(ctx, device, action, text)
 		case "seq":
 			return strconv.FormatUint(device.ClipboardSeq(), 10), nil
 		case "has-files":
@@ -257,6 +260,70 @@ func bindClipboard(window webview.WebView, launchURL string) error {
 			return "", errors.New("剪贴板操作无效")
 		}
 	})
+}
+
+type clipboardTextDevice interface {
+	ClipboardPasteSnapshot(context.Context, uint32) (uint32, string, string, error)
+	ClipboardWriteIfCurrent(context.Context, string, uint32) (bool, uint32, error)
+}
+
+// Called only after bindClipboard validates the desktop capability. Keep
+// malformed requests and clipboard contents out of errors and logs.
+func clipboardTextAction(ctx context.Context, device clipboardTextDevice, action, payload string) (string, error) {
+	invalid := errors.New("剪贴板参数无效")
+	var request struct {
+		ExpectedSeq *string `json:"expectedSeq"`
+		Text        *string `json:"text"`
+	}
+	rawSeq := payload
+	switch action {
+	case "paste-snapshot":
+	case "write-if-current":
+		// Allow for escaped JSON code units while bounding the decoded text.
+		if len(payload) > 6*input.MaxClipboardBytes+256 || json.Unmarshal([]byte(payload), &request) != nil ||
+			request.ExpectedSeq == nil || request.Text == nil || len(*request.Text) > input.MaxClipboardBytes {
+			return "", invalid
+		}
+		rawSeq = *request.ExpectedSeq
+	default:
+		return "", invalid
+	}
+	var expected uint32
+	if rawSeq != "" {
+		n, err := strconv.ParseUint(rawSeq, 10, 32)
+		if err != nil {
+			return "", invalid
+		}
+		expected = uint32(n)
+	}
+	var reply struct {
+		Seq     string `json:"seq"`
+		Kind    string `json:"kind,omitempty"`
+		Text    string `json:"text,omitempty"`
+		Skipped *bool  `json:"skipped,omitempty"`
+	}
+	var seq uint32
+	var err error
+	if action == "paste-snapshot" {
+		seq, reply.Kind, reply.Text, err = device.ClipboardPasteSnapshot(ctx, expected)
+		if strings.HasPrefix(update.BuildID, "trial-") {
+			diag.CountPasteCheck(reply.Kind, err != nil || seq == 0)
+		}
+	} else {
+		skipped := true
+		if expected != 0 {
+			skipped, seq, err = device.ClipboardWriteIfCurrent(ctx, *request.Text, expected)
+		}
+		reply.Skipped = &skipped
+	}
+	if err != nil {
+		return "", err
+	}
+	if seq != 0 {
+		reply.Seq = strconv.FormatUint(uint64(seq), 10)
+	}
+	data, err := json.Marshal(reply)
+	return string(data), err
 }
 
 func showError(message string) {

@@ -127,6 +127,12 @@ func inspectLAN(args []string) error {
 				row["relayState"], row["relayCheck"], row["relayRead"] = logs.Console.RelayState, logs.Console.RelayVerification, logs.Console.RelayStatusRead
 			}
 			row["build"] = logs.BuildID
+			if logs.Paste != nil {
+				row["paste"] = logs.Paste
+			}
+			if logs.MicRenderFrames > 0 {
+				row["micRenderFrames"], row["micRenderAgeMs"] = logs.MicRenderFrames, logs.MicRenderAgeMS
+			}
 			switch logs.CurtainCheck {
 			case "supported", "lock-unavailable", "unavailable":
 				row["curtainCheck"], row["curtainOptIn"] = logs.CurtainCheck, logs.CurtainOptIn

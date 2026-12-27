@@ -363,6 +363,7 @@ type MicSink struct {
 	done       chan struct{}
 	closeOnce  sync.Once
 	onFeedback func()
+	render     micRenderProgress
 
 	rtpMu      sync.Mutex
 	rtpInit    bool
@@ -427,9 +428,7 @@ func StartMicSink(parent context.Context, ffmpeg string, onFeedback func()) (*Mi
 	started := make(chan error, 1)
 	go sink.run(ctx, ffmpeg, decPort, started)
 	if err := <-started; err != nil {
-		cancel()
-		_ = sender.Close()
-		<-sink.done
+		sink.Close()
 		return nil, err
 	}
 	return sink, nil
@@ -489,10 +488,16 @@ func (m *MicSink) Done() <-chan struct{} { return m.done }
 
 // Close stops microphone forwarding and restores the host's previous default mic.
 func (m *MicSink) Close() {
+	m.stop()
+	<-m.done
+}
+
+// An internal failure must be able to stop this sink without waiting for
+// its own run goroutine. The context belongs to this decoder alone.
+func (m *MicSink) stop() {
 	m.closeOnce.Do(func() {
 		m.cancel()
 		_ = m.udp.Close()
-		<-m.done
 	})
 }
 
@@ -594,8 +599,17 @@ func (m *MicSink) run(ctx context.Context, ffmpeg string, decPort int, started c
 		return
 	}
 	attachFFmpegProcess(cmd)
+	var decoderErr error
 	defer func() {
+		// A failed render leaves FFmpeg waiting for input or pipe space.
+		// Cancel its CommandContext before Wait, including on startup errors.
+		m.stop()
+		_ = stdout.Close()
 		_ = cmd.Wait()
+		// Wait also joins the goroutine copying the decoder's stderr.
+		if decoderErr != nil {
+			slog.Warn("virtual mic decoder stream ended", "err", decoderErr, "stderr", strings.TrimSpace(string(diagnostics)))
+		}
 	}()
 
 	sdp := fmt.Sprintf("v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=linzhuo-mic\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio %d RTP/AVP %d\r\na=rtpmap:%d opus/48000/2\r\n",
@@ -662,7 +676,7 @@ func (m *MicSink) run(ctx context.Context, ffmpeg string, decPort int, started c
 					if m.onFeedback != nil {
 						go m.onFeedback()
 					}
-				} else if err := writeWASAPIFrames(ctx, client, renderClient, bufferFrames, frameBytes, data[:usable]); err != nil {
+				} else if err := m.writeWASAPIFrames(ctx, client, renderClient, bufferFrames, frameBytes, data[:usable]); err != nil {
 					if ctx.Err() == nil {
 						slog.Warn("virtual mic WASAPI render failed", "err", err)
 					}
@@ -678,14 +692,49 @@ func (m *MicSink) run(ctx context.Context, ffmpeg string, decPort int, started c
 		}
 		if readErr != nil {
 			if ctx.Err() == nil {
-				slog.Warn("virtual mic decoder stream ended", "err", readErr, "stderr", strings.TrimSpace(string(diagnostics)))
+				decoderErr = readErr
 			}
 			break
 		}
 	}
 }
 
-func writeWASAPIFrames(ctx context.Context, client *wca.IAudioClient, render *wca.IAudioRenderClient, bufferFrames uint32, frameBytes int, pcm []byte) error {
+type micRenderProgress struct {
+	mu                  sync.Mutex
+	frames              uint64
+	last                time.Time
+	fullSince, lastFull time.Time
+}
+
+// RenderStats reports progress only, without measuring or retaining speech.
+func (m *MicSink) RenderStats() (frames uint64, last time.Time) {
+	p := &m.render
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.frames, p.last
+}
+
+func (p *micRenderProgress) written(frames uint64, now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.frames += frames
+	p.last = now
+	p.fullSince, p.lastFull = time.Time{}, time.Time{}
+}
+
+// Only count full-buffer observations while there is decoded PCM to write.
+// A break in delivery, or one successful write (even silence), resets it.
+func (p *micRenderProgress) stalled(now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lastFull.IsZero() || now.Sub(p.lastFull) > 250*time.Millisecond {
+		p.fullSince = now
+	}
+	p.lastFull = now
+	return now.Sub(p.fullSince) >= 1500*time.Millisecond
+}
+
+func (m *MicSink) writeWASAPIFrames(ctx context.Context, client *wca.IAudioClient, render *wca.IAudioRenderClient, bufferFrames uint32, frameBytes int, pcm []byte) error {
 	offset := 0
 	totalFrames := len(pcm) / frameBytes
 	stalled := 0
@@ -697,8 +746,11 @@ func writeWASAPIFrames(ctx context.Context, client *wca.IAudioClient, render *wc
 		if err := client.GetCurrentPadding(&padding); err != nil {
 			return err
 		}
-		avail := int(bufferFrames - padding)
+		avail := int(bufferFrames) - int(padding)
 		if avail <= 0 {
+			if m.render.stalled(time.Now()) {
+				return errors.New("virtual microphone render buffer remained full for 1.5 seconds")
+			}
 			stalled++
 			// Prevent sustained clock drift between controller and host from
 			// accumulating multi-second latency in the FFmpeg pipe.
@@ -719,10 +771,12 @@ func writeWASAPIFrames(ctx context.Context, client *wca.IAudioClient, render *wc
 			return err
 		}
 		byteCount := toWrite * frameBytes
-		copy(unsafe.Slice(dst, byteCount), pcm[offset*frameBytes:offset*frameBytes+byteCount])
+		chunk := pcm[offset*frameBytes : offset*frameBytes+byteCount]
+		copy(unsafe.Slice(dst, byteCount), chunk)
 		if err := render.ReleaseBuffer(uint32(toWrite), 0); err != nil {
 			return err
 		}
+		m.render.written(uint64(toWrite), time.Now())
 		offset += toWrite
 	}
 	return nil

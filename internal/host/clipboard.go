@@ -11,7 +11,9 @@ import (
 
 	"github.com/pion/webrtc/v4"
 
+	"lanremote/internal/diag"
 	"lanremote/internal/input"
+	"lanremote/internal/update"
 )
 
 const (
@@ -548,6 +550,9 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			result.AnchorValid = true
 		}
 	case "clipboard-paste":
+		if strings.HasPrefix(update.BuildID, "trial-") {
+			defer func() { diag.CountTextPaste(result.UsedRemote, err != nil || result.Error != "") }()
+		}
 		s.cancelClipboardCopy()
 		var request struct {
 			Text   *string `json:"text"`

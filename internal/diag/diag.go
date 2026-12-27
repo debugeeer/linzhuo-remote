@@ -110,20 +110,23 @@ type NodeReport struct {
 	ServiceMode bool                        `json:"serviceMode,omitempty"`
 	Console     *ConsoleReport              `json:"console,omitempty"`
 	Relay       *RelayReadback              `json:"relay,omitempty"`
+	Paste       *PasteReport                `json:"paste,omitempty"`
 	// Read-only eligibility and opt-in only. Never include the authorized identity.
-	CurtainCheck string     `json:"curtainCheck,omitempty"`
-	CurtainOptIn bool       `json:"curtainOptIn,omitempty"`
-	MicDevice    string     `json:"micDevice,omitempty"`
-	MicProblem   string     `json:"micProblem,omitempty"`
-	UptimeSec    int64      `json:"uptimeSec"`
-	Now          string     `json:"now"`
-	LogPath      string     `json:"logPath,omitempty"`
-	Mode         string     `json:"mode"`
-	TotalLines   int        `json:"totalLines"`
-	Peers        []PeerInfo `json:"peers,omitempty"`
-	Lines        []string   `json:"lines"`
-	Local        bool       `json:"local,omitempty"`
-	Error        string     `json:"error,omitempty"`
+	CurtainCheck    string     `json:"curtainCheck,omitempty"`
+	CurtainOptIn    bool       `json:"curtainOptIn,omitempty"`
+	MicDevice       string     `json:"micDevice,omitempty"`
+	MicProblem      string     `json:"micProblem,omitempty"`
+	MicRenderFrames uint64     `json:"micRenderFrames,omitempty"`
+	MicRenderAgeMS  int64      `json:"micRenderAgeMs,omitempty"`
+	UptimeSec       int64      `json:"uptimeSec"`
+	Now             string     `json:"now"`
+	LogPath         string     `json:"logPath,omitempty"`
+	Mode            string     `json:"mode"`
+	TotalLines      int        `json:"totalLines"`
+	Peers           []PeerInfo `json:"peers,omitempty"`
+	Lines           []string   `json:"lines"`
+	Local           bool       `json:"local,omitempty"`
+	Error           string     `json:"error,omitempty"`
 }
 
 // PeersSnapshot is written locally by a running desktop instance so CLI tools
