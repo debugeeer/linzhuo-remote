@@ -35,8 +35,15 @@ jobs:
       - name: Check LAN trial without desktop sessions
         if: github.event_name == 'workflow_dispatch' && inputs.headless_checks
         run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          kde=""
+          for package in libkf6config-bin kf6-kconfig-bin libkf5config-bin; do
+            if apt-cache show "$package" >/dev/null 2>&1; then kde="$package"; break; fi
+          done
+          test -n "$kde"
+          sudo apt-get install --no-install-recommends -y libglib2.0-bin gsettings-desktop-schemas "$kde"
           go vet ./...
-          go test -count=1 ./internal/netrelay ./internal/discovery ./internal/transfer ./internal/host ./internal/viewer -run '^Test(Relay|Access|Discovery|DeviceMetadata|FileQueue|FileReceive|PeerUpdate|Update|SyncUpdate)'
+          LINZHUO_ISOLATED_PROXY_TEST=1 go test -count=1 ./internal/netrelay ./internal/discovery ./internal/transfer ./internal/host ./internal/viewer -run '^Test(Relay|SystemProxy|EnsureFreeSpace|ReceiveDoesNot|ExplicitSyncTargets|Access|Discovery|DeviceMetadata|FileQueue|FileReceive|PeerUpdate|Update|SyncUpdate)'
       - name: Install desktop test dependencies
         if: github.event_name != 'workflow_dispatch' || !inputs.headless_checks
         run: |

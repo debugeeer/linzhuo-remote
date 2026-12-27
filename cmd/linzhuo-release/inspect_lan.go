@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,10 +22,16 @@ import (
 // fresh local discovery and the existing owner capability only for this PC.
 func inspectLAN(args []string) error {
 	flags := flag.NewFlagSet("inspect-lan", flag.ContinueOnError)
+	witness := flags.String("seen-id", "", "report whether the node currently sees this device ID prefix")
 	filter := flags.String("target", "", "exact address or name")
 	self := flags.Bool("include-self", false, "also query this machine's service")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if *witness != "" {
+		if _, err := hex.DecodeString(*witness); err != nil || len(*witness) < 12 || len(*witness) > 64 {
+			return errors.New("invalid device id prefix")
+		}
 	}
 	if flags.NArg() != 0 {
 		return errors.New("invalid inspect-lan arguments")
@@ -66,16 +73,44 @@ func inspectLAN(args []string) error {
 				row["relayState"], row["relayCheck"], row["relayRead"] = logs.Console.RelayState, logs.Console.RelayVerification, logs.Console.RelayStatusRead
 			}
 			row["build"] = logs.BuildID
-			var install []string
-			for _, line := range logs.Lines {
-				if _, msg, ok := strings.Cut(line, "[install] "); ok {
-					if strings.HasPrefix(msg, "before desktop handoff:") || strings.HasPrefix(msg, "已在机主普通会话") || strings.HasPrefix(msg, "机主桌面未启动") || strings.HasPrefix(msg, "无法登记") || strings.HasPrefix(msg, "保留当前桌面") || strings.HasPrefix(msg, "旧版仍在运行") {
-						install = append(install, diag.Sanitize(msg))
+			if *witness != "" {
+				row["seenByPeer"] = false
+				for _, p := range logs.Peers {
+					if strings.HasPrefix(p.Fingerprint, strings.ToLower(*witness)) || strings.HasPrefix(p.ID, strings.ToLower(*witness)) {
+						row["seenByPeer"] = true
+						break
 					}
 				}
-				if strings.Contains(line, "[viewer-rx]") && strings.Contains(line, "fps=") {
-					row["videoReceived"] = true
+			}
+			var install []string
+			now, _ := time.Parse(time.RFC3339, logs.Now)
+			ready := 0
+			for _, line := range logs.Lines {
+				stamp, _, _ := strings.Cut(strings.TrimPrefix(line, "time="), " ")
+				at, err := time.Parse(time.RFC3339Nano, stamp)
+				if err != nil || at.Before(now.Add(-time.Duration(logs.UptimeSec+1)*time.Second)) || at.After(now.Add(2*time.Second)) {
+					continue
 				}
+				if strings.Contains(line, "first frame and control ready") {
+					ready++
+				}
+				if _, msg, ok := strings.Cut(line, "[install] "); ok {
+					if strings.HasPrefix(msg, "before desktop handoff:") || strings.HasPrefix(msg, "已在机主普通会话") || strings.HasPrefix(msg, "机主桌面未启动") || strings.HasPrefix(msg, "无法登记") || strings.HasPrefix(msg, "保留当前桌面") || strings.HasPrefix(msg, "旧版仍在运行") {
+						install = append(install, diag.Sanitize(strings.TrimSuffix(msg, "\"")))
+					}
+				}
+				if strings.Contains(line, "[viewer-rx]") && now.Sub(at) < 20*time.Second {
+					for _, field := range strings.Fields(line) {
+						if raw, ok := strings.CutPrefix(field, "fps="); ok {
+							if fps, err := strconv.Atoi(raw); err == nil && fps >= 0 {
+								row["recentViewerFPS"] = fps
+							}
+						}
+					}
+				}
+			}
+			if ready > 0 {
+				row["reconnectReceipts"] = ready
 			}
 			if len(install) > 0 {
 				row["installEvents"] = install[max(0, len(install)-4):]
