@@ -44,6 +44,9 @@ jobs:
           sudo apt-get install --no-install-recommends -y libglib2.0-bin gsettings-desktop-schemas "$kde"
           go vet ./...
           LINZHUO_ISOLATED_PROXY_TEST=1 go test -count=1 ./internal/netrelay ./internal/discovery ./internal/transfer ./internal/host ./internal/viewer -run '^Test(Relay|SystemProxy|EnsureFreeSpace|ReceiveDoesNot|ExplicitSyncTargets|Access|DisconnectLock|LinuxLock|Recovery|Discovery|ServiceOverlay|Tailscale|DeviceMetadata|FileQueue|FileReceive|PeerUpdate|Update|SyncUpdate)'
+      - name: Check isolated desktop and per-session consent without a display
+        if: github.event_name == 'workflow_dispatch' && inputs.headless_checks
+        run: go test -count=1 ./internal/linuxdesktop ./internal/host ./internal/viewer -run '^Test(Xvfb|LinuxCurtain|Curtain|LANApprovalPolicy|ManualLAN)'
       - name: Install desktop test dependencies
         if: github.event_name != 'workflow_dispatch' || !inputs.headless_checks
         run: |
