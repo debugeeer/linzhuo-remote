@@ -1,0 +1,47 @@
+#relay-favorites, #relay-terminal {
+  margin-block: 12px;
+}
+#relay-favorites summary, #relay-terminal summary {
+  color: var(--accent-text);
+  font-size: 12px;
+}
+#relay-list .relay-row {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 9px;
+}
+#relay-list span, #relay-favorite-name {
+  flex: 1 1 162px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+#relay-command {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin-block: 8px;
+  padding: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: 12px/1.5 ui-monospace, monospace;
+  resize: vertical;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#relay-health, #relay-verification {
+  font-variant-numeric: tabular-nums;
+}
+#mobile-relay summary {
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 600;
+}
+#mobile-relay select, #mobile-relay input, #mobile-relay button {
+  min-height: 44px;
+  max-width: 100%;
+}
+#mobile-relay .section-desc {
+  margin-block: 9px;
+  overflow-wrap: anywhere;
+}

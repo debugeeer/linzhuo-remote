@@ -8,6 +8,11 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      headless_checks:
+        description: Run targeted non-interactive checks for a LAN trial
+        required: false
+        type: boolean
+        default: false
       version:
         description: Package version
         default: 0.0.0-dev
@@ -27,13 +32,20 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Check LAN trial without desktop sessions
+        if: github.event_name == 'workflow_dispatch' && inputs.headless_checks
+        run: |
+          go vet ./...
+          go test -count=1 ./internal/netrelay ./internal/discovery ./internal/transfer ./internal/host ./internal/viewer -run '^Test(Relay|Access|Discovery|DeviceMetadata|FileQueue|FileReceive|PeerUpdate|Update|SyncUpdate)'
       - name: Install desktop test dependencies
+        if: github.event_name != 'workflow_dispatch' || !inputs.headless_checks
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --fix-missing dbus-daemon xvfb xauth xclip ffmpeg pulseaudio pulseaudio-utils \
             gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base \
             gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly
       - name: Exercise virtual X11, audio, portal protocol and media encoders
+        if: github.event_name != 'workflow_dispatch' || !inputs.headless_checks
         env:
           XDG_SESSION_TYPE: x11
           LINZHUO_X11_TEST: "1"

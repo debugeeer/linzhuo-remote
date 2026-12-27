@@ -11,6 +11,25 @@ import (
 
 type nativeProxy struct{}
 
+func desktopSupport() (string, string) {
+	desktop := linuxDesktop()
+	var scope string
+	switch desktop {
+	case "gnome":
+		scope = "GNOME 桌面系统代理"
+	case "kde5", "kde6":
+		scope = "KDE Plasma " + strings.TrimPrefix(desktop, "kde") + " 桌面代理"
+	default:
+		return "", "请在 GNOME、Ubuntu 或 Unity 桌面安装 gsettings，或在 KDE Plasma 安装匹配的 kreadconfig 和 kwriteconfig 5/6。其他桌面可手动设置终端代理。"
+	}
+	// Planning reads only local desktop settings. The placeholder address
+	// never reaches a socket or a write operation.
+	if _, err := (&nativeProxy{}).plan(proxyRequest{Address: "192.168.1.1:7890", System: true}); err != nil {
+		return scope, err.Error()
+	}
+	return scope, ""
+}
+
 const (
 	linuxEnvKey    = "environment.d"
 	linuxEnvHeader = "# Linzhuo relay - temporary\n"
@@ -149,14 +168,14 @@ func (*nativeProxy) plan(r proxyRequest) ([]proxyEntry, error) {
 		if strings.HasPrefix(desktop, "kde") {
 			help, err := proxyCommand(nil, "kwriteconfig"+strings.TrimPrefix(desktop, "kde"), "--help")
 			if err != nil || !strings.Contains(help, "--delete") {
-				return nil, errProxyUnsupported
+				return nil, errors.New("当前 KDE 工具不支持安全删除配置，无法保证断开后还原。请检查 kwriteconfig 版本")
 			}
 		}
 		for i, e := range entries {
 			if strings.HasPrefix(e.Key, "gnome:") {
 				schema, key := gnomeProxyKey(strings.TrimPrefix(e.Key, "gnome:"))
 				if writable, err := proxyCommand(nil, "gsettings", "writable", schema, key); err != nil || writable != "true" {
-					return nil, errProxyUnsupported
+					return nil, errors.New("GNOME 代理设置不可写，请检查当前用户的桌面会话及管理策略")
 				}
 				// Keep an unset schema value unset when its inherited default
 				// already matches what we need.

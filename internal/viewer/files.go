@@ -3,7 +3,6 @@ package viewer
 import (
 	"errors"
 	"net/http"
-	"time"
 
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
@@ -16,8 +15,13 @@ const (
 )
 
 func uploadFile(w http.ResponseWriter, r *http.Request) {
-	if r.ContentLength <= 0 || r.ContentLength > transfer.MaxFileBytes {
-		signaling.Error(w, http.StatusRequestEntityTooLarge, "请选择不超过 512 MiB 的非空文件")
+	stream := r.Header.Get(transfer.StreamHeader) == "1"
+	if r.ContentLength < 0 || r.ContentLength > transfer.MaxStreamBytes {
+		signaling.Error(w, http.StatusBadRequest, "无法确定文件大小")
+		return
+	}
+	if !stream && (r.ContentLength == 0 || r.ContentLength > transfer.MaxFileBytes) {
+		signaling.Error(w, http.StatusRequestEntityTooLarge, "旧版被控端仅支持不超过 512 MiB 的非空文件")
 		return
 	}
 	name, session := r.Header.Get(transfer.NameHeader), r.Header.Get(transfer.SessionHeader)
@@ -30,24 +34,30 @@ func uploadFile(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	deadline := time.Now().Add(transfer.Timeout)
-	controller := http.NewResponseController(w)
-	if controller.SetReadDeadline(deadline) != nil || controller.SetWriteDeadline(deadline) != nil {
+	ctx, track, stop, err := transfer.HTTPStream(r.Context(), w)
+	if err != nil {
 		signaling.Error(w, http.StatusServiceUnavailable, "无法建立文件传输，请重新连接")
 		return
 	}
-	body := http.MaxBytesReader(w, r.Body, transfer.MaxFileBytes)
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, "https://"+invite.Authority()+transfer.UploadPath, body)
+	defer stop()
+	body := track(r.Body)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+invite.Authority()+transfer.UploadPath, body)
 	if err != nil {
 		signaling.Error(w, http.StatusBadRequest, "被控端地址无效")
 		return
 	}
 	request.ContentLength = r.ContentLength
+	if r.ContentLength == 0 {
+		request.Body = http.NoBody
+	}
+	if stream {
+		request.Header.Set(transfer.StreamHeader, "1")
+	}
 	request.Header.Set("Authorization", "Bearer "+invite.Token)
 	request.Header.Set("Content-Type", fileContentType)
 	request.Header.Set(transfer.SessionHeader, session)
 	request.Header.Set(transfer.NameHeader, name)
-	response, err := peerClient(invite, transfer.Timeout).Do(request)
+	response, err := peerClient(invite, 0).Do(request)
 	if err != nil {
 		if errors.Is(err, pairing.ErrFingerprint) {
 			signaling.Error(w, http.StatusBadGateway, pairing.ErrFingerprint.Error())

@@ -192,7 +192,7 @@ func ReadConsole(version, build string) (*ConsoleReport, bool) {
 			continue
 		}
 		name := strings.ToLower(windows.UTF16ToString(p.ExeFile[:]))
-		if name != "linzhuo.exe" && name != "linzhuo.exe.old" && name != "dwm.exe" {
+		if imageState(name) == "unknown-image" && name != "dwm.exe" {
 			continue
 		}
 		var sid uint32
@@ -283,7 +283,11 @@ func consoleCandidate(pid uint32) ConsoleReport {
 }
 
 func imageState(file string) string {
-	switch strings.ToLower(filepath.Base(file)) {
+	name := strings.ToLower(filepath.Base(file))
+	if strings.HasPrefix(name, "linzhuo.exe.old-.linzhuo-replace-") && strings.HasSuffix(name, ".tmp") {
+		return "replaced"
+	}
+	switch name {
 	case "linzhuo.exe.old":
 		return "replaced"
 	case "linzhuo.exe":

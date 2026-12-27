@@ -240,8 +240,8 @@ func (s *session) handleClipboard(channel *webrtc.DataChannel, device clipboardD
 		if asyncDev, ok := device.(asyncCopyDevice); ok {
 			_, hasFiles := device.(fileClipboardDevice)
 			_, hasImages := device.(imageClipboardDevice)
-			allowFiles := hasFiles && s.host != nil && s.host.options.approvals
-			allowImages := hasImages && s.host != nil && s.host.options.approvals
+			allowFiles := hasFiles && s.host != nil && s.host.options.approvals && s.host.allowFiles()
+			allowImages := hasImages && s.host != nil && s.host.options.approvals && s.host.allowFiles()
 			s.startAsyncClipboardCopy(channel, asyncDev, allowFiles, allowImages, clipboardOptions(raw), header.ID)
 			return true
 		}
@@ -523,8 +523,8 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 	fileDev, hasFiles := device.(fileClipboardDevice)
 	imgDev, hasImages := device.(imageClipboardDevice)
 	seqDev, hasSeq := device.(seqClipboardDevice)
-	allowFiles := hasFiles && s.host != nil && s.host.options.approvals
-	allowImages := hasImages && s.host != nil && s.host.options.approvals
+	allowFiles := hasFiles && s.host != nil && s.host.options.approvals && s.host.allowFiles()
+	allowImages := hasImages && s.host != nil && s.host.options.approvals && s.host.allowFiles()
 
 	switch action {
 	case "clipboard-check-anchor":
@@ -692,12 +692,12 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			return
 		}
 		var (
-			seq      uint64
-			pText    string
-			pFiles   []string
-			pImage   []byte
-			changed  bool
-			pErr     error
+			seq     uint64
+			pText   string
+			pFiles  []string
+			pImage  []byte
+			changed bool
+			pErr    error
 		)
 		if allowImages && request.Images {
 			if imgProbe, ok := device.(probeImageClipboardDevice); ok {

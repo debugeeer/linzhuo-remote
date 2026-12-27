@@ -20,30 +20,33 @@ import (
 const downloadPageURL = "https://lz.zj-ai.cn/"
 
 type desktopUpdater struct {
-	ctx         context.Context
-	cancel      context.CancelFunc
-	client      *update.Client
-	host        *host.Desktop
-	key         string
-	quitFn      func()
-	mu          sync.Mutex
-	downloads   sync.WaitGroup
-	status      host.UpdateStatus
-	release     *update.Release
-	stage       *update.Stage
-	autoInstall bool
+	ctx           context.Context
+	cancel        context.CancelFunc
+	client        *update.Client
+	host          *host.Desktop
+	key           string
+	quitFn        func()
+	saveSessions  func()
+	sessionsSaved chan bool
+	mu            sync.Mutex
+	downloads     sync.WaitGroup
+	status        host.UpdateStatus
+	release       *update.Release
+	stage         *update.Stage
+	autoInstall   bool
 }
 
 func newDesktopUpdater(ctx context.Context, desktopKey string, desktopHost *host.Desktop, quitFn func()) *desktopUpdater {
 	ctx, cancel := context.WithCancel(ctx)
 	channel := update.LoadChannel()
 	updater := &desktopUpdater{
-		ctx:    ctx,
-		cancel: cancel,
-		host:   desktopHost,
-		key:    desktopKey,
-		quitFn: quitFn,
-		status: host.UpdateStatus{State: "unconfigured", Channel: channel, CurrentVersion: update.BuildVersion},
+		ctx:           ctx,
+		cancel:        cancel,
+		host:          desktopHost,
+		key:           desktopKey,
+		quitFn:        quitFn,
+		sessionsSaved: make(chan bool, 1),
+		status:        host.UpdateStatus{State: "unconfigured", Channel: channel, CurrentVersion: update.BuildVersion},
 	}
 	if client, err := update.NewClientForChannel(channel); err == nil {
 		updater.client = client
@@ -96,6 +99,19 @@ func (u *desktopUpdater) TriggerRemoteUpdate(install bool) (host.UpdateStatus, e
 func (u *desktopUpdater) action(action, capability string) (host.UpdateStatus, error) {
 	if subtle.ConstantTimeCompare([]byte(u.key), []byte(capability)) != 1 {
 		return host.UpdateStatus{}, errors.New("请在当前邻桌窗口检查更新")
+	}
+	// The installer must have started before the view may acknowledge.
+	if action == "sessions-saved" || action == "sessions-failed" {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if u.status.State != "installing" || u.stage != nil {
+			return host.UpdateStatus{}, errors.New("未开始更新交接")
+		}
+		select {
+		case u.sessionsSaved <- action == "sessions-saved":
+		default:
+		}
+		return host.UpdateStatus{}, nil
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -360,6 +376,20 @@ func (u *desktopUpdater) restart(grace time.Duration) {
 	}
 	u.mu.Lock()
 	ver := u.status.Version
+	if u.ctx.Err() != nil || u.stage == nil {
+		u.mu.Unlock()
+		return
+	}
+	if err := u.stage.Start(); err != nil {
+		u.autoInstall = false
+		u.status.AutoInstall = false
+		u.status.State, u.status.Message = "ready", strings.TrimSpace(err.Error())+"。你也可以打开安装包位置手动替换。"
+		u.status.CanReveal = true
+		u.mu.Unlock()
+		return
+	}
+	log.Printf("[update] 已启动 macOS v%s 自动更新，邻桌即将退出并重启", ver)
+	u.stage = nil
 	u.mu.Unlock()
 	if u.host != nil {
 		u.host.NotifyUpdating(ver)
@@ -369,20 +399,20 @@ func (u *desktopUpdater) restart(grace time.Duration) {
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.ctx.Err() != nil || u.stage == nil {
-		return
+	// Start() succeeded. Save before the native application exits.
+	if u.saveSessions != nil {
+		u.saveSessions()
+		select {
+		case ok := <-u.sessionsSaved:
+			if !ok {
+				log.Printf("[update] 无法保存自动重连记录，更新后需手动重连")
+			}
+		case <-time.After(2 * time.Second):
+			log.Printf("[update] 未收到主控会话保存回执，更新后请核对连接")
+		case <-u.ctx.Done():
+			return
+		}
 	}
-	if err := u.stage.Start(); err != nil {
-		u.autoInstall = false
-		u.status.AutoInstall = false
-		u.status.State, u.status.Message = "ready", strings.TrimSpace(err.Error())+"。你也可以打开安装包位置手动替换。"
-		u.status.CanReveal = true
-		return
-	}
-	log.Printf("[update] 已启动 macOS v%s 自动更新，邻桌即将退出并重启", ver)
-	u.stage = nil
 	if u.quitFn != nil {
 		u.quitFn()
 	}

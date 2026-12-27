@@ -22,6 +22,13 @@ func TestRelayDesktopGuard(t *testing.T) {
 			want                    int
 		}{
 			{"config", origin, "", `{"mode":"off"}`, 403},
+			{"favorites", origin, "", `{"action":"add"}`, 403},
+			{"favorites", "https://example.invalid", "test", `{"action":"add"}`, 403},
+			{"favorites", origin, "test", `{"action":"add","host":"192.168.1.5"}`, 400},
+			{"favorites", origin, "test", `{"action":"switch"}`, 400},
+			{"favorites", origin, "test", `{"action":"add"}`, 409},
+			{"config", origin, "test", `{"mode":"off","replace":"192.168.1.6:7890"}`, 400},
+			{"config", origin, "test", `{"mode":"off","favoriteId":"stale"}`, 400},
 			{"config", "https://example.invalid", "test", `{"mode":"exit"}`, 403},
 			{"config", origin, "test", `{"mode":"unexpected"}`, 400},
 			{"config", origin, "test", `{"mode":"exit","network":"` + strings.Repeat("a", 64) + `","upstream":"http://127.0.0.1:7890"}`, 400},

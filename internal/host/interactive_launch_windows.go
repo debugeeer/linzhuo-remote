@@ -182,7 +182,13 @@ func exchangeDesktopGrant(ctx context.Context, cmd *exec.Cmd, local, peer netip.
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(stdin, local, peer); err != nil {
+	// Only forward the file denial. Never pass the service token or its policy
+	// file to a non-elevated user process. Older workers reject extra fields.
+	arguments := []any{local, peer}
+	if deny, _ := ctx.Value(interactiveDenyFilesKey{}).(bool); deny {
+		arguments = append(arguments, "deny-files")
+	}
+	if _, err := fmt.Fprintln(stdin, arguments...); err != nil {
 		_ = stdin.Close()
 		_ = cmd.Wait()
 		return err

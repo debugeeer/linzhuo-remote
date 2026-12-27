@@ -153,7 +153,16 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusForbidden, "此设备需要机主提供的配对链接")
 		return
 	}
-	needsConfirm := h.options.confirmRequests || !directLAN
+	policy := h.options.policy.read()
+	if h.options.serviceMode && policy.Mode != "lan" {
+		if policy.Mode == "known" {
+			signaling.Error(w, http.StatusForbidden, "此设备需要机主提供的配对链接")
+			return
+		}
+		h.requestInteractive(w, r, local, source)
+		return
+	}
+	needsConfirm := h.options.confirmRequests || !directLAN || policy.Mode != "lan"
 	peerLink := ""
 	if !directLAN {
 		peerLink = string(netinfo.PeerLink(local.Addr(), source))
@@ -171,6 +180,11 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 	requestID := rand.Text()
 
 	h.mu.Lock()
+	if h.options.policy.read().Mode != policy.Mode {
+		h.mu.Unlock()
+		signaling.Error(w, http.StatusConflict, "被控权限已更新，请重试")
+		return
+	}
 	if h.ctx.Err() != nil {
 		h.mu.Unlock()
 		signaling.Error(w, http.StatusServiceUnavailable, "对方设备已停止接受连接")
@@ -193,7 +207,7 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 			signaling.Error(w, http.StatusConflict, "对方设备正在处理另一项连接")
 			return
 		}
-		if h.options.remembered != "" {
+		if h.options.remembered != "" && policy.Mode != "strict" {
 			fingerprint = requestDeviceFingerprint(r)
 		}
 	}

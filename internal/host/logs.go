@@ -25,6 +25,11 @@ import (
 )
 
 func (h *host) logsRequest(w http.ResponseWriter, r *http.Request) (netip.Addr, bool) {
+	policy := h.options.policy.read()
+	if policy.DenyLogs {
+		signaling.Error(w, http.StatusForbidden, "机主已关闭此项管理权限")
+		return netip.Addr{}, false
+	}
 	source, ok := localRequester(w, r)
 	if !ok {
 		return netip.Addr{}, false
@@ -32,10 +37,10 @@ func (h *host) logsRequest(w http.ResponseWriter, r *http.Request) (netip.Addr, 
 	if tokenEqual(bearer(r), h.invite.Token) {
 		return source, true
 	}
-	if h.options.remembered != "" && h.options.remembered.contains(requestDeviceFingerprint(r)) {
+	if policy.Mode != "strict" && h.options.remembered != "" && h.options.remembered.contains(requestDeviceFingerprint(r)) {
 		return source, true
 	}
-	if h.options.approvals && (!h.options.requireInvite || h.options.serviceMode) && !h.options.confirmRequests && !h.options.restrictedHost {
+	if policy.Mode == "lan" && h.options.approvals && (!h.options.requireInvite || h.options.serviceMode) && !h.options.confirmRequests && !h.options.restrictedHost {
 		local := requestLocalAddress(r)
 		if !local.IsValid() {
 			local = h.invite.Address
@@ -368,7 +373,7 @@ func (d *Desktop) CollectLogs(ctx context.Context, target, mode string, linesLim
 	needle := strings.ToLower(target)
 	for _, peer := range d.syncUpdatePeers() {
 		if strings.EqualFold(target, "all") || strings.EqualFold(peer.ID, target) ||
-			strings.Contains(strings.ToLower(peer.Name), needle) || strings.Contains(strings.ToLower(peer.Address), needle) {
+			(!validDeviceFingerprint(needle) && (strings.Contains(strings.ToLower(peer.Name), needle) || strings.Contains(strings.ToLower(peer.Address), needle))) {
 			selected = append(selected, peer)
 		}
 	}

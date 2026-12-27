@@ -1,13 +1,35 @@
 import { timeoutSignal } from "./compat.js";
 
+// Packaged phone shells supply the platform after their module starts.
+// Keep this optional panel independent of the remote-control startup path.
+if (typeof document !== "undefined") {
+  document.addEventListener("DOMContentLoaded", () => {
+    const platform = document.body.dataset.platform;
+    if (!["android", "ios", "harmony"].includes(platform)) return;
+    void import("./mobile-relay.js").then(({ initializeMobileRelay }) => initializeMobileRelay(platform))
+      .catch(() => console.warn("无法载入 Wi-Fi 代理指引"));
+  }, { once: true });
+}
+
 const element = name => document.getElementById("relay-" + name);
-const validIP = text => {
+export const validIP = text => {
   const parts = text.split(".");
   if (parts.length !== 4 || !parts.every(n => /^(0|[1-9]\d{0,2})$/.test(n) && Number(n) <= 255)) return false;
   const [first, second] = parts.map(Number);
   return first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
 };
 const validPort = text => /^\d{1,5}$/.test(text) && Number(text) > 0 && Number(text) <= 65535;
+export const proxyPort = value => validPort(value) && (Number(value) < 48731 || Number(value) > 48735);
+
+// Shell input must never contain a host name, description, or port string
+// supplied by discovery. Only use validated numeric addresses and ports.
+export function temporaryProxyCommand(ip, port) {
+  if (!validIP(ip) || !proxyPort(port)) return "";
+  const proxy = "http://" + ip + ":" + Number(port);
+  const bypass = "localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,.local";
+  return "env http_proxy=" + proxy + " https_proxy=" + proxy + " HTTP_PROXY=" + proxy +
+    " HTTPS_PROXY=" + proxy + " NO_PROXY=" + bypass + " no_proxy=" + bypass + ' "$SHELL"';
+}
 
 function show(node, text) {
   if (node.textContent !== text) node.textContent = text;
@@ -15,13 +37,14 @@ function show(node, text) {
 }
 
 // The advertised port belongs to remote control. It is never a proxy port.
-function hosts(devices) {
+export function hosts(devices) {
   const result = new Map();
   for (const d of devices || []) {
-    const ip = (d.address || "").split(":")[0];
+    const [ip, controlPort] = (d.address || "").split(":");
     if (!validIP(ip)) continue;
     const key = (d.id || "") + "@" + ip;
-    result.set(key, { id: d.id || "", ip, label: d.name ? d.name + " · " + ip : ip });
+    const announced = proxyPort(d.proxyPort) && Number(d.proxyPort) !== Number(controlPort) ? Number(d.proxyPort) : 0;
+    result.set(key, { id: d.id || "", ip, announced, label: d.name ? d.name + " · " + ip : ip });
   }
   return result;
 }
@@ -50,6 +73,10 @@ export function createRelayControls(hostRequest) {
   const env = element("env");
   const win = element("win");
   const wait = element("wait");
+  const save = element("save");
+  const favoriteName = element("favorite-name");
+  const change = element("change");
+  const back = element("back");
   let current;
   let peers = new Map();
   let pending = null;
@@ -59,6 +86,8 @@ export function createRelayControls(hostRequest) {
   let revision = 0;
   let nextPoll = 0;
   let customPort = false;
+  let switching = false;
+  let requestedPeer = null;
   panel.hidden = false;
 
   function message(text, error = false) {
@@ -70,6 +99,10 @@ export function createRelayControls(hostRequest) {
     const ip = host.value.trim();
     if (ip && current.config.host === ip && validPort(current.config.port)) {
       return { value: current.config.port, note: "已填入上次使用的端口。" };
+    }
+    const peer = peers.get(device.value);
+    if (peer?.ip === ip && peer.announced) {
+      return { value: peer.announced, note: "主机声明的代理端口。请先核对并检查连接。" };
     }
     if (ip && current.detectedHost === ip && validPort(current.detectedPort)) {
       return { value: current.detectedPort, note: "已从本机系统代理读取端口。" };
@@ -83,6 +116,85 @@ export function createRelayControls(hostRequest) {
 
   function target() {
     return { host: host.value.trim(), port: Number(port.value), deviceId: peers.get(device.value)?.id || "" };
+  }
+
+  function selectDevice(peer) {
+    if (busy || pending) {
+      message("请先完成正在进行的出口操作。", true);
+      return;
+    }
+    requestedPeer = peer;
+    visible = true;
+    void refresh(true);
+  }
+
+  function choosePeer(peer) {
+    const ip = (peer.address || "").split(":")[0];
+    const key = (peer.id || "") + "@" + ip;
+    if (!peers.has(key) || current.paused) {
+      message(current.paused ? "请先断开暂停的网络出口。" : "所选设备不在当前局域网或地址已变化，请重新选择。", true);
+      return;
+    }
+    switching = current.config.mode === "client";
+    device.value = key;
+    host.value = ip;
+    customPort = false;
+    port.value = suggestPort().value;
+    controls();
+    port.focus();
+    message("已填入所选设备。请核对代理端口，检查连接后再切换。");
+  }
+
+  function renderFavorites(active) {
+    const rows = current?.favorites || [];
+    const disabled = busy || Boolean(pending);
+    const same = row => active && row.host === current.config.host && row.port === current.config.port &&
+      row.network === current.config.network && (row.deviceId || "") === (current.config.deviceId || "");
+    const selected = rows.find(same);
+    show(element("favorite-error"), current?.favoriteError || "");
+    element("favorite-add").hidden = !active || switching || Boolean(pending) || current.paused ||
+      !current.online || current.verification !== "ok" || Boolean(current.favoriteError);
+    favoriteName.disabled = save.disabled = disabled;
+    favoriteName.placeholder = selected?.name || "出口名称（可选）";
+    save.textContent = selected ? "更新收藏名称" : "收藏当前出口";
+    save.disabled = disabled || Boolean(selected && !favoriteName.value.trim());
+    element("favorites").hidden = !rows.length || Boolean(pending);
+    const list = element("list");
+    const blocked = Boolean(current?.paused || current?.unsupportedReason || current?.reconnectPending);
+    const stamp = JSON.stringify([rows, selected?.id, disabled, blocked, current?.endpoint]);
+    if (list.dataset.rows === stamp) return;
+    list.dataset.rows = stamp;
+    list.replaceChildren();
+    rows.forEach((row, i) => {
+      const line = document.createElement("div");
+      line.className = "relay-row";
+      const label = document.createElement("span");
+      const address = row.host + ":" + row.port;
+      label.textContent = (i + 1) + ". " + (row.name ? row.name + " · " : "") + address +
+        (row.unavailable ? " · " + row.unavailable : "");
+      line.append(label);
+      const button = (title, unavailable, callback) => {
+        const node = document.createElement("button");
+        node.type = "button";
+        node.className = "btn-subtle btn-xs";
+        node.textContent = title;
+        node.setAttribute("aria-label", title + " " + (row.name || address));
+        node.disabled = disabled || unavailable;
+        node.addEventListener("click", callback);
+        line.append(node);
+      };
+      button(same(row) ? "当前出口" : "切换", blocked || Boolean(row.unavailable) || current.endpoint === address, () => {
+        connect({
+          mode: "client", system: true, favoriteId: row.id, host: row.host, port: row.port,
+          deviceId: row.deviceId || "", environment: env.checked, winHTTP: !win.disabled && win.checked, wait: wait.checked,
+        });
+      });
+      const edit = name => void action("favorites", { action: name, id: row.id });
+      button("上移", i === 0, () => edit("up"));
+      button("下移", i === rows.length - 1, () => edit("down"));
+      button("移除", false, () => edit("remove"));
+      list.append(line);
+    });
   }
 
   function canRestore() {
@@ -168,30 +280,41 @@ export function createRelayControls(hostRequest) {
     const suggested = !customPort && current ? suggestPort() : null;
     show(hint, issue || (suggested?.value === Number(port.value) ? suggested.note : ""));
     for (const button of presets) button.setAttribute("aria-pressed", String(button.dataset.port === port.value));
-    form.disabled = busy || Boolean(pending) || !current || active;
-    form.hidden = !current || active || Boolean(pending);
+    form.disabled = busy || Boolean(pending) || !current || (active && !switching);
+    form.hidden = !current || (active && !switching) || Boolean(pending);
+    back.hidden = !switching;
+    change.hidden = !active || switching || Boolean(pending) || current.paused;
+    change.disabled = busy;
     conflict.hidden = !pending;
     temporary.hidden = !pending?.adoption;
     show(element("reconnecting"), reconnecting ?
       "正在等待重连上次的代理。取消后，下次手动连接才会重新启用自动重连。" : "");
     const showActive = active && !pending;
     element("active").hidden = !showActive;
-    verify.hidden = !showActive || current.platform !== "windows" || Boolean(current.canReclaim);
+    verify.hidden = !showActive || current.paused || current.suspended;
     element("verify-note").hidden = verify.hidden;
     reclaim.hidden = !showActive || !current.canReclaim;
     verify.disabled = reclaim.disabled = busy;
     stop.hidden = Boolean(pending) || (!active && !current?.error && !reconnecting);
-    element("no-network").hidden = !noNetwork;
-    start.disabled = test.disabled = Boolean(noNetwork || stale || badIP || badPort);
+    show(element("no-network"), noNetwork && current ? current.networkReason || "暂未识别到可用局域网。" : "");
+    test.disabled = Boolean(noNetwork || stale || badIP || badPort);
+    start.disabled = test.disabled || Boolean(current?.unsupportedReason) ||
+      (active && current.endpoint === host.value.trim() + ":" + Number(port.value));
+    const command = current && !pending && current.platform !== "windows" && !test.disabled &&
+      (!active || switching || (current.online && !current.paused))
+      ? temporaryProxyCommand(host.value.trim(), port.value) : "";
+    element("terminal").hidden = !command;
+    if (element("command").value !== command) element("command").value = command;
+    renderFavorites(active);
     stop.disabled = busy;
     element("refresh").disabled = busy;
     maintenance(active);
     element("auto-note").hidden = !auto.checked;
     const scopes = [env.checked && "环境变量", !win.disabled && win.checked && "当前用户 WinHTTP"].filter(Boolean);
-    element("advanced").querySelector("summary").textContent = current?.platform === "windows" && scopes.length
+    element("advanced").querySelector("summary").textContent = scopes.length
       ? "高级设置 · 同步" + scopes.join("、") : "高级设置";
     show(element("scope"), env.checked ? (current?.platform === "linux"
-      ? "环境变量写入 environment.d，适用于之后启动的用户服务。"
+      ? "写入 environment.d，供读取此配置的用户服务使用，可能需要重新登录。已打开的终端不受影响。"
       : "合并 NO_PROXY，保留已有例外。已打开的终端可能需要重新启动。") : "");
     show(element("fallback"), wait.checked ? "代理离线时请求可能失败。" :
       "离线时恢复原设置，流量可能直连。代理恢复后自动重连。");
@@ -218,7 +341,12 @@ export function createRelayControls(hostRequest) {
     const when = data.verifiedAt > 0 ? new Date(data.verifiedAt).toLocaleString() + " · " : "";
     result.dataset.error = String(failed);
     show(result, failed ? when + (data.verificationError || "出口验证失败，请检查系统代理。") :
-      passed ? when + "系统代理与 HTTPS 连接验证通过。" : "");
+      passed ? when + "系统代理与 HTTPS 验证通过" + (data.latencyMs ? " · " + data.latencyMs + " ms" : "") : "");
+    const time = data.portCheckedAt ? new Date(data.portCheckedAt).toLocaleTimeString() : "";
+    const health = data.suspended ? "已恢复原代理，等待 HTTPS 验证通过。" :
+      data.portFailures ? "连续 " + data.portFailures + " 次端口检查失败。" :
+      data.online ? "代理端口可达。定期检查仅连接主机端口。" : "";
+    show(element("health"), health && !data.paused ? time + " · " + health : "");
   }
 
   function confirmationChanged(active) {
@@ -228,7 +356,10 @@ export function createRelayControls(hostRequest) {
       const request = ["follow","unfollow"].includes(payload.action) ? followAction(payload.action === "unfollow") : machineAction();
       return request?.action !== payload.action || request.endpoint !== payload.endpoint;
     }
-    if (active && !current.canReclaim) return true;
+    if (payload.replace) {
+      if (!active || current.paused || current.endpoint !== payload.replace) return true;
+    } else if (active && !current.canReclaim) return true;
+    if (payload.favoriteId && !current.favorites?.some(row => row.id === payload.favoriteId && !row.unavailable)) return true;
     return payload.deviceId && [...peers.values()].some(peer =>
       (peer.id === payload.deviceId) !== (peer.ip === payload.host));
   }
@@ -237,7 +368,12 @@ export function createRelayControls(hostRequest) {
     if (!["off", "client"].includes(data?.config?.mode)) throw new Error("无法确认网络出口状态，请检查邻桌版本。");
     const { config, platform, online, endpoint } = data;
     const active = config.mode === "client";
-    const reset = !current || active || current.config.mode !== config.mode;
+    const changed = current?.endpoint !== data.endpoint || current?.config.mode !== config.mode;
+    if (changed || data.paused) {
+      switching = false;
+      favoriteName.value = "";
+    }
+    const reset = !current || changed || (active && !switching);
     const windows = platform === "windows";
     current = data;
     let selection = device.value;
@@ -247,11 +383,16 @@ export function createRelayControls(hostRequest) {
       customPort = false;
       port.value = suggestPort().value;
       win.checked = windows && Boolean(config.winHTTP);
-      auto.checked = windows && Boolean(config.autoReconnect);
+      auto.checked = Boolean(config.autoReconnect);
       env.checked = platform !== "darwin" && Boolean(config.environment);
       wait.checked = Boolean(config.wait);
     }
     updateHosts(selection);
+    if (requestedPeer) {
+      const request = requestedPeer;
+      requestedPeer = null;
+      choosePeer(request);
+    }
     // Reclaim first releases the previous settings. A confirmation then
     // belongs to the requested address, not to the preferences returned by /status.
     if (pending && confirmationChanged(active)) {
@@ -260,13 +401,15 @@ export function createRelayControls(hostRequest) {
     }
     element("env-row").hidden = platform !== "windows" && platform !== "linux";
     element("win-row").hidden = !windows;
-    element("auto-row").hidden = !windows;
+    element("auto-row").hidden = false;
+    show(element("desktop"), data.desktopScope || "");
+    show(element("unsupported"), data.unsupportedReason || "");
     win.disabled = !windows || data.winHTTPAvailable !== true;
     const reason = data.winHTTPReason || "当前系统不支持用户级 WinHTTP 同步。";
     show(element("win-note"), !windows ? "" : win.disabled ?
       reason + " 连接后可单独授权机器级联动。" : "仅影响当前用户。连接后可单独授权机器级联动。");
     const badge = element("state");
-    const warning = data.paused || data.canReclaim || data.verification === "failed";
+    const warning = data.paused || data.canReclaim || data.verification === "failed" || (online && data.portFailures > 0);
     badge.dataset.tone = data.error || (active && (!online || warning)) ? "warn" : active ? "ok" : "";
     show(badge, data.reconnectPending ? "等待重连" : !active ? (data.error ? "需检查" : "未切换") :
       warning ? "需检查" : online ? "已接入" : "代理离线");
@@ -279,7 +422,7 @@ export function createRelayControls(hostRequest) {
     stop.textContent = data.reconnectPending ? "取消自动重连" : !active ? "重试还原" :
       existing || data.canReclaim ? "断开" : adopted ? "断开并移除同址代理" : "断开并恢复原设置";
     if (active) {
-      const peer = peers.get(selection);
+      const peer = peers.get(config.deviceId + "@" + config.host);
       show(element("peer"), peer ? peer.label + ":" + config.port : endpoint || config.host + ":" + config.port);
       const policy = config.wait ? "代理离线时等待重连。" : "代理离线时恢复原设置，流量可能直连。";
       const source = existing ? "已沿用原有系统代理，断开后保留原设置。" :
@@ -293,7 +436,7 @@ export function createRelayControls(hostRequest) {
         config.autoReconnect && "登录后自动重连",
         data.machineFollow === "active" && "机器级 WinHTTP 联动",
       ].filter(Boolean);
-      show(element("enabled"), windows && !data.paused && online && enabled.length ? "已启用 " + enabled.join("、") : "");
+      show(element("enabled"), !data.paused && online && enabled.length ? "已启用 " + enabled.join("、") : "");
       renderVerification(data);
     } else {
       show(element("verification"), "");
@@ -314,10 +457,13 @@ export function createRelayControls(hostRequest) {
       conflict.hidden = true;
       show(element("apps"), "");
       show(element("verification"), "");
+      show(element("health"), "");
       show(element("policy"), "");
       show(element("enabled"), "");
       show(element("reconnecting"), "");
       element("maintenance").hidden = true;
+      element("favorites").hidden = element("favorite-add").hidden = element("terminal").hidden = true;
+      change.disabled = true;
       verify.disabled = reclaim.disabled = true;
       show(element("error"), error.message || "读取网络出口状态失败。");
       show(element("state"), "状态未知");
@@ -354,19 +500,23 @@ export function createRelayControls(hostRequest) {
     const progress = {
       test: "正在检查代理连接…",
       verify: "正在核对系统代理并验证 HTTPS…",
+      favorites: "正在保存收藏…",
       config: payload.mode === "off" ? "正在断开…" : "正在验证并切换代理…",
       machine: "请在系统提示中确认管理员权限…",
       "restore-backup": "正在恢复接管前的配置…",
     };
     message(progress[path]);
     try {
-      const timeout = path === "machine" ? 120000 : probing ? 15000 : 60000;
+      const timeout = path === "machine" || path === "config" ? 120000 : probing ? 15000 : 60000;
       const result = await hostRequest("relay/" + path, payload, timeoutSignal(timeout));
       if (probing) {
         message(result.endpoint + " 已通过 HTTPS 验证，用时 " + result.latencyMs + " ms。系统代理未更改。");
       } else {
         render(result);
-        if (path === "machine" && ["follow","unfollow"].includes(payload.action)) {
+        if (path === "favorites") {
+          favoriteName.value = "";
+          message(payload.action === "remove" ? "已移除收藏，当前连接和重连授权不变。" : "已更新出口收藏。");
+        } else if (path === "machine" && ["follow","unfollow"].includes(payload.action)) {
           message(payload.action === "unfollow" ? "已解除全机联动，请核对机器级代理。" :
             result.machineFollow === "active" ? "已备份并接管机器级 WinHTTP。" : "请核对机器级联动状态。");
         } else if (path === "machine") {
@@ -385,7 +535,7 @@ export function createRelayControls(hostRequest) {
       }
     } catch (error) {
       if (payload.mode === "client" && error.confirmation && visible) {
-        const { reclaim: _reclaim, ...request } = payload;
+        const { reclaim: _reclaim, replace: _previous, ...request } = payload;
         const adoption = error.adoption === true && request.adopt === true;
         const address = payload.host + ":" + payload.port;
         const note = adoption ? " 备份并接管 " + address +
@@ -432,15 +582,48 @@ export function createRelayControls(hostRequest) {
     });
   }
   function connect(config) {
-    if (current.platform === "windows") {
-      config.adopt = true;
-      config.autoReconnect = auto.checked;
+    if (current.platform === "windows") config.adopt = true;
+    config.autoReconnect = auto.checked;
+    if (!config.reclaim && current.config.mode === "client") {
+      config.replace = current.endpoint;
+      const address = config.host + ":" + config.port;
+      ask("config", config, "确认从 " + current.endpoint + " 切换至 " + address +
+        "？先验证新出口，再断开当前连接。切换期间可能短暂使用原代理或直连。" +
+        (config.autoReconnect ? "下次启动将尝试重连新出口。" : ""), "确认切换");
+      return;
     }
     void action("config", config);
   }
   start.addEventListener("click", () => connect({
     mode: "client", ...target(), system: true, environment: env.checked, winHTTP: !win.disabled && win.checked, wait: wait.checked,
   }));
+  save.addEventListener("click", () => void action("favorites", {
+    action: "add", endpoint: current.endpoint, name: favoriteName.value.trim(),
+  }));
+  favoriteName.addEventListener("input", controls);
+  change.addEventListener("click", () => {
+    switching = true;
+    message("");
+    controls();
+    device.focus();
+  });
+  back.addEventListener("click", () => {
+    switching = false;
+    message("");
+    render(current);
+    change.focus();
+  });
+  element("copy").addEventListener("click", async () => {
+    const command = element("command");
+    try {
+      await navigator.clipboard.writeText(command.value);
+      message("已复制临时代理命令。");
+    } catch {
+      command.focus();
+      command.select();
+      message("已选中命令，请手动复制。");
+    }
+  });
   test.addEventListener("click", () => void action("test", target()));
   verify.addEventListener("click", () => void action("verify", {}));
   reclaim.addEventListener("click", () => {
@@ -492,11 +675,13 @@ export function createRelayControls(hostRequest) {
   function setVisible(value) {
     visible = value && (!panel.matches("details") || panel.open);
     if (visible) void refresh(true);
-    else if (pending) {
+    else {
+      requestedPeer = null;
+      switching = false;
       pending = null;
       controls();
     }
   }
   if (panel.matches("details")) panel.addEventListener("toggle", () => setVisible(panel.open));
-  return { refresh, setVisible };
+  return { refresh, setVisible, selectDevice };
 }

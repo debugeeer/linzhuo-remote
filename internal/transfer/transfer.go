@@ -17,7 +17,11 @@ import (
 )
 
 const (
-	MaxFileBytes         = 512 << 20
+	MaxFileBytes = 512 << 20
+	// The web UI passes byte counts as JavaScript safe integers. Older peers
+	// use the fixed MaxFileBytes bound until they advertise streaming support.
+	MaxStreamBytes       = 1<<53 - 1
+	StreamHeader         = "X-LanRemote-File-Stream"
 	ClipboardBatchHeader = "X-LanRemote-Clipboard-Batch"
 	NameHeader           = "X-LanRemote-Filename"
 	RelPathHeader        = "X-LanRemote-RelPath"
@@ -69,7 +73,7 @@ func validName(name string) bool {
 // Receive saves body in the Linzhuo subdirectory of downloads. The caller
 // can interrupt an HTTP body read by setting its read deadline on cancellation.
 func Receive(ctx context.Context, downloads string, name string, body io.Reader, size int64) (Result, error) {
-	if !validName(name) || size <= 0 || size > MaxFileBytes {
+	if !validName(name) || size < 0 || size > MaxStreamBytes {
 		return Result{}, errors.New("文件名或大小无效")
 	}
 	if err := ctx.Err(); err != nil {
@@ -91,6 +95,9 @@ func Receive(ctx context.Context, downloads string, name string, body io.Reader,
 		return Result{}, err
 	}
 	defer root.Close()
+	if err := EnsureFreeSpace(filepath.Join(downloads, "Linzhuo"), size); err != nil {
+		return Result{}, err
+	}
 	temp := ".lanremote-" + rand.Text() + ".part"
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {

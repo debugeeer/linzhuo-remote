@@ -18,19 +18,21 @@ import (
 // Only the desktop user owns system proxy changes. Discovery is shared with the
 // existing device list. Switching a proxy never starts or stops remote control.
 type relayRuntime struct {
-	mu           sync.Mutex
-	enabled      atomic.Bool
-	notice       atomic.Pointer[string]
-	client       *netrelay.Manager
-	prefs        netrelay.Config
-	armed        bool
-	pending      *netrelay.Config
-	nextRetry    time.Time
-	retryMessage string
-	cancel       context.CancelFunc
-	closed       bool
-	maintenance  bool
-	follow       netrelay.FollowSignal
+	mu            sync.Mutex
+	enabled       atomic.Bool
+	notice        atomic.Pointer[string]
+	client        *netrelay.Manager
+	prefs         netrelay.Config
+	armed         bool
+	pending       *netrelay.Config
+	nextRetry     time.Time
+	retryMessage  string
+	cancel        context.CancelFunc
+	closed        bool
+	maintenance   bool
+	follow        netrelay.FollowSignal
+	favorites     []netrelay.Favorite
+	favoriteError string
 }
 
 func (r *relayRuntime) updateNotice() {
@@ -46,7 +48,7 @@ func (r *relayRuntime) updateNotice() {
 }
 
 func (r *relayRuntime) stopIfEdited(s *netrelay.Status) {
-	if s.CanReclaim && r.armed {
+	if s.Paused && r.armed {
 		if err := r.disarm(); err != nil {
 			s.Error += "。" + err.Error()
 		}
@@ -79,7 +81,7 @@ func relayPreferences(data []byte) netrelay.Config {
 func (r *relayRuntime) readSelection(data []byte) {
 	r.prefs = relayPreferences(data)
 	var saved savedRelay
-	if runtime.GOOS != "windows" || r.prefs.Host == "" || json.Unmarshal(data, &saved) != nil || saved.OptionsVersion != 1 ||
+	if r.prefs.Host == "" || json.Unmarshal(data, &saved) != nil || saved.OptionsVersion != 1 ||
 		!saved.AutoReconnect || saved.Grant == "" || len(saved.Grant) > 4096 || len(saved.Network) != 64 {
 		return
 	}
@@ -131,6 +133,7 @@ func (d *Desktop) InitRelay() {
 		data, _ = os.ReadFile(path)
 	}
 	r.readSelection(data)
+	r.loadFavorites()
 	r.client = netrelay.NewManager(dir)
 	r.updateNotice()
 	ctx, cancel := context.WithCancel(d.ctx)
@@ -176,20 +179,21 @@ func (d *Desktop) watchRelay(ctx context.Context) {
 				r.updateNotice()
 			} else if !r.closed && r.pending != nil && !time.Now().Before(r.nextRetry) {
 				err := r.client.Start(ctx, *r.pending, d.relayDevices(), netrelay.Networks())
-				var conflict *netrelay.ProxyConflict
 				switch {
 				case err == nil:
 					r.pending, r.retryMessage = nil, ""
-				case errors.Is(err, netrelay.ErrReconnectChanged) || errors.As(err, &conflict) || r.client.Active():
+				case ctx.Err() != nil:
+					// Exiting the desktop does not revoke the saved authorization.
+				case netrelay.RetryStartup(err) && !r.client.Active():
+					r.nextRetry = time.Now().Add(15 * time.Second)
+					r.retryMessage = "正在等待上次使用的局域网和代理主机。"
+				default:
 					r.pending = nil
 					if e := r.disarm(); e != nil {
 						r.retryMessage = e.Error()
 					} else {
-						r.retryMessage = "自动重连已暂停，代理设置有变化，请手动确认。"
+						r.retryMessage = "自动重连已暂停，请手动检查。" + err.Error()
 					}
-				default:
-					r.nextRetry = time.Now().Add(15 * time.Second)
-					r.retryMessage = "正在等待上次使用的局域网和代理主机。"
 				}
 				r.updateNotice()
 			}
@@ -248,7 +252,7 @@ func (d *Desktop) relayStatus(ctx context.Context, c *netrelay.Config, verify bo
 			return netrelay.Status{}, errors.New("仅支持切换本机系统代理")
 		}
 	}
-	nets := netrelay.Networks()
+	nets, networkReason := netrelay.DesktopNetworks()
 	devices := d.relayDevices()
 	if verify {
 		if err := r.client.Verify(ctx, devices, nets); err != nil {
@@ -257,6 +261,11 @@ func (d *Desktop) relayStatus(ctx context.Context, c *netrelay.Config, verify bo
 		}
 	}
 	if c != nil && c.Mode == "client" {
+		if c.FavoriteID != "" {
+			if err := netrelay.BindFavorite(c, r.favorites, devices, nets); err != nil {
+				return netrelay.Status{}, err
+			}
+		}
 		if !r.client.Active() {
 			if err := r.disarm(); err != nil {
 				return netrelay.Status{}, err
@@ -275,14 +284,19 @@ func (d *Desktop) relayStatus(ctx context.Context, c *netrelay.Config, verify bo
 		}
 		if err != nil {
 			restoreErr := r.client.AbortStart()
+			disarmErr := r.disarm()
 			r.updateNotice()
-			return netrelay.Status{}, errors.Join(errors.New("保存出口选择失败"), restoreErr)
+			return netrelay.Status{}, errors.Join(errors.New("保存出口选择失败，请检查当前账户的配置目录权限"), restoreErr, disarmErr)
 		}
 		r.armed = grant != ""
 		saved.Mode, saved.Network = "off", ""
 		r.prefs = saved
 	}
 	s := netrelay.Status{Config: r.prefs, Platform: runtime.GOOS, Networks: nets, Devices: netrelay.LANDevices(devices, nets)}
+	s.NetworkReason = networkReason
+	s.Favorites = netrelay.FavoriteViews(r.favorites, s.Devices, nets)
+	s.FavoriteError = r.favoriteError
+	r.client.FillSupport(&s)
 	r.client.Fill(&s)
 	r.stopIfEdited(&s)
 	s.ReconnectPending = r.pending != nil

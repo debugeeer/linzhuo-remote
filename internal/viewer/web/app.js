@@ -1,7 +1,9 @@
+import { qualityForDevice } from "./device-library.js";
+import { streamHealth } from "./stream-health.js";
 import { hasOwn, timeoutSignal } from "./compat.js";
 import {
   connectionProblem, manualReconnectTarget, offerManualReconnect, pairingEndpoint, pairingFingerprint,
-  reconnectDevice, startRecovery, stopRecovery, waitForIce,
+  reconnectDevice, retryUpdateReconnect, startRecovery, stopRecovery, updateReconnectAttempt, waitForIce,
 } from "./connection-status.js";
 import { displayDeviceName, onAliasesChange } from "./aliases.js";
 import { connectDiscoveredDevice, desktopKey, initializeDesktop, reconnectNearby, rememberOwnerLink, setViewerActive } from "./host.js";
@@ -12,7 +14,7 @@ import {
   performClipboard, readyClipboard,
 } from "./clipboard.js";
 import { attachFiles, updateFiles } from "./files.js";
-import { attachInbox, updateInbox } from "./file-inbox.js";
+import { attachInbox, updateInbox, fileInboxChanged } from "./file-inbox.js";
 import {
   attachAudio, audioError, detachAudio, isMicActive, micError, onAudioStateChange,
   receiveAudio, refreshAudioLabels, retryActiveAudio, toggleVoiceInput, updateAudio, voiceInputEnabled,
@@ -107,6 +109,7 @@ let active = null; // currently visible remote session (null = home device list)
 let pendingReconnects = loadSavedReconnects();
 let lastDiscoveredDevices = [];
 let reconnectRetryTimer = 0;
+let pageClosing = false;
 let viewerShortcuts = loadShortcuts();
 let switchToastTimer = 0;
 let captured = false;
@@ -240,7 +243,7 @@ function loadSavedReconnects() {
     if (list.length === 0) {
       localStorage.removeItem(RECONNECT_KEY);
     }
-    return list.map((item) => ({ ...item, trying: false }));
+    return list.map((item) => ({ ...item, fingerprint: item.fingerprint || item.oldDeviceId, attempt: null }));
   } catch {
     return [];
   }
@@ -251,55 +254,76 @@ function persistPendingReconnects() {
     const now = Date.now();
     const list = pendingReconnects
       .filter((item) => item.expiresAt > now)
-      .map(({ trying: _trying, ...rest }) => rest);
+      .map(({ name, fingerprint, preset, wasActive, expiresAt }) => ({ name, fingerprint, preset, wasActive, expiresAt }));
     if (list.length === 0) {
       localStorage.removeItem(RECONNECT_KEY);
     } else {
       localStorage.setItem(RECONNECT_KEY, JSON.stringify(list));
     }
+    return true;
   } catch {
-    // Ignore storage failures.
+    return pendingReconnects.length === 0;
   }
+}
+
+function forgetReconnect(fingerprint) {
+  const index = pendingReconnects.findIndex(entry => entry.fingerprint === fingerprint);
+  if (index < 0) return;
+  const [entry] = pendingReconnects.splice(index, 1);
+  entry.attempt?.finish("stop");
+  persistPendingReconnects();
 }
 
 function saveSessionsForAutoReconnect() {
   const now = Date.now();
   const expiresAt = now + 180_000;
   for (const session of sessions.values()) {
-    if (!session.fingerprint) continue;
-    const existing = pendingReconnects.find((r) => (r.fingerprint || r.oldDeviceId) === session.fingerprint);
+    if (!session.fingerprint || session.setupStage !== "ready" ||
+        [session.viewerLink, session.hostLink].some(link => link === "vpn" || link === "routed") ||
+        (session.deviceId && session.deviceId !== session.fingerprint)) continue;
+    if (pendingReconnects.some(entry => entry.fingerprint === session.fingerprint)) continue;
     const record = {
       name: session.name,
       fingerprint: session.fingerprint,
       preset: session.preset || presetField.value,
       wasActive: active === session,
       expiresAt,
-      trying: false,
+      staged: true,
     };
-    if (existing) {
-      Object.assign(existing, record);
-    } else {
-      pendingReconnects.push(record);
-    }
+    pendingReconnects.push(record);
   }
-  persistPendingReconnects();
+  if (!persistPendingReconnects()) {
+    pendingReconnects = pendingReconnects.filter(entry => !entry.staged);
+    return false;
+  }
   if (pendingReconnects.length > 0) {
     logClient("reconnect", `saved ${pendingReconnects.length} session(s) for auto-reconnect after update`);
   }
+  return true;
 }
 
-function prepareForUpdateRestart() {
-  saveSessionsForAutoReconnect();
-  for (const session of [...sessions.values()]) {
-    endSession(session, "", false);
+function prepareForUpdateRestart(acknowledgeMac = false) {
+  if (!saveSessionsForAutoReconnect()) {
+    if (acknowledgeMac) void window.linzhuoUpdate("sessions-failed", desktopKey);
+    return false;
   }
+  // Saving only stages the next launch. Until the installer really starts,
+  // live sessions continue, and a failed hand-off cannot disconnect them.
+  if (acknowledgeMac) void window.linzhuoUpdate("sessions-saved", desktopKey);
+  return true;
 }
+
+window.addEventListener("linzhuo:update-cancelled", () => {
+  if (!pendingReconnects.some(entry => entry.staged)) return;
+  pendingReconnects = pendingReconnects.filter(entry => !entry.staged);
+  persistPendingReconnects();
+});
 
 function queueHostUpdatingReconnect(session, nextVersion, customMessage) {
   session.updating = true;
   const label = nextVersion ? `v${nextVersion}` : "新版本";
   const routed = [session.viewerLink, session.hostLink].some((link) => link === "vpn" || link === "routed");
-  const canReconnect = session.fingerprint && !routed;
+  const canReconnect = session.fingerprint && !routed && (!session.deviceId || session.deviceId === session.fingerprint);
   const notice = canReconnect
     ? customMessage || `${session.name} 正在安装 ${label} 并自动重启，重启后将尝试自动重连…`
     : `${session.name} 正在安装 ${label}，请在重启后重新连接。`;
@@ -317,7 +341,7 @@ function queueHostUpdatingReconnect(session, nextVersion, customMessage) {
     preset: session.preset || presetField.value,
     wasActive: active === session,
     expiresAt,
-    trying: false,
+    staged: false,
   };
   if (existing) {
     Object.assign(existing, record);
@@ -328,7 +352,7 @@ function queueHostUpdatingReconnect(session, nextVersion, customMessage) {
 }
 
 function processPendingReconnects(discovered) {
-  if (window.linzhuoPhoneHost?.nearby) return;
+  if (pageClosing || window.linzhuoPhoneHost?.nearby) return;
   if (Array.isArray(discovered)) {
     lastDiscoveredDevices = discovered;
   }
@@ -344,30 +368,48 @@ function processPendingReconnects(discovered) {
     persistPendingReconnects();
   }
   for (const entry of pendingReconnects) {
-    if (entry.trying) {
+    if (entry.staged || entry.attempt || entry.retryAt > now) {
       continue;
     }
     const dev = reconnectDevice(entry, lastDiscoveredDevices);
     if (!dev || sessions.has(dev.id)) {
       continue;
     }
-    entry.trying = true;
-    logClient("reconnect", `device back online (${dev.address}), auto-reconnecting`, dev.name);
-    showSwitchToast(`${dev.name} 已重启上线，正在自动重连…`);
+    const attempt = updateReconnectAttempt(entry);
+    entry.attempt = attempt;
+    logClient("reconnect", `device discovered (${dev.address}), attempting reconnect`, dev.name);
+    showSwitchToast(`已发现 ${dev.name}，正在尝试重连…`);
+    if (!active) {
+      showError(`正在重连 ${dev.name}…`);
+      const cancel = document.createElement("button");
+      cancel.className = "link-btn";
+      cancel.type = "button";
+      cancel.textContent = "取消重连";
+      cancel.addEventListener("click", () => {
+        forgetReconnect(entry.fingerprint);
+        showError();
+      });
+      errorMessage.append(" ", cancel);
+    }
     void (async () => {
       // Wait briefly for the newly launched host to finish initializing its listener.
       await new Promise((r) => setTimeout(r, 450));
-      const ok = await connectDiscoveredDevice(dev, entry.preset || "");
-      if (ok) {
+      if (pageClosing || !pendingReconnects.includes(entry)) return;
+      const result = await connectDiscoveredDevice(dev, entry, attempt);
+      attempt.finish(result);
+      if (pageClosing || !pendingReconnects.includes(entry)) return;
+      if (!retryUpdateReconnect(entry, result)) {
         pendingReconnects = pendingReconnects.filter((item) => item !== entry);
         persistPendingReconnects();
+        if (result === "ready") logClient("reconnect", "first frame and control ready", dev.name);
+        else if (!active) showError(`${dev.name} 自动重连已停止，请核对权限和连接状态。`);
       } else {
-        entry.trying = false;
+        entry.attempt = null;
         if (entry.expiresAt > Date.now() && !reconnectRetryTimer) {
           reconnectRetryTimer = setTimeout(() => {
             reconnectRetryTimer = 0;
             processPendingReconnects(lastDiscoveredDevices);
-          }, 2500);
+          }, Math.max(0, entry.retryAt - Date.now()));
         }
       }
     })();
@@ -688,6 +730,7 @@ function renderSessionTabs() {
     closeBtn.addEventListener("click", (event) => {
       event.stopPropagation();
       window.linzhuoPhoneHost?.resume?.forget();
+      forgetReconnect(session.fingerprint);
       endSession(session);
     });
 
@@ -983,7 +1026,7 @@ function activateSession(session) {
   attachClipboard(session.inputSupported === false ? null : session.control, session);
   attachFiles(session);
   updateFiles(session, { supported: session.filesSupported, ready: session.hasFrame && session.control.readyState === "open" });
-  attachInbox(session);
+  attachInbox(session, desktopKey);
   updateInbox(session, { supported: session.fileReceiveSupported, ready: session.hasFrame && session.control.readyState === "open" });
   attachAudio(session);
 
@@ -1019,6 +1062,7 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
     releaseInput();
   }
   sessions.delete(session.key);
+  session.reconnect?.finish(message && notifyHost ? "retry" : "stop");
   if (message) window.linzhuoPhoneHost?.resume?.lost(session.deviceId);
   detachClipboard(session.control);
   detachAudio(session);
@@ -1071,8 +1115,10 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
 
 export function disconnectActiveSession() {
   if (!active) return false;
+  const session = active;
   window.linzhuoPhoneHost?.resume?.forget();
-  endSession(active, "", false);
+  forgetReconnect(session.fingerprint);
+  endSession(session, "", false);
   return true;
 }
 
@@ -1092,6 +1138,7 @@ function enableInputWhenReady(session) {
   clearTimeout(session.setupTimer);
   window.linzhuoPhoneHost?.resume?.connected(session.deviceId);
   session.setupStage = "ready";
+  session.reconnect?.ready(session);
   session.statusLabel = isMicActive(session) ? "已连接 · 语音已通" : "已连接";
   session.statusLive = true;
   readyClipboard(session.control);
@@ -1266,8 +1313,17 @@ async function updateStats(session) {
     shortValues.push(`${rttMs} ms`);
   }
   session.statsText = shortValues.join(" · ");
-  session.telemetryText = parts.join(" · ");
-  session.telemetryWarn = Boolean(stalled);
+  const sender = session.senderStats && performance.now()-session.senderStats.at < 6000 ? session.senderStats : null;
+  const health = streamHealth({
+    received:dPkts, lost:Math.max(0,pktsLost-(prev?.packetsLost ?? pktsLost)), rtt:rttMs,
+    decode:decMs, stalled, sender, elapsed:dt, dropped:dropped>(prev?.framesDropped ?? dropped)
+  });
+  const lossText = health.loss === null ? "采样中" : health.loss.toFixed(2)+"%";
+  const backend = sender ? "发送 "+sender.txFPS+" FPS · 编码 "+(sender.encoder || "未报告") : "被控端未报告编码统计";
+  session.telemetryText = [parts.join(" · "),backend+" · 解码 "+(decImpl || "未报告"),
+    "本次采样丢包率 "+lossText+(health.warning ? " · "+health.warning : "")].join("\n");
+  session.telemetryWarn = Boolean(health.warning || stalled);
+  qualityForDevice(session.deviceId, health.warning || session.statsText);
 
   if (active === session) {
     stats.textContent = session.statsText;
@@ -1444,12 +1500,19 @@ function monitorSession(session) {
         );
       } else if (message.type === "error" && typeof message.message === "string") {
         endSession(session, message.message, true, false);
+      } else if (message.type === "file-inbox-changed") {
+        fileInboxChanged(session);
       } else if (message.type === "sas-result" && typeof message.message === "string" && active === session) {
         showSwitchToast(message.message, message.ok !== true);
       } else if (message.type === "audio-error") {
         audioError(session, message.message);
       } else if (message.type === "mic-error") {
         micError(session, message.message, typeof message.reason === "string" ? message.reason : "");
+      } else if (message.type === "video-stats") {
+        session.senderStats = {
+          encoder: typeof message.encoder === "string" ? message.encoder.slice(0,48) : "",
+          txFPS: Number(message.txFPS), targetFPS: Number(message.targetFPS), gaps: Number(message.gaps), at: performance.now()
+        };
       } else if (message.type === "stream") {
         session.capKbps = Number(message.kbps) || 0;
         session.maxKbps = Number(message.maxKbps) || 0;
@@ -1529,6 +1592,8 @@ function monitorSession(session) {
           session.positionedWheel = message.positionedWheel === true;
           session.filesSupported = message.files === true;
           session.fileReceiveSupported = message.fileReceive === true;
+          session.fileInboxEvents = session.fileReceiveSupported && message.fileInboxEvents === true;
+          session.fileStream = (session.filesSupported || session.fileReceiveSupported) && message.fileStream === true;
           session.clipboardSupported = message.clipboard === true;
           session.clipboardFilesSupported = message.clipboardFiles === true;
           session.micSupported = message.mic === true;
@@ -1620,9 +1685,14 @@ async function connect(invite, preset, meta = {}) {
   const fingerprint = pairingFingerprint(invite);
   const key = meta.deviceId || fingerprint || invite;
   if (sessions.has(key)) {
+    if (meta.reconnect) {
+      meta.reconnect.finish("stop");
+      return;
+    }
     activateSession(sessions.get(key));
     return;
   }
+  if (!meta.reconnect) forgetReconnect(fingerprint);
 
   const peer = new RTCPeerConnection({ iceServers: [], bundlePolicy: "max-bundle" });
   const picture = document.createElement("div");
@@ -1638,6 +1708,7 @@ async function connect(invite, preset, meta = {}) {
 
   const session = {
     key,
+    reconnect: meta.reconnect,
     deviceId: meta.deviceId || "",
     fingerprint,
     mac: meta.mac || "",
@@ -1692,7 +1763,15 @@ async function connect(invite, preset, meta = {}) {
   logClient("connect", `start preset=${preset} sessions=${sessions.size}`, session.name);
   syncHostViewerState();
   monitorSession(session);
-  activateSession(session);
+  if (meta.reconnect) {
+    meta.reconnect.signal.addEventListener("abort", () => endSession(session, "", false), { once: true });
+  }
+  if (meta.reconnect && (meta.background || active)) {
+    session.picture.hidden = true;
+    renderSessionTabs();
+  } else {
+    activateSession(session);
+  }
   enterSetupStage(session, "local", "正在准备本机 WebRTC 连接");
   showError();
 
@@ -1775,6 +1854,9 @@ async function connect(invite, preset, meta = {}) {
       result = await response.json();
     }
     if (!response.ok) {
+      if (![409, 503].includes(response.status) && response.headers.get("X-LanRemote-Retryable") !== "1") {
+        session.reconnect?.finish("stop");
+      }
       logClient("connect", `/api/connect failed status=${response.status} err=${result?.error || ""}`, session.name, "error");
       throw new Error(result.error || "被控电脑拒绝了连接");
     }
@@ -1795,6 +1877,7 @@ async function connect(invite, preset, meta = {}) {
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : "连接失败";
     logClient("connect", `failed: ${errMsg}`, session.name, "error");
+    if (session.setupStage === "local") session.reconnect?.finish("stop");
     endSession(session, `${session.name}：${errMsg}`);
   }
 }
@@ -2647,9 +2730,14 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 window.addEventListener("pagehide", () => {
+  pageClosing = true;
   for (const session of [...sessions.values()]) {
     endSession(session, "", false);
   }
+});
+window.addEventListener("pageshow", () => {
+  if (pageClosing) pendingReconnects = loadSavedReconnects();
+  pageClosing = false;
 });
 
 function syncPresetPicker() {
@@ -2758,6 +2846,5 @@ initializeDesktop(
   },
   {
     onDevicesUpdated: processPendingReconnects,
-    onBeforeLocalRestart: prepareForUpdateRestart,
   },
 );

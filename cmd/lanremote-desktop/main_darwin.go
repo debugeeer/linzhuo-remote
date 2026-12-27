@@ -249,6 +249,11 @@ func run() error {
 	updater := newDesktopUpdater(ctx, desktopKey, desktopHost, func() {
 		C.linzhuoMacQuit()
 	})
+	updater.saveSessions = func() {
+		script := C.CString("window.linzhuoSaveSessionsForUpdate?.(true)")
+		defer C.free(unsafe.Pointer(script))
+		C.linzhuoMacEvalJS(script)
+	}
 	desktopHost.SetUpdater(updater)
 	defer updater.close()
 

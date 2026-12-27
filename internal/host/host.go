@@ -36,6 +36,7 @@ import (
 const DefaultPort uint16 = 48731
 
 type Options struct {
+	policy  *policyStore
 	Listen  netip.AddrPort
 	FFmpeg  string
 	Encoder string
@@ -219,6 +220,10 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 	routes.HandleFunc("POST /connect", h.connect)
 	routes.HandleFunc("POST /disconnect", h.disconnect)
 	if !options.restrictedHost {
+		if options.serviceMode {
+			routes.HandleFunc("GET /local-access", h.localServicePolicy)
+			routes.HandleFunc("POST /local-access", h.localServicePolicy)
+		}
 		routes.HandleFunc("GET /logs", h.logs)
 		h.registerTrialChecks(routes)
 		routes.HandleFunc("GET /update", h.getUpdate)
@@ -232,6 +237,7 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 		routes.HandleFunc("POST "+transfer.UploadPath, h.upload)
 		routes.HandleFunc("GET "+FileInboxPath, h.fileInbox)
 		routes.HandleFunc("GET "+FileDownloadPath, h.fileDownload)
+		routes.HandleFunc("POST "+FileDownloadPath, h.confirmFileDownload)
 		routes.HandleFunc("POST "+ClipboardUploadPath, h.clipboardUpload)
 		routes.HandleFunc("DELETE "+ClipboardUploadPath, h.clipboardDiscardBatch)
 		routes.HandleFunc("GET "+ClipboardDownloadPath, h.clipboardDownload)

@@ -99,7 +99,7 @@ func (p *SystemProxy) authorize(c Config, entries []proxyEntry, address string) 
 	}
 	p.pending = nil
 	if c.ReconnectGrant != "" {
-		return checkGrant(c, entries)
+		return p.checkGrant(c, entries)
 	}
 	_, keys := adoptionPlan(c, entries, address)
 	if len(labels) == 0 && len(keys) == 0 {

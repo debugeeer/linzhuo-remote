@@ -59,6 +59,14 @@ func TestRemoteUpdateAuthByLinkAndTrust(t *testing.T) {
 		if got.Version != "1.0.1" {
 			t.Fatalf("unexpected GET /update status: %+v", got)
 		}
+		if got.InstanceID == "" || got.DesktopVersion != got.CurrentVersion || got.ServiceMode || got.HostState != "waiting" {
+			t.Fatalf("missing runtime status: %+v", got)
+		}
+		wrongPin := discovered
+		wrongPin.Fingerprint[0] ^= 1
+		if _, err := FetchPeerUpdate(ctx, wrongPin, http.MethodGet, false); updateErrorCode(err) != "identity" {
+			t.Fatalf("identity change should be terminal, got %v", err)
+		}
 		triggered, err := FetchPeerUpdate(ctx, discovered, http.MethodPost, true)
 		if err != nil {
 			t.Fatalf("direct LAN POST /update failed: %v", err)
@@ -101,7 +109,7 @@ func TestRemoteUpdateAuthByLinkAndTrust(t *testing.T) {
 		// 1. Unknown overlay peer without owner token is rejected.
 		discovered := invite
 		discovered.Token = ""
-		if _, err := FetchPeerUpdate(subCtx, discovered, http.MethodPost, true); err == nil || ctrl.install {
+		if _, err := FetchPeerUpdate(subCtx, discovered, http.MethodPost, true); updateErrorCode(err) != "permission" || ctrl.install {
 			t.Fatal("untrusted overlay peer must not trigger /update")
 		}
 
@@ -238,5 +246,47 @@ func TestOwnerInvitesPersistenceAndSyncPeerCount(t *testing.T) {
 	peers := d2.managementPeersLocked(discovered)
 	if len(peers) != 1 || peers[0].Name != "Office-PC" || peers[0].invite.Token != tokenA {
 		t.Fatalf("managementPeersLocked did not preserve owner token + discovered name: %+v", peers)
+	}
+}
+
+func TestSelectedUpdateIdentityAndReceipt(t *testing.T) {
+	h := &host{options: Options{serviceMode: true}}
+	st := h.updateSnapshot(UpdateStatus{CurrentVersion: "2", DesktopVersion: "1"})
+	if !st.ServiceInstalled || !st.ServiceMode || st.ServiceVersion != "2" || st.DesktopVersion != "1" || st.HostState != "waiting" {
+		t.Fatalf("desktop and service must be distinct: %+v", st)
+	}
+	h.active = &session{}
+	if next := h.updateSnapshot(st); next.HostState != "connecting" || next.InstanceID != st.InstanceID {
+		t.Fatalf("negotiation is not an active session: %+v", next)
+	}
+	missing := strings.Repeat("f1", 32)
+	d := &Desktop{}
+	for _, peers := range [][]PeerUpdateResult{
+		d.QuerySelectedPeerUpdates(context.Background(), []string{missing}),
+		d.TriggerPeerUpdates(context.Background(), []string{missing}, true),
+	} {
+		if len(peers) != 1 || peers[0].ID != missing || peers[0].Status != nil || peers[0].ErrorCode != "offline" {
+			t.Fatalf("lost selected peer: %+v", peers)
+		}
+	}
+}
+
+func TestDiscoveryRetryClassification(t *testing.T) {
+	server, invite, _ := newApprovalTestServer(t)
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+	})
+	server.StartTLS()
+	if _, err := requestConnection(context.Background(), invite, "controller"); !RetryableDiscoveryError(err) {
+		t.Fatalf("409 must permit a bounded retry: %v", err)
+	}
+	if !RetryableDiscoveryError(temporaryDiscoveryError("busy")) ||
+		!RetryableDiscoveryError(&requestStatusError{status: http.StatusServiceUnavailable}) {
+		t.Fatal("temporary discovery errors must allow limited retries")
+	}
+	for _, status := range []int{http.StatusForbidden, http.StatusUnauthorized, http.StatusRequestTimeout} {
+		if RetryableDiscoveryError(&requestStatusError{status: status}) {
+			t.Fatalf("status %d must stop automatic requests", status)
+		}
 	}
 }

@@ -25,6 +25,10 @@ import (
 
 type nativeProxy struct{}
 
+func desktopSupport() (string, string) {
+	return "Windows 当前用户系统代理", ""
+}
+
 func lockProxyFile(f *os.File) error {
 	return windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &windows.Overlapped{})
 }

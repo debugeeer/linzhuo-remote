@@ -1,7 +1,6 @@
 package netrelay
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"errors"
 	"runtime"
@@ -14,6 +13,13 @@ var (
 	ErrReconnectChanged = errors.New("原有代理设置或连接授权已变化，请手动确认后接入")
 )
 
+// Missing networks and an offline upstream may recover unattended. A denied
+// OS authorization, invalid saved grant or new baseline needs human review.
+func RetryStartup(err error) bool {
+	return errors.Is(err, ErrReconnectWaiting) || errors.Is(err, errProxyUnavailable) ||
+		errors.Is(err, errProxyProtocol)
+}
+
 func canResumeSelection(c Config, devices []discovery.Device, nets []Network) bool {
 	if !c.AutoReconnect || c.Mode != "client" || c.Adopt || c.Reclaim || c.Confirmation != "" || c.Network == "" || c.Validate() != nil {
 		return false
@@ -23,8 +29,8 @@ func canResumeSelection(c Config, devices []discovery.Device, nets []Network) bo
 }
 
 // Reconnect only the exact previously approved scope, host, LAN and baseline.
-// Exclude runtime fields and credentials from netrelay.json. Protect this
-// digest with the logged-in Windows user's DPAPI context.
+// Exclude runtime fields and credentials from netrelay.json. The platform
+// protects this digest independently of the editable desktop preferences.
 func grantDigest(c Config, entries []proxyEntry) [32]byte {
 	baseline := make([][3]string, len(entries))
 	for i, e := range entries {
@@ -36,7 +42,7 @@ func grantDigest(c Config, entries []proxyEntry) [32]byte {
 // Reuse a matching adopted endpoint's user-defined exceptions only if
 // the resulting plan also passes the complete approval check in authorize.
 func (p *SystemProxy) useApprovedPlan(c Config, entries []proxyEntry) bool {
-	if c.ReconnectGrant == "" || checkGrant(c, entries) == nil {
+	if runtime.GOOS != "windows" || c.ReconnectGrant == "" || p.checkGrant(c, entries) == nil {
 		return false
 	}
 	reader := &SystemProxy{dir: p.dir}
@@ -61,16 +67,11 @@ func (p *SystemProxy) useApprovedPlan(c Config, entries []proxyEntry) bool {
 	return false
 }
 
-func checkGrant(c Config, entries []proxyEntry) error {
-	if runtime.GOOS != "windows" || !c.AutoReconnect || c.Adopt || c.Confirmation != "" || c.Network == "" || c.ReconnectGrant == "" || len(c.ReconnectGrant) > 4096 {
+func (p *SystemProxy) checkGrant(c Config, entries []proxyEntry) error {
+	if !c.AutoReconnect || c.Adopt || c.Confirmation != "" || c.Network == "" || c.ReconnectGrant == "" || len(c.ReconnectGrant) > 4096 {
 		return ErrReconnectChanged
 	}
-	original, err := unprotectProxy([]byte(c.ReconnectGrant))
-	now := grantDigest(c, entries)
-	if err != nil || !bytes.Equal(original, now[:]) {
-		return ErrReconnectChanged
-	}
-	return nil
+	return p.verifyGrant(c, entries)
 }
 
 // Selection is called only after a successful, explicit connection. Its
@@ -85,7 +86,7 @@ func (m *Manager) Selection() (Config, string, error) {
 		return c, "", nil
 	}
 	p, ok := m.proxy.(*SystemProxy)
-	if !ok || runtime.GOOS != "windows" {
+	if !ok {
 		return Config{}, "", errProxyUnsupported
 	}
 	p.mu.Lock()
@@ -93,12 +94,11 @@ func (m *Manager) Selection() (Config, string, error) {
 	if p.journal == nil || p.suspended || c.Network == "" {
 		return Config{}, "", errProxyChanged
 	}
-	digest := grantDigest(c, p.journal.Entries)
-	sealed, err := protectProxy(digest[:])
+	sealed, err := p.sealGrant(c, p.journal.Entries)
 	if err != nil || len(sealed) > 4096 {
 		return Config{}, "", errProxySnapshot
 	}
-	return c, string(sealed), nil
+	return c, sealed, nil
 }
 
 func (m *Manager) HasBackup() bool {

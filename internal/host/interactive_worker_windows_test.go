@@ -51,6 +51,23 @@ func TestInteractiveWorkerScope(t *testing.T) {
 	}
 }
 
+func TestAccessWorkerDenyFiles(t *testing.T) {
+	for _, deny := range []bool{true, false} {
+		line := "10.1.0.1 10.1.0.2"
+		if deny {
+			line += " deny-files"
+		}
+		opts, _, err := interactiveWorkerOptions(bufio.NewReader(strings.NewReader(line + "\n")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := opts.policy.read()
+		if p.DenyFiles != deny || !p.DenyLogs || !p.DenyUpdates || p.Mode != "strict" || p.ProxyPort != 0 {
+			t.Fatalf("unexpected worker access: %+v", p)
+		}
+	}
+}
+
 func TestInteractiveWorkerSingleUseGrant(t *testing.T) {
 	opts, peer, err := interactiveWorkerOptions(bufio.NewReader(strings.NewReader("10.1.0.1 10.1.0.2\n")))
 	if err != nil {

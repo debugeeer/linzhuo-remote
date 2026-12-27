@@ -81,8 +81,12 @@ func run() error {
 	if autoStart == autoStartRepaired {
 		log.Print("[autostart] 已修复失效的邻桌开机自启项")
 	}
-	if desktopInstall == "once" && len(os.Args) == 2 && os.Args[1] == "--finish-desktop-install" && installedDesktopImage() {
+	if (desktopInstall == "once" || desktopInstall == "resume") && len(os.Args) == 2 && os.Args[1] == "--finish-desktop-install" && installedDesktopImage() {
 		lease, same := reportInstallProxy(autoStart)
+		if desktopInstall == "resume" && lease != installIdle {
+			log.Print("[install] 保留当前桌面和代理，等待机主手动切换")
+			return nil
+		}
 		if lease == installUnknown {
 			log.Print("[install] 代理状态不明，保留当前桌面会话")
 			return nil
@@ -104,7 +108,9 @@ func run() error {
 				return nil
 			}
 		}
-		finishReplacedDesktop(lease == installHeld && same)
+		if !finishReplacedDesktop(lease == installHeld && same) && desktopInstall == "resume" {
+			return nil
+		}
 	}
 	guard, err := acquireInstance()
 	if errors.Is(err, errAlreadyRunning) {

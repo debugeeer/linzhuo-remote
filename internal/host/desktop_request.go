@@ -17,6 +17,18 @@ import (
 	"lanremote/internal/pairing"
 )
 
+// Automatic retries are restricted to temporary failures. Human refusals,
+// approval timeouts and changes of identity must end the attempt.
+type temporaryDiscoveryError string
+
+func (e temporaryDiscoveryError) Error() string { return string(e) }
+
+func RetryableDiscoveryError(err error) bool {
+	var temporary temporaryDiscoveryError
+	var status *requestStatusError
+	return errors.As(err, &temporary) || (errors.As(err, &status) && status.status == http.StatusServiceUnavailable)
+}
+
 func (d *Desktop) RequestConnection(ctx context.Context, id string) (string, error) {
 	d.mu.Lock()
 	run := d.run
@@ -28,7 +40,7 @@ func (d *Desktop) RequestConnection(ctx context.Context, id string) (string, err
 
 	devices := d.discoveredDevices()
 	if len(devices) == 0 {
-		return "", errors.New("自动发现当前不可用，请使用配对链接")
+		return "", temporaryDiscoveryError("自动发现当前不可用，请使用配对链接")
 	}
 	for _, device := range devices {
 		if device.ID != id {
@@ -57,7 +69,7 @@ func (d *Desktop) RequestConnection(ctx context.Context, id string) (string, err
 		return invite, reqErr
 	}
 	log.Printf("[viewer] 找不到待连接设备 id=%s（当前已发现 %d 台设备）", id, len(devices))
-	return "", errors.New("找不到该设备，请确认对方仍在同一局域网内开启应用")
+	return "", temporaryDiscoveryError("找不到该设备，请确认对方仍在同一局域网内开启应用")
 }
 
 func (d *Desktop) requestNearby(ctx context.Context, peer pairing.Invite, name string) (string, error) {
@@ -147,7 +159,7 @@ func postConnectionRequest(ctx context.Context, peer pairing.Invite, name string
 		log.Printf("[viewer] POST https://%s/request 网络错误: %v", peer.Address, err)
 		var opErr *net.OpError
 		if errors.As(err, &opErr) && opErr.Op == "dial" {
-			return "", errors.New("无法连接 " + peer.Address.String() + "。请确认对方仍在共享，并允许当前局域网访问该 TCP 端口。")
+			return "", temporaryDiscoveryError("无法连接 " + peer.Address.String() + "。请确认对方仍在共享，并允许当前局域网访问该 TCP 端口。")
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			return "", errors.New("对方未在规定时间内确认连接，请重试")
@@ -207,7 +219,7 @@ func postConnectionRequest(ctx context.Context, peer pairing.Invite, name string
 			message: "对方未允许本次连接，可稍后从附近设备重新请求。",
 		}
 	case http.StatusConflict:
-		return "", errors.New("对方设备正在处理另一项连接，请稍后重试")
+		return "", temporaryDiscoveryError("对方设备正在处理另一项连接，请稍后重试")
 	case http.StatusRequestTimeout:
 		return "", errors.New("对方未在规定时间内确认连接，请重试")
 	case http.StatusNotFound, http.StatusServiceUnavailable:

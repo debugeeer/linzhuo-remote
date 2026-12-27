@@ -21,6 +21,7 @@ public final class MainActivity extends Activity {
     private static final int CAPTURE = 10;
     private static final int SHARE_NOTIFICATION = 11;
     private final ExecutorService signals = Executors.newFixedThreadPool(2);
+    private boolean checkingProxy;
     private final Map<Integer, NearbyClient> nearbyRequests = new HashMap<>();
     private NearbyDiscovery nearby;
     private WebView view;
@@ -128,6 +129,33 @@ public final class MainActivity extends Activity {
             }
             int id = req.getInt("id");
             String path = req.getString("path"), body = req.getString("body");
+            if ("/api/phone/relay".equals(path) || "/api/phone/relay/wifi".equals(path)) {
+                try {
+                    if ("/api/phone/relay/wifi".equals(path)) {
+                        startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+                    }
+                    reply(sender, id, 200, WifiProxy.status(getSystemService(ConnectivityManager.class)).toString());
+                } catch (RuntimeException unavailable) {
+                    reply(sender, id, 409, json("error", "无法读取或打开网络设置，请在系统设置中检查当前 Wi-Fi。").toString());
+                }
+                return;
+            }
+            if ("/api/phone/relay/test".equals(path)) {
+                if (checkingProxy || body.length() > 512) {
+                    reply(sender, id, 409, json("error", "请等待当前检查完成，并核对代理信息。").toString());
+                    return;
+                }
+                checkingProxy = true;
+                ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+                signals.execute(() -> {
+                    PeerSignaling.Result result = WifiProxy.test(cm, nearby, body);
+                    runOnUiThread(() -> {
+                        checkingProxy = false;
+                        reply(sender, id, result.status, result.body);
+                    });
+                });
+                return;
+            }
             if ("/api/host/status".equals(path)) {
                 reply(sender, id, 200, json("available", true, "state", "idle", "devices", nearby.devices(),
                     "discoveryError", nearby.error()).toString());

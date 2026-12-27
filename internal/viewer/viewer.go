@@ -233,6 +233,9 @@ func forwardWithHeaders(w http.ResponseWriter, r *http.Request, rawInvite string
 		default:
 			message = fmt.Sprintf("无法连接被控端 %s 的 TCP 端口。请确认已开启被控、地址可达，并检查该端口的入站规则。", address)
 		}
+		if path == "/connect" && !errors.Is(err, pairing.ErrFingerprint) {
+			w.Header().Set("X-LanRemote-Retryable", "1")
+		}
 		signaling.Error(w, http.StatusBadGateway, message)
 		return
 	}

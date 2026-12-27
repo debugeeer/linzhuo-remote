@@ -80,7 +80,11 @@ func reportInstallProxy(autoStart byte) (byte, bool) {
 		}
 	}
 	if kind, err := windows.GetFileType(windows.Handle(os.Stdout.Fd())); err == nil && kind == windows.FILE_TYPE_PIPE {
-		_, _ = os.Stdout.Write([]byte{lease, system, autoStart, cleanupUserInstall()})
+		var cleanup byte
+		if desktopInstall == "once" {
+			cleanup = cleanupUserInstall()
+		}
+		_, _ = os.Stdout.Write([]byte{lease, system, autoStart, cleanup})
 	}
 	return lease, system == 2
 }
@@ -102,40 +106,40 @@ func noRelayLease(dir string) bool {
 // Register a single replaced image by PID + creation time, never a directory,
 // service or shared file. No force flag. If declined, normal single-instance
 // handling leaves the old app running and explains how to exit from the tray.
-func finishReplacedDesktop(continueUnchanged bool) {
+func finishReplacedDesktop(continueUnchanged bool) bool {
 	old, _ := diag.ReadConsole(update.BuildVersion, update.BuildID)
 	if old == nil || old.State != "replaced" || !needsDesktopRestart(old, update.BuildVersion) {
-		return
+		return false
 	}
 	pid := old.PID
 	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, pid)
 	if err != nil {
-		return
+		return false
 	}
 	defer windows.CloseHandle(proc)
 	var path [1024]uint16
 	n := uint32(len(path))
 	if windows.QueryFullProcessImageName(proc, 0, &path[0], &n) != nil ||
-		!strings.EqualFold(strings.TrimPrefix(windows.UTF16ToString(path[:n]), `\\?\`), serviceBinaryPath()+".old") {
-		return
+		!replacedDesktopPath(windows.UTF16ToString(path[:n])) {
+		return false
 	}
 	var sid, self uint32
 	if windows.ProcessIdToSessionId(pid, &sid) != nil || windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &self) != nil ||
 		sid == 0 || sid != self || sid != windows.WTSGetActiveConsoleSessionId() {
-		return
+		return false
 	}
 	var token windows.Token
 	if windows.OpenProcessToken(proc, windows.TOKEN_QUERY, &token) != nil {
-		return
+		return false
 	}
 	defer token.Close()
 	owner, err := token.GetTokenUser()
 	if err != nil || token.IsElevated() {
-		return
+		return false
 	}
 	me, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil || !owner.User.Sid.Equals(me.User.Sid) {
-		return
+		return false
 	}
 	target := struct {
 		PID   uint32
@@ -143,29 +147,44 @@ func finishReplacedDesktop(continueUnchanged bool) {
 	}{PID: pid}
 	var end, kernel, user windows.Filetime
 	if windows.GetProcessTimes(proc, &target.Start, &end, &kernel, &user) != nil {
-		return
+		return false
 	}
 	rm := windows.NewLazySystemDLL("rstrtmgr.dll")
 	start, register := rm.NewProc("RmStartSession"), rm.NewProc("RmRegisterResources")
 	shutdown, finish := rm.NewProc("RmShutdown"), rm.NewProc("RmEndSession")
 	if start.Find() != nil || register.Find() != nil || shutdown.Find() != nil || finish.Find() != nil {
-		return
+		return false
 	}
 	var handle uint32
 	var key [33]uint16
 	if code, _, _ := start.Call(uintptr(unsafe.Pointer(&handle)), 0, uintptr(unsafe.Pointer(&key[0]))); code != 0 {
-		return
+		return false
 	}
 	defer finish.Call(uintptr(handle))
 	if code, _, _ := register.Call(uintptr(handle), 0, 0, 1, uintptr(unsafe.Pointer(&target)), 0, 0); code != 0 {
-		return
+		return false
 	}
 	if !canFinishUserInstall(continueUnchanged) {
-		return
+		return false
 	}
 	if code, _, _ := shutdown.Call(uintptr(handle), 0, 0); code != 0 {
 		log.Printf("[install] 旧版仍在运行，保留原窗口 (Windows %d)", code)
-		return
+		return false
 	}
-	_, _ = windows.WaitForSingleObject(proc, 3000)
+	status, err := windows.WaitForSingleObject(proc, 3000)
+	return err == nil && status == windows.WAIT_OBJECT_0
+}
+
+func replacedDesktopPath(file string) bool {
+	file = strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(file, `\\?\`), `\??\`))
+	base := strings.ToLower(serviceBinaryPath()) + ".old"
+	if file == base {
+		return true
+	}
+	n, ok := strings.CutPrefix(file, base+"-.linzhuo-replace-")
+	if !ok || !strings.HasSuffix(n, ".tmp") {
+		return false
+	}
+	n = strings.TrimSuffix(n, ".tmp")
+	return n != "" && len(n) <= 10 && strings.Trim(n, "0123456789") == ""
 }

@@ -6,7 +6,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"time"
 
 	"lanremote/internal/signaling"
 	"lanremote/internal/transfer"
@@ -30,12 +29,16 @@ func (h *host) upload(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusConflict, "请等待远控连接建立后再发送文件")
 		return
 	}
-	if r.ContentLength <= 0 {
-		signaling.Error(w, http.StatusBadRequest, "请选择非空文件")
+	if !h.allowFiles() {
+		signaling.Error(w, http.StatusForbidden, "被控端已关闭文件传输")
 		return
 	}
-	if r.ContentLength > transfer.MaxFileBytes {
-		signaling.Error(w, http.StatusRequestEntityTooLarge, "文件超过 512 MiB 上限")
+	if r.ContentLength < 0 || r.ContentLength > transfer.MaxStreamBytes {
+		signaling.Error(w, http.StatusBadRequest, "无法确定文件大小")
+		return
+	}
+	if r.ContentLength > transfer.MaxFileBytes && r.Header.Get(transfer.StreamHeader) != "1" {
+		signaling.Error(w, http.StatusRequestEntityTooLarge, "请升级主控端以发送超过 512 MiB 的文件")
 		return
 	}
 	contentType, _, typeErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -57,25 +60,15 @@ func (h *host) upload(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusConflict, "远控会话已断开，文件未保存")
 		return
 	}
-	controller := http.NewResponseController(w)
-	deadline := time.Now().Add(transfer.Timeout)
-	if controller.SetReadDeadline(deadline) != nil || controller.SetWriteDeadline(deadline) != nil {
+	parent, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(session.ctx, cancel)()
+	ctx, track, stop, err := transfer.HTTPStream(parent, w)
+	if err != nil {
 		signaling.Error(w, http.StatusInternalServerError, "无法启动文件传输")
 		return
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	interrupted := make(chan struct{})
-	stop := context.AfterFunc(session.ctx, func() {
-		defer close(interrupted)
-		cancel()
-		_ = controller.SetReadDeadline(time.Now())
-	})
-	defer func() {
-		if !stop() {
-			<-interrupted
-		}
-		cancel()
-	}()
+	defer stop()
 
 	downloads := h.options.downloads
 	if downloads == "" {
@@ -85,9 +78,11 @@ func (h *host) upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, err := transfer.Receive(ctx, downloads, name, http.MaxBytesReader(w, r.Body, transfer.MaxFileBytes), r.ContentLength)
+	result, err := transfer.Receive(ctx, downloads, name, track(r.Body), r.ContentLength)
 	if err != nil {
 		switch {
+		case errors.Is(err, transfer.ErrInsufficientSpace):
+			signaling.Error(w, http.StatusInsufficientStorage, err.Error())
 		case ctx.Err() != nil:
 			signaling.Error(w, http.StatusConflict, "文件传输已取消，文件未保存")
 		case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):

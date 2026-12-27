@@ -8,9 +8,8 @@ import (
 	"lanremote/internal/discovery"
 )
 
-// Compare the original Windows system setting with the selected endpoint.
-// Environment overrides and the presence of a lock do not establish who
-// configured WinINet.
+// Compare only the desktop entries. An environment override does not
+// establish ownership of the original desktop proxy.
 func (p *SystemProxy) systemSource() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -20,16 +19,20 @@ func (p *SystemProxy) systemSource() string {
 	if p.journal.Adopted {
 		return "adopted"
 	}
+	changed := false
 	for _, e := range p.journal.Entries {
-		if e.Key != "wininet" {
-			continue
+		if e.Key == "wininet" {
+			changed = e.Before != e.After
+			break
 		}
-		if e.Before == e.After {
-			return "existing"
+		if e.Key != "environment.d" && e.Before != e.After {
+			changed = true
 		}
+	}
+	if changed {
 		return "managed"
 	}
-	return ""
+	return "existing"
 }
 
 func (m *Manager) clearVerification() {
@@ -58,10 +61,11 @@ func (m *Manager) Verify(ctx context.Context, devices []discovery.Device, nets [
 		m.clearVerification()
 		return errors.New("网络或主机地址已变化，请重新选择")
 	}
-	start := time.Now()
 	err := m.proxy.Check()
 	if err == nil {
+		start := time.Now()
 		probeErr := m.probe(ctx, ep, n.Address, true)
+		elapsed := time.Since(start)
 		if ctx.Err() != nil {
 			m.clearVerification()
 			return ctx.Err()
@@ -75,7 +79,8 @@ func (m *Manager) Verify(ctx context.Context, devices []discovery.Device, nets [
 		if err == nil {
 			m.recordVerification(probeErr)
 			if probeErr == nil {
-				m.online, m.latency, m.problem, m.failures = true, max(int64(1), time.Since(start).Milliseconds()), "", 0
+				m.online, m.latency, m.problem, m.failures = true, max(int64(1), elapsed.Milliseconds()), "", 0
+				m.portCheckedAt = m.verifiedAt
 			}
 			return nil
 		}

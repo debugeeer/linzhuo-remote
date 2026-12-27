@@ -19,12 +19,13 @@ func fileInbox(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Invite  string `json:"invite"`
 		Session string `json:"session"`
+		Stream  bool   `json:"stream,omitempty"`
 	}
 	if err := signaling.ReadJSON(w, r, &request); err != nil {
 		signaling.Error(w, http.StatusBadRequest, "文件列表请求无效")
 		return
 	}
-	response := requestSharedFile(w, r, request.Invite, request.Session, host.FileInboxPath, 8*time.Second)
+	response := requestSharedFile(w, r, request.Invite, request.Session, host.FileInboxPath, 8*time.Second, request.Stream)
 	if response != nil {
 		writePeerResponse(w, response)
 	}
@@ -46,11 +47,39 @@ func downloadFile(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusBadRequest, "共享文件编号无效")
 		return
 	}
-	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(transfer.Timeout)); err != nil {
+	ctx, track, stop, err := transfer.HTTPStream(r.Context(), w)
+	if err != nil {
 		signaling.Error(w, http.StatusServiceUnavailable, "无法启动文件下载")
 		return
 	}
-	response := requestSharedFile(w, r, r.PostForm.Get("invite"), r.PostForm.Get("session"), host.FileDownloadPath+"?id="+url.QueryEscape(id), transfer.Timeout)
+	defer stop()
+	if r.PostForm.Get("stream") == "1" {
+		size, err := strconv.ParseInt(r.PostForm.Get("size"), 10, 64)
+		req := receiveRequest{
+			Invite: r.PostForm.Get("invite"), Session: r.PostForm.Get("session"),
+			ID: id, Name: r.PostForm.Get("name"), Size: size,
+		}
+		if err != nil || !req.valid() {
+			signaling.Error(w, http.StatusBadRequest, "文件信息无效")
+			return
+		}
+		source, err := req.open(ctx)
+		if err != nil {
+			signaling.Error(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		defer source.closeBody()
+		// The browser owns the destination. Stream directly through the local
+		// proxy and resume an interrupted peer read without buffering the file.
+		attachmentHeaders(w, req.Name, req.Size)
+		if _, err := io.CopyN(w, track(source), req.Size); err != nil || http.NewResponseController(w).Flush() != nil {
+			panic(http.ErrAbortHandler)
+		}
+		source.closeBody()
+		source.confirm()
+		return
+	}
+	response := requestSharedFile(w, r.WithContext(ctx), r.PostForm.Get("invite"), r.PostForm.Get("session"), host.FileDownloadPath+"?id="+url.QueryEscape(id), 0, false)
 	if response == nil {
 		return
 	}
@@ -64,17 +93,21 @@ func downloadFile(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusBadGateway, "被控端返回的文件信息无效")
 		return
 	}
-	w.Header().Set("Content-Type", fileContentType)
-	w.Header().Set("Content-Length", strconv.FormatInt(response.ContentLength, 10))
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'")
-	w.WriteHeader(http.StatusOK)
-	if _, err := io.CopyN(w, response.Body, response.ContentLength); err != nil {
+	attachmentHeaders(w, name, response.ContentLength)
+	if _, err := io.CopyN(w, track(response.Body), response.ContentLength); err != nil {
 		panic(http.ErrAbortHandler) // Do not finish an incomplete attachment response.
 	}
 }
 
-func requestSharedFile(w http.ResponseWriter, r *http.Request, rawInvite, session, path string, timeout time.Duration) *http.Response {
+func attachmentHeaders(w http.ResponseWriter, name string, size int64) {
+	w.Header().Set("Content-Type", fileContentType)
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'")
+	w.WriteHeader(http.StatusOK)
+}
+
+func requestSharedFile(w http.ResponseWriter, r *http.Request, rawInvite, session, path string, timeout time.Duration, stream bool) *http.Response {
 	if session == "" || len(session) > 128 {
 		signaling.Error(w, http.StatusBadRequest, "远控会话无效")
 		return nil
@@ -91,6 +124,9 @@ func requestSharedFile(w http.ResponseWriter, r *http.Request, rawInvite, sessio
 	}
 	request.Header.Set("Authorization", "Bearer "+invite.Token)
 	request.Header.Set(transfer.SessionHeader, session)
+	if stream {
+		request.Header.Set(transfer.StreamHeader, "1")
+	}
 	response, err := peerClient(invite, timeout).Do(request)
 	if err == nil {
 		return response

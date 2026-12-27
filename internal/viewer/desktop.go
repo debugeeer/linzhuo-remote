@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"log"
 	"net/http"
 	"runtime"
@@ -99,6 +100,24 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 	routes.HandleFunc("POST /api/host/approve", d.authorized(origin, d.approve))
 	routes.HandleFunc("POST /api/host/forget-controllers", d.authorized(origin, d.forgetControllers))
 	routes.HandleFunc("POST /api/host/network", d.authorized(origin, d.setNetwork))
+	for _, method := range []string{"GET", "POST"} {
+		routes.HandleFunc(method+" /api/host/access", d.authorized(origin, func(w http.ResponseWriter, r *http.Request) {
+			var change *host.AccessChange
+			if r.Method == http.MethodPost {
+				r.Body = http.MaxBytesReader(w, r.Body, 2048)
+				if signaling.ReadJSON(w, r, &change) != nil || change == nil {
+					signaling.Error(w, 400, "权限设置无效")
+					return
+				}
+			}
+			report, err := d.host.ManageAccess(r.Context(), change)
+			if err != nil {
+				signaling.Error(w, 409, err.Error())
+				return
+			}
+			signaling.JSON(w, 200, report)
+		}))
+	}
 	routes.HandleFunc("GET /api/host/logs", d.authorized(origin, d.logs))
 	if !d.linuxDesktop || runtime.GOOS == "linux" {
 		d.registerRelay(routes, origin)
@@ -118,6 +137,7 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 	routes.HandleFunc("POST /api/host/owner-link", d.authorized(origin, d.rememberOwnerLink))
 	routes.HandleFunc("POST /api/host/wake", d.authorized(origin, d.wake))
 	routes.HandleFunc("POST /api/host/files/share", d.authorized(origin, d.host.ShareFile))
+	routes.HandleFunc("POST /api/host/files/receive", d.authorized(origin, receiveSharedFile))
 	routes.HandleFunc("POST /api/host/clipboard/paste-files", d.authorized(origin, d.clipboardPasteFiles))
 	routes.HandleFunc("POST /api/host/clipboard/pull-files", d.authorized(origin, d.clipboardPullFiles))
 	routes.HandleFunc("POST /api/host/clipboard/quality", d.authorized(origin, d.clipboardQuality))
@@ -287,10 +307,36 @@ func (d *desktopEndpoints) installVirtualMic(w http.ResponseWriter, r *http.Requ
 	writeDesktopStatus(w, status)
 }
 
+func validUpdateTargets(ids []string) bool {
+	if len(ids) == 0 || len(ids) > 64 {
+		return false
+	}
+	seen := make(map[string]bool)
+	for _, id := range ids {
+		if len(id) != 64 || seen[id] {
+			return false
+		}
+		if _, err := hex.DecodeString(id); err != nil {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
 func (d *desktopEndpoints) syncUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	peers := d.host.QueryPeerUpdates(ctx)
+	var peers []host.PeerUpdateResult
+	if r.URL.RawQuery == "" {
+		peers = d.host.QueryPeerUpdates(ctx)
+	} else if ids := r.URL.Query()["target"]; validUpdateTargets(ids) {
+		peers = d.host.QuerySelectedPeerUpdates(ctx, ids)
+	} else {
+		signaling.Error(w, http.StatusBadRequest, "请选择有效的设备")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	signaling.JSON(w, http.StatusOK, struct {
 		Peers []host.PeerUpdateResult `json:"peers"`
 	}{Peers: peers})
@@ -301,7 +347,7 @@ func (d *desktopEndpoints) syncUpdateTrigger(w http.ResponseWriter, r *http.Requ
 		Install bool     `json:"install"`
 		Targets []string `json:"targets"`
 	}
-	if err := signaling.ReadJSON(w, r, &req); err != nil {
+	if err := signaling.ReadJSON(w, r, &req); err != nil || !validUpdateTargets(req.Targets) {
 		signaling.Error(w, http.StatusBadRequest, "同步更新参数无效")
 		return
 	}
@@ -351,6 +397,9 @@ func (d *desktopEndpoints) request(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if host.RetryableDiscoveryError(err) {
+			w.Header().Set("X-LanRemote-Retryable", "1")
+		}
 		signaling.Error(w, http.StatusBadGateway, err.Error())
 		return
 	}

@@ -1692,6 +1692,20 @@ body[data-fullscreen] #shortcut-fullscreen .hud-row-icon { color: #8fc0ff; }
   border-color: rgba(102, 163, 255, 0.34);
 }
 .file-download .hud-row-icon { color: #8fc0ff; }
+.toast-feedback.file-receive-toast {
+  bottom: 48px;
+  right: 14px;
+  pointer-events: auto;
+  max-width: min(380px, calc(100% - 32px));
+  overflow-wrap: anywhere;
+}
+.toast-feedback.file-send-toast {
+  max-width: min(380px, calc(100% - 32px));
+  overflow-wrap: anywhere;
+}
+@media (max-width: 820px) {
+  .toast-feedback.file-receive-toast { bottom: 82px; }
+}
 
 /* Collapsible Shortcuts Cheat Sheet */
 .hud-shortcuts-drawer {
@@ -2225,8 +2239,13 @@ body[data-platform="darwin"][data-remote="true"] .switch-toast {
 .update-peer-state {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
+  flex: 1 1 55%;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
+#update-selection { align-items: center; }
+#update-selection label { color: var(--muted); font-size: 12px; }
+.update-peer-row .update-peer-name { max-width: 45%; }
 .update-peer-state[data-tone="ok"] { color: var(--success); }
 .update-peer-state[data-tone="warn"] { color: var(--warning); }
 .update-peer-state[data-tone="error"] { color: var(--danger); }

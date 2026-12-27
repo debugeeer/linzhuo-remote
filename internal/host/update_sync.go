@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pion/webrtc/v4"
+
 	"lanremote/internal/netinfo"
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
@@ -23,16 +26,25 @@ import (
 
 // UpdateStatus mirrors the local desktop updater state for UI and LAN sync.
 type UpdateStatus struct {
-	State          string `json:"state"`
-	Channel        string `json:"channel,omitempty"`
-	CurrentVersion string `json:"currentVersion"`
-	Version        string `json:"version,omitempty"`
-	Notes          string `json:"notes,omitempty"`
-	Message        string `json:"message,omitempty"`
-	ReceivedBytes  int64  `json:"receivedBytes"`
-	TotalBytes     int64  `json:"totalBytes"`
-	CanReveal      bool   `json:"canReveal,omitempty"`
-	AutoInstall    bool   `json:"autoInstall,omitempty"`
+	// Only a successful query to the pinned update endpoint attests these
+	// runtime fields. Older peers omit them and require manual verification.
+	DesktopVersion   string `json:"desktopVersion,omitempty"`
+	InstalledVersion string `json:"installedVersion,omitempty"`
+	ServiceVersion   string `json:"serviceVersion,omitempty"`
+	ServiceInstalled bool   `json:"serviceInstalled,omitempty"`
+	ServiceMode      bool   `json:"serviceMode,omitempty"`
+	HostState        string `json:"hostState,omitempty"`
+	InstanceID       string `json:"instanceId,omitempty"`
+	State            string `json:"state"`
+	Channel          string `json:"channel,omitempty"`
+	CurrentVersion   string `json:"currentVersion"`
+	Version          string `json:"version,omitempty"`
+	Notes            string `json:"notes,omitempty"`
+	Message          string `json:"message,omitempty"`
+	ReceivedBytes    int64  `json:"receivedBytes"`
+	TotalBytes       int64  `json:"totalBytes"`
+	CanReveal        bool   `json:"canReveal,omitempty"`
+	AutoInstall      bool   `json:"autoInstall,omitempty"`
 }
 
 // UpdateController bridges the platform desktop updater into the host LAN server.
@@ -51,11 +63,52 @@ type localUpdateTrigger interface {
 
 // PeerUpdateResult reports the update state of one discovered LAN device.
 type PeerUpdateResult struct {
-	ID      string        `json:"id"`
-	Name    string        `json:"name"`
-	Address string        `json:"address"`
-	Status  *UpdateStatus `json:"status,omitempty"`
-	Error   string        `json:"error,omitempty"`
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Address   string        `json:"address"`
+	Status    *UpdateStatus `json:"status,omitempty"`
+	Error     string        `json:"error,omitempty"`
+	ErrorCode string        `json:"errorCode,omitempty"`
+}
+
+// A per-process generation distinguishes a restart from a stalled or
+// temporarily unreachable updater. The peer identity remains its TLS pin.
+var updateInstanceID = rand.Text()
+
+func (h *host) updateSnapshot(st UpdateStatus) UpdateStatus {
+	st.InstanceID = updateInstanceID
+	st.ServiceMode = h.options.serviceMode
+	if st.ServiceMode {
+		st.ServiceInstalled = true
+		st.ServiceVersion = st.CurrentVersion
+	} else {
+		st.DesktopVersion = st.CurrentVersion
+	}
+	h.mu.Lock()
+	st.HostState = "waiting"
+	if active := h.active; active != nil {
+		st.HostState = "connecting"
+		if ch := active.controlDC.Load(); ch != nil && ch.ReadyState() == webrtc.DataChannelStateOpen && active.ctx.Err() == nil {
+			st.HostState = "connected"
+		}
+	}
+	h.mu.Unlock()
+	return st
+}
+
+type peerUpdateError struct {
+	code    string
+	message string
+}
+
+func (e *peerUpdateError) Error() string { return e.message }
+
+func updateErrorCode(err error) string {
+	var failure *peerUpdateError
+	if errors.As(err, &failure) {
+		return failure.code
+	}
+	return "invalid-response"
 }
 
 func (h *host) currentUpdater() UpdateController {
@@ -74,6 +127,11 @@ func (h *host) currentUpdater() UpdateController {
 // Update payloads themselves remain strictly verified against the pinned Ed25519
 // release public key, origin, and SHA-256 digest before installation.
 func (h *host) updateRequest(w http.ResponseWriter, r *http.Request) (netip.Addr, bool) {
+	policy := h.options.policy.read()
+	if policy.DenyUpdates {
+		signaling.Error(w, http.StatusForbidden, "机主已关闭此项管理权限")
+		return netip.Addr{}, false
+	}
 	source, ok := localRequester(w, r)
 	if !ok {
 		return netip.Addr{}, false
@@ -81,10 +139,10 @@ func (h *host) updateRequest(w http.ResponseWriter, r *http.Request) (netip.Addr
 	if tokenEqual(bearer(r), h.invite.Token) {
 		return source, true
 	}
-	if h.options.remembered != "" && h.options.remembered.contains(requestDeviceFingerprint(r)) {
+	if policy.Mode != "strict" && h.options.remembered != "" && h.options.remembered.contains(requestDeviceFingerprint(r)) {
 		return source, true
 	}
-	if h.options.approvals && (!h.options.requireInvite || h.options.serviceMode) && !h.options.confirmRequests && !h.options.restrictedHost {
+	if policy.Mode == "lan" && h.options.approvals && (!h.options.requireInvite || h.options.serviceMode) && !h.options.confirmRequests && !h.options.restrictedHost {
 		local := requestLocalAddress(r)
 		if !local.IsValid() {
 			local = h.invite.Address
@@ -110,11 +168,11 @@ func (h *host) getUpdate(w http.ResponseWriter, r *http.Request) {
 		signaling.JSON(w, http.StatusOK, UpdateStatus{
 			State:          "unconfigured",
 			CurrentVersion: update.BuildVersion,
-			Message:        "当前设备不支持自动更新（开发构建或非 Windows 桌面端）",
+			Message:        "当前设备不支持自动更新",
 		})
 		return
 	}
-	signaling.JSON(w, http.StatusOK, ctrl.UpdateStatus())
+	signaling.JSON(w, http.StatusOK, h.updateSnapshot(ctrl.UpdateStatus()))
 }
 
 func (h *host) postUpdate(w http.ResponseWriter, r *http.Request) {
@@ -128,15 +186,16 @@ func (h *host) postUpdate(w http.ResponseWriter, r *http.Request) {
 		ChannelOnly  bool   `json:"channelOnly,omitempty"`
 		LocalBaseURL string `json:"localBaseUrl,omitempty"`
 	}
-	if r.Body != nil {
-		_ = signaling.ReadJSON(w, r, &req)
+	if r.Body == nil || signaling.ReadJSON(w, r, &req) != nil {
+		signaling.Error(w, http.StatusBadRequest, "更新参数无效")
+		return
 	}
 	ctrl := h.currentUpdater()
 	if ctrl == nil {
 		signaling.JSON(w, http.StatusOK, UpdateStatus{
 			State:          "unconfigured",
 			CurrentVersion: update.BuildVersion,
-			Message:        "当前设备不支持自动更新（开发构建或非 Windows 桌面端）",
+			Message:        "当前设备不支持自动更新",
 		})
 		return
 	}
@@ -192,7 +251,7 @@ func (h *host) postUpdate(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusConflict, err.Error())
 		return
 	}
-	signaling.JSON(w, http.StatusOK, status)
+	signaling.JSON(w, http.StatusOK, h.updateSnapshot(status))
 }
 
 // SetUpdater attaches the platform updater so LAN peers can query or trigger
@@ -236,6 +295,14 @@ func (d *Desktop) NotifyUpdating(version string) {
 // and hosts paired through owner links.
 func (d *Desktop) QueryPeerUpdates(ctx context.Context) []PeerUpdateResult {
 	return d.syncPeerUpdates(ctx, nil, http.MethodGet, false)
+}
+
+// QuerySelectedPeerUpdates never substitutes other devices for an unavailable pin.
+func (d *Desktop) QuerySelectedPeerUpdates(ctx context.Context, targetIDs []string) []PeerUpdateResult {
+	if len(targetIDs) == 0 {
+		return []PeerUpdateResult{}
+	}
+	return d.syncPeerUpdates(ctx, targetIDs, http.MethodGet, false)
 }
 
 // TriggerPeerUpdates sends POST /update concurrently to the specified peer IDs
@@ -302,7 +369,7 @@ func (d *Desktop) SyncLocalServiceChannel(ctx context.Context, channel string) e
 
 func (d *Desktop) syncPeerUpdates(ctx context.Context, targetIDs []string, method string, install bool) []PeerUpdateResult {
 	devices := d.syncUpdatePeers()
-	if len(devices) == 0 {
+	if len(devices) == 0 && len(targetIDs) == 0 {
 		return []PeerUpdateResult{}
 	}
 
@@ -335,6 +402,7 @@ func (d *Desktop) syncPeerUpdates(ctx context.Context, targetIDs []string, metho
 			st, err := FetchPeerUpdate(ctx, device.invite, method, install)
 			if err != nil {
 				res.Error = err.Error()
+				res.ErrorCode = updateErrorCode(err)
 				results[idx] = res
 				return
 			}
@@ -343,6 +411,14 @@ func (d *Desktop) syncPeerUpdates(ctx context.Context, targetIDs []string, metho
 		}(i, dev)
 	}
 	wg.Wait()
+	if want != nil {
+		for _, dev := range selected {
+			delete(want, dev.ID)
+		}
+		for id := range want {
+			results = append(results, PeerUpdateResult{ID: id, ErrorCode: "offline", Error: "未找到原设备，请确认被控端在线"})
+		}
+	}
 
 	sort.Slice(results, func(i, j int) bool {
 		if results[i].Name == results[j].Name {
@@ -406,27 +482,30 @@ func fetchPeerUpdateRequest(ctx context.Context, peer pairing.Invite, method str
 	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, pairing.ErrFingerprint) {
-			return UpdateStatus{}, errors.New("设备证书指纹已变化，可能正在重启")
+			return UpdateStatus{}, &peerUpdateError{"identity", "设备证书指纹已变化，请核对设备并重新配对"}
 		}
-		return UpdateStatus{}, fmt.Errorf("无法连接该设备：%w", err)
+		return UpdateStatus{}, &peerUpdateError{"unreachable", fmt.Sprintf("无法连接该设备：%v", err)}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return UpdateStatus{}, errors.New("该设备版本低于 v0.5.8，需在该机升级一次后才支持远端同步更新")
+		return UpdateStatus{}, &peerUpdateError{"unsupported", "设备未提供同步更新接口，请在该机检查版本"}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 32*1024))
 	if err != nil {
 		return UpdateStatus{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusForbidden {
+			return UpdateStatus{}, &peerUpdateError{"permission", "机主已限制更新权限，请在该设备核对设置"}
+		}
+		if resp.StatusCode == http.StatusUnauthorized {
+			return UpdateStatus{}, &peerUpdateError{"permission", "没有更新权限，请由机主授权或提供配对链接"}
+		}
 		var errPayload struct {
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(data, &errPayload) == nil && errPayload.Error != "" {
-			if resp.StatusCode == http.StatusUnauthorized && peer.Token == "" && errPayload.Error == "此操作需要机主提供的配对链接" {
-				return UpdateStatus{}, errors.New("该设备为 v0.9.0–v1.0.0 或无人值守服务，需先在该机升级到 v1.0.1 或粘贴其配对链接")
-			}
-			return UpdateStatus{}, errors.New(errPayload.Error)
+			return UpdateStatus{}, &peerUpdateError{"rejected", errPayload.Error}
 		}
 		return UpdateStatus{}, fmt.Errorf("同步更新请求失败 (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}

@@ -36,6 +36,38 @@ export function reconnectDevice(entry, deviceList) {
   return deviceList.find((device) => device.id?.toLowerCase() === fingerprint) || null;
 }
 
+// One request remains in flight through signaling, ICE and first frame.
+// Never interpret the return of setRemoteDescription() as a live session.
+export function updateReconnectAttempt(entry, now = Date.now()) {
+  const controller = new AbortController();
+  let resolve;
+  const outcome = new Promise(done => { resolve = done; });
+  let settled = false;
+  const finish = result => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    resolve(result);
+    if (result === "stop") controller.abort();
+  };
+  const timer = setTimeout(() => finish("stop"), Math.max(0, entry.expiresAt - now));
+  return {
+    signal: controller.signal, outcome, finish,
+    ready(session) {
+      if (entry.fingerprint === session.fingerprint && session.hasFrame &&
+          session.peer.connectionState === "connected" && session.control.readyState === "open" &&
+          session.recoveryTimer == null) finish("ready");
+    },
+  };
+}
+
+export function retryUpdateReconnect(entry, result, now = Date.now()) {
+  if (result !== "retry" || entry.expiresAt <= now) return false;
+  entry.failures = (entry.failures || 0) + 1;
+  entry.retryAt = now + Math.min(15000, 2500 * 2 ** (entry.failures - 1));
+  return entry.retryAt < entry.expiresAt;
+}
+
 // One bounded grace period per interruption, even if ICE fluctuates between
 // disconnected and connecting. It does not create a new connection.
 export function startRecovery(session, expire) {

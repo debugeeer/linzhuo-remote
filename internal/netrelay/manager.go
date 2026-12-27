@@ -28,10 +28,20 @@ type Config struct {
 	Adopt          bool   `json:"-"`
 	AutoReconnect  bool   `json:"autoReconnect"`
 	ReconnectGrant string `json:"-"`
+	FavoriteID     string `json:"-"`
+	Replace        string `json:"-"`
 }
 
 type Status struct {
 	Config            Config             `json:"config"`
+	Favorites         []FavoriteView     `json:"favorites,omitempty"`
+	FavoriteError     string             `json:"favoriteError,omitempty"`
+	DesktopScope      string             `json:"desktopScope,omitempty"`
+	UnsupportedReason string             `json:"unsupportedReason,omitempty"`
+	NetworkReason     string             `json:"networkReason,omitempty"`
+	PortCheckedAt     int64              `json:"portCheckedAt,omitempty"`
+	PortFailures      int                `json:"portFailures,omitempty"`
+	Suspended         bool               `json:"suspended,omitempty"`
 	Networks          []Network          `json:"networks"`
 	Devices           []discovery.Device `json:"devices"`
 	Platform          string             `json:"platform"`
@@ -89,8 +99,8 @@ func (c Config) Validate() error {
 	if c.WinHTTP && runtime.GOOS != "windows" {
 		return errors.New("WinHTTP 仅适用于 Windows")
 	}
-	if (c.Adopt || c.AutoReconnect || c.ReconnectGrant != "") && runtime.GOOS != "windows" {
-		return errors.New("此项仅适用于 Windows 桌面")
+	if c.Adopt && runtime.GOOS != "windows" {
+		return errors.New("同址备份接管仅适用于 Windows 桌面")
 	}
 	if c.Environment && runtime.GOOS == "darwin" {
 		return errors.New("请在终端中手动设置代理")
@@ -172,6 +182,9 @@ type Manager struct {
 	changed                         bool
 	verification, verificationError string
 	verifiedAt                      int64
+	portCheckedAt                   int64
+	supportCheckedAt                time.Time
+	scope, unsupported              string
 	nextCheck                       time.Time
 	probe                           func(context.Context, netip.AddrPort, string, bool) error
 	networks                        func() []Network
@@ -186,6 +199,16 @@ func NewManager(dir string) *Manager {
 }
 
 func (m *Manager) Active() bool { return m.config.Mode == "client" }
+
+// Only requested by the local settings page. Do not spawn desktop tools for
+// each health tick or each status refresh. The actual apply path rechecks.
+func (m *Manager) FillSupport(s *Status) {
+	if time.Since(m.supportCheckedAt) > 30*time.Second {
+		m.scope, m.unsupported = desktopSupport()
+		m.supportCheckedAt = time.Now()
+	}
+	s.DesktopScope, s.UnsupportedReason = m.scope, m.unsupported
+}
 
 func (m *Manager) Fill(s *Status) {
 	s.Error = m.problem
@@ -205,6 +228,7 @@ func (m *Manager) Fill(s *Status) {
 	s.Online = m.online
 	s.Paused = m.frozen
 	s.LatencyMS = m.latency
+	s.PortCheckedAt, s.PortFailures, s.Suspended = m.portCheckedAt, m.failures, m.suspended
 	s.CanReclaim = m.changed && m.frozen
 	s.Verification, s.VerifiedAt, s.VerificationError = m.verification, m.verifiedAt, m.verificationError
 	if p, ok := m.proxy.(*SystemProxy); ok && !m.suspended && !m.frozen {
@@ -231,6 +255,7 @@ func (m *Manager) Test(ctx context.Context, c Config, devices []discovery.Device
 	if err := m.probe(ctx, ep, n.Address, true); err != nil {
 		return Status{}, err
 	}
+	elapsed := time.Since(start)
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
 	}
@@ -238,13 +263,23 @@ func (m *Manager) Test(ctx context.Context, c Config, devices []discovery.Device
 		return Status{}, errors.New("本机网络已变化，请重新测试")
 	}
 	c.Confirmation, c.Reclaim = "", false
-	c.Adopt, c.ReconnectGrant = false, ""
+	c.Adopt, c.ReconnectGrant, c.FavoriteID, c.Replace = false, "", "", ""
 	c.Network = n.ID
-	return Status{Config: c, Endpoint: ep.String(), Online: true, LatencyMS: max(int64(1), time.Since(start).Milliseconds())}, nil
+	return Status{Config: c, Endpoint: ep.String(), Online: true, LatencyMS: max(int64(1), elapsed.Milliseconds())}, nil
 }
 
 func (m *Manager) Start(ctx context.Context, c Config, devices []discovery.Device, nets []Network) error {
-	if c.Reclaim {
+	if c.Replace != "" {
+		// Preflight the requested target while the old lease remains intact.
+		// Never disconnect a different lease selected by another local page.
+		if !m.Active() || m.frozen || c.Reclaim || c.Confirmation != "" || c.ReconnectGrant != "" ||
+			c.Replace != m.config.endpoint().String() || c.Replace == c.endpoint().String() {
+			return errors.New("当前出口已变化，请刷新后重新选择")
+		}
+		if n, ok := directNetwork(m.config.endpoint().Addr(), nets); !ok || n.ID != m.config.Network {
+			return errors.New("当前网络已变化，请先断开并重新选择")
+		}
+	} else if c.Reclaim {
 		// Only retry the exact selection whose settings were overwritten.
 		// A fresh conflict must go through the usual snapshot-bound prompt.
 		c.Reclaim = false
@@ -260,6 +295,8 @@ func (m *Manager) Start(ctx context.Context, c Config, devices []discovery.Devic
 		}
 	} else if m.Active() {
 		return errors.New("请先断开当前网络出口")
+	} else if c.ReconnectGrant != "" && !m.validStartupTarget(c) {
+		return ErrReconnectChanged
 	} else if c.ReconnectGrant != "" && !canResumeSelection(c, devices, nets) {
 		return ErrReconnectWaiting
 	} else if err := m.proxy.Recover(); err != nil {
@@ -269,6 +306,14 @@ func (m *Manager) Start(ctx context.Context, c Config, devices []discovery.Devic
 	s, err := m.Test(ctx, c, devices, nets)
 	if err != nil {
 		return err
+	}
+	if c.FavoriteID != "" && c.Network != s.Config.Network {
+		return errFavorites
+	}
+	if c.Replace != "" {
+		if err := m.proxy.Check(); err != nil {
+			return err
+		}
 	}
 	if m.Active() {
 		if err := m.Stop(); err != nil {
@@ -284,6 +329,7 @@ func (m *Manager) Start(ctx context.Context, c Config, devices []discovery.Devic
 		m.changed = false
 		m.online, m.suspended, m.frozen = true, false, false
 		m.problem, m.failures, m.latency = "", 0, s.LatencyMS
+		m.portCheckedAt = time.Now().UnixMilli()
 		m.nextCheck = time.Now().Add(12 * time.Second)
 	})
 	if err == nil {
@@ -356,10 +402,13 @@ func (m *Manager) Tick(ctx context.Context, devices []discovery.Device, nets []N
 	}
 	// Do not generate internet traffic for ordinary health checks. Only
 	// revalidate CONNECT before reapplying a previously suspended proxy.
+	start := time.Now()
 	err := m.probe(ctx, ep, n.Address, m.suspended)
+	elapsed := time.Since(start)
 	if ctx.Err() != nil {
 		return
 	}
+	m.portCheckedAt = time.Now().UnixMilli()
 	if err != nil {
 		m.failures++
 		if m.failures >= 2 {
@@ -382,6 +431,8 @@ func (m *Manager) Tick(ctx context.Context, devices []discovery.Device, nets []N
 			return
 		}
 		m.suspended = false
+		m.latency = max(int64(1), elapsed.Milliseconds())
+		m.recordVerification(nil)
 	}
 	m.online, m.problem, m.failures = true, "", 0
 }

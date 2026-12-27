@@ -1,0 +1,130 @@
+import { timeoutSignal } from "./compat.js";
+
+let mounted;
+export function mountAccess(request, platform) {
+  if (mounted) return mounted;
+  const linux = platform === "linux";
+  const parent = document.querySelector(linux ? "#relay-settings" : '[data-settings-pane="host"]');
+  if (!parent) return;
+  const pane = document.createElement("details");
+  pane.className = "settings-block access-controls";
+  pane.innerHTML = `
+    <summary>被控权限与代理端口公布</summary>
+    <p class="section-desc" data-source></p>
+    <fieldset disabled>
+      <label>附近设备接入方式
+        <select name="mode">
+          <option value="lan">沿用平台默认</option>
+        <option value="known">仅已记住的设备免确认</option>
+          <option value="strict">每次确认或使用配对链接</option>
+        </select>
+      </label>
+      <p data-reason class="section-desc"></p>
+      <div data-scope>
+        <p>限制其他设备的操作</p>
+        <label><input name="denyLogs" type="checkbox"> 禁止拉取本机诊断日志</label>
+        <label><input name="denyUpdates" type="checkbox"> 禁止远程检查和触发更新</label>
+        <label><input name="denyFiles" type="checkbox"> 禁止文件和剪贴板图片传输</label>
+      </div>
+        <label>公布代理端口
+        <input type="number" name="proxyPort" min="1" max="65535" placeholder="留空关闭">
+      </label>
+        <label data-network hidden>允许公布的局域网
+          <select name="proxyNetwork"></select>
+        </label>
+        <p class="section-desc">只在所选局域网公布已有的 HTTP 或混合代理端口。换网后暂停公布，回到原网络后恢复。不会开启代理服务。</p>
+      <button type="button" class="btn-primary btn-sm" data-save>保存权限</button>
+      <div data-trusted></div>
+    </fieldset>
+    <p role="status" data-message></p>
+    <button type="button" data-refresh class="btn-subtle btn-sm">重新读取</button>`;
+  parent.append(pane);
+  const find = selector => pane.querySelector(selector);
+  const field = name => find('[name="'+name+'"]');
+  const flags = ["denyLogs","denyUpdates","denyFiles"];
+  const feedback = find("[data-message]");
+  const scope = find("[data-scope]");
+  scope.hidden = linux;
+  let report, busy = false;
+  const hint = () => {
+    const mode = field("mode").value;
+    find("[data-reason]").textContent = mode === "strict"
+      ? "忽略已记住的设备。有效配对链接仍可直接接入。" + (report?.service ? "临时确认需要机主已登录并解锁。" : "")
+      : mode === "known" && report?.service ? "无人值守仅允许使用机主配对链接。"
+      : mode === "known" || linux ? "未记住的设备需要机主确认，可在确认时选择记住。"
+      : "允许范围内的同一物理局域网设备可免确认连接，仅适合可信网络。";
+  };
+  field("mode").onchange = hint;
+    const showNetwork = () => {
+      find("[data-network]").hidden = !field("proxyPort").value;
+    };
+    field("proxyPort").oninput = showNetwork;
+    function loadNetworks() {
+      const network = field("proxyNetwork");
+      const selected = report.networks?.[0] || "";
+      const available = report.available || [];
+      network.replaceChildren(new Option("选择可信的局域网", ""));
+      if (selected && !available.some(n => n.id === selected)) {
+        network.add(new Option("原网络当前不可用，暂停公布", selected));
+      }
+      for (const n of available) network.add(new Option(n.name + " · " + n.address, n.id));
+      network.value = selected || (available.length === 1 ? available[0].id : "");
+      showNetwork();
+    }
+  async function sync(payload) {
+    if (busy) return;
+    busy = true;
+    find("fieldset").disabled = true;
+    feedback.textContent = payload ? "正在保存…" : "正在读取…";
+    try {
+      report = await request("access",payload,timeoutSignal(8500));
+      find("[data-source]").textContent = (report.service ? "当前管理无人值守服务。" : "当前管理普通桌面。") +
+        "限制只会收紧原有权限。请在空闲时修改。";
+      field("mode").value = report.mode;
+      for (const name of flags) field(name).checked = !!report[name];
+      field("proxyPort").value = report.proxyPort || "";
+        loadNetworks();
+      hint();
+      const list = find("[data-trusted]");
+      list.replaceChildren();
+      for (const id of report.trusted || []) {
+        const btn = document.createElement("button");
+        btn.className = "btn-subtle btn-sm";
+        btn.type = "button";
+        btn.textContent = "撤销记住的主控 " + id.slice(0,12) + "…";
+        btn.title = id;
+          btn.onclick = () => sync({ service: report.service, revoke: id });
+        list.append(btn);
+      }
+        feedback.textContent = report.invalid ? "原设置不可读，已限制访问，请重新保存。" :
+          payload ? (payload.revoke ? "已撤销记住的授权。配对链接和局域网免确认规则仍有效。" : "已保存权限设置。") : "";
+      find("fieldset").disabled = false;
+    } catch (error) {
+      feedback.textContent = error.message || "无法读取权限。请稍后重试。";
+    } finally {
+      busy = false;
+    }
+  }
+  pane.ontoggle = () => { if (pane.open) void sync(null); };
+  find("[data-refresh]").onclick = () => sync(null);
+  find("[data-save]").onclick = () => {
+    const port = field("proxyPort");
+    const proxyPort = Number(port.value);
+    if (!port.checkValidity() || (proxyPort >= 48731 && proxyPort <= 48735)) {
+      feedback.textContent = "请输入有效代理端口并避开 48731–48735。";
+      return;
+    }
+    const change = { mode: field("mode").value, service: report.service, proxyPort };
+      if (proxyPort) {
+        change.proxyNetwork = field("proxyNetwork").value;
+        if (!change.proxyNetwork) {
+          feedback.textContent = "请选择可信的物理局域网，或清空端口关闭公布。";
+          return;
+        }
+      }
+    for (const name of flags) change[name] = field(name).checked;
+    void sync(change);
+  };
+  mounted = pane;
+  return pane;
+}

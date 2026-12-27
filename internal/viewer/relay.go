@@ -10,7 +10,7 @@ import (
 )
 
 func (d *desktopEndpoints) registerRelay(mux *http.ServeMux, origin string) {
-	for _, pattern := range []string{"GET /api/host/relay/status", "POST /api/host/relay/config", "POST /api/host/relay/test", "POST /api/host/relay/verify", "POST /api/host/relay/restore-backup", "POST /api/host/relay/machine"} {
+	for _, pattern := range []string{"GET /api/host/relay/status", "POST /api/host/relay/config", "POST /api/host/relay/test", "POST /api/host/relay/verify", "POST /api/host/relay/restore-backup", "POST /api/host/relay/machine", "POST /api/host/relay/favorites"} {
 		mux.HandleFunc(pattern, d.authorized(origin, d.relayAction))
 	}
 }
@@ -29,6 +29,14 @@ func (d *desktopEndpoints) relayAction(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	}
 	switch r.URL.Path {
+	case "/api/host/relay/favorites":
+		var req netrelay.FavoriteEdit
+		if signaling.ReadJSON(w, r, &req) != nil || len(req.ID) > 64 ||
+			(req.Action != "add" && req.Action != "remove" && req.Action != "up" && req.Action != "down") {
+			signaling.Error(w, http.StatusBadRequest, "请检查收藏操作")
+			return
+		}
+		s, err = d.host.EditRelayFavorites(r.Context(), req)
 	case "/api/host/relay/restore-backup":
 		var req *struct{}
 		if signaling.ReadJSON(w, r, &req) != nil || req == nil {
@@ -60,14 +68,21 @@ func (d *desktopEndpoints) relayAction(w http.ResponseWriter, r *http.Request) {
 			Token    string `json:"confirmation"`
 			Adoption bool   `json:"adopt"`
 			Retry    bool   `json:"reclaim"`
+			Favorite string `json:"favoriteId"`
+			Previous string `json:"replace"`
 		}
-		if signaling.ReadJSON(w, r, &c) != nil || c.Validate() != nil || len(c.Token) > 128 || (c.Mode != "client" && (c.Token != "" || c.Retry || c.Adoption)) || (c.Retry && c.Token != "") {
+		if signaling.ReadJSON(w, r, &c) != nil || c.Validate() != nil || len(c.Token) > 128 ||
+			len(c.Favorite) > 64 || len(c.Previous) > 24 ||
+			(c.Mode != "client" && (c.Token != "" || c.Retry || c.Adoption || c.Favorite != "" || c.Previous != "")) ||
+			(c.Retry && (c.Token != "" || c.Favorite != "" || c.Previous != "")) || (c.Token != "" && c.Previous != "") {
 			signaling.Error(w, http.StatusBadRequest, "请检查网络出口配置")
 			return
 		}
 		c.Config.Confirmation = c.Token
 		c.Config.Adopt = c.Adoption
 		c.Config.Reclaim = c.Retry
+		c.Config.FavoriteID, c.Config.Replace = c.Favorite, c.Previous
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(110 * time.Second))
 		s, err = d.host.Relay(r.Context(), &c.Config)
 		var conflict *netrelay.ProxyConflict
 		if errors.As(err, &conflict) {

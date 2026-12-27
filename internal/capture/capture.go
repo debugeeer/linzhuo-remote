@@ -28,6 +28,14 @@ const (
 )
 
 // Config limits the encoded size. Capture always covers the selected display.
+type encoderReportKey struct{}
+
+// WithEncoderReport attaches a per-session callback. Only a backend that
+// emitted a packet can report its name, never a failed probing candidate.
+func WithEncoderReport(ctx context.Context, fn func(string)) context.Context {
+	return context.WithValue(ctx, encoderReportKey{}, fn)
+}
+
 type Config struct {
 	FFmpeg           string
 	Encoder          string
@@ -303,12 +311,20 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 			var err error
 			// A live update carries over if the active backend has to restart.
 			iterConfig.BitrateKbps = config.BitrateUpdates.currentOr(config.BitrateKbps)
+			send := write
+			if report, ok := ctx.Value(encoderReportKey{}).(func(string)); ok {
+				var once sync.Once
+				send = func(packet []byte) error {
+					once.Do(func() { report(encoder.name) })
+					return write(packet)
+				}
+			}
 			if encoder.useSCK {
-				started, err = streamSCKVideo(iterCtx, iterConfig, encoder, write)
+				started, err = streamSCKVideo(iterCtx, iterConfig, encoder, send)
 			} else if encoder.useCGDS {
-				started, err = streamCGDSVideo(iterCtx, iterConfig, encoder, write)
+				started, err = streamCGDSVideo(iterCtx, iterConfig, encoder, send)
 			} else {
-				started, err = stream(iterCtx, iterConfig, encoder, targetDesktop, write)
+				started, err = stream(iterCtx, iterConfig, encoder, targetDesktop, send)
 			}
 			if ctx.Err() != nil {
 				if started && encoderTarget.Attached && !encoder.useGDI && encoder.name != "libx264" {

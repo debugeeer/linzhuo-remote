@@ -1,5 +1,6 @@
 import { timeoutSignal } from "./compat.js";
 import { logClient } from "./logs.js";
+import { validPeerID, reviewPeer, beginUpdate, checkReceipt, savedReceipts, restoreReceipts } from "./update-monitor.js";
 
 const panel = document.querySelector("#software-update");
 const version = document.querySelector("#software-version");
@@ -7,6 +8,13 @@ const message = document.querySelector("#update-status");
 const notesBox = document.querySelector("#update-notes");
 const actionButton = document.querySelector("#update-action");
 const syncAllButton = document.querySelector("#update-sync-all");
+const reopenButton = document.querySelector("#update-reopen");
+const syncResult = document.querySelector("#update-summary");
+const selection = document.querySelector("#update-selection");
+const applyButton = document.querySelector("#update-apply");
+const cancelButton = document.querySelector("#update-cancel");
+const includeLocal = document.querySelector("#update-include-local");
+const receiptKey = "linzhuo.updateReceipts.v1";
 const peersList = document.querySelector("#update-peers");
 const revealButton = document.querySelector("#update-reveal");
 const manualDownloadButton = document.querySelector("#update-manual-download");
@@ -33,6 +41,9 @@ let actionError = "";
 let syncPeerCount = 0;
 let syncInProgress = false;
 let syncSummary = "";
+let reviewing = false;
+let renderedPeers;
+const selected = new Set();
 let syncPeers = []; // [{ id, name, address, stateText, tone }]
 
 function setText(element, text) {
@@ -42,9 +53,10 @@ function setText(element, text) {
 }
 
 function renderPeers() {
-  if (!peersList) {
+  if (!peersList || syncPeers === renderedPeers) {
     return;
   }
+  renderedPeers = syncPeers;
   peersList.hidden = syncPeers.length === 0;
   if (syncPeers.length === 0) {
     peersList.replaceChildren();
@@ -56,7 +68,26 @@ function renderPeers() {
     item.className = "update-peer-row";
     const name = document.createElement("span");
     name.className = "update-peer-name";
-    name.textContent = peer.address ? `${peer.name} (${peer.address.split(":")[0]})` : peer.name;
+    name.textContent = peer.address ? `${peer.name} (${peer.address})` : peer.name;
+    name.title = name.textContent;
+    if (reviewing && peer.selectable) {
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.setAttribute("aria-label", "更新 " + name.textContent);
+      checkbox.checked = selected.has(peer.id);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked && selected.size >= 64) {
+          checkbox.checked = false;
+          syncSummary = "每批最多选择 64 台设备。";
+        } else if (checkbox.checked) {
+          selected.add(peer.id);
+        } else {
+          selected.delete(peer.id);
+        }
+        render();
+      });
+      item.append(checkbox);
+    }
     const st = document.createElement("span");
     st.className = "update-peer-state";
     if (peer.tone) {
@@ -67,48 +98,6 @@ function renderPeers() {
     frag.append(item);
   }
   peersList.replaceChildren(frag);
-}
-
-function describePeerStatus(res) {
-  if (res.error) {
-    const isRestarting = res.error.includes("正在重启") || res.error.includes("无法连接该设备");
-    return {
-      done: true,
-      restarting: isRestarting,
-      tone: isRestarting ? "ok" : "error",
-      text: isRestarting ? "正在安装并重启…" : res.error,
-    };
-  }
-  const st = res.status;
-  if (!st) {
-    return { done: true, tone: "error", text: "状态未知" };
-  }
-  switch (st.state) {
-    case "current":
-      return { done: true, tone: "ok", text: `已是最新 v${st.currentVersion}` };
-    case "unconfigured":
-      return { done: true, tone: "warn", text: `跳过（v${st.currentVersion} 非安装包版本）` };
-    case "installing":
-      return { done: true, restarting: true, tone: "ok", text: `正在安装 v${st.version || ""} 并自动重启…` };
-    case "checking":
-      return { done: false, tone: "", text: "正在检查更新…" };
-    case "connecting":
-      return { done: false, tone: "", text: `正在连接下载 v${st.version || ""}…` };
-    case "downloading": {
-      const pct = st.totalBytes > 0 ? Math.floor(100 * st.receivedBytes / st.totalBytes) : 0;
-      return { done: false, tone: "", text: `下载 v${st.version || ""} · ${pct}%` };
-    }
-    case "verifying":
-      return { done: false, tone: "", text: `校验 v${st.version || ""} 签名…` };
-    case "ready":
-      return { done: false, tone: "ok", text: `v${st.version || ""} 已就绪，即将安装…` };
-    case "available":
-      return { done: false, tone: "warn", text: st.message || `发现 v${st.version || ""}` };
-    case "error":
-      return { done: true, tone: "error", text: st.message || "检查更新失败" };
-    default:
-      return { done: false, tone: "", text: st.state || "等待中…" };
-  }
 }
 
 function render() {
@@ -153,7 +142,7 @@ function render() {
       sidebarHint = "已是最新";
       break;
     case "available":
-      statusText = "发现新版本 v" + state.version + "，下载后将静默升级并自动重启（支持远控中断后自动重连）。";
+      statusText = "发现新版本 v" + state.version + "，下载并校验后可选择安装。";
       label = failure ? "重试下载" : "下载更新";
       pillText = "新版 v" + state.version;
       sidebarHint = "有新版本";
@@ -179,13 +168,13 @@ function render() {
       sidebarHint = "正在校验";
       break;
     case "ready":
-      statusText = "v" + state.version + " 已校验完成，安装时会短暂停顿并自动重启，重启后自动重连原远控设备。";
+      statusText = "v" + state.version + " 已校验完成。安装时邻桌会重启，随后尝试恢复局域网连接。";
       label = failure ? "重试安装" : "更新本机并重启";
       pillText = "安装 v" + state.version;
       sidebarHint = "可安装";
       break;
     case "installing":
-      statusText = "正在静默安装并自动重启邻桌（完成后将自动恢复连接）…";
+      statusText = "正在安装并重启邻桌…";
       label = "正在重启更新…";
       pillText = "正在更新…";
       sidebarHint = "正在安装";
@@ -197,18 +186,33 @@ function render() {
       break;
   }
 
-  setText(message, syncSummary || statusText);
+  setText(message, statusText);
+  if (syncResult) {
+    syncResult.hidden = !syncSummary;
+    setText(syncResult, syncSummary);
+  }
+  if (reopenButton) {
+    reopenButton.hidden = !state.installedVersion || phase === "installing";
+    reopenButton.disabled = Boolean(pendingAction) || busyStates.has(phase) || syncInProgress || reviewing;
+    setText(reopenButton, "本机已安装 v" + state.installedVersion + "，切换到新版");
+  }
+  if (selection) {
+    selection.hidden = !reviewing;
+    includeLocal.disabled = unconfigured || phase === "installing";
+    applyButton.disabled = !selected.size || syncInProgress || Boolean(pendingAction) || phase === "installing";
+    setText(applyButton, selected.size ? "更新选中的 " + selected.size + " 台设备" : "更新选中设备");
+  }
   setText(actionButton, label);
   actionButton.hidden = unconfigured;
-  actionButton.disabled = Boolean(pendingAction) || busyStates.has(phase) || syncInProgress;
+  actionButton.disabled = Boolean(pendingAction) || busyStates.has(phase) || syncInProgress || reviewing;
 
   if (syncAllButton) {
     const showSync = syncPeerCount > 0 || syncInProgress || syncPeers.length > 0;
     syncAllButton.hidden = !showSync;
-    syncAllButton.disabled = syncInProgress || phase === "installing";
+    syncAllButton.disabled = syncInProgress || phase === "installing" || Boolean(pendingAction);
     syncAllButton.textContent = syncInProgress
-      ? "正在同步更新…"
-      : `同步更新本机与局域网设备（含 ${syncPeerCount} 台远端）`;
+      ? "正在核对设备…"
+      : `选择更新设备（${syncPeerCount} 台候选）`;
   }
   renderPeers();
 
@@ -263,7 +267,7 @@ export function setSyncPeerCount(count) {
 
 export const setPairedPeerCount = setSyncPeerCount;
 
-export function initializeUpdates(desktopKey, onOpenSettings, onBeforeLocalRestart = null) {
+export function initializeUpdates(desktopKey, onOpenSettings) {
   if (!desktopKey || typeof window.linzhuoUpdate !== "function") {
     return;
   }
@@ -288,6 +292,9 @@ export function initializeUpdates(desktopKey, onOpenSettings, onBeforeLocalResta
       const nextState = await window.linzhuoUpdate(action, desktopKey);
       if (requestSequence === sequence) {
         state = nextState;
+        if (statusOnly && nextState.message && ["ready", "error"].includes(nextState.state)) {
+          window.dispatchEvent(new Event("linzhuo:update-cancelled"));
+        }
       }
       return nextState;
     } catch (error) {
@@ -312,147 +319,148 @@ export function initializeUpdates(desktopKey, onOpenSettings, onBeforeLocalResta
     }
   }
 
-  async function syncAllDevices() {
-    if (syncInProgress) {
-      return;
+  async function peerRequest(ids, install = false) {
+    if (install && !ids.length) throw new Error("请选择设备");
+    const headers = { "X-LanRemote-Desktop": desktopKey };
+    let path = "/api/host/sync-update";
+    const options = { headers, signal: timeoutSignal(12000), cache: "no-store" };
+    if (install) {
+      options.method = "POST";
+      headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify({ install: true, targets: ids });
+    } else if (ids.length) {
+      path += "?" + ids.map(id => "target=" + encodeURIComponent(id)).join("&");
     }
+    const response = await fetch(path, options);
+    const data = await response.json();
+    if (!response.ok || !Array.isArray(data.peers)) throw new Error(data?.error || "无法获取更新状态");
+    return data.peers;
+  }
+
+  async function review(ids = []) {
+    if (syncInProgress || state?.state === "installing") return;
     syncInProgress = true;
-    actionError = "";
-    syncSummary = "正在通知本机与局域网 / 已配对设备同步下载并安装更新…";
+    reviewing = false;
+    selected.clear();
+    includeLocal.checked = false;
     syncPeers = [];
+    syncSummary = "正在核对设备与更新权限…";
     render();
-    logClient("update", `start syncAllDevices peers=${syncPeerCount}`);
-
-    // Save active remote sessions before either remote hosts or this controller restarts.
-    onBeforeLocalRestart?.();
-
-    const headers = { "X-LanRemote-Desktop": desktopKey, "Content-Type": "application/json" };
-    let initialPeers = [];
     try {
-      const resp = await fetch("/api/host/sync-update", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ install: true, targets: [] }),
-        signal: timeoutSignal(12000),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data?.error || "发起局域网同步更新失败");
-      }
-      initialPeers = Array.isArray(data.peers) ? data.peers : [];
+      const peers = await peerRequest(ids);
+      syncPeers = peers.filter(p => !ids.length || ids.includes(p.id)).map(reviewPeer);
+      if (ids.length === 1 && syncPeers[0]?.selectable) selected.add(ids[0]);
+      reviewing = syncPeers.some(peer => peer.selectable);
+      syncSummary = reviewing
+        ? "仅更新勾选的设备。设备按各自的更新通道检查版本，安装时会短暂断开。"
+        : "暂无可更新的设备。请检查设备状态和机主授权。";
     } catch (error) {
-      actionError = error instanceof Error && error.message ? error.message : "发起局域网同步更新失败";
-      syncInProgress = false;
-      syncSummary = "";
-      render();
-      return;
-    }
-
-    const peerMap = new Map();
-    for (const p of initialPeers) {
-      const info = describePeerStatus(p);
-      peerMap.set(p.id, { id: p.id, name: p.name, address: p.address, stateText: info.text, tone: info.tone, done: info.done, restarting: Boolean(info.restarting) });
-    }
-    syncPeers = [...peerMap.values()];
-    render();
-
-    // Always re-check local updates (never trust a stale "current" cached from
-    // earlier startup) so the initiating device updates alongside its LAN peers.
-    const localState = await request("status");
-    const canLocalUpdate = Boolean(localState && localState.state !== "unconfigured");
-    if (canLocalUpdate && (localState.state === "idle" || localState.state === "current" || localState.state === "error")) {
-      void request("check");
-    } else if (canLocalUpdate && localState.state === "available") {
-      void request("install");
-    }
-
-    // Watch remote peers progress for up to 18s until they finish downloading &
-    // enter installing/restarting (they continue autonomously via autoInstall even
-    // after this controller restarts).
-    const deadline = Date.now() + 18000;
-    while (Date.now() < deadline && peerMap.size > 0) {
-      const allSettled = [...peerMap.values()].every((p) => p.done);
-      if (allSettled) {
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 700));
-      try {
-        const resp = await fetch("/api/host/sync-update", {
-          headers: { "X-LanRemote-Desktop": desktopKey },
-          signal: timeoutSignal(6000),
-        });
-        if (resp.ok) {
-          const data = await resp.json();
-          const live = new Map((Array.isArray(data.peers) ? data.peers : []).map((p) => [p.id, p]));
-          for (const [id, entry] of peerMap.entries()) {
-            const fresh = live.get(id);
-            if (!fresh) {
-              // Peer disappeared from discovery -> already exited to install & restart!
-              if (!entry.done || entry.restarting) {
-                entry.done = true;
-                entry.restarting = true;
-                entry.tone = "ok";
-                entry.stateText = "正在安装并重启…";
-              }
-              continue;
-            }
-            const info = describePeerStatus(fresh);
-            entry.stateText = info.text;
-            entry.tone = info.tone;
-            entry.done = info.done;
-            entry.restarting = Boolean(info.restarting);
-          }
-          syncPeers = [...peerMap.values()];
-          render();
-        }
-      } catch {
-        // Keep polling until deadline.
-      }
-    }
-
-    let latestLocal = await request("status");
-    const checkDeadline = Date.now() + 6000;
-    while (latestLocal && latestLocal.state === "checking" && Date.now() < checkDeadline) {
-      await new Promise((r) => setTimeout(r, 300));
-      latestLocal = await request("status");
-    }
-    if (!latestLocal || latestLocal.state === "unconfigured") {
-      syncSummary = "已通知局域网设备同步更新并自动重启（本机为开发构建已跳过）。";
+      syncSummary = "无法核对更新权限。" + error.message;
+    } finally {
       syncInProgress = false;
       render();
-    } else if (latestLocal.state === "current") {
-      syncSummary = "已通知局域网设备同步更新并自动重启（本机已是最新版本），重启上线后将自动重连。";
-      syncInProgress = false;
-      render();
-    } else if (latestLocal.state === "error") {
-      syncSummary = "已通知局域网设备同步更新，但本机检查更新失败，可稍后重试。";
-      syncInProgress = false;
-      render();
-    } else {
-      syncSummary = "远端设备已进入同步更新，本机即将静默安装并自动重启，重启后自动恢复远控连接…";
-      render();
-      onBeforeLocalRestart?.();
-      logClient("update", `triggering local auto-install state=${latestLocal.state}`);
-      await request("auto-install");
     }
   }
 
+  function saveReceipts() {
+    try {
+      const pending = savedReceipts(syncPeers);
+      if (pending.length) localStorage.setItem(receiptKey, JSON.stringify(pending));
+      else localStorage.removeItem(receiptKey);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function readBack(peers, initial = false) {
+    const byID = new Map(peers.map(peer => [peer.id, peer]));
+    syncPeers = syncPeers.map(entry => {
+      const peer = byID.get(entry.id);
+      const accepted = initial && peer?.status && !peer.error;
+      return checkReceipt(accepted ? { ...entry, accepted: true } : entry, peer);
+    });
+    return saveReceipts();
+  }
+
+  async function monitor() {
+    while (syncPeers.some(peer => !peer.done)) {
+      const pending = syncPeers.filter(peer => !peer.done);
+      syncSummary = "正在回查 " + pending.length + " 台设备的版本和被控状态…";
+      render();
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      let peers = [];
+      try { peers = await peerRequest(pending.map(p => p.id)); } catch { /* Keep the last receipt until its deadline. */ }
+      readBack(peers);
+    }
+    syncInProgress = false;
+    const verified = syncPeers.filter(peer => peer.tone === "ok").length;
+    syncSummary = "已核验或无需升级 " + verified + " 台，需检查 " + (syncPeers.length - verified) + " 台。";
+    render();
+  }
+
+  async function installSelected() {
+    if (syncInProgress || !reviewing || pendingAction || state?.state === "installing") return;
+    const targets = syncPeers.filter(p => p.selectable && selected.has(p.id));
+    if (!targets.length || targets.length > 64) return;
+    const local = includeLocal.checked && !includeLocal.disabled;
+    reviewing = false;
+    syncInProgress = true;
+    actionError = "";
+    syncPeers = targets.map(p => beginUpdate(p));
+    syncSummary = "正在向选中的 " + targets.length + " 台设备发送更新请求…";
+    logClient("update", "begin selected update peers=" + targets.length + " local=" + local);
+    render();
+    saveReceipts();
+    let peers = [];
+    try {
+      peers = await peerRequest(targets.map(p => p.id), true);
+    } catch (error) {
+      logClient("update", "missing update acknowledgement: " + error.message, "", "warn");
+    }
+    const persisted = readBack(peers, true);
+    if (local) {
+      if (!persisted || !syncPeers.some(p => p.accepted && p.tone !== "error")) {
+        actionError = "远端未确认接收或无法保存核验记录，本机暂未更新。";
+      } else {
+        await request("auto-install");
+      }
+    }
+    await monitor();
+  }
+
   actionButton.addEventListener("click", () => {
-    if (actionButton.disabled) {
-      return;
-    }
-    if (state?.state === "ready") {
-      onBeforeLocalRestart?.();
-      void request("install");
-    } else if (state?.state === "available") {
-      void request("install");
+    if (!actionButton.disabled) void request(["ready", "available"].includes(state?.state) ? "install" : "check");
+  });
+  reopenButton?.addEventListener("click", () => {
+    if (!reopenButton.disabled && state?.installedVersion) void request("reopen-installed");
+  });
+  syncAllButton?.addEventListener("click", () => void review());
+  applyButton?.addEventListener("click", () => void installSelected());
+  cancelButton?.addEventListener("click", () => {
+    reviewing = false;
+    selected.clear();
+    syncPeers = [];
+    syncSummary = "";
+    render();
+  });
+  window.addEventListener("linzhuo:review-update", (event) => {
+    const id = event.detail?.id;
+    if (!validPeerID(id)) return;
+    onOpenSettings?.();
+    void review([id]);
+  });
+
+  try {
+    const saved = restoreReceipts(localStorage.getItem(receiptKey));
+    if (saved.length) {
+      syncPeers = saved;
+      syncInProgress = true;
+      void monitor();
     } else {
-      void request("check");
+      localStorage.removeItem(receiptKey);
     }
-  });
-  syncAllButton?.addEventListener("click", () => {
-    void syncAllDevices();
-  });
+  } catch { /* Storage may be disabled. */ }
   revealButton?.addEventListener("click", () => {
     void request("reveal");
   });

@@ -20,19 +20,23 @@ import (
 const downloadPageURL = "https://lz.zj-ai.cn/"
 
 type desktopUpdater struct {
-	ctx         context.Context
-	cancel      context.CancelFunc
-	client      *update.Client
-	host        *host.Desktop
-	window      webview.WebView
-	base        string
-	key         string
-	mu          sync.Mutex
-	downloads   sync.WaitGroup
-	status      host.UpdateStatus
-	release     *update.Release
-	stage       *update.Stage
-	autoInstall bool
+	ctx            context.Context
+	cancel         context.CancelFunc
+	client         *update.Client
+	host           *host.Desktop
+	window         webview.WebView
+	base           string
+	key            string
+	mu             sync.Mutex
+	downloads      sync.WaitGroup
+	status         host.UpdateStatus
+	release        *update.Release
+	stage          *update.Stage
+	autoInstall    bool
+	prepareID      string
+	prepared       chan bool
+	installedCheck time.Time
+	installed      string
 }
 
 func bindUpdate(ctx context.Context, window webview.WebView, launchURL string, desktopHost *host.Desktop) (func(), *desktopUpdater, error) {
@@ -52,6 +56,10 @@ func bindUpdate(ctx context.Context, window webview.WebView, launchURL string, d
 		updater.client = client
 		updater.status = host.UpdateStatus{State: "idle", Channel: client.Channel(), CurrentVersion: client.Version()}
 	}
+	if err := window.Bind("linzhuoPrepared", updater.acknowledgeRestart); err != nil {
+		cancel()
+		return nil, nil, err
+	}
 	if err := window.Bind("linzhuoUpdate", updater.action); err != nil {
 		cancel()
 		return nil, nil, err
@@ -65,9 +73,13 @@ func bindUpdate(ctx context.Context, window webview.WebView, launchURL string, d
 // UpdateStatus implements host.UpdateController.
 func (u *desktopUpdater) UpdateStatus() host.UpdateStatus {
 	u.mu.Lock()
-	defer u.mu.Unlock()
 	st := u.status
 	st.AutoInstall = u.autoInstall
+	u.mu.Unlock()
+	st.DesktopVersion = st.CurrentVersion
+	if u.host != nil {
+		st.ServiceInstalled, st.ServiceVersion = u.host.LocalServiceVersion()
+	}
 	return st
 }
 
@@ -115,6 +127,24 @@ func (u *desktopUpdater) action(action, capability string) (host.UpdateStatus, e
 	}
 	switch action {
 	case "status":
+		if time.Since(u.installedCheck) > 10*time.Second {
+			_, u.installed = newerDesktop()
+			u.installedCheck = time.Now()
+		}
+	case "reopen-installed":
+		if u.status.State == "installing" || u.installed == "" {
+			return u.status, errors.New("请刷新版本后重试")
+		}
+		_, ver := newerDesktop()
+		if ver == "" || ver != u.installed {
+			return u.status, errors.New("已安装版本已变化，请重试")
+		}
+		switch u.status.State {
+		case "checking", "connecting", "downloading", "verifying":
+			return u.status, errors.New("请等待当前操作结束")
+		}
+		u.status.State = "installing"
+		go u.handoff(0, ver)
 	case "check":
 		u.checkLocked()
 	case "install":
@@ -163,6 +193,7 @@ func (u *desktopUpdater) action(action, capability string) (host.UpdateStatus, e
 		return host.UpdateStatus{}, errors.New("更新操作无效")
 	}
 	st := u.status
+	st.InstalledVersion = u.installed
 	st.AutoInstall = u.autoInstall
 	return st, nil
 }
@@ -377,7 +408,9 @@ func (u *desktopUpdater) download(client *update.Client, release *update.Release
 	u.status.State = "ready"
 }
 
-func (u *desktopUpdater) restart(grace time.Duration) {
+func (u *desktopUpdater) restart(grace time.Duration) { u.handoff(grace, "") }
+
+func (u *desktopUpdater) handoff(grace time.Duration, installed string) {
 	if grace > 0 {
 		select {
 		case <-u.ctx.Done():
@@ -386,57 +419,60 @@ func (u *desktopUpdater) restart(grace time.Duration) {
 		}
 	}
 	u.mu.Lock()
-	ver := u.status.Version
-	u.mu.Unlock()
-	if u.host != nil {
-		// Tell any connected controller that this disconnect is an intentional
-		// update restart so it can automatically reconnect once we relaunch.
-		u.host.NotifyUpdating(ver)
-		select {
-		case <-u.ctx.Done():
-			return
-		case <-time.After(150 * time.Millisecond):
-		}
-	}
-	u.mu.Lock()
-	if u.ctx.Err() != nil || u.stage == nil {
+	if u.ctx.Err() != nil || (installed == "" && u.stage == nil) {
 		u.mu.Unlock()
 		return
 	}
+	ver := u.status.Version
+	if installed != "" {
+		ver = installed
+	}
 	u.mu.Unlock()
-
-	// Save active remote sessions for auto-reconnect and dispatch clean /disconnect
-	// requests BEFORE launching setup.exe or closing the window so remote hosts
-	// release their active session slot immediately without a 409 conflict on relaunch.
-	prepDone := make(chan struct{})
-	u.window.Dispatch(func() {
-		u.window.Eval("window.linzhuoSaveSessionsForUpdate?.()")
-		time.AfterFunc(180*time.Millisecond, func() { close(prepDone) })
-	})
+	ready := u.prepareRestart()
+	u.mu.Lock()
+	if u.ctx.Err() != nil {
+		u.mu.Unlock()
+		return
+	}
+	var err error
+	switch {
+	case !ready:
+		err = errors.New("未收到会话保存确认，已取消重启，请稍后重试")
+	case installed != "":
+		err = launchReplacement(installed)
+	case u.stage == nil:
+		err = errors.New("更新包已失效，请重新检查")
+	default:
+		err = u.stage.Start()
+	}
+	if err != nil {
+		u.autoInstall, u.status.AutoInstall = false, false
+		u.status.State, u.status.Message = "error", err.Error()
+		if u.stage != nil {
+			u.status.State, u.status.CanReveal = "ready", true
+		}
+		u.installedCheck = time.Time{}
+		u.mu.Unlock()
+		return
+	}
+	if installed == "" {
+		u.stage = nil
+	}
+	u.mu.Unlock()
+	log.Printf("[update] 已交接 v%s，等待新版启动核验", ver)
+	if u.host != nil {
+		u.host.NotifyUpdating(ver)
+	}
 	select {
 	case <-u.ctx.Done():
 		return
-	case <-prepDone:
-	case <-time.After(600 * time.Millisecond):
+	case <-time.After(200 * time.Millisecond):
 	}
-
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.ctx.Err() != nil || u.stage == nil {
-		return
+	if u.ctx.Err() == nil {
+		u.window.Dispatch(func() { quitApp(uintptr(u.window.Window())) })
 	}
-	if err := u.stage.Start(); err != nil {
-		u.autoInstall = false
-		u.status.AutoInstall = false
-		u.status.State, u.status.Message = "ready", err.Error()+"。你也可以打开安装包目录手动双击安装。"
-		u.status.CanReveal = true
-		return
-	}
-	log.Printf("[update] 已启动 v%s 静默安装程序，邻桌即将退出并自动重启", ver)
-	// Keep the staged installer on disk until Inno Setup finishes; CleanupOldStages will remove it on next launch.
-	u.stage = nil
-	hwnd := uintptr(u.window.Window())
-	u.window.Dispatch(func() { quitApp(hwnd) })
 }
 
 func (u *desktopUpdater) close() {

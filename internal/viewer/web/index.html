@@ -8,6 +8,7 @@
   <title>邻桌 Linzhuo · 局域网远控</title>
   <link rel="icon" type="image/png" href="/brand/linzhuo-app-icon.png">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/device-library.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -28,7 +29,7 @@
       </button>
       <div id="target-file-slot" class="target-file-slot" hidden>
         <button id="target-file-send" class="btn-ghost btn-sm" type="button">发送文件给主控</button>
-        <input id="target-file-input" type="file" aria-label="选择发送给主控的文件" hidden>
+        <input id="target-file-input" type="file" multiple aria-label="选择发送给主控的文件" hidden>
       </div>
       <button id="open-local-logs" class="btn-ghost btn-sm" type="button" hidden>本机日志</button>
       <button id="open-settings" class="icon-btn" type="button" title="设置与更新" aria-label="设置与更新" hidden>
@@ -351,6 +352,13 @@
               </span>
             </button>
 
+            <div id="file-slot" hidden>
+              <button id="file-send" class="hud-row-btn" type="button" title="发送到对方的下载文件夹">
+                <span class="hud-row-icon" aria-hidden="true">↑</span>
+                <span class="hud-row-label">发送文件</span>
+              </button>
+              <input id="file-input" type="file" multiple aria-label="选择发送给被控端的文件" hidden>
+            </div>
             <button id="file-download" class="hud-row-btn file-download" type="button" hidden>
               <span class="hud-row-icon" aria-hidden="true">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -449,9 +457,13 @@
           <span class="audio-handoff-action">切到当前设备</span>
         </button>
         <div id="audio-feedback" class="toast-feedback toast-top-left" role="status" hidden></div>
-        <div id="file-feedback" class="toast-feedback toast-bottom-left" data-viewer-ui hidden>
+        <div id="file-feedback" class="toast-feedback toast-bottom-left file-send-toast" data-viewer-ui hidden>
           <span id="file-status" role="status"></span>
           <button id="file-cancel" class="btn-subtle btn-sm" type="button" hidden>取消</button>
+        </div>
+        <div id="file-receive-feedback" class="toast-feedback file-receive-toast" data-viewer-ui hidden>
+          <span id="file-receive-status" role="status"></span>
+          <button id="file-receive-cancel" class="btn-subtle btn-sm" type="button" hidden>取消</button>
         </div>
         <div id="stream-telemetry" class="stream-telemetry" aria-label="实时串流状态" hidden></div>
       </div>
@@ -644,7 +656,7 @@
                 <h3 id="host-network-title">允许接入的网络</h3>
                 <span id="host-network-badge" class="perm-pill" data-state="ok">局域网与组网</span>
               </div>
-              <p class="section-desc">同一真实局域网自动发现直接连接；通过组网或跨网段接入时需本机确认（可记住设备）。</p>
+              <p class="section-desc">选择允许接入的网络范围。连接时还会检查本机设置的被控权限。</p>
               <form id="host-network-form" class="network-options-compact" hidden>
                 <div class="scope-segmented" role="radiogroup" aria-label="允许接入的网络范围">
                   <button class="scope-seg-btn" type="button" role="radio" data-scope-value="private" aria-checked="true">局域网与组网</button>
@@ -805,20 +817,34 @@
 
           <div class="settings-pane" data-settings-pane="relay" role="tabpanel" hidden>
             <section id="relay-settings" class="settings-block" aria-labelledby="relay-title" hidden>
+              <link rel="stylesheet" href="/relay.css">
               <div class="settings-block-head">
                 <h3 id="relay-title">网络出口</h3>
                 <span id="relay-state" class="version-tag" role="status">正在读取…</span>
               </div>
               <p id="relay-error" class="alert-banner alert-error" role="alert" hidden></p>
+              <p id="relay-desktop" class="section-desc" hidden></p>
+              <p id="relay-unsupported" class="alert-banner alert-warn" role="status" hidden></p>
               <p id="relay-apps" class="section-desc" hidden></p>
               <p id="relay-reconnecting" class="section-desc" role="status" hidden></p>
               <div id="relay-active" hidden>
                 <p id="relay-peer"></p>
                 <p id="relay-policy" class="section-desc"></p>
                 <p id="relay-enabled" class="section-desc" hidden></p>
+                <p id="relay-health" class="section-desc" hidden></p>
                 <p id="relay-verification" class="copy-feedback" role="status" hidden></p>
                 <p id="relay-verify-note" class="section-desc">验证会核对系统代理，并通过它连接 www.example.com。自行直连的应用和 UDP 不在验证范围内。</p>
               </div>
+              <p id="relay-favorite-error" class="alert-banner alert-warn" hidden></p>
+              <div id="relay-favorite-add" class="relay-row" hidden>
+                <input id="relay-favorite-name" type="text" maxlength="32" autocomplete="off" aria-label="出口名称" placeholder="出口名称（可选）">
+                <button id="relay-save" type="button" class="btn-subtle btn-sm">收藏当前出口</button>
+              </div>
+              <details id="relay-favorites" hidden>
+                <summary>常用出口</summary>
+                <p class="section-desc">按优先级排列。手动切换时沿用当前同步和重连选项，只有同一局域网内的出口可用。离线时不会自动切换到其他主机。</p>
+                <div id="relay-list"></div>
+              </details>
               <fieldset id="relay-options" disabled hidden>
                 <legend class="sr-only">连接局域网代理</legend>
                 <p class="section-desc">先在主机的 VPN 软件中开启「允许局域网连接」。选择信任的主机，或直接填写它的 IP 和代理端口。</p>
@@ -844,7 +870,7 @@
                 <p class="section-desc">切换后，系统代理直接指向这台主机。UDP、独立 DNS 和忽略系统代理的应用仍可能直连。</p>
                 <div id="relay-auto-row" hidden>
                   <label class="relay-check"><input type="checkbox" id="relay-auto" aria-describedby="relay-auto-note">登录后自动重连</label>
-                  <p id="relay-auto-note" class="section-desc">邻桌启动后仅在上次的局域网重连。遇到冲突会等待确认。手动断开后，下次手动连接才会重新生效。</p>
+                  <p id="relay-auto-note" class="section-desc">本次切换成功后授权。邻桌下次启动时只在原局域网重连这个出口，手动断开会取消授权。登录时启动邻桌需另行设置。</p>
                 </div>
                 <details id="relay-advanced">
                   <summary>高级设置</summary>
@@ -855,12 +881,19 @@
                   <label class="relay-check"><input type="checkbox" id="relay-wait">主机离线时保留代理，等待重连</label>
                   <p id="relay-fallback" class="section-desc"></p>
                 </details>
-            <p class="section-desc">检查和切换都会通过所选代理连接 www.example.com 验证 HTTPS。检查不会更改设置。</p>
+                <p class="section-desc">检查和切换都会通过所选代理连接 www.example.com 验证 HTTPS。检查不会更改设置。</p>
                 <div class="relay-row relay-actions">
-              <button type="button" id="relay-test" class="btn-subtle" disabled>检查连接</button>
+                  <button type="button" id="relay-test" class="btn-subtle" disabled>检查连接</button>
                   <button type="button" id="relay-start" class="btn-primary" disabled>切换出口</button>
+                  <button type="button" id="relay-back" class="btn-subtle" hidden>取消切换</button>
                 </div>
               </fieldset>
+              <details id="relay-terminal" hidden>
+                <summary>在终端中临时使用此代理</summary>
+                <p class="section-desc">仅在信任此主机并通过 HTTPS 检查后使用。复制以下命令启动临时子 shell，输入 exit 退出。邻桌断开时不会修改已运行的终端。</p>
+                <textarea id="relay-command" aria-label="临时终端代理命令" rows="4" cols="32" readonly spellcheck="false"></textarea>
+                <button id="relay-copy" type="button" class="btn-subtle btn-sm">复制命令</button>
+              </details>
               <div id="relay-conflict" role="group" aria-labelledby="relay-conflict-text" hidden>
                 <p id="relay-conflict-text" class="alert-banner alert-warn" role="alert"></p>
                 <div class="relay-row">
@@ -871,6 +904,7 @@
               </div>
               <div class="relay-row">
                 <button type="button" id="relay-verify" class="btn-subtle" hidden>验证出口</button>
+                <button type="button" id="relay-change" class="btn-subtle" hidden>更换出口</button>
                 <button type="button" id="relay-reclaim" class="btn-primary" hidden>重新接管</button>
                 <button type="button" id="relay-stop" class="btn-danger-subtle" hidden>关闭</button>
                 <button type="button" id="relay-refresh" class="btn-subtle btn-sm" hidden>刷新状态</button>
@@ -903,7 +937,8 @@
               <p id="update-error" class="alert-banner alert-error" role="alert" hidden></p>
               <div class="update-actions">
                 <button id="update-action" class="btn-primary btn-sm" type="button">检查更新</button>
-                <button id="update-sync-all" class="btn-subtle btn-sm" type="button" hidden>同步更新本机与局域网设备</button>
+                <button id="update-reopen" class="btn-subtle btn-sm" type="button" hidden>切换到新版</button>
+                <button id="update-sync-all" class="btn-subtle btn-sm" type="button" hidden>选择更新设备</button>
                 <button id="update-reveal" class="btn-subtle btn-sm" type="button" hidden>打开安装包位置</button>
                 <button id="update-manual-download" class="btn-ghost btn-sm" type="button">官网手动下载</button>
               </div>
@@ -914,7 +949,13 @@
                   <span>仅用于局域网测试机预先试装新版本，不影响正式版用户；无人值守服务会同步切换。</span>
                 </span>
               </label>
+              <p id="update-summary" class="update-status" role="status" hidden></p>
               <ul id="update-peers" class="update-peers" hidden></ul>
+              <div id="update-selection" class="update-actions" hidden>
+                <label><input id="update-include-local" type="checkbox"> 同时更新本机</label>
+                <button id="update-apply" class="btn-primary btn-sm" type="button" disabled>更新选中设备</button>
+                <button id="update-cancel" class="btn-ghost btn-sm" type="button">取消</button>
+              </div>
             </section>
 
             <section id="diagnostics-settings" class="settings-block" aria-labelledby="diagnostics-title">

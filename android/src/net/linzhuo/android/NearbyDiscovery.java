@@ -48,13 +48,18 @@ public final class NearbyDiscovery {
 
     public static final class Device {
         public final String id, name, ip, address, mac;
-        public final int port;
+        public final int port, proxyPort;
 
         Device(String id, String name, String ip, int port, String mac) {
+            this(id, name, ip, port, mac, 0);
+        }
+
+        Device(String id, String name, String ip, int port, String mac, int proxyPort) {
             this.id = id;
             this.name = name;
             this.ip = ip;
             this.port = port;
+            this.proxyPort = proxyPort;
             this.address = ip + ":" + port;
             this.mac = mac;
         }
@@ -62,6 +67,7 @@ public final class NearbyDiscovery {
         JSONObject json() throws JSONException {
             JSONObject result = new JSONObject().put("id", id).put("name", name).put("address", address);
             if (!mac.isEmpty()) result.put("mac", mac);
+            if (proxyPort > 0) result.put("proxyPort", proxyPort);
             return result;
         }
     }
@@ -81,7 +87,8 @@ public final class NearbyDiscovery {
             if (old == null && entries.size() == 64) return changed;
             entries.put(peer.id, new Seen(peer, now));
             return changed || old == null || !old.device.name.equals(peer.name) ||
-                    !old.device.address.equals(peer.address) || !old.device.mac.equals(peer.mac);
+                    !old.device.address.equals(peer.address) || !old.device.mac.equals(peer.mac) ||
+                    old.device.proxyPort != peer.proxyPort;
         }
     }
 
@@ -403,7 +410,9 @@ public final class NearbyDiscovery {
             String mac = msg.optString("mac", "").toLowerCase(Locale.ROOT).replace('-', ':');
             if (!mac.matches("[0-9a-f]{2}(:[0-9a-f]{2}){5}") || mac.equals("00:00:00:00:00:00") ||
                     (Integer.parseInt(mac.substring(0, 2), 16) & 1) != 0) mac = "";
-            return new Device(pin.toLowerCase(Locale.ROOT), name, source.getHostAddress(), port, mac);
+            int proxy = msg.opt("proxyPort") instanceof Integer ? msg.getInt("proxyPort") : 0;
+            if (proxy == port || proxy < 1 || proxy > 65535 || (proxy >= 48731 && proxy <= 48735)) proxy = 0;
+            return new Device(pin.toLowerCase(Locale.ROOT), name, source.getHostAddress(), port, mac, proxy);
         } catch (CharacterCodingException | JSONException invalid) {
             return null;
         }

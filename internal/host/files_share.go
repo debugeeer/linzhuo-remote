@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,17 +36,21 @@ type sharedFile struct {
 	info        sharedFileInfo
 	file        *os.File
 	stopCleanup func() bool
+	offered     bool
 }
 
 type fileShare struct {
 	mu          sync.Mutex
-	pending     *sharedFile
+	pending     []*sharedFile
 	staging     bool
 	downloading bool
+	stream      bool
+	lastAck     string
 }
 
 type sharedFileResponse struct {
-	File *sharedFileInfo `json:"file,omitempty"`
+	File  *sharedFileInfo `json:"file,omitempty"`
+	Count int             `json:"count,omitempty"`
 }
 
 // ShareFile stages only the bytes explicitly selected on the target desktop.
@@ -65,12 +72,20 @@ func (d *Desktop) ShareFile(w http.ResponseWriter, r *http.Request) {
 	if !requireShareConnection(w, s) {
 		return
 	}
-	if r.ContentLength < 0 {
+	if !h.allowFiles() {
+		signaling.Error(w, http.StatusForbidden, "本机已关闭文件传输")
+		return
+	}
+	if s.id != r.Header.Get(transfer.SessionHeader) {
+		signaling.Error(w, http.StatusConflict, "主控会话已变更，请重新选择文件")
+		return
+	}
+	if r.ContentLength < 0 || r.ContentLength > transfer.MaxStreamBytes {
 		signaling.Error(w, http.StatusLengthRequired, "无法确定所选文件的大小")
 		return
 	}
-	if r.ContentLength > transfer.MaxFileBytes {
-		signaling.Error(w, http.StatusRequestEntityTooLarge, "文件超过 512 MiB 上限")
+	if r.ContentLength > transfer.MaxFileBytes && !s.shared.canStream() {
+		signaling.Error(w, http.StatusRequestEntityTooLarge, "主控端尚未启用大文件接收，请连接新版桌面主控后重试")
 		return
 	}
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -84,20 +99,24 @@ func (d *Desktop) ShareFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.shared.beginStage() {
-		signaling.Error(w, http.StatusConflict, "已有文件等待下载，请下载完成后再分享")
+		signaling.Error(w, http.StatusConflict, "发送队列已满或正在准备其他文件，请稍后重试")
 		return
 	}
 	defer s.shared.endStage()
-	controller := http.NewResponseController(w)
-	deadline := time.Now().Add(transfer.Timeout)
-	if controller.SetReadDeadline(deadline) != nil || controller.SetWriteDeadline(deadline) != nil {
+	parent, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(s.ctx, cancel)()
+	ctx, track, stop, err := transfer.HTTPStream(parent, w)
+	if err != nil {
 		signaling.Error(w, http.StatusServiceUnavailable, "无法启动文件分享")
 		return
 	}
-	defer interruptFileIO(s.ctx, controller.SetReadDeadline)()
-	file, err := s.shared.stage(s.ctx, r.Context(), name, http.MaxBytesReader(w, r.Body, transfer.MaxFileBytes), r.ContentLength)
+	defer stop()
+	file, err := s.shared.stage(s.ctx, ctx, name, track(r.Body), r.ContentLength)
 	if err != nil {
 		switch {
+		case errors.Is(err, transfer.ErrInsufficientSpace):
+			signaling.Error(w, http.StatusInsufficientStorage, err.Error())
 		case s.ctx.Err() != nil || r.Context().Err() != nil:
 			signaling.Error(w, http.StatusConflict, "远控会话或分享已取消")
 		case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
@@ -107,13 +126,22 @@ func (d *Desktop) ShareFile(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.notifyFileInbox()
 	signaling.JSON(w, http.StatusOK, sharedFileResponse{File: &file})
+}
+
+// The control channel only invalidates the current view. File metadata and
+// every byte still require a separately authenticated, session-bound request.
+func (s *session) notifyFileInbox() {
+	if ch := s.controlDC.Load(); ch != nil {
+		_ = ch.SendText(`{"type":"file-inbox-changed"}`)
+	}
 }
 
 func (h *host) fileInbox(w http.ResponseWriter, r *http.Request) {
 	s := h.shareSession(w, r)
 	if s != nil {
-		signaling.JSON(w, http.StatusOK, sharedFileResponse{File: s.shared.info()})
+		signaling.JSON(w, http.StatusOK, s.shared.info(r.Header.Get(transfer.StreamHeader) == "1"))
 	}
 }
 
@@ -129,30 +157,78 @@ func (h *host) fileDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	file := s.shared.beginDownload(r.URL.Query().Get("id"))
 	if file == nil {
-		signaling.Error(w, http.StatusNotFound, "共享文件已下载、失效或正在传输")
+		signaling.Error(w, http.StatusConflict, "共享文件已下载、失效或正在传输")
 		return
 	}
+	stream := r.Header.Get(transfer.StreamHeader) == "1"
 	sent := false
-	defer func() { s.shared.endDownload(file, sent) }()
+	defer func() {
+		// A streaming receiver confirms only after publishing the complete file.
+		// Keep the same immutable snapshot for an interrupted range request.
+		s.shared.endDownload(file, sent && !stream, sent && stream)
+		if !stream {
+			s.notifyFileInbox()
+		}
+	}()
+	offset, err := downloadOffset(r.Header.Get("Range"), file.info.Size)
+	if err != nil || (!stream && offset != 0) {
+		signaling.Error(w, http.StatusRequestedRangeNotSatisfiable, "文件续传位置无效")
+		return
+	}
 	controller := http.NewResponseController(w)
-	if controller.SetWriteDeadline(time.Now().Add(transfer.Timeout)) != nil {
+	parent, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(s.ctx, cancel)()
+	_, track, stop, err := transfer.HTTPStream(parent, w)
+	if err != nil {
 		signaling.Error(w, http.StatusServiceUnavailable, "无法启动文件下载")
 		return
 	}
-	defer interruptFileIO(s.ctx, controller.SetWriteDeadline)()
+	defer stop()
 	if !requireShareConnection(w, s) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", sharedMediaType)
-	w.Header().Set("Content-Length", strconv.FormatInt(file.info.Size, 10))
+	remaining := file.info.Size - offset
+	w.Header().Set("Content-Length", strconv.FormatInt(remaining, 10))
 	w.Header().Set(transfer.NameHeader, url.PathEscape(file.info.Name))
-	w.WriteHeader(http.StatusOK)
-	_, err := io.CopyN(w, io.NewSectionReader(file.file, 0, file.info.Size), file.info.Size)
+	w.Header().Set("ETag", strconv.Quote(file.info.ID))
+	if offset > 0 {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", offset, file.info.Size-1, file.info.Size))
+		w.WriteHeader(http.StatusPartialContent)
+	} else {
+		w.WriteHeader(http.StatusOK)
+	}
+	_, err = io.CopyN(w, track(io.NewSectionReader(file.file, offset, remaining)), remaining)
 	if err == nil {
 		err = controller.Flush()
 	}
-	sent = err == nil && s.ctx.Err() == nil && r.Context().Err() == nil
+	sent = err == nil && s.ctx.Err() == nil && (stream || r.Context().Err() == nil)
+}
+
+func downloadOffset(raw string, size int64) (int64, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(raw, "bytes="), "-"), 10, 64)
+	if err != nil || n <= 0 || n >= size || raw != fmt.Sprintf("bytes=%d-", n) {
+		return 0, errors.New("invalid range")
+	}
+	return n, nil
+}
+
+func (h *host) confirmFileDownload(w http.ResponseWriter, r *http.Request) {
+	s := h.shareSession(w, r)
+	if s == nil {
+		return
+	}
+	if !s.shared.confirm(r.URL.Query().Get("id")) {
+		signaling.Error(w, http.StatusConflict, "文件已移除或仍在传输")
+		return
+	}
+	s.notifyFileInbox()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *host) shareSession(w http.ResponseWriter, r *http.Request) *session {
@@ -168,6 +244,10 @@ func (h *host) shareSession(w http.ResponseWriter, r *http.Request) *session {
 		return nil
 	}
 	if !requireShareConnection(w, s) {
+		return nil
+	}
+	if !h.allowFiles() {
+		signaling.Error(w, http.StatusForbidden, "被控端已关闭文件传输")
 		return nil
 	}
 	return s
@@ -201,7 +281,7 @@ func interruptFileIO(ctx context.Context, setDeadline func(time.Time) error) fun
 func (s *fileShare) beginStage() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.pending != nil || s.staging {
+	if len(s.pending) >= 16 || s.staging {
 		return false
 	}
 	s.staging = true
@@ -216,6 +296,9 @@ func (s *fileShare) endStage() {
 
 func (s *fileShare) stage(session, request context.Context, name string, body io.Reader, size int64) (sharedFileInfo, error) {
 	if err := errors.Join(session.Err(), request.Err()); err != nil {
+		return sharedFileInfo{}, err
+	}
+	if err := transfer.EnsureFreeSpace(os.TempDir(), size); err != nil {
 		return sharedFileInfo{}, err
 	}
 	file, err := os.CreateTemp("", "lanremote-share-*.part")
@@ -237,47 +320,81 @@ func (s *fileShare) stage(session, request context.Context, name string, body io
 	if err := errors.Join(session.Err(), request.Err()); err != nil {
 		return sharedFileInfo{}, err
 	}
-	s.pending = entry
-	entry.stopCleanup = context.AfterFunc(session, func() { s.endDownload(entry, true) })
+	s.pending = append(s.pending, entry)
+	entry.stopCleanup = context.AfterFunc(session, func() { s.endDownload(entry, true, false) })
 	keep = true
 	return entry.info, nil
 }
 
-func (s *fileShare) info() *sharedFileInfo {
+func (s *fileShare) canStream() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.pending == nil || s.downloading {
-		return nil
+	return s.stream
+}
+
+func (s *fileShare) info(stream bool) sharedFileResponse {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stream = stream
+	if len(s.pending) == 0 || (!stream && s.downloading) {
+		return sharedFileResponse{}
 	}
-	info := s.pending.info
-	return &info
+	info := s.pending[0].info
+	return sharedFileResponse{File: &info, Count: len(s.pending)}
 }
 
 func (s *fileShare) beginDownload(id string) *sharedFile {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.pending == nil || s.pending.info.ID != id || s.downloading {
+	if len(s.pending) == 0 || s.pending[0].info.ID != id || s.downloading {
 		return nil
 	}
 	s.downloading = true
-	return s.pending
+	return s.pending[0]
 }
 
-func (s *fileShare) endDownload(file *sharedFile, remove bool) {
+// An acknowledgement may be repeated if the first response was lost.
+// Never let it remove the next file or an item still waiting to be sent.
+func (s *fileShare) confirm(id string) bool {
 	s.mu.Lock()
-	if s.pending != file {
+	if id != "" && id == s.lastAck {
 		s.mu.Unlock()
+		return true
+	}
+	if len(s.pending) == 0 || s.downloading || s.pending[0].info.ID != id || !s.pending[0].offered {
+		s.mu.Unlock()
+		return false
+	}
+	file := s.pending[0]
+	s.pending = slices.Delete(s.pending, 0, 1)
+	s.lastAck = id
+	s.mu.Unlock()
+	file.stopCleanup()
+	file.remove()
+	return true
+}
+
+func (s *fileShare) endDownload(file *sharedFile, remove, offered bool) {
+	s.mu.Lock()
+	for i, item := range s.pending {
+		if item != file {
+			continue
+		}
+		if i == 0 {
+			s.downloading = false
+		}
+		file.offered = file.offered || offered
+		if remove {
+			s.pending = slices.Delete(s.pending, i, i+1)
+		}
+		s.mu.Unlock()
+		if remove {
+			file.stopCleanup()
+			file.remove()
+		}
 		return
 	}
-	s.downloading = false
-	if remove {
-		s.pending = nil
-	}
 	s.mu.Unlock()
-	if remove {
-		file.stopCleanup()
-		file.remove()
-	}
 }
 
 func (f *sharedFile) remove() {

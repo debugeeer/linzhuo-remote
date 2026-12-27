@@ -1,4 +1,4 @@
-﻿param(
+param(
     [ValidatePattern('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
     [Parameter(Mandatory)]
     [string]$Version,
@@ -10,7 +10,8 @@
     [string]$PublicKey = '',
     [ValidateSet('trial', 'diagnostic', 'release')]
     [string]$BuildKind = 'release',
-    [switch]$DesktopInstall
+    [switch]$DesktopInstall,
+    [switch]$ResumeDesktop
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,6 +24,10 @@ if ((Test-Path -LiteralPath (Join-Path $repo '.git')) -and (Get-Command git -Err
     $changes = git -C $repo status --porcelain -- cmd internal assets scripts go.mod go.sum
     if ($LASTEXITCODE -ne 0) { throw 'Could not check source status.' }
     if ($changes) { $buildId += '-dirty' }
+}
+if ($ResumeDesktop) {
+    if ($BuildKind -ne 'trial' -or $DesktopInstall) { throw 'Desktop resume requires a standalone trial build.' }
+    $buildId += '-resume'
 }
 if ($DesktopInstall) {
     if ($BuildKind -ne 'trial') { throw 'Desktop repair requires an explicit trial build.' }
@@ -59,6 +64,7 @@ try {
     New-Item -Path ([IO.Path]::GetDirectoryName($outputPath)) -ItemType Directory -Force | Out-Null
     $flags = "-H=windowsgui -s -w -X lanremote/internal/update.BuildVersion=$Version -X lanremote/internal/update.ManifestURL=$ManifestURL -X lanremote/internal/update.ServiceManifestURL=$ServiceManifestURL"
     $flags += " -X lanremote/internal/update.BuildID=$buildId"
+    if ($ResumeDesktop) { $flags += " -X main.desktopInstall=resume" }
     if ($DesktopInstall) { $flags += " -X main.desktopInstall=once" }
     if ($PublicKey -ne '') { $flags += " -X lanremote/internal/update.PublicKey=$PublicKey" }
     $extraTags = @()

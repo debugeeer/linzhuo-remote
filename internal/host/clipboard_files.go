@@ -349,6 +349,10 @@ func CleanupClipboardCache() {
 }
 
 func (h *host) clipboardSession(w http.ResponseWriter, r *http.Request, problem string) *session {
+	if !h.allowFiles() {
+		signaling.Error(w, http.StatusForbidden, "机主已关闭文件和图片传输")
+		return nil
+	}
 	source, ok := localRequester(w, r)
 	if !ok {
 		return nil

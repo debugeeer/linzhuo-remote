@@ -35,6 +35,7 @@
 
   window.linzhuoPhoneHost = {
     nearby: true,
+    wifiProxy: true,
     async request(action, allowInput = false, requestId) {
       try {
         (await nativePort()).postMessage(JSON.stringify({action, allowInput, requestId}));
@@ -48,7 +49,9 @@
     if (url === "/api/logs/client") return new Response(null, {status: 204});
     const approval = url === "/api/host/request" && options?.method === "POST";
     const scan = url === "/api/host/status" && (options?.method || "GET") === "GET";
-    if (!approval && !scan && !(["/api/connect", "/api/disconnect", "/api/link"].includes(url) && options?.method === "POST")) {
+    const readProxy = url === "/api/phone/relay" && (options?.method || "GET") === "GET";
+    const proxyAction = ["/api/phone/relay/test", "/api/phone/relay/wifi"].includes(url) && options?.method === "POST";
+    if (!approval && !scan && !readProxy && !proxyAction && !(["/api/connect", "/api/disconnect", "/api/link"].includes(url) && options?.method === "POST")) {
       return originalFetch(url, options);
     }
     const channel = await nativePort();

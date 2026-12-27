@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"lanremote/internal/capture"
+	"lanremote/internal/diag"
 	"lanremote/internal/host"
 	"lanremote/internal/netrelay"
 	"lanremote/internal/update"
@@ -48,7 +49,7 @@ func installedDesktopImage() bool {
 }
 
 func finishDesktopInstall() {
-	if desktopInstall != "once" || !capture.IsRunningAsSystem() || !installedDesktopImage() {
+	if (desktopInstall != "once" && desktopInstall != "resume") || !capture.IsRunningAsSystem() || !installedDesktopImage() {
 		return
 	}
 	// Only the freshly copied payload can finish this installation.
@@ -64,10 +65,18 @@ func finishDesktopInstall() {
 	if !claimed {
 		return
 	}
-	go cleanupMachineInstall()
-	log.Printf("[install] legacy machine WinHTTP recognized=%t", netrelay.LegacyMachineRecognized())
-	if err := installDesktopShortcuts(); err != nil {
-		log.Printf("[install] %v", err)
+	if desktopInstall == "resume" {
+		// Never start a new UI on a service-only machine, or on login.
+		old, _ := diag.ReadConsole(update.BuildVersion, update.BuildID)
+		if old == nil || old.State != "replaced" || !needsDesktopRestart(old, update.BuildVersion) {
+			return
+		}
+	} else {
+		go cleanupMachineInstall()
+		log.Printf("[install] legacy machine WinHTTP recognized=%t", netrelay.LegacyMachineRecognized())
+		if err := installDesktopShortcuts(); err != nil {
+			log.Printf("[install] %v", err)
+		}
 	}
 	pid, err := host.LaunchInstalledDesktop()
 	if err != nil {

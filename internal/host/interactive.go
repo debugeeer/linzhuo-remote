@@ -27,6 +27,8 @@ type interactiveRequest struct {
 	reserved bool // protected by host.mu, only after consent
 }
 
+type interactiveDenyFilesKey struct{}
+
 func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local netip.AddrPort, source netip.Addr) {
 	broker := h.options.interactive
 	direct := h.options.isDirectLAN
@@ -65,6 +67,12 @@ func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local 
 		return
 	}
 	h.mu.Lock()
+	policy := h.options.policy.read()
+	if h.options.policy != nil && policy.Mode != "strict" {
+		h.mu.Unlock()
+		signaling.Error(w, http.StatusConflict, "被控权限已更新，请重新连接")
+		return
+	}
 	if h.active != nil || h.interactive != nil || h.ctx.Err() != nil {
 		h.mu.Unlock()
 		signaling.Error(w, http.StatusConflict, "对方设备正在处理另一项连接")
@@ -118,7 +126,8 @@ func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local 
 	go func() {
 		defer release()
 		connected := false
-		err := broker.serve(ctx, local.Addr(), source, ready, func() {
+		workerCtx := context.WithValue(ctx, interactiveDenyFilesKey{}, policy.DenyFiles)
+		err := broker.serve(workerCtx, local.Addr(), source, ready, func() {
 			connected = true
 			if h.options.onSession != nil {
 				h.options.onSession(true, "")

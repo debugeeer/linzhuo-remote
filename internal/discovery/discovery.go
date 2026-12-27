@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,8 +40,34 @@ const (
 
 var probePacket = []byte(`{"protocol":"lanremote","version":1,"probe":true}`)
 
+var appVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$`)
+
+func cleanAppVersion(value string) string {
+	value = strings.TrimPrefix(value, "v")
+	if len(value) > 24 || !appVersionPattern.MatchString(value) {
+		return ""
+	}
+	return value
+}
+
+func cleanPlatform(value string) string {
+	switch value {
+	case "windows", "linux", "darwin", "android", "ios", "harmony":
+		return value
+	}
+	return ""
+}
+
+func cleanProxyPort(port, control uint16) uint16 {
+	if port == control || (port >= 48731 && port <= 48735) {
+		return 0
+	}
+	return port
+}
+
 // Options customizes multi-interface broadcast and unicast overlay discovery.
 type Options struct {
+	ProxyPort    func(netip.Addr) uint16
 	AllowLocal   func(netip.Addr) bool
 	AllowPeer    func(netip.Addr) bool
 	ProbeTargets func() []netip.Addr
@@ -49,6 +76,10 @@ type Options struct {
 // Device describes a host and its advertised TLS certificate fingerprint.
 // The fingerprint from discovery still needs verification during pairing.
 type Device struct {
+	Paired      bool   `json:"paired,omitempty"` // local annotation, never taken from announcements
+	OS          string `json:"os,omitempty"`
+	Version     string `json:"appVersion,omitempty"`
+	ProxyPort   uint16 `json:"proxyPort,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Address     string `json:"address"`
@@ -58,6 +89,9 @@ type Device struct {
 }
 
 type announcement struct {
+	OS          string `json:"os,omitempty"`
+	AppVersion  string `json:"appVersion,omitempty"`
+	ProxyPort   uint16 `json:"proxyPort,omitempty"`
 	Protocol    string `json:"protocol"`
 	Version     int    `json:"version"`
 	Name        string `json:"name"`
@@ -189,6 +223,7 @@ func start(ctx context.Context, local Device, port int, opts Options) (*Service,
 	}
 	msg := announcement{
 		Protocol: protocol, Version: version, Name: name, Fingerprint: fingerprint, Port: addr.Port(),
+		OS: cleanPlatform(local.OS), AppVersion: cleanAppVersion(local.Version),
 	}
 	return listen(ctx, port, addr.Addr(), msg, opts)
 }
@@ -305,6 +340,10 @@ func (s *Service) run(ctx context.Context, bind netip.Addr, msg announcement) {
 			}
 			if allow {
 				msg.MAC = network.mac
+				msg.ProxyPort = 0
+				if s.opts.ProxyPort != nil && (network.link == netinfo.Wired || network.link == netinfo.WiFi) {
+					msg.ProxyPort = cleanProxyPort(s.opts.ProxyPort(network.local), msg.Port)
+				}
 				packet, err := json.Marshal(msg)
 				if err == nil && len(packet) <= maxPacketSize {
 					_ = broadcast(network, port, packet)
@@ -465,6 +504,9 @@ func (s *Service) record(peer Device, address netip.Addr, now time.Time) {
 	if link != "" {
 		peer.Link = string(link)
 	}
+	if link != netinfo.Wired && link != netinfo.WiFi {
+		peer.ProxyPort = 0
+	}
 	if prev, exists := s.devices[peer.ID]; exists {
 		// Keep a fresh direct LAN route over a slower overlay/routed announcement
 		// for the same host so devices in the same room never flap onto VPN.
@@ -511,8 +553,19 @@ func decode(packet []byte, address netip.Addr, self string) (Device, bool) {
 	if len(packet) == 0 || len(packet) > maxPacketSize || !utf8.Valid(packet) || !privateIPv4(address) {
 		return Device{}, false
 	}
-	var msg announcement
-	if err := json.Unmarshal(packet, &msg); err != nil || msg.Protocol != protocol || msg.Version != version || msg.Port == 0 {
+	// Optional hints must not make an otherwise valid v1 peer disappear.
+	// In particular, ignore malformed values and never import pairing state.
+	var wire struct {
+		announcement
+		OS         json.RawMessage `json:"os"`
+		AppVersion json.RawMessage `json:"appVersion"`
+		ProxyPort  json.RawMessage `json:"proxyPort"`
+	}
+	if err := json.Unmarshal(packet, &wire); err != nil {
+		return Device{}, false
+	}
+	msg := wire.announcement
+	if msg.Protocol != protocol || msg.Version != version || msg.Port == 0 {
 		return Device{}, false
 	}
 	name, nameOK := deviceName(msg.Name)
@@ -521,8 +574,20 @@ func decode(packet []byte, address netip.Addr, self string) (Device, bool) {
 		return Device{}, false
 	}
 	mac, _ := parseWakeMAC(msg.MAC)
+	if len(wire.OS) > 0 {
+		_ = json.Unmarshal(wire.OS, &msg.OS)
+	}
+	if len(wire.AppVersion) > 0 {
+		_ = json.Unmarshal(wire.AppVersion, &msg.AppVersion)
+	}
+	if len(wire.ProxyPort) > 0 {
+		_ = json.Unmarshal(wire.ProxyPort, &msg.ProxyPort)
+	}
 	return Device{
 		ID:          fingerprint,
+		OS:          cleanPlatform(msg.OS),
+		Version:     cleanAppVersion(msg.AppVersion),
+		ProxyPort:   cleanProxyPort(msg.ProxyPort, msg.Port),
 		Name:        name,
 		Address:     netip.AddrPortFrom(address, msg.Port).String(),
 		MAC:         mac.String(),

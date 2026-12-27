@@ -825,47 +825,69 @@ func waitServiceState(s serviceControl, want svc.State, timeout time.Duration) e
 	}
 }
 
+// Concurrent launches can leave more than one previous image mapped.
+// Never overwrite the only working copy or a previous generation's backup.
 func copyFileAtomic(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	tmp := dst + ".new"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	out, err := os.CreateTemp(filepath.Dir(dst), ".linzhuo-replace-*.tmp")
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(out, in)
-	closeErr := out.Close()
-	if copyErr != nil {
-		_ = os.Remove(tmp)
-		return copyErr
+	tmp := out.Name()
+	defer os.Remove(tmp)
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
 	}
-	if closeErr != nil {
-		_ = os.Remove(tmp)
-		return closeErr
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		// On Windows NTFS, an active .exe cannot be overwritten or deleted,
-		// but renaming it aside (.old) succeeds even while running.
-		old := dst + ".old"
-		_ = os.Remove(old)
-		if renameOldErr := os.Rename(dst, old); renameOldErr == nil {
-			if err2 := os.Rename(tmp, dst); err2 == nil {
-				_ = os.Remove(old)
-				return nil
-			} else {
-				_ = os.Rename(old, dst)
-				_ = os.Remove(tmp)
-				return err2
-			}
-		}
-		// Never delete the working service binary on a failed replacement.
-		_ = os.Remove(tmp)
+	if err = errors.Join(err, out.Close()); err != nil {
 		return err
 	}
+	return publishReplacement(tmp, dst)
+}
+
+func publishReplacement(tmp, dst string) error {
+	replaceErr := os.Rename(tmp, dst)
+	if replaceErr == nil {
+		return nil
+	}
+	if info, err := os.Lstat(dst); err != nil || !info.Mode().IsRegular() {
+		return replaceErr
+	}
+	old := dst + ".old"
+	// MoveFile fails if its destination exists. Do not remove another launcher's backup.
+	if err := moveExclusive(dst, old); err != nil {
+		if !errors.Is(err, windows.ERROR_ALREADY_EXISTS) && !errors.Is(err, windows.ERROR_FILE_EXISTS) {
+			return errors.Join(replaceErr, err)
+		}
+		old += "-" + filepath.Base(tmp)
+		if err := moveExclusive(dst, old); err != nil {
+			return err
+		}
+	}
+	if err := moveExclusive(tmp, dst); err != nil {
+		if restoreErr := moveExclusive(old, dst); restoreErr != nil {
+			return fmt.Errorf("写入新版失败，已保留旧副本 %s：%w", filepath.Base(old), errors.Join(err, restoreErr))
+		}
+		return err
+	}
+	_ = os.Remove(old) // May remain mapped until the previous desktop exits.
 	return nil
+}
+
+func moveExclusive(src, dst string) error {
+	from, err := windows.UTF16PtrFromString(src)
+	if err != nil {
+		return err
+	}
+	to, err := windows.UTF16PtrFromString(dst)
+	if err != nil {
+		return err
+	}
+	return windows.MoveFileEx(from, to, windows.MOVEFILE_WRITE_THROUGH)
 }
 
 func ensureAllFirewallRules(serviceExe string) {
@@ -1265,7 +1287,7 @@ func runServiceAgent() error {
 	log.Printf("=== Linzhuo %s 无人值守系统代理启动 (pid=%d, build=%s logIO=async display=%s) ===",
 		update.BuildVersion, os.Getpid(), update.BuildID, capture.DesktopDiagnostics().Format())
 	go logConsoleComponents()
-	if desktopInstall == "once" {
+	if desktopInstall == "once" || desktopInstall == "resume" {
 		go finishDesktopInstall()
 	}
 
@@ -1459,9 +1481,13 @@ func (u *serviceUpdater) SetUpdateChannel(channel string) (host.UpdateStatus, er
 
 func (u *serviceUpdater) UpdateStatus() host.UpdateStatus {
 	u.mu.Lock()
-	defer u.mu.Unlock()
 	st := u.status
 	st.AutoInstall = u.autoInstall
+	u.mu.Unlock()
+	st.ServiceInstalled, st.ServiceMode, st.ServiceVersion = true, true, st.CurrentVersion
+	if u.host != nil {
+		st.DesktopVersion = runningDesktopVersion()
+	}
 	return st
 }
 

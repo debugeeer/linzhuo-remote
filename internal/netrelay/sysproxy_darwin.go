@@ -15,6 +15,18 @@ import (
 
 type nativeProxy struct{}
 
+func desktopSupport() (string, string) {
+	const scope = "macOS 主网络服务的 HTTP 和 HTTPS 代理，切换和恢复时可能需要系统授权"
+	id, err := activeProxyService()
+	if err == nil {
+		_, err = (&nativeProxy{}).read(id)
+	}
+	if err != nil {
+		return scope, err.Error()
+	}
+	return scope, ""
+}
+
 var (
 	macServiceID     = regexp.MustCompile("(?i)^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 	errMacService    = errors.New("无法确认当前网络服务，请连接网络后重试")

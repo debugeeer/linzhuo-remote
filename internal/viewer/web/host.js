@@ -5,6 +5,8 @@ import { initializeWake, updateWake } from "./wake.js";
 import { updateTargetShare } from "./file-inbox.js";
 import { initializeUpdates, setSyncPeerCount, setUpdateBusy } from "./updates.js";
 import { initializeLanLogs, logClient } from "./logs.js";
+import { mountAccess } from "./access-settings.js";
+import { initLibrary, decorateDevice, arrange, rememberSeen, applyLibraryFilter } from "./device-library.js";
 import { createRelayControls } from "./relay.js";
 import {
   SHORTCUT_LABELS, SHORTCUT_SLOTS, formatShortcut, loadShortcuts, platformShortcuts,
@@ -513,6 +515,9 @@ function updateButtons() {
 export function setViewerActive(active, deviceIds = []) {
   viewerActive = active;
   connectedDeviceIds = new Set(deviceIds);
+  for (const label of deviceList.querySelectorAll("[data-device-quality]")) {
+    if (!connectedDeviceIds.has(label.dataset.deviceQuality)) label.textContent = "";
+  }
   if (connectionRequest && connectedDeviceIds.has(connectionRequest.deviceId)) {
     endOutgoing();
   }
@@ -526,6 +531,11 @@ export function setViewerActive(active, deviceIds = []) {
 }
 
 function updateDevices(next, forceRender = false) {
+  const library = !nearbyOnly && Boolean(desktopKey || shareKey);
+  if (library) {
+    initLibrary(deviceList);
+    rememberSeen(next);
+  }
   const labeled = next.map((device) => ({
     ...device,
     displayName: displayDeviceName(device),
@@ -535,6 +545,7 @@ function updateDevices(next, forceRender = false) {
     && device.displayName === devices[index].displayName
     && device.address === devices[index].address && (device.mac || "") === (devices[index].mac || "")
     && (device.link || "") === (devices[index].link || "")
+    && ["os","appVersion","proxyPort","paired"].every(key => device[key] === devices[index][key])
   );
   if (unchanged) {
     onDevicesChange?.(devices);
@@ -589,9 +600,15 @@ function updateDevices(next, forceRender = false) {
     renameBtn.innerHTML = PENCIL_SVG;
 
     item.append(button, renameBtn);
+    if (library) decorateDevice(item, label, device, {
+      admin: Boolean(desktopKey), connected: connectedDeviceIds.has(device.id),
+      redraw: () => { updateDevices(devices, true); updateButtons(); },
+      exit: relayControls ? () => { setSettingsOpen(true,"relay"); relayControls.selectDevice(device); } : null,
+    });
     cards.append(item);
   }
   deviceList.replaceChildren(cards);
+  if (library) arrange(deviceList, devices, status.wake, () => { updateDevices(devices,true); updateButtons(); });
   onDevicesChange?.(devices);
 }
 
@@ -1073,6 +1090,7 @@ function render() {
     navHostDot.hidden = !hostNeedsAttention;
   }
   updateWake(status);
+    applyLibraryFilter();
   updateTargetShare(status, desktopKey);
 }
 
@@ -1097,6 +1115,7 @@ async function hostRequest(path, payload, signal) {
   if (!response.ok) {
     const error = new Error(result?.error || "本机远控服务请求失败。");
     error.status = response.status;
+    error.retryable = response.headers.get("X-LanRemote-Retryable") === "1";
     if (path === "relay/config" && response.status === 409 && typeof result?.confirmation === "string") {
       error.confirmation = result.confirmation;
       error.adoption = result.adoption === true;
@@ -1117,6 +1136,7 @@ function updateStatus(result) {
   if (!nearbyOnly && (desktopKey || shareKey) && result.relayAvailable === true) {
     if (!relayControls) {
       relayControls = createRelayControls(hostRequest);
+      mountAccess(hostRequest, status.platform);
       relayTab.hidden = false;
       if (!desktopKey) {
         const title = "键鼠与网络设置";
@@ -1315,14 +1335,15 @@ async function requestDevice(device, connect, reconnect = false) {
   }
 }
 
-export async function connectDiscoveredDevice(device, presetOverride = "") {
-  if (!device || !connectHandler) {
-    return false;
-  }
+export async function connectDiscoveredDevice(device, entry, attempt) {
+  if (!device || !connectHandler || attempt.signal.aborted) return "stop";
+  const timer = setTimeout(() => attempt.finish("stop"), discoveryRequestTimeout);
   try {
-    const result = await hostRequest("request", { id: device.id }, timeoutSignal(discoveryRequestTimeout));
-    if (typeof result?.invite !== "string" || !result.invite.startsWith("lanremote://")) {
-      return false;
+    const result = await hostRequest("request", { id: device.id }, attempt.signal);
+    clearTimeout(timer);
+    if (attempt.signal.aborted) return "stop";
+    if (typeof result?.invite !== "string" || pairingFingerprint(result.invite) !== entry.fingerprint) {
+      throw new Error("设备身份已变化，请核实后重新连接。");
     }
     await connectHandler(result.invite, {
       deviceId: device.id,
@@ -1330,12 +1351,18 @@ export async function connectDiscoveredDevice(device, presetOverride = "") {
       rawName: device.name,
       mac: device.mac || "",
       address: device.address || "",
-      presetOverride,
+      presetOverride: entry.preset,
+      reconnect: attempt,
+      background: !entry.wasActive,
     });
-    return true;
+    return await attempt.outcome;
   } catch (error) {
+    if (attempt.signal.aborted) return "stop";
     logClient("reconnect", `auto-reconnect failed for ${device.name}: ${errorText(error, "request failed")}`, device.name, "warn");
-    return false;
+    if (!error.retryable) showMessage(connectError, errorText(error, "请手动重新连接。"));
+    return error.retryable ? "retry" : "stop";
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -1702,7 +1729,7 @@ export function initializeDesktop(connect, selectConnected = null, options = {})
     }
   });
 
-  initializeUpdates(desktopKey, () => setSettingsOpen(true, "about"), options.onBeforeLocalRestart);
+  initializeUpdates(desktopKey, () => setSettingsOpen(true, "about"));
   initializeLanLogs(desktopKey);
   installWindowControls();
   window.addEventListener("load", installWindowControls, { once: true });

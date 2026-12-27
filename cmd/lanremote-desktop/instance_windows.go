@@ -111,7 +111,11 @@ func acquireInstance() (*instanceGuard, error) {
 		return &instanceGuard{desktop: desktop}, nil
 	}
 	guard := &instanceGuard{mutex: mutex, desktop: desktop}
-	event, _ := windows.WaitForSingleObject(mutex, 0)
+	var wait uint32
+	if len(os.Args) == 2 && os.Args[1] == "--after-desktop-upgrade" {
+		wait = 30000
+	}
+	event, _ := windows.WaitForSingleObject(mutex, wait)
 	if event == waitObject0 || event == waitAbandoned {
 		guard.createEvents()
 		return guard, nil
@@ -137,7 +141,7 @@ func acquireInstance() (*instanceGuard, error) {
 			}
 		}
 		_ = windows.CloseHandle(mutex)
-		return nil, errors.New("邻桌已在运行但窗口没有响应。请在任务管理器中结束 Linzhuo.exe 后重新打开。")
+		return nil, errors.New("邻桌已在运行但窗口没有响应。请稍后重试，或从托盘退出旧版。请保留正在使用的远控服务。")
 	}
 
 	// The running instance is on a different desktop the user cannot see.
@@ -156,18 +160,18 @@ func acquireInstance() (*instanceGuard, error) {
 		return guard, nil
 	}
 	_ = windows.CloseHandle(mutex)
-	return nil, errors.New("邻桌已在后台运行但无法切换到当前桌面。请在任务管理器中结束 Linzhuo.exe 后重新打开。")
+	return nil, errors.New("邻桌已在后台运行但无法切换到当前桌面。请稍后重试，或从托盘退出旧版。请保留正在使用的远控服务。")
 }
 
 func needsDesktopRestart(c *diag.ConsoleReport, version string) bool {
-	if c == nil || c.RelayAdvertised || c.RelayStatusRead {
+	if c == nil {
 		return false
 	}
 	if c.State == "replaced" && c.ImageVersion == "" {
-		return true
+		return !c.RelayAdvertised && !c.RelayStatusRead
 	}
 	return (c.State == "candidate" || c.State == "replaced") &&
-		update.IsNewerVersion(version, strings.TrimSuffix(c.ImageVersion, ".0"))
+		update.IsNewerVersion(version, desktopVersion(c.ImageVersion))
 }
 
 // Only a local, interactive launch may ask the user to exit their old copy.

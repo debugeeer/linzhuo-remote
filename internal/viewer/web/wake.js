@@ -31,6 +31,7 @@ function loadRemembered() {
       if (mac && typeof item?.name === "string" && item.name) {
         remembered.set(mac, {
           name: item.name,
+          id: item.id, lastSeen: item.lastSeen,
           address: typeof item.address === "string" ? item.address : "",
         });
       }
@@ -45,6 +46,7 @@ function saveRemembered() {
     const items = [...remembered].map(([mac, info]) => ({
       mac,
       name: info.name,
+      id: info.id, lastSeen: info.lastSeen,
       address: info.address,
     }));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
@@ -82,6 +84,8 @@ function renderOffline(offline) {
     const item = document.createElement("li");
     item.className = "offline-card";
     item.dataset.mac = mac;
+    item.dataset.peerKey = device.id || "";
+    item.dataset.search = device.name;
 
     const icon = document.createElement("span");
     icon.className = "computer-icon";
@@ -96,6 +100,11 @@ function renderOffline(offline) {
     const address = document.createElement("span");
     address.className = "device-address";
     address.textContent = device.address ? `${device.address} · 离线` : "离线";
+    if (device.lastSeen) {
+      const last = new Date(device.lastSeen).toLocaleString();
+      address.textContent += " · " + last;
+      address.title = "最后在线 " + last;
+    }
     info.append(name, address);
 
     const actions = document.createElement("div");
@@ -142,11 +151,12 @@ export function updateWake(status) {
       online.add(mac);
       const prev = remembered.get(mac);
       const nextAddress = device.address || "";
-      if (!prev || prev.name !== device.name || prev.address !== nextAddress) {
+      if (!prev || prev.id !== device.id || prev.name !== device.name || prev.address !== nextAddress || Date.now() - (prev.lastSeen || 0) >= 30000) {
         changed = true;
       }
       remembered.delete(mac);
-      remembered.set(mac, { name: device.name, address: nextAddress });
+      remembered.set(mac, { name: device.name, address: nextAddress, id:device.id,
+        lastSeen: changed ? Date.now() : prev.lastSeen });
     }
   }
   while (remembered.size > 24) {

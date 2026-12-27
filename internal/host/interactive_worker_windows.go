@@ -62,6 +62,10 @@ func interactiveWorkerOptions(r *bufio.Reader) (Options, netip.Addr, error) {
 	if err != nil {
 		return Options{}, netip.Addr{}, errors.New("缺少临时桌面连接参数")
 	}
+	denyFiles := bytes.HasSuffix(line, []byte(" deny-files\n"))
+	if denyFiles {
+		line = bytes.TrimSuffix(line, []byte(" deny-files\n"))
+	}
 	var localText, peerText string
 	_, scanErr := fmt.Fscanln(bytes.NewReader(line), &localText, &peerText)
 	local, localErr := netip.ParseAddr(localText)
@@ -72,6 +76,9 @@ func interactiveWorkerOptions(r *bufio.Reader) (Options, netip.Addr, error) {
 		return Options{}, netip.Addr{}, errors.New("临时桌面需要两台设备的私网地址")
 	}
 	return Options{
+		policy: &policyStore{report: AccessReport{AccessPolicy: AccessPolicy{
+			Mode: "strict", DenyFiles: denyFiles, DenyLogs: true, DenyUpdates: true,
+		}}},
 		Listen:        netip.AddrPortFrom(local, 0),
 		NetworkScope:  pairing.ScopeCustom,
 		AllowedCIDRs:  []netip.Prefix{netip.PrefixFrom(peer, peer.BitLen())},

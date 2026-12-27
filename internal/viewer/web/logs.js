@@ -127,6 +127,7 @@ export function initializeLanLogs(desktopKey, { localOnly = false } = {}) {
     contentEl.scrollTop = contentEl.scrollHeight;
   }
 
+  let requestedDevice = "";
   async function fetchLogs() {
     if (loading) {
       return;
@@ -144,7 +145,7 @@ export function initializeLanLogs(desktopKey, { localOnly = false } = {}) {
     renderSelected();
     try {
       const mode = modeSelect?.value === "raw" ? "raw" : "summary";
-      const target = localOnly ? "local" : "all";
+      const target = localOnly ? "local" : requestedDevice || "all";
       const lines = localOnly ? 2000 : 400;
       const response = await fetch(`/api/host/logs?target=${target}&mode=${mode}&lines=${lines}`, {
         headers: { "X-LanRemote-Desktop": desktopKey },
@@ -187,7 +188,19 @@ export function initializeLanLogs(desktopKey, { localOnly = false } = {}) {
     }
   }
 
-  openBtn.addEventListener("click", () => setOpen(true));
+  function showSource(id) {
+    if (loading) return;
+    reports = [];
+    formatted = "";
+    selectedIdx = 0;
+    requestedDevice = id;
+    setOpen(true);
+  }
+  if (!localOnly) window.addEventListener("linzhuo:device-log", event => {
+    const id = event.detail?.id;
+    if (/^[a-f0-9]{64}$/.test(id)) showSource(id);
+  });
+  openBtn.addEventListener("click", () => showSource(""));
   closeBtn?.addEventListener("click", () => setOpen(false));
   backdrop.addEventListener("click", (event) => {
     if (event.target === backdrop) {

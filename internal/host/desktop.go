@@ -74,6 +74,7 @@ type DesktopStatus struct {
 	ListenPort                     uint16                   `json:"listenPort,omitempty"`
 	ShareOnLaunch                  bool                     `json:"shareOnLaunch,omitempty"`
 	RememberedControllers          int                      `json:"rememberedControllers,omitempty"`
+	FileShareSession               string                   `json:"fileShareSession,omitempty"`
 	Name                           string                   `json:"name"`
 	DefaultName                    string                   `json:"defaultName,omitempty"`
 	CustomName                     string                   `json:"customName,omitempty"`
@@ -98,40 +99,41 @@ type DesktopStatus struct {
 
 // Desktop manages the discoverable host listener and its current session.
 type Desktop struct {
-	relay          relayRuntime
-	ctx            context.Context
-	cancel         context.CancelFunc
-	defaultName    string
-	customName     string
-	name           string
-	mu             sync.Mutex
-	run            *desktopRun
-	passive        *discovery.Service
-	lastListen     time.Time
-	status         DesktopStatus
-	updater        UpdateController
-	serviceBridge  ServiceBridge
-	serviceMode    bool
-	listenPort     uint16
-	network        DesktopNetworkSettings
-	remembered     rememberedDevices
+	policy           *policyStore
+	relay            relayRuntime
+	ctx              context.Context
+	cancel           context.CancelFunc
+	defaultName      string
+	customName       string
+	name             string
+	mu               sync.Mutex
+	run              *desktopRun
+	passive          *discovery.Service
+	lastListen       time.Time
+	status           DesktopStatus
+	updater          UpdateController
+	serviceBridge    ServiceBridge
+	serviceMode      bool
+	listenPort       uint16
+	network          DesktopNetworkSettings
+	remembered       rememberedDevices
 	overlayPeers     []netip.Addr
 	ownerInvites     map[[32]byte]pairing.Invite
 	ownerInvitesPath string
 	micInstalling    bool
-	micRefreshing  bool
-	micChecked     time.Time
-	micDevice      string
-	micProblem     string
-	vddRefreshing  bool
-	vddChecked     time.Time
-	vddInstalled   bool
-	vddDetail      string
-	permInit       bool
-	lastScreenOK   bool
-	lastScreenPend bool
-	lastAccessOK   bool
-	headlessBusy   bool
+	micRefreshing    bool
+	micChecked       time.Time
+	micDevice        string
+	micProblem       string
+	vddRefreshing    bool
+	vddChecked       time.Time
+	vddInstalled     bool
+	vddDetail        string
+	permInit         bool
+	lastScreenOK     bool
+	lastScreenPend   bool
+	lastAccessOK     bool
+	headlessBusy     bool
 }
 
 type desktopRun struct {
@@ -147,10 +149,11 @@ func NewDesktop(ctx context.Context) *Desktop {
 	defName := computerName()
 	custom := loadCustomDeviceName(false)
 	d := &Desktop{
-		ctx:         ctx,
-		cancel:      cancel,
-		defaultName: defName,
-		customName:  custom,
+		policy:       newPolicyStore(false),
+		ctx:          ctx,
+		cancel:       cancel,
+		defaultName:  defName,
+		customName:   custom,
 		name:         effectiveDeviceName(custom, defName),
 		network:      loadDesktopNetwork(false),
 		overlayPeers: loadOverlayPeers(),
@@ -223,6 +226,7 @@ func (d *Desktop) SetServiceBridge(b ServiceBridge) {
 func (d *Desktop) SetServiceMode(enabled bool) {
 	d.mu.Lock()
 	d.serviceMode = enabled
+	d.policy = newPolicyStore(enabled)
 	if enabled {
 		d.ownerInvitesPath = ""
 		d.ownerInvites = nil
@@ -347,6 +351,13 @@ func (d *Desktop) Status() DesktopStatus {
 	}
 	if listener != nil {
 		status.Request = listener.pendingRequest()
+		if status.State == "connected" && listener.options.approvals && !listener.options.restrictedHost && listener.allowFiles() {
+			listener.mu.Lock()
+			if active := listener.active; active != nil && active.ctx.Err() == nil {
+				status.FileShareSession = active.id
+			}
+			listener.mu.Unlock()
+		}
 		invites := listener.pairingInvites()
 		status.PairingAddresses = pairingAddresses(invites)
 		if len(invites) > 0 {
@@ -354,6 +365,18 @@ func (d *Desktop) Status() DesktopStatus {
 		} else {
 			status.Invite, status.Address = "", ""
 		}
+	}
+	if len(status.Devices) > 0 {
+		status.Devices = append([]discovery.Device(nil), status.Devices...)
+		d.mu.Lock()
+		for i := range status.Devices {
+			p := &status.Devices[i]
+			p.Paired = false
+			if fp, err := hex.DecodeString(p.ID); err == nil && len(fp) == 32 {
+				_, p.Paired = d.ownerInvites[[32]byte(fp)]
+			}
+		}
+		d.mu.Unlock()
 	}
 	status.SyncUpdatePeerCount = d.countSyncUpdatePeers(status.Devices)
 	return status
@@ -741,6 +764,17 @@ func (d *Desktop) waitRunStopped(timeout time.Duration) {
 	}
 }
 
+// LocalServiceVersion reads only a live agent's report, never the file on disk.
+func (d *Desktop) LocalServiceVersion() (bool, string) {
+	installed, running := d.serviceState()
+	if running {
+		if s, ok := readServiceStatusSnapshot(); ok {
+			return true, s.Version
+		}
+	}
+	return installed || running, ""
+}
+
 func readServiceStatusSnapshot() (ServiceStatusSnapshot, bool) {
 	path := diag.ServiceStatusPath()
 	if path == "" {
@@ -754,7 +788,7 @@ func readServiceStatusSnapshot() (ServiceStatusSnapshot, bool) {
 	if json.Unmarshal(data, &snap) != nil {
 		return ServiceStatusSnapshot{}, false
 	}
-	if time.Since(snap.UpdatedAt) > 20*time.Second {
+	if age := time.Since(snap.UpdatedAt); age > 20*time.Second || age < -5*time.Second {
 		return ServiceStatusSnapshot{}, false
 	}
 	pairingAddress := snap.PairingAddress
@@ -987,6 +1021,7 @@ func (d *Desktop) runHost(run *desktopRun) string {
 		approvals:       runtime.GOOS != "linux",
 		confirmRequests: runtime.GOOS == "linux",
 		remembered:      d.remembered,
+		policy:          d.policy,
 		serviceMode:     serviceMode,
 		requireInvite:   elevatedDesktop(),
 		restrictedHost:  runtime.GOOS == "linux",
@@ -1026,6 +1061,8 @@ func (d *Desktop) runHost(run *desktopRun) string {
 		startDiscovery := func() (*discovery.Service, error) {
 			localDev, discOpts := listener.listeners.desktopDiscovery(curName, invite)
 			discOpts.ProbeTargets = d.discoveryProbeTargets(ctx, scope)
+			localDev.OS, localDev.Version = runtime.GOOS, update.BuildVersion
+			discOpts.ProxyPort = listener.options.policy.proxyPort
 			return discovery.StartWithOptions(ctx, localDev, discOpts)
 		}
 		started, searchErr := startDiscovery()

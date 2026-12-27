@@ -281,8 +281,9 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 			s.prepareAudioRouting()
 			micAvailable, micDevice, micProblem := s.host.micInfo()
 			clipboardEnabled := clipboard != nil && clipboard.ClipboardAvailable()
-			clipboardFilesEnabled := clipboardEnabled && s.host.options.approvals && hasFileClipboard
-			clipboardImagesEnabled := clipboardEnabled && s.host.options.approvals && hasImageClipboard
+			clipboardFilesEnabled := clipboardEnabled && s.host.options.approvals && s.host.allowFiles() && hasFileClipboard
+			clipboardImagesEnabled := clipboardEnabled && s.host.options.approvals && s.host.allowFiles() && hasImageClipboard
+			filesEnabled := s.host.options.approvals && !s.host.options.restrictedHost && s.host.allowFiles()
 			capabilities := struct {
 				Type                 string `json:"type"`
 				Clipboard            bool   `json:"clipboard"`
@@ -295,6 +296,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				PositionedWheel      bool   `json:"positionedWheel"`
 				Files                bool   `json:"files"`
 				FileReceive          bool   `json:"fileReceive"`
+				FileInboxEvents      bool   `json:"fileInboxEvents,omitempty"`
+				FileStream           bool   `json:"fileStream,omitempty"`
 				Audio                bool   `json:"audio"`
 				Mic                  bool   `json:"mic"`
 				MicDevice            string `json:"micDevice,omitempty"`
@@ -311,7 +314,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				ClipboardFiles: clipboardFilesEnabled, ClipboardImages: clipboardImagesEnabled,
 				ClipboardFileBatches: clipboardFilesEnabled, ClipboardFolders: clipboardFilesEnabled,
 				ClipboardDirect: clipboardFilesEnabled && !s.host.options.restrictedHost,
-				PositionedWheel: true, Files: s.host.options.approvals, FileReceive: s.host.options.approvals,
+				PositionedWheel: true, Files: filesEnabled, FileReceive: filesEnabled,
+				FileInboxEvents: filesEnabled, FileStream: filesEnabled,
 				Audio: s.audioTrack != nil, Mic: micAvailable, MicDevice: micDevice, MicProblem: micProblem,
 				HostLink: string(s.effectiveLink()), HostOS: runtime.GOOS, LiveQuality: true, ServiceMode: capture.IsRunningAsSystem(), BackgroundPause: true,
 				BackgroundMode: backgroundMode(runtime.GOOS), LocalCursor: s.localCursor,
@@ -1041,6 +1045,8 @@ func (s *session) run(config capture.Config) {
 	var err error
 	for {
 		captureCtx, cancelCapture := context.WithCancel(s.ctx)
+		var liveEncoder atomic.Pointer[string]
+		captureCtx = capture.WithEncoderReport(captureCtx, func(name string) { liveEncoder.Store(&name) })
 		s.qualityMu.Lock()
 		if s.bgPaused {
 			s.qualityMu.Unlock()
@@ -1229,6 +1235,14 @@ func (s *session) run(config capture.Config) {
 			if now.Sub(lastLog) >= 2*time.Second {
 				dt := now.Sub(lastLog).Seconds()
 				actualFPS := float64(winFrames) / dt
+				if channel := s.controlDC.Load(); channel != nil && channel.ReadyState() == webrtc.DataChannelStateOpen && channel.BufferedAmount() < 16384 {
+					name := ""
+					if current := liveEncoder.Load(); current != nil {
+						name = *current
+					}
+					payload, _ := json.Marshal(map[string]any{"type": "video-stats", "encoder": name, "txFPS": int(actualFPS + 0.5), "targetFPS": config.FPS, "gaps": winGaps})
+					_ = channel.SendText(string(payload))
+				}
 				actualKbps := float64(winBytes*8) / dt / 1000
 				curNack := s.rtcpStats.nack.Load()
 				curPLI := s.rtcpStats.pli.Load()

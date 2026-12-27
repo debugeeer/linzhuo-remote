@@ -41,7 +41,8 @@ func runServeLAN(args []string) error {
 	macZipFile := flags.String("mac-zip", "", "macOS universal .zip path")
 	arch := flags.String("arch", "amd64", "target architecture (amd64 or 386)")
 	notes := flags.String("notes", "局域网本地测试更新", "release notes")
-	targetFilter := flags.String("target", "", "optional comma-separated device name or IP filter")
+	targetFilter := flags.String("target", "", "comma-separated exact names, addresses or IPs")
+	expectID := flags.String("expect-id", "", "require a single target with this device ID prefix (12 or more hexadecimal digits)")
 	includeSelf := flags.Bool("include-self", false, "also trigger update on this machine")
 	port := flags.Int("port", 0, "optional TCP port (default random ephemeral port)")
 	hold := flags.Duration("hold", 90*time.Second, "how long to keep serving after triggering updates")
@@ -107,13 +108,26 @@ func runServeLAN(args []string) error {
 		downloads["/downloads/"+name] = *macZipFile
 	}
 
+	targets := collectLANTargets(*targetFilter, *includeSelf)
+	if *expectID != "" {
+		prefix := strings.ToLower(*expectID)
+		if len(targets) != 1 || len(prefix) < 12 || !strings.HasPrefix(hex.EncodeToString(targets[0].invite.Fingerprint[:]), prefix) {
+			return errors.New("未匹配到唯一指定的设备身份，已取消试升")
+		}
+	}
+	allowed := map[netip.Addr]bool{}
+	for _, t := range targets {
+		if endpoint, err := netip.ParseAddrPort(t.address); err == nil {
+			allowed[endpoint.Addr().Unmap()] = true
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if remote, err := netip.ParseAddrPort(r.RemoteAddr); err != nil || !pairing.IsLocal(remote.Addr().Unmap()) {
+		if remote, err := netip.ParseAddrPort(r.RemoteAddr); err != nil || !pairing.IsLocal(remote.Addr().Unmap()) || ((*targetFilter != "" || *expectID != "") && !allowed[remote.Addr().Unmap()]) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -143,7 +157,6 @@ func runServeLAN(args []string) error {
 
 	fmt.Printf("局域网签名测试更新源已就绪: %s (v%s)\n", baseURL, *version)
 
-	targets := collectLANTargets(*targetFilter, *includeSelf)
 	if len(targets) == 0 {
 		fmt.Println("未匹配到局域网目标设备（可检查 peers.json / owner-invites.json，或去掉 -target 过滤）。")
 		fmt.Printf("测试更新源将保持运行 %s（按 Ctrl+C 结束）...\n", *hold)
@@ -208,7 +221,8 @@ func collectLANTargets(filter string, includeSelf bool) []lanTarget {
 		}
 		ln, la := strings.ToLower(name), strings.ToLower(addr)
 		for _, n := range needles {
-			if strings.Contains(ln, n) || strings.Contains(la, n) {
+			ip, _, _ := net.SplitHostPort(la)
+			if la == n || ip == n || (ln == n && !strings.Contains(n, ":") && net.ParseIP(n) == nil) {
 				return true
 			}
 		}
@@ -255,7 +269,7 @@ func collectLANTargets(filter string, includeSelf bool) []lanTarget {
 		}
 		if raw, err := os.ReadFile(snapPath); err == nil {
 			var snap diag.PeersSnapshot
-			if json.Unmarshal(raw, &snap) == nil {
+			if json.Unmarshal(raw, &snap) == nil && time.Since(snap.UpdatedAt) <= 2*time.Minute && time.Since(snap.UpdatedAt) >= -10*time.Second {
 				candidates := snap.Peers
 				if includeSelf && snap.Self.Address != "" {
 					candidates = append([]diag.PeerInfo{snap.Self}, candidates...)
