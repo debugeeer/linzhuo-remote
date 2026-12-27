@@ -28,7 +28,7 @@ export function mountAccess(request, platform) {
       </div>
       <div data-lock hidden>
         <label><input name="lockOnDisconnect" type="checkbox"> 被控结束后自动锁定本机</label>
-        <p class="section-desc">主动断开、更新中断或网络断联导致会话结束时，请求系统锁屏。短暂掉线后原会话恢复则不锁屏。仅适用于本机当前登录会话。</p>
+        <p class="section-desc">主动断开、更新中断或网络断联导致会话结束时，请求系统锁屏。短暂掉线后原会话恢复则不锁屏。${linux ? "需要 login1 和支持锁屏的本地图形桌面。" : "仅适用于本机当前物理控制台的登录用户。"}</p>
       </div>
         <label>公布代理端口
         <input type="number" name="proxyPort" min="1" max="65535" placeholder="留空关闭">
