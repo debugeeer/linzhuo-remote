@@ -33,15 +33,18 @@ type AccessReport struct {
 	Networks         []string           `json:"networks,omitempty"`
 	Available        []netrelay.Network `json:"available,omitempty"`
 	Invalid          bool               `json:"invalid,omitempty"`
+	CanCurtain       bool               `json:"canCurtain,omitempty"`
+	CurtainFor       string             `json:"curtainFor,omitempty"`
 	CanLock          bool               `json:"canLock,omitempty"`
 	LockOnDisconnect bool               `json:"lockOnDisconnect,omitempty"`
 }
 type AccessChange struct {
 	AccessPolicy
-	Service          bool   `json:"service"`
-	Revoke           string `json:"revoke,omitempty"`
-	ProxyNetwork     string `json:"proxyNetwork,omitempty"`
-	LockOnDisconnect *bool  `json:"lockOnDisconnect,omitempty"`
+	Service          bool    `json:"service"`
+	Revoke           string  `json:"revoke,omitempty"`
+	ProxyNetwork     string  `json:"proxyNetwork,omitempty"`
+	CurtainFor       *string `json:"curtainFor,omitempty"`
+	LockOnDisconnect *bool   `json:"lockOnDisconnect,omitempty"`
 }
 type policyStore struct {
 	mu       sync.RWMutex
@@ -67,7 +70,7 @@ func accessFields(data []byte, disk bool) error {
 			return errInvalidAccess
 		}
 		switch key {
-		case "mode", "service", "denyLogs", "denyUpdates", "denyFiles", "proxyPort", "lockOnDisconnect":
+		case "mode", "service", "denyLogs", "denyUpdates", "denyFiles", "proxyPort", "lockOnDisconnect", "curtainFor":
 		case "networks":
 			if !disk {
 				return errInvalidAccess
@@ -151,7 +154,7 @@ func newPolicyStore(service bool) *policyStore {
 			defer f.Close()
 			b, err := io.ReadAll(io.LimitReader(f, 16384))
 			var v AccessReport
-			if err == nil && len(b) < 16384 && accessFields(b, true) == nil && json.Unmarshal(b, &v) == nil && v.valid() && v.Service == service &&
+			if err == nil && len(b) < 16384 && accessFields(b, true) == nil && json.Unmarshal(b, &v) == nil && v.valid() && v.Service == service && validCurtainTarget(v.CurtainFor) &&
 				((v.ProxyPort == 0 && len(v.Networks) == 0) || (v.ProxyPort > 0 && len(v.Networks) == 1 && validDeviceFingerprint(v.Networks[0]))) {
 				p.report = v
 				return p
@@ -189,6 +192,17 @@ func (p *policyStore) proxyPort(local netip.Addr) uint16 {
 }
 func (h *host) allowFiles() bool { return !h.options.policy.read().DenyFiles }
 
+// Called only under p.mu. Capabilities and lists are response-only fields.
+func (p *policyStore) save(next AccessReport) error {
+	data, err := json.Marshal(next)
+	wantPath, pathErr := desktopPreferencePath(filepath.Base(p.path))
+	if p.path == "" || pathErr != nil || p.path != wantPath || err != nil || len(data) >= 16384 || saveDesktopPreference(filepath.Base(p.path), string(data)) != nil {
+		return errors.New("保存权限失败，已保留原设置")
+	}
+	p.report = next
+	return nil
+}
+
 func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices) (AccessReport, error) {
 	if p == nil {
 		return AccessReport{}, errors.New("无法读取被控权限")
@@ -204,11 +218,18 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 			return AccessReport{}, errors.New("被控服务已切换，请重新读取权限")
 		}
 		if change.Revoke != "" {
-			if change.AccessPolicy != (AccessPolicy{}) || change.ProxyNetwork != "" || change.LockOnDisconnect != nil {
+			if change.AccessPolicy != (AccessPolicy{}) || change.ProxyNetwork != "" || change.LockOnDisconnect != nil || change.CurtainFor != nil {
 				return AccessReport{}, errInvalidAccess
 			}
 			if remembered == "" || !validDeviceFingerprint(change.Revoke) || !remembered.contains(change.Revoke) {
 				return AccessReport{}, errors.New("未找到这台已授权设备")
+			}
+			if p.report.CurtainFor == change.Revoke {
+				next := p.report
+				next.CurtainFor = ""
+				if err := p.save(next); err != nil {
+					return AccessReport{}, err
+				}
 			}
 			if err := os.Remove(filepath.Join(string(remembered), change.Revoke)); err != nil {
 				return AccessReport{}, errors.New("未能撤销该设备授权")
@@ -218,7 +239,14 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 				return AccessReport{}, errInvalidAccess
 			}
 			// Older clients omit this setting. Preserve the owner's choice.
-			next := AccessReport{AccessPolicy: change.AccessPolicy, Service: change.Service, LockOnDisconnect: p.report.LockOnDisconnect}
+			next := AccessReport{AccessPolicy: change.AccessPolicy, Service: change.Service, LockOnDisconnect: p.report.LockOnDisconnect, CurtainFor: p.report.CurtainFor}
+			if change.CurtainFor != nil {
+				target := *change.CurtainFor
+				if !validCurtainTarget(target) || target != "" && (!curtainSupported() || target != "owner" && !remembered.contains(target)) {
+					return AccessReport{}, errInvalidAccess
+				}
+				next.CurtainFor = target
+			}
 			if change.LockOnDisconnect != nil {
 				if *change.LockOnDisconnect && !canLockOnDisconnect() {
 					return AccessReport{}, errInvalidAccess
@@ -233,17 +261,15 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 				}
 				next.Networks = []string{change.ProxyNetwork}
 			}
-			data, err := json.Marshal(next)
-			wantPath, pathErr := desktopPreferencePath(filepath.Base(p.path))
-			if p.path == "" || pathErr != nil || p.path != wantPath || err != nil || len(data) >= 16384 || saveDesktopPreference(filepath.Base(p.path), string(data)) != nil {
-				return AccessReport{}, errors.New("保存权限失败，已保留原设置")
+			if err := p.save(next); err != nil {
+				return AccessReport{}, err
 			}
-			p.report = next
 		}
 	}
 	result := p.report
 	result.Networks = slices.Clone(result.Networks)
 	result.CanLock = canLockOnDisconnect()
+	result.CanCurtain = curtainSupported() || result.CurtainFor != ""
 	result.Available = networks
 	if remembered != "" {
 		entries, _ := os.ReadDir(string(remembered))

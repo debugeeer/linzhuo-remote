@@ -50,6 +50,10 @@ func macUpdateHistory(lines []string) []string {
 	return history[max(0, len(history)-8):]
 }
 
+// Restrict the trial receipt to fixed event labels for this particular
+// process lifetime. Never copy device names, paths, input or display data.
+var curtainTrialEvent = regexp.MustCompile(`\[curtain-test\] (ready screens=(?:[1-9]|[12][0-9]|3[0-2])|interrupted reason=(?:activity|hotkey|display|other)|removed result=(?:completed|interrupted|cancelled)|failed reason=(?:affinity|opacity|hotkey|activity|visibility|desktop|layout|cleanup|other)|skipped reason=(?:marker|duplicate|service|owner|desktop|cancelled))\b`)
+
 // Read only. Never print tokens or raw log lines. Use pinned identities from
 // fresh local discovery and the existing owner capability only for this PC.
 func inspectLAN(args []string) error {
@@ -124,7 +128,7 @@ func inspectLAN(args []string) error {
 					}
 				}
 			}
-			var install []string
+			var install, curtainTest []string
 			now, _ := time.Parse(time.RFC3339, logs.Now)
 			ready := 0
 			for _, line := range logs.Lines {
@@ -132,6 +136,9 @@ func inspectLAN(args []string) error {
 				at, err := time.Parse(time.RFC3339Nano, stamp)
 				if err != nil || at.Before(now.Add(-time.Duration(logs.UptimeSec+1)*time.Second)) || at.After(now.Add(2*time.Second)) {
 					continue
+				}
+				if event := curtainTrialEvent.FindStringSubmatch(line); len(event) == 2 {
+					curtainTest = append(curtainTest, event[1])
 				}
 				if strings.Contains(line, "first frame and control ready") {
 					ready++
@@ -150,6 +157,9 @@ func inspectLAN(args []string) error {
 						}
 					}
 				}
+			}
+			if len(curtainTest) != 0 {
+				row["curtainTest"] = curtainTest[max(0, len(curtainTest)-5):]
 			}
 			if ready > 0 {
 				row["reconnectReceipts"] = ready

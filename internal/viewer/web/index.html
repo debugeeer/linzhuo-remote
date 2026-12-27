@@ -9,6 +9,7 @@
   <link rel="icon" type="image/png" href="/brand/linzhuo-app-icon.png">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/device-library.css">
+  <link rel="stylesheet" href="/curtain.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -245,6 +246,20 @@
            aria-label="远程画面" aria-describedby="input-hint">
         <div id="screen-stage" class="screen-stage"></div>
         <div id="loading" class="loading">正在等待远程画面…</div>
+        <section id="curtain-panel" class="curtain-panel" data-viewer-ui aria-labelledby="curtain-title" hidden>
+          <div class="curtain-head">
+            <strong id="curtain-title">保密屏（试用）</strong>
+            <span id="curtain-device" dir="auto"></span>
+          </div>
+          <p id="curtain-text" role="status"></p>
+          <p id="curtain-note"></p>
+          <div class="curtain-actions">
+            <button id="curtain-dismiss" type="button">取消</button>
+            <button id="curtain-request" type="button" hidden>请求开启</button>
+            <button id="curtain-confirm" type="button" hidden>画面正常，继续</button>
+            <button id="curtain-end" type="button" hidden>结束并请求锁屏</button>
+          </div>
+        </section>
 
         <!-- 左侧边缘悬浮控制侧边栏（鼠标移至左边缘自动滑出，避开顶部菜单栏与右侧滚动条） -->
         <aside id="remote-hud" class="remote-hud" data-viewer-ui aria-label="远控控制侧边栏">
@@ -344,6 +359,10 @@
               <span id="shortcut-mic-label" class="hud-state-pill">已关</span>
             </button>
 
+            <button id="hud-curtain" class="hud-row-btn" type="button" aria-controls="curtain-panel" aria-expanded="false" hidden>
+              <span class="hud-row-copy"><span class="hud-row-label">保密屏（试用）</span></span>
+              <span id="curtain-badge" class="hud-state-pill">未开启</span>
+            </button>
             <button id="hud-send-sas" class="hud-row-btn" type="button" title="向 Windows 发送 Ctrl+Alt+Del" hidden>
               <span class="hud-row-icon" aria-hidden="true">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>

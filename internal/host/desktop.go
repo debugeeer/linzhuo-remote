@@ -625,7 +625,22 @@ func (d *Desktop) stop(persistPaused bool) DesktopStatus {
 }
 
 func (d *Desktop) ForgetControllers() error {
-	return d.remembered.clear()
+	d.mu.Lock()
+	p := d.policy
+	remembered := d.remembered
+	d.mu.Unlock()
+	if p != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if id := p.report.CurtainFor; id != "" && id != "owner" {
+			next := p.report
+			next.CurtainFor = ""
+			if err := p.save(next); err != nil {
+				return err
+			}
+		}
+	}
+	return remembered.clear()
 }
 
 func (d *Desktop) Approve(id string, allow, remember bool) error {
@@ -1094,6 +1109,9 @@ func (d *Desktop) runHost(run *desktopRun) string {
 				d.status.DiscoveryError = "正在重试开启局域网自动发现，也可先用配对链接连接。"
 			}
 			background.Go(func() { d.syncPeersSnapshot(ctx, run, self) })
+			if curtainTrialEnabled {
+				background.Go(func() { d.runCurtainTrial(ctx, serviceMode) })
+			}
 		}
 		d.mu.Unlock()
 		if searchErr != nil {

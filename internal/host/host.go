@@ -430,6 +430,15 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 	if h.interactive != nil {
 		h.interactive.cancel()
 	}
+	// Bind the separate, local curtain permission to the actual authenticated
+	// connection. A direct-LAN grant, peer name or IP is not an identity.
+	if manual {
+		s.curtainPrincipal = "owner"
+	} else if id := requestDeviceFingerprint(r); id != "" && h.options.remembered.contains(id) {
+		s.curtainPrincipal = id
+	} else if h.grant != nil {
+		s.curtainPrincipal = h.grant.rememberedFingerprint
+	}
 	h.grant = nil
 	if h.pending != nil {
 		h.pending.result <- approvalResult{occupied: true}

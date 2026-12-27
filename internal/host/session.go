@@ -53,6 +53,9 @@ type session struct {
 	pointerSeen        bool
 	eventMu            sync.Mutex
 	recoveryTimer      *time.Timer // protected by eventMu; non-nil suspends input
+	curtainPrincipal   string
+	curtain            atomic.Pointer[curtainSession]
+	composited         atomic.Bool
 	endLockMu          sync.Mutex
 	lockOnEnd          func() error // protected by endLockMu, armed by the control channel
 	uploadMu           sync.Mutex
@@ -288,6 +291,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 			clipboardImagesEnabled := clipboardEnabled && s.host.options.approvals && s.host.allowFiles() && hasImageClipboard
 			filesEnabled := s.host.options.approvals && !s.host.options.restrictedHost && s.host.allowFiles()
 			capabilities := struct {
+				CurtainSupport       bool   `json:"curtainSupport,omitempty"`
+				CurtainAllowed       bool   `json:"curtainAllowed,omitempty"`
 				Type                 string `json:"type"`
 				Clipboard            bool   `json:"clipboard"`
 				ClipboardFiles       bool   `json:"clipboardFiles"`
@@ -313,6 +318,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				BackgroundMode       string `json:"backgroundMode,omitempty"`
 				LocalCursor          bool   `json:"localCursor,omitempty"`
 			}{
+				CurtainSupport: curtainSupported(), CurtainAllowed: curtainSupported() && s.curtainAllowed(),
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
 				ClipboardFiles: clipboardFilesEnabled, ClipboardImages: clipboardImagesEnabled,
 				ClipboardFileBatches: clipboardFilesEnabled, ClipboardFolders: clipboardFilesEnabled,
@@ -342,6 +348,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 		if !pointer {
 			var header controlMessage
 			if json.Unmarshal(message.Data, &header) != nil ||
+				s.handleCurtain(channel, header.Type, len(message.Data)) ||
+				(s.curtainPending() && strings.HasPrefix(header.Type, "clipboard-")) ||
 				(strings.HasPrefix(header.Type, "clipboard-") && s.pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected) ||
 				s.handleClipboard(channel, clipboard, header, message.Data) ||
 				s.handleAudio(channel, header.Type, len(message.Data)) ||
@@ -377,6 +385,10 @@ type sasResult struct {
 
 func (s *session) requestSAS(serviceMode bool) sasResult {
 	result := sasResult{Type: "sas-result"}
+	if s.curtain.Load() != nil {
+		result.Message = "使用保密屏时不能切换到系统安全桌面"
+		return result
+	}
 	if !serviceMode {
 		result.Message = "发送 Ctrl+Alt+Del 需要 Windows 被控端使用无人值守系统服务"
 		return result
@@ -796,7 +808,7 @@ func (s *session) handleInput(event positionedEvent, pointer bool) {
 		s.eventMu.Lock()
 	}
 	defer s.eventMu.Unlock()
-	if s.ctx.Err() != nil || s.recoveryTimer != nil {
+	if s.ctx.Err() != nil || s.recoveryTimer != nil || s.curtainPending() {
 		return
 	}
 	if event.X != nil {
@@ -1049,6 +1061,9 @@ func (s *session) run(config capture.Config) {
 	for {
 		captureCtx, cancelCapture := context.WithCancel(s.ctx)
 		var liveEncoder atomic.Pointer[string]
+		if runtime.GOOS == "windows" {
+			captureCtx = capture.WithSurfaceReport(captureCtx, s.observeSurface)
+		}
 		captureCtx = capture.WithEncoderReport(captureCtx, func(name string) { liveEncoder.Store(&name) })
 		s.qualityMu.Lock()
 		if s.bgPaused {
@@ -1511,7 +1526,13 @@ func (s *session) close() {
 	s.stopRecoveryLocked()
 	s.host.input.ReleaseAll()
 	s.eventMu.Unlock()
-	s.lockAfterDisconnect()
+	if cover := s.curtain.Load(); cover != nil {
+		// The independent guard holds the cover through its own bounded lock
+		// request. Do not release the session slot or lock a second time.
+		<-cover.done
+	} else {
+		s.lockAfterDisconnect()
+	}
 	if s.pc != nil {
 		_ = s.pc.Close()
 	}

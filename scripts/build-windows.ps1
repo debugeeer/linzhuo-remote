@@ -11,7 +11,8 @@ param(
     [ValidateSet('trial', 'diagnostic', 'release')]
     [string]$BuildKind = 'release',
     [switch]$DesktopInstall,
-    [switch]$ResumeDesktop
+    [switch]$ResumeDesktop,
+    [switch]$CurtainTrial
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,6 +33,10 @@ if ($ResumeDesktop) {
 if ($DesktopInstall) {
     if ($BuildKind -ne 'trial') { throw 'Desktop repair requires an explicit trial build.' }
     $buildId += '-desktop-install'
+}
+if ($CurtainTrial) {
+    if ($BuildKind -ne 'trial') { throw 'Curtain preview requires an explicit trial build.' }
+    $buildId += '-curtain'
 }
 if ($ManifestURL -eq '') { $ManifestURL = "https://yl.zj-ai.cn/linzhuo/updates/windows-$Arch.json" }
 if ($ServiceManifestURL -eq '') { $ServiceManifestURL = "https://yl.zj-ai.cn/linzhuo/updates/windows-$Arch-service.json" }
@@ -70,6 +75,7 @@ try {
     if ($PublicKey -ne '') { $flags += " -X lanremote/internal/update.PublicKey=$PublicKey" }
     $extraTags = @()
     if ($BuildKind -eq 'trial') { $extraTags = @('-tags=relaytrial') }
+    if ($CurtainTrial) { $extraTags = @('-tags=relaytrial,curtaintrial') }
     & go build @extraTags -trimpath -ldflags $flags -o $outputPath ./cmd/lanremote-desktop
     if ($LASTEXITCODE -ne 0) { throw 'Linzhuo build failed.' }
     $exe = Get-Item -LiteralPath $outputPath

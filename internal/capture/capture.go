@@ -29,6 +29,13 @@ const (
 
 // Config limits the encoded size. Capture always covers the selected display.
 type encoderReportKey struct{}
+type surfaceReportKey struct{}
+
+// WithSurfaceReport notifies the host on the first packet from each Windows
+// capture attempt. Changing the capture path invalidates the viewer's check.
+func WithSurfaceReport(ctx context.Context, fn func(composited bool)) context.Context {
+	return context.WithValue(ctx, surfaceReportKey{}, fn)
+}
 
 // WithEncoderReport attaches a per-session callback. Only a backend that
 // emitted a packet can report its name, never a failed probing candidate.
@@ -315,7 +322,12 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 			if report, ok := ctx.Value(encoderReportKey{}).(func(string)); ok {
 				var once sync.Once
 				send = func(packet []byte) error {
-					once.Do(func() { report(encoder.name) })
+					once.Do(func() {
+						report(encoder.name)
+						if surface, ok := ctx.Value(surfaceReportKey{}).(func(bool)); ok {
+							surface(!encoder.useGDI)
+						}
+					})
 					return write(packet)
 				}
 			}

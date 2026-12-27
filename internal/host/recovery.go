@@ -43,6 +43,11 @@ func (s *session) observeConnection(state webrtc.PeerConnectionState) {
 		s.cancel()
 		return
 	}
+	if s.curtain.Load() != nil {
+		// A privacy session must not survive a network interruption.
+		s.cancel()
+		return
+	}
 	if s.recoveryTimer != nil {
 		return
 	}

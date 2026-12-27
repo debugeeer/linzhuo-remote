@@ -103,6 +103,10 @@ func bindDisconnectLock(service bool) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
+	return target.locker(service), nil
+}
+
+func (target lockConsole) locker(service bool) func() error {
 	return func() error {
 		now, err := currentLockConsole(service)
 		if err != nil {
@@ -130,5 +134,5 @@ func bindDisconnectLock(service bool) (func() error, error) {
 			}
 		}
 		return errors.New("Windows 尚未确认锁定")
-	}, nil
+	}
 }

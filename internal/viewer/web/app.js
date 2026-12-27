@@ -20,6 +20,7 @@ import {
   receiveAudio, refreshAudioLabels, retryActiveAudio, toggleVoiceInput, updateAudio, voiceInputEnabled,
 } from "./audio.js";
 import { makeFullscreen } from "./fullscreen.js";
+import { makeCurtain } from "./curtain.js";
 import {
   formatShortcutPair, isFullscreenToggleEvent, isMicToggleEvent, isReleaseInputEvent,
   isSendSasEvent, isShortcutRecording, loadShortcuts, matchesShortcut,
@@ -231,6 +232,16 @@ const fullscreen = makeFullscreen({
   onLog: (message) => logClient("fullscreen", message, active?.name || ""),
 });
 
+const curtain = makeCurtain({
+  current: () => active,
+  ready: session => session === active && session.setupStage === "ready" &&
+    !session.updating && !pageClosing && canView(),
+  send, release: releaseInput,
+  forget: suppressCurtainReconnect,
+  disconnect: session => endSession(session, session.name + " 保密会话已结束，请核对被控端的锁屏状态。"),
+  changed: renderSessionTabs,
+});
+
 function loadSavedReconnects() {
   try {
     const raw = localStorage.getItem(RECONNECT_KEY);
@@ -274,11 +285,31 @@ function forgetReconnect(fingerprint) {
   persistPendingReconnects();
 }
 
+// A controller update could already have staged this session before the
+// request. Withdraw every matching entry, leaving other sessions untouched.
+function suppressCurtainReconnect(session) {
+  session.reconnect?.finish("stop");
+  if (!session.fingerprint) return true;
+  const matches = entry => entry.fingerprint === session.fingerprint;
+  for (const entry of pendingReconnects.filter(matches)) entry.attempt?.finish("stop");
+  pendingReconnects = pendingReconnects.filter(entry => !matches(entry));
+  if (!persistPendingReconnects()) return false;
+  try {
+    // An empty pending list normally tolerates disabled storage. Here we
+    // must confirm a previously saved record was actually removed.
+    const saved = JSON.parse(localStorage.getItem(RECONNECT_KEY) || "[]");
+    return Array.isArray(saved) && !saved.some(entry =>
+      (entry?.fingerprint || entry?.oldDeviceId) === session.fingerprint);
+  } catch {
+    return false;
+  }
+}
+
 function saveSessionsForAutoReconnect() {
   const now = Date.now();
   const expiresAt = now + 180_000;
   for (const session of sessions.values()) {
-    if (!session.fingerprint || session.setupStage !== "ready" ||
+    if (curtain.protecting(session) || !session.fingerprint || session.setupStage !== "ready" ||
         [session.viewerLink, session.hostLink].some(link => link === "vpn" || link === "routed") ||
         (session.deviceId && session.deviceId !== session.fingerprint)) continue;
     if (pendingReconnects.some(entry => entry.fingerprint === session.fingerprint)) continue;
@@ -323,7 +354,8 @@ function queueHostUpdatingReconnect(session, nextVersion, customMessage) {
   session.updating = true;
   const label = nextVersion ? `v${nextVersion}` : "新版本";
   const routed = [session.viewerLink, session.hostLink].some((link) => link === "vpn" || link === "routed");
-  const canReconnect = session.fingerprint && !routed && (!session.deviceId || session.deviceId === session.fingerprint);
+  const canReconnect = !curtain.protecting(session) && session.fingerprint && !routed &&
+    (!session.deviceId || session.deviceId === session.fingerprint);
   const notice = canReconnect
     ? customMessage || `${session.name} 正在安装 ${label} 并自动重启，重启后将尝试自动重连…`
     : `${session.name} 正在安装 ${label}，请在重启后重新连接。`;
@@ -721,7 +753,7 @@ function renderSessionTabs() {
 
     const label = document.createElement("span");
     label.className = "session-tab-name";
-    label.textContent = session.name;
+    label.textContent = curtain.tabName(session);
 
     const closeBtn = document.createElement("span");
     closeBtn.className = "session-tab-close";
@@ -762,7 +794,7 @@ function renderSessionTabs() {
       btn.type = "button";
       btn.className = "hud-switch-btn";
       btn.setAttribute("aria-current", String(active === session));
-      btn.textContent = session.name;
+      btn.textContent = curtain.tabName(session);
       btn.title = `切换到 ${session.name}`;
       btn.addEventListener("click", () => activateSession(session));
       hudFrag.append(btn);
@@ -889,6 +921,7 @@ function showHome(message = "") {
     active.picture.hidden = true;
   }
   active = null;
+  curtain.render();
   attachAudio(null);
   attachClipboard(null);
   attachFiles(null);
@@ -1010,6 +1043,7 @@ function activateSession(session) {
     }
   }
   active = session;
+  curtain.render();
   renderCapabilityHints(session);
   workspace.hidden = true;
   remote.hidden = false;
@@ -1061,8 +1095,13 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
     setQualityMenuOpen(false);
     releaseInput();
   }
+  const privateSession = curtain.protecting(session);
+  if (privateSession && notifyHost && session.curtain.state !== "ending") {
+    send(session.control, { type: "curtain-end" });
+  }
   sessions.delete(session.key);
-  session.reconnect?.finish(message && notifyHost ? "retry" : "stop");
+  curtain.dispose(session);
+  session.reconnect?.finish(message && notifyHost && !privateSession ? "retry" : "stop");
   if (message) window.linzhuoPhoneHost?.resume?.lost(session.deviceId);
   detachClipboard(session.control);
   detachAudio(session);
@@ -1124,7 +1163,7 @@ export function disconnectActiveSession() {
 
 function endInterruptedSession(session, message) {
   if (sessions.get(session.key) !== session) return;
-  const target = desktopKey && !phoneViewer() && active === session && sessions.size === 1
+  const target = !curtain.protecting(session) && desktopKey && !phoneViewer() && active === session && sessions.size === 1
     ? manualReconnectTarget(session) : null;
   endSession(session, message);
   if (target) offerManualReconnect(errorMessage, target, reconnectNearby);
@@ -1148,6 +1187,7 @@ function enableInputWhenReady(session) {
   }
   renderSessionTabs();
   if (active === session) {
+    curtain.render();
     loading.hidden = true;
     showStatus(session.statusLabel, true);
     updateFiles(session, { supported: session.filesSupported, ready: true });
@@ -1433,6 +1473,10 @@ function monitorSession(session) {
         }
         break;
       case "disconnected":
+        if (curtain.protecting(session)) {
+          curtain.finish(session);
+          return;
+        }
         if (active === session) {
           releaseInput();
           showStatus("连接中断，等待恢复（最多 5 秒）");
@@ -1487,12 +1531,14 @@ function monitorSession(session) {
     endInterruptedSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name}：${problem}`);
   });
   session.control.addEventListener("message", (event) => {
-    if (!sessions.has(session.key) || typeof event.data !== "string" || event.data.length > 60 * 1024) {
+    if (sessions.get(session.key) !== session || typeof event.data !== "string" || event.data.length > 60 * 1024) {
       return;
     }
     try {
       const message = JSON.parse(event.data);
-      if (message.type === "host-updating") {
+      if (message.type === "curtain-state") {
+        curtain.receive(session, message);
+      } else if (message.type === "host-updating") {
         queueHostUpdatingReconnect(
           session,
           typeof message.version === "string" ? message.version : "",
@@ -1586,6 +1632,7 @@ function monitorSession(session) {
           }
           session.liveQualitySupported = message.liveQuality === true;
           session.serviceMode = message.serviceMode === true;
+          if (!phoneViewer()) curtain.capabilities(session, message);
           session.backgroundPauseSupported = message.backgroundPause === true;
           session.backgroundMode = message.backgroundMode;
           session.localCursorSupported = message.localCursor === true && !phoneViewer();
@@ -1940,7 +1987,8 @@ function canView() {
 }
 
 function canCapture() {
-  return canView() && active.inputSupported !== false;
+  return canView() && active.inputSupported !== false &&
+    (!curtain.protecting(active) || active.curtain.state === "active");
 }
 
 function getPosition(event, clamp = false) {
