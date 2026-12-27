@@ -9,17 +9,11 @@ const inviteInput = document.querySelector("#invite");
 const connectPanel = form?.closest(".settings-block");
 const nativeUi = window.linzhuoPhoneHost?.ui;
 
-if (connectPanel) {
-  const heading = connectPanel.querySelector("h3");
-  const desc = connectPanel.querySelector(".section-desc");
-  if (heading) heading.textContent = "使用配对链接连接";
-  if (desc) {
-    desc.textContent =
-      "同局域网或通过 Tailscale / WireGuard 跨网连接时，粘贴 Windows 端的 lanremote:// 配对链接即可直连；连上一次后会自动记住，下次打开自动检测在线状态。";
-  }
-}
-if (inviteInput) {
-  inviteInput.enterKeyHint = "go";
+function pairingMessage(text) {
+  const warning = form?.querySelector("#manual-connect-error");
+  if (!warning) return;
+  warning.textContent = text;
+  warning.hidden = !text;
 }
 
 // One-tap paste button using native UIPasteboard (avoids WebKit paste-permission flicker).
@@ -35,12 +29,10 @@ if (linkRow && inviteInput && typeof nativeUi?.readClipboard === "function") {
     try {
       const res = await nativeUi.readClipboard();
       const text = typeof res?.text === "string" ? res.text.trim() : "";
-      if (text) {
-        inviteInput.value = text;
-        inviteInput.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-    } catch {}
-    finally {
+      if (!prefillInvite(text)) pairingMessage("剪贴板里没有完整的邻桌配对链接。");
+    } catch {
+      pairingMessage("无法读取剪贴板，请长按输入框手动粘贴。");
+    } finally {
       pasteBtn.disabled = false;
     }
   });
@@ -66,16 +58,22 @@ if (connectPanel && typeof nativeUi?.listSavedHosts === "function") {
   savedPanel.hidden = true;
   savedPanel.innerHTML = `
     <div class="settings-block-head">
-      <h3>已保存电脑（组网一键连）</h3>
+      <h3>已保存电脑</h3>
       <button id="ios-saved-refresh" type="button" class="link-btn">检测在线</button>
     </div>
-    <p class="section-desc">连接过的电脑会自动记住。在 Windows 开启无人值守服务后，跨网组网下次打开直接点即可连回。</p>
+    <p id="ios-saved-status" class="section-desc" role="status" hidden></p>
     <ul id="ios-saved-list" class="ios-saved-list" aria-label="已保存的电脑"></ul>
   `;
   connectPanel.before(savedPanel);
 
   const savedList = savedPanel.querySelector("#ios-saved-list");
   const refreshBtn = savedPanel.querySelector("#ios-saved-refresh");
+  const feedback = savedPanel.querySelector("#ios-saved-status");
+
+  function savedMessage(text) {
+    feedback.textContent = text;
+    feedback.hidden = !text;
+  }
 
   function renderSavedHosts(hosts) {
     savedList.textContent = "";
@@ -88,16 +86,11 @@ if (connectPanel && typeof nativeUi?.listSavedHosts === "function") {
       const li = document.createElement("li");
       li.className = "ios-saved-item";
 
-      const meta = document.createElement("div");
+      const meta = document.createElement("details");
       meta.className = "ios-saved-meta";
 
-      const titleRow = document.createElement("div");
+      const titleRow = document.createElement("summary");
       titleRow.className = "ios-saved-title-row";
-
-      const dot = document.createElement("span");
-      dot.className = "ios-saved-dot";
-      dot.dataset.online = host.online === true ? "online" : host.online === false ? "offline" : "checking";
-      dot.setAttribute("aria-hidden", "true");
 
       const nameEl = document.createElement("strong");
       nameEl.className = "ios-saved-name";
@@ -106,14 +99,16 @@ if (connectPanel && typeof nativeUi?.listSavedHosts === "function") {
       const badge = document.createElement("span");
       badge.className = "ios-saved-badge";
       badge.textContent = host.online === true ? "在线" : host.online === false ? "离线" : "检测中";
+      badge.dataset.online = String(host.online === true);
 
-      titleRow.append(dot, nameEl, badge);
+      titleRow.append(nameEl, badge);
 
       const addrEl = document.createElement("span");
       addrEl.className = "ios-saved-addr";
       addrEl.textContent = host.address || "";
 
-      meta.append(titleRow, addrEl);
+      meta.append(titleRow);
+      if (host.address && host.address !== nameEl.textContent) meta.append(addrEl);
 
       const actions = document.createElement("div");
       actions.className = "ios-saved-actions";
@@ -122,18 +117,24 @@ if (connectPanel && typeof nativeUi?.listSavedHosts === "function") {
       connectBtn.type = "button";
       connectBtn.className = "btn-primary btn-xs";
       connectBtn.textContent = "连接";
+      connectBtn.setAttribute("aria-label", "连接 " + nameEl.textContent);
       connectBtn.addEventListener("click", async () => {
         connectBtn.disabled = true;
+        savedMessage("");
         try {
           const detail = await nativeUi.getSavedHostInvite(host.id);
-          if (typeof detail?.invite === "string" && inviteInput && form) {
+          if (typeof detail?.invite === "string" && detail.invite && inviteInput && form) {
+            inviteInput.type = "password";
             inviteInput.value = detail.invite;
             const addrBox = document.querySelector("#pairing-address-options");
             if (addrBox) addrBox.open = false;
             form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+          } else {
+            savedMessage("无法读取已保存的配对信息，请重新配对。");
           }
-        } catch {}
-        finally {
+        } catch {
+          savedMessage("无法读取已保存的配对信息，请稍后再试。");
+        } finally {
           connectBtn.disabled = false;
         }
       });
@@ -141,25 +142,38 @@ if (connectPanel && typeof nativeUi?.listSavedHosts === "function") {
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "btn-ghost btn-xs";
-      delBtn.textContent = "移除";
+      delBtn.textContent = "移除保存记录";
       delBtn.addEventListener("click", async () => {
+        delBtn.disabled = true;
         try {
           const res = await nativeUi.deleteSavedHost(host.id);
           renderSavedHosts(res?.hosts || []);
-        } catch {}
+          savedMessage("");
+        } catch {
+          savedMessage("未能移除保存记录，请稍后重试。");
+        } finally {
+          delBtn.disabled = false;
+        }
       });
 
-      actions.append(connectBtn, delBtn);
+      meta.append(delBtn);
+      actions.append(connectBtn);
       li.append(meta, actions);
       savedList.append(li);
     }
   }
 
   async function refreshSaved(probe = true) {
+    refreshBtn.disabled = true;
     try {
       const res = await nativeUi.listSavedHosts(probe);
       renderSavedHosts(res?.hosts || []);
-    } catch {}
+      savedMessage("");
+    } catch {
+      savedMessage("无法检测在线状态，请稍后重试。");
+    } finally {
+      refreshBtn.disabled = false;
+    }
   }
 
   refreshBtn.addEventListener("click", () => void refreshSaved(true));
@@ -174,11 +188,11 @@ if (connectPanel && typeof nativeUi?.listSavedHosts === "function") {
 
 // Built-in diagnostics panel for remote testing: one-tap sanitized log copy.
 if (connectPanel && typeof nativeUi?.copyDiagnostics === "function") {
-  const diagPanel = document.createElement("section");
+  const diagPanel = document.createElement("details");
   diagPanel.className = "settings-block ios-diag-panel";
   diagPanel.innerHTML = `
-    <h3>联调与诊断日志</h3>
-    <p class="section-desc">连接异常或远程测试遇到问题时，一键复制脱敏日志发给开发者排查（自动隐藏配对密钥）。</p>
+    <summary>连接诊断</summary>
+    <p class="section-desc">诊断日志会隐藏配对密钥。</p>
     <div class="ios-diag-actions">
       <button id="ios-copy-diag" type="button" class="btn-subtle">复制诊断日志</button>
       <button id="ios-clear-diag" type="button" class="btn-ghost">清空日志</button>
@@ -229,11 +243,13 @@ if (connectPanel && typeof nativeUi?.copyDiagnostics === "function") {
 
 function prefillInvite(raw) {
   if (!inviteInput || typeof raw !== "string" || !raw.trim().toLowerCase().startsWith("lanremote://")) {
-    return;
+    return false;
   }
+  inviteInput.type = "password";
   inviteInput.value = raw.trim();
   inviteInput.dispatchEvent(new Event("input", { bubbles: true }));
   inviteInput.focus();
+  return true;
 }
 
 window.addEventListener("linzhuo-ios-invite", ({ detail }) => {

@@ -23,7 +23,6 @@ body[data-platform="ios"] .stage-body {
   padding: 14px 16px 28px;
 }
 
-body[data-platform="ios"] .cli-manual-host .settings-block,
 body[data-platform="ios"] #nearby .empty-devices {
   border-radius: 16px;
   border: 1px solid rgba(148, 163, 184, 0.16);
@@ -111,66 +110,69 @@ body[data-platform="ios"] #ios-diag-status {
 
 body[data-platform="ios"] .ios-saved-list {
   list-style: none;
-  margin: 12px 0 0;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
+body[data-platform="ios"] .ios-saved-panel {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+body[data-platform="ios"] .ios-saved-panel h3 { font-size: 1.12rem; }
+body[data-platform="ios"] #ios-saved-status { color: var(--warning); }
+
 body[data-platform="ios"] .ios-saved-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
-  padding: 11px 13px;
-  border-radius: 12px;
-  background: rgba(148, 163, 184, 0.08);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
 }
 
 body[data-platform="ios"] .ios-saved-meta {
   min-width: 0;
   flex: 1;
+  padding-bottom: 0;
 }
 
 body[data-platform="ios"] .ios-saved-title-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 0;
 }
 
-body[data-platform="ios"] .ios-saved-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  flex-shrink: 0;
-  background: #94a3b8;
-}
-
-body[data-platform="ios"] .ios-saved-dot[data-online="online"] {
-  background: #22c55e;
-  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
-}
-
-body[data-platform="ios"] .ios-saved-dot[data-online="checking"] {
-  background: #eab308;
-}
+body[data-platform="ios"] .ios-saved-title-row::-webkit-details-marker { display: none; }
+body[data-platform="ios"] .ios-saved-title-row::after { content: "▾"; color: var(--muted); }
+body[data-platform="ios"] .ios-saved-meta[open] summary::after { content: "▴"; }
+body[data-platform="ios"] .ios-saved-meta button { color: var(--danger); }
 
 body[data-platform="ios"] .ios-saved-name {
-  font-size: 14.5px;
+  font-size: 1.1rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 body[data-platform="ios"] .ios-saved-badge {
-  font-size: 11px;
-  padding: 1px 6px;
+  font-size: .9rem;
+  padding: 2px 7px;
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.14);
   color: var(--muted);
   flex-shrink: 0;
+}
+body[data-platform="ios"] .ios-saved-badge[data-online="true"] {
+  color: var(--success);
+  background: var(--success-wash);
 }
 
 body[data-platform="ios"] .ios-saved-addr {
@@ -187,6 +189,7 @@ body[data-platform="ios"] .ios-saved-actions {
   gap: 6px;
   flex-shrink: 0;
 }
+body[data-platform="ios"] .ios-saved-actions button { min-width: 64px; font-size: 1rem; }
 
 /* Fallback modal styling for iOS 15.0-15.3 where <dialog>.showModal() is absent */
 body[data-platform="ios"] dialog.phone-text-dialog[open] {

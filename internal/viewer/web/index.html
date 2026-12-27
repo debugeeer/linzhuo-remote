@@ -8,6 +8,8 @@
   <title>邻桌 Linzhuo · 局域网远控</title>
   <link rel="icon" type="image/png" href="/brand/linzhuo-app-icon.png">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/ui-interactions.css">
+  <link rel="stylesheet" href="/session-controls.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -19,7 +21,7 @@
         <span class="brand-en" lang="en">Linzhuo</span>
       </div>
     </div>
-    <nav id="session-tabs" class="session-tabs" aria-label="已连接的电脑" hidden></nav>
+    <nav id="session-tabs" class="session-tabs" data-viewer-ui aria-label="已连接的电脑" hidden></nav>
     <div id="title-drag" class="title-drag"></div>
     <div class="topbar-actions">
       <button id="update-pill" class="update-pill" type="button" hidden>
@@ -143,6 +145,7 @@
       <div class="stage-body">
         <p id="error" class="alert-banner alert-error" role="alert" hidden></p>
         <p id="discovery-error" class="alert-banner alert-warn" role="status" hidden></p>
+        <p id="relay-notice" class="alert-banner alert-warn" role="status" hidden></p>
         <p id="request-feedback" class="alert-banner" role="status" hidden></p>
 
         <!-- macOS 被控权限一键引导（仅 macOS 且存在未授权项时显示） -->
@@ -193,7 +196,7 @@
               <progress id="ffmpeg-progress" max="100" value="0" aria-label="FFmpeg 下载进度"></progress>
               <span id="ffmpeg-progress-label" class="runtime-progress-label"></span>
             </div>
-            <button id="open-manual-empty" class="link-btn" type="button">搜不到设备？用配对链接连接</button>
+            <button id="open-manual-empty" class="link-btn" type="button">使用配对链接</button>
           </div>
         </section>
 
@@ -214,7 +217,7 @@
       <!-- 极简底栏：兜底入口 + 版本号 -->
       <footer id="workspace-footer" class="workspace-footer" hidden>
         <div class="footer-links">
-          <button id="open-manual" class="link-btn" type="button">配对链接连接</button>
+          <button id="open-manual" class="link-btn" type="button">手动连接</button>
           <span class="footer-dot" aria-hidden="true">·</span>
           <button id="host-copy-quick" class="link-btn" type="button" hidden>复制本机链接</button>
           <span id="host-quick-feedback" class="mini-feedback" role="status" hidden></span>
@@ -239,7 +242,7 @@
           <span id="hud-switcher-sep" class="hud-sep" aria-hidden="true" hidden></span>
           <div id="session-bar" class="hud-group hud-status">
             <span id="status" role="status" class="status">未连接</span>
-            <span id="stats" class="stats" title="点击显示或隐藏右下角详细状态" aria-label="串流统计" hidden></span>
+            <button id="stats" class="stats" type="button" title="点击显示或隐藏右下角详细状态" aria-label="串流统计" aria-pressed="false" hidden></button>
             <div class="hud-quality-slot" data-viewer-ui>
               <button id="hud-quality-btn" class="hud-quality-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="在线切换画质（不断开连接）">
                 <span id="hud-quality-label">自动</span>
@@ -268,24 +271,28 @@
                 </button>
               </div>
             </div>
-            <button id="audio-toggle" class="hud-btn hud-audio-btn" type="button" hidden>声音已开</button>
+            <button id="audio-toggle" class="hud-btn hud-audio-btn" type="button" aria-label="远端声音" title="开启或静音远端声音" hidden>声音已开</button>
             <button id="hud-send-sas" class="hud-btn" type="button" title="向 Windows 发送 Ctrl+Alt+Del（Ctrl+Alt+End）" hidden>Ctrl+Alt+Del</button>
           </div>
           <span class="hud-sep" aria-hidden="true"></span>
           <div class="hud-group hud-shortcuts" aria-label="快捷键说明">
-            <span id="shortcut-fullscreen" class="hud-shortcut hud-shortcut-action" title="按 F11 或点击切换全屏"><kbd>F11</kbd> <span id="shortcut-fullscreen-label">全屏</span></span>
+            <button id="shortcut-fullscreen" type="button" class="hud-shortcut hud-shortcut-action" title="按 F11 或点击切换全屏"><kbd>F11</kbd> <span id="shortcut-fullscreen-label">全屏</span></button>
             <span class="hud-dot" aria-hidden="true">·</span>
             <span id="input-hint" class="hud-shortcut"><kbd>F8</kbd> 释放键鼠</span>
             <span id="shortcut-clip-dot" class="hud-dot" aria-hidden="true" hidden>·</span>
             <span id="shortcut-clip" class="hud-shortcut" hidden><kbd id="shortcut-clip-keys">Ctrl+C/V</kbd> <span id="shortcut-clip-label">剪贴板</span></span>
             <span id="shortcut-mic-dot" class="hud-dot" aria-hidden="true">·</span>
-            <span id="shortcut-mic" class="hud-shortcut hud-shortcut-action" data-on="false" title="点击或按快捷键开关麦克风语音输入"><kbd id="shortcut-mic-keys">Ctrl+Alt+M</kbd> <span id="shortcut-mic-label">麦克风 关</span></span>
+            <button id="shortcut-mic" type="button" class="hud-shortcut hud-shortcut-action" data-on="false" title="点击或按快捷键开关麦克风语音输入"><kbd id="shortcut-mic-keys">Ctrl+Alt+M</kbd> <span id="shortcut-mic-label">麦克风 关</span></button>
             <span id="shortcut-switch-dot" class="hud-dot" aria-hidden="true" hidden>·</span>
             <span id="shortcut-switch" class="hud-shortcut" hidden><kbd id="shortcut-switch-keys">Ctrl+Alt+←/→</kbd> 切设备</span>
           </div>
           <button id="file-download" class="hud-btn file-download" type="button" hidden>
             <span id="file-download-name"></span><span>下载</span>
           </button>
+          <div class="hud-session-actions">
+            <button id="hud-home-btn" class="hud-btn" type="button" title="返回设备列表，保持当前连接">设备列表</button>
+            <button id="hud-disconnect-btn" class="hud-btn hud-danger" type="button" title="断开当前远程连接">断开</button>
+          </div>
         </div>
         <div id="hud-hotzone" class="hud-hotzone" data-viewer-ui aria-hidden="true" hidden></div>
 
@@ -336,7 +343,7 @@
   <div id="manual-backdrop" class="modal-backdrop" hidden>
     <section id="manual-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="manual-title">
       <div class="modal-header">
-        <h2 id="manual-title">配对链接连接</h2>
+        <h2 id="manual-title">手动连接</h2>
         <button id="close-manual" class="icon-btn" type="button" aria-label="关闭">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -406,7 +413,7 @@
             </label>
             <label class="sr-only" for="host-invite">本机配对链接</label>
             <div class="link-row">
-              <input id="host-invite" type="text" readonly spellcheck="false"
+              <input id="host-invite" type="password" readonly spellcheck="false"
                      autocomplete="off" aria-describedby="copy-feedback">
               <button id="host-copy" class="btn-subtle" type="button">复制</button>
             </div>
@@ -423,7 +430,7 @@
   <div id="alias-backdrop" class="modal-backdrop" hidden>
     <section id="alias-modal" class="modal modal-compact" role="dialog" aria-modal="true" aria-labelledby="alias-title">
       <div class="modal-header">
-        <h2 id="alias-title">编辑设备备注名</h2>
+        <h2 id="alias-title">设备备注</h2>
         <button id="close-alias" class="icon-btn" type="button" aria-label="关闭">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -431,15 +438,22 @@
           </svg>
         </button>
       </div>
-      <div class="modal-body">
-        <p id="alias-origin" class="section-desc"></p>
-        <form id="alias-form" class="link-row">
-          <label class="sr-only" for="alias-input">设备备注名</label>
-          <input id="alias-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="输入自定义名称（留空恢复对方原名）…">
-          <button id="alias-save" class="btn-primary btn-sm" type="submit">保存</button>
-          <button id="alias-reset" class="btn-subtle btn-sm" type="button" hidden>恢复原名</button>
-        </form>
-      </div>
+      <form id="alias-form">
+        <div class="modal-body">
+          <p id="alias-origin" class="section-desc"></p>
+          <div class="alias-field">
+            <label for="alias-input">备注名<span>仅在本机显示</span></label>
+            <div class="link-row">
+              <input id="alias-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="留空使用设备原名">
+              <button id="alias-reset" class="btn-subtle btn-sm" type="button" hidden>恢复原名</button>
+            </div>
+          </div>
+        </div>
+        <div class="alias-footer">
+          <button id="alias-cancel" class="btn-subtle" type="button">取消</button>
+          <button id="alias-save" class="btn-primary" type="submit">保存</button>
+        </div>
+      </form>
     </section>
   </div>
 
@@ -476,6 +490,85 @@
           </div>
           <ul id="update-peers" class="update-peers" hidden></ul>
         </section>
+
+        <details id="relay-settings" class="settings-block" hidden>
+          <summary>网络出口 <span id="relay-state" class="version-tag" role="status">正在读取…</span></summary>
+          <p id="relay-error" class="alert-banner alert-error" role="alert" hidden></p>
+          <p id="relay-apps" class="section-desc" hidden></p>
+          <p id="relay-reconnecting" class="section-desc" role="status" hidden></p>
+          <div id="relay-active" hidden>
+            <p id="relay-peer"></p>
+            <p id="relay-policy" class="section-desc"></p>
+            <p id="relay-enabled" class="section-desc" hidden></p>
+            <p id="relay-verification" class="copy-feedback" role="status" hidden></p>
+            <p id="relay-verify-note" class="section-desc">验证会核对系统代理，并通过它连接 www.example.com。自行直连的应用和 UDP 不在验证范围内。</p>
+          </div>
+          <fieldset id="relay-options" disabled hidden>
+            <legend class="sr-only">连接局域网代理</legend>
+            <p class="section-desc">先在主机的 VPN 软件中开启「允许局域网连接」。选择信任的主机，或直接填写它的 IP 和代理端口。</p>
+            <p id="relay-no-network" class="alert-banner alert-warn" hidden>尚未识别到可用的局域网，请检查有线或 Wi-Fi 连接。</p>
+            <label class="relay-field">局域网主机
+              <select id="relay-device"></select>
+            </label>
+            <div class="relay-endpoint">
+              <label class="relay-field">主机 IPv4 地址
+                <input id="relay-host" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="例如 192.168.1.6" maxlength="15" required>
+              </label>
+              <label class="relay-field">HTTP / 混合端口
+                <input id="relay-port" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="7890" required>
+              </label>
+            </div>
+            <div id="relay-presets" class="relay-row" role="group" aria-label="常用端口">
+              <span>常用端口</span>
+              <button type="button" class="btn-subtle btn-xs" data-port="7890">7890</button>
+              <button type="button" class="btn-subtle btn-xs" data-port="10809">10809</button>
+              <button type="button" class="btn-subtle btn-xs" data-port="8080">8080</button>
+            </div>
+            <p id="relay-hint" class="section-desc" hidden></p>
+            <p class="section-desc">切换后，系统代理直接指向这台主机。UDP、独立 DNS 和忽略系统代理的应用仍可能直连。</p>
+            <div id="relay-auto-row" hidden>
+              <label class="relay-check"><input type="checkbox" id="relay-auto" aria-describedby="relay-auto-note">登录后自动重连</label>
+              <p id="relay-auto-note" class="section-desc">邻桌启动后仅在上次的局域网重连。遇到冲突会等待确认。手动断开后，下次手动连接才会重新生效。</p>
+            </div>
+            <details id="relay-advanced">
+              <summary>高级设置</summary>
+              <label class="relay-check" id="relay-env-row" hidden><input type="checkbox" id="relay-env">同步代理环境变量</label>
+              <p id="relay-scope" class="section-desc"></p>
+              <label class="relay-check" id="relay-win-row" hidden><input type="checkbox" id="relay-win" aria-describedby="relay-win-note" disabled>同步当前用户 WinHTTP</label>
+              <p id="relay-win-note" class="section-desc" hidden></p>
+              <label class="relay-check"><input type="checkbox" id="relay-wait">主机离线时保留代理，等待重连</label>
+              <p id="relay-fallback" class="section-desc"></p>
+            </details>
+            <p class="section-desc">检查和切换都会通过所选代理连接 www.example.com 验证 HTTPS。检查不会更改设置。</p>
+            <div class="relay-row relay-actions">
+              <button type="button" id="relay-test" class="btn-subtle" disabled>检查连接</button>
+              <button type="button" id="relay-start" class="btn-primary" disabled>切换出口</button>
+            </div>
+          </fieldset>
+          <div id="relay-conflict" role="group" aria-labelledby="relay-conflict-text" hidden>
+            <p id="relay-conflict-text" class="alert-banner alert-warn" role="alert"></p>
+            <div class="relay-row">
+              <button type="button" id="relay-cancel" class="btn-subtle">取消</button>
+              <button type="button" id="relay-temporary" class="btn-subtle" hidden>仅临时使用</button>
+              <button type="button" id="relay-replace" class="btn-primary">临时替换并切换</button>
+            </div>
+          </div>
+          <div class="relay-row">
+            <button type="button" id="relay-verify" class="btn-subtle" hidden>验证出口</button>
+            <button type="button" id="relay-reclaim" class="btn-primary" hidden>重新接管</button>
+            <button type="button" id="relay-stop" class="btn-danger-subtle" hidden>关闭</button>
+            <button type="button" id="relay-refresh" class="btn-subtle btn-sm" hidden>刷新状态</button>
+          </div>
+          <details id="relay-maintenance" hidden>
+            <summary id="relay-maintenance-title">机器级 WinHTTP</summary>
+            <p id="relay-machine-note" class="section-desc" hidden></p>
+            <button type="button" id="relay-follow" class="btn-primary btn-sm" hidden>联动机器级 WinHTTP</button>
+            <button type="button" id="relay-unfollow" class="btn-subtle btn-sm" hidden>解除联动并恢复备份</button>
+            <button type="button" id="relay-machine" class="btn-subtle btn-sm" hidden></button>
+            <button type="button" id="relay-restore" class="btn-subtle btn-sm" hidden>恢复接管前的配置</button>
+          </details>
+          <p id="relay-message" class="copy-feedback" role="status" hidden></p>
+        </details>
 
         <section id="device-name-settings" class="settings-block" aria-labelledby="device-name-title">
           <div class="settings-block-head">

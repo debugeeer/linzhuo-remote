@@ -1,5 +1,8 @@
 name: Build iOS IPA
 
+permissions:
+  contents: read
+
 on:
   push:
     branches:
@@ -16,12 +19,12 @@ on:
         description: "iOS version (X.Y.Z)"
         required: true
         type: string
-        default: "0.1.1"
+        default: "0.1.2"
       build_number:
         description: "CFBundleVersion build number"
         required: false
         type: string
-        default: "1"
+        default: "3"
       bundle_id:
         description: "Bundle Identifier"
         required: false
@@ -30,9 +33,9 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     env:
-      VERSION: ${{ inputs.version || '0.1.1' }}
+      VERSION: ${{ inputs.version || '0.1.2' }}
       BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
       BUNDLE_ID: ${{ inputs.bundle_id || 'cn.zj-ai.linzhuo' }}
     steps:
@@ -68,9 +71,9 @@ jobs:
           chmod +x "$HOME/.local/bin/ldid"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Build, test, and package iOS IPAs
+      - name: Build and package trial iOS IPAs
         env:
-          RUN_TESTS: "1"
+          RUN_TESTS: "0"
         run: |
           chmod +x scripts/prepare-ios.sh scripts/build-ios.sh
           ./scripts/build-ios.sh

@@ -1,0 +1,110 @@
+/* Keep each session's two native buttons inside one tab surface. */
+.session-tabs .session-tab { flex: none; }
+.session-tabs div.session-tab { gap: 0; padding: 0 1px; cursor: default; }
+.session-tab-open, .session-tabs .session-tab-close {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.session-tab-open {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  min-width: 0;
+  border-radius: 6px;
+  padding-inline: 8px 4px;
+}
+.session-tabs .session-tab-close {
+  flex: none;
+  margin: 0;
+  width: 24px;
+  height: 24px;
+  font-size: 16px;
+  line-height: 1;
+  opacity: .85;
+}
+.session-tabs .session-tab[aria-current="true"],
+.session-tabs .session-tab[data-active="true"] {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--ink);
+  font-weight: 600;
+}
+body[data-remote="true"] .session-tabs .session-tab[data-active="true"] {
+  background: #222e42;
+  border-color: #364764;
+  color: white;
+}
+body[data-remote="true"] .session-tabs .session-tab-close:hover {
+  background: #613040;
+  color: #ffdce2;
+}
+.session-tabs button:focus-visible,
+.desktop-session button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+body[data-remote="true"] .session-tabs button:focus-visible,
+.desktop-session button:focus-visible { outline-color: #9fc6ff; }
+
+/* This branch uses the horizontal HUD. Mobile shells own their controls. */
+.hud-session-actions { display: none; }
+body[data-fullscreen] .desktop-session .hud-session-actions {
+  display: flex;
+  gap: 5px;
+}
+.desktop-session .hud-audio-btn:not([hidden]) { display: inline-flex; align-items: center; }
+.remote-hud button.hud-shortcut-action,
+.remote-hud button.stats {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.remote-hud button.hud-shortcut-action { color: inherit; }
+.desktop-session button.hud-shortcut-action {
+  min-height: 26px;
+  padding: 0 4px;
+  border-radius: 6px;
+}
+.desktop-session button.hud-shortcut-action:hover { color: #fff; background: #34415a; }
+.desktop-session .hud-btn { cursor: pointer; }
+#remote-hud.desktop-session,
+#remote-hud.desktop-session .hud-quality-popover {
+  background: rgba(17, 25, 40, .97);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .28);
+}
+#remote-hud.desktop-session {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 8px;
+  border-radius: 16px;
+  padding-inline: 10px;
+}
+.desktop-session .hud-switcher {
+  max-width: min(36vw, 360px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.desktop-session .hud-switch-btn { flex: none; }
+.desktop-session .hud-status { flex-wrap: wrap; justify-content: center; }
+.desktop-session .hud-quality-popover { max-height: 65vh; overflow-y: auto; }
+.desktop-session .hud-quality-opt { flex-shrink: 0; }
+@media (max-width: 1180px) {
+  .desktop-session .hud-dot, .desktop-session .hud-sep,
+  .desktop-session #shortcut-clip, .desktop-session #shortcut-switch { display: none; }
+}
+@media (max-width: 880px) {
+  .desktop-session .hud-shortcut kbd, .desktop-session #input-hint,
+  .desktop-session .stats { display: none; }
+}
+@media (max-width: 560px) {
+  .desktop-session .hud-shortcuts { display: flex; }
+  .desktop-session .status { max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
+  .desktop-session .hud-switcher { max-width: 100%; }
+}

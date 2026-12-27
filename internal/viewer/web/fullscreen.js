@@ -40,12 +40,12 @@ export function makeFullscreen({ canCapture, capture, release, onError }) {
   }
 
   function scheduleHideHud() {
-    if (!autoHide || hud.dataset.menuOpen === "true") {
+    if (!autoHide || hud.dataset.menuOpen === "true" || hud.contains(document.activeElement)) {
       return;
     }
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (autoHide && hud.dataset.menuOpen !== "true") {
+      if (autoHide && hud.dataset.menuOpen !== "true" && !hud.contains(document.activeElement)) {
         delete hud.dataset.peek;
       }
     }, 350);
@@ -175,6 +175,14 @@ export function makeFullscreen({ canCapture, capture, release, onError }) {
   }
 
   hudHotzone?.addEventListener("pointerenter", peekHud);
+  hud?.addEventListener("focusin", peekHud);
+  hud?.addEventListener("focusout", () => queueMicrotask(scheduleHideHud));
+  hud?.addEventListener("mousedown", event => {
+    if (event.button === 0 && hud.classList.contains("desktop-session") && document.activeElement === screen &&
+        event.target.closest("#audio-toggle, #shortcut-mic, #shortcut-fullscreen")) {
+      event.preventDefault();
+    }
+  });
   hud?.addEventListener("pointerenter", peekHud);
   hud?.addEventListener("pointerleave", scheduleHideHud);
   screen.addEventListener("pointermove", (event) => {

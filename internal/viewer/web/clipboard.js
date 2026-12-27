@@ -1,4 +1,5 @@
 import { randomUUID } from "./compat.js";
+import { appendResultChunk } from "./clipboard-chunks.js";
 import { desktopKey } from "./host.js";
 import { clipboardModifier, clipboardModifierMatches, metaKeyLabel, viewerPlatform } from "./keymap.js";
 import { logClient } from "./logs.js";
@@ -876,6 +877,9 @@ export function clipboardMessage(channel, message, encoded) {
     }
   } else if (message.type === "clipboard-result" && encoder.encode(encoded).byteLength <= sizeLimit) {
     receiveResult(ctx, message);
+  } else if (message.type === "clipboard-result-chunk" && ctx.readJob?.posted && ctx.readJob.id === message.id) {
+    const result = appendResultChunk(ctx.readJob, message, encoded);
+    if (result) receiveResult(ctx, result);
   }
 }
 

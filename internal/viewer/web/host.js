@@ -1,9 +1,11 @@
 import { hasOwn, timeoutSignal } from "./compat.js";
 import { displayDeviceName, getDeviceAlias, onAliasesChange, setDeviceAlias } from "./aliases.js";
+import { installDeviceSearch } from "./ui-interactions.js";
 import { initializeWake, updateWake } from "./wake.js";
 import { updateTargetShare } from "./file-inbox.js";
 import { initializeUpdates, setPairedPeerCount, setUpdateBusy } from "./updates.js";
 import { initializeLanLogs, logClient } from "./logs.js";
+import { createRelayControls } from "./relay.js";
 import {
   formatShortcut, loadSwitchShortcuts, resetSwitchShortcuts,
   sameShortcut, saveSwitchShortcuts, setShortcutRecording, shortcutFromEvent,
@@ -49,6 +51,7 @@ const outgoingState = document.querySelector("#outgoing-state");
 const cancelButton = document.querySelector("#cancel-request");
 const connectError = document.querySelector("#error");
 const discoveryError = document.querySelector("#discovery-error");
+const relayNotice = document.querySelector("#relay-notice");
 const requestFeedback = document.querySelector("#request-feedback");
 const connectButton = document.querySelector("#connect");
 const hostSettings = document.querySelector("#host-settings");
@@ -85,7 +88,6 @@ const windowControls = document.querySelector("#window-controls");
 const dragRegion = document.querySelector("#title-drag");
 const brandDragRegion = document.querySelector("#brand-drag");
 
-const PENCIL_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>';
 
 const openSettingsBtn = document.querySelector("#open-settings");
 const closeSettingsBtn = document.querySelector("#close-settings");
@@ -184,6 +186,7 @@ let requestFeedbackTimer = 0;
 let hostAction = "";
 let hostActionError = "";
 let networkSnapshot = "";
+let relayControls;
 let micInstalling = false;
 let headlessBusy = false;
 let localNameEditing = false;
@@ -246,6 +249,7 @@ function setSettingsOpen(open) {
     settingsBackdrop.hidden = !open;
     if (open) {
       closeSettingsBtn?.focus();
+      relayControls?.setVisible(true);
       switchShortcuts = loadSwitchShortcuts();
       renderShortcutControls();
       renderKeymapControls();
@@ -256,6 +260,7 @@ function setSettingsOpen(open) {
       }
       void syncAutoStart();
     } else {
+      relayControls?.setVisible(false);
       stopShortcutRecording(true);
       openSettingsBtn?.focus();
     }
@@ -284,13 +289,14 @@ function openAliasModal(device) {
   aliasTarget = device;
   const currentAlias = getDeviceAlias(device);
   if (aliasOrigin) {
-    aliasOrigin.textContent = `对方广播名称：${device.name || "未知设备"}（仅在当前主控端显示，不影响对方设备）`;
+    aliasOrigin.textContent = [device.name || "未知设备", device.address].filter(Boolean).join(" · ");
   }
   aliasInput.value = currentAlias;
   if (aliasResetBtn) {
     aliasResetBtn.hidden = !currentAlias;
   }
   aliasBackdrop.hidden = false;
+  aliasForm.querySelector(".modal-body").scrollTop = 0;
   aliasInput.focus();
   aliasInput.select();
 }
@@ -449,6 +455,7 @@ function updateButtons() {
   const requesting = Boolean(connectionRequest);
   for (const button of deviceList.querySelectorAll("button.device-card")) {
     const isConnected = connectedDeviceIds.has(button.dataset.device);
+    button.parentElement.classList.toggle("is-connected", isConnected);
     button.disabled = requesting && !isConnected;
     const badge = button.querySelector(".device-connect");
     if (badge) {
@@ -523,9 +530,10 @@ function updateDevices(next, forceRender = false) {
     renameBtn.className = "device-rename";
     renameBtn.type = "button";
     renameBtn.dataset.renameDevice = device.id;
+    renameBtn.textContent = "备注";
     renameBtn.title = "编辑备注名";
-    renameBtn.setAttribute("aria-label", `编辑 ${device.displayName} 的备注名`);
-    renameBtn.innerHTML = PENCIL_SVG;
+    renameBtn.setAttribute("aria-haspopup", "dialog");
+    renameBtn.setAttribute("aria-label", device.displayName + " · " + renameBtn.title);
 
     item.append(button, renameBtn);
     cards.append(item);
@@ -628,7 +636,7 @@ function renderHostNetwork(phase) {
 function render() {
   if (nearbyOnly) {
     const title = status.state === "starting" ? "正在查找附近设备…" : "暂未发现附近设备";
-    renderNearby(title, "请在同一局域网的电脑上打开邻桌并开启被控。也可以粘贴配对链接连接。");
+    renderNearby(title, "请在同一局域网的对方设备上开启被控或共享，也可以使用配对链接。");
     return;
   }
   setPairedPeerCount(status.pairedPeerCount);
@@ -703,8 +711,8 @@ function render() {
   const detail = status.error || (phase === "starting" ? status.detail : "") || (shareKey
     ? "请确认对方在同一局域网打开邻桌并开启被控。也可以使用对方的配对链接连接。"
     : phase === "idle"
-    ? "点击「开启被控」后，当前直连局域网的设备可控制本机，无需逐次确认。也可用配对链接连接其他电脑。"
-    : "在同一局域网的另一台电脑打开邻桌 Linzhuo 即可自动发现。");
+    ? "请在对方设备上开启被控。连接其他设备时，本机可以保持暂停被控。"
+    : "请在同一局域网的对方设备上打开邻桌并开启被控。");
   renderNearby(title, detail);
   if (ffmpegProgressBox) {
     ffmpegProgressBox.hidden = !rt;
@@ -938,6 +946,10 @@ async function hostRequest(path, payload, signal) {
   if (!response.ok) {
     const error = new Error(result?.error || "本机远控服务请求失败。");
     error.status = response.status;
+    if (path === "relay/config" && response.status === 409 && typeof result?.confirmation === "string") {
+      error.confirmation = result.confirmation;
+      error.adoption = result.adoption === true;
+    }
     throw error;
   }
   return result;
@@ -948,6 +960,21 @@ function updateStatus(result) {
     throw new Error("无法读取本机远控状态。");
   }
   status = { ...result, devices: Array.isArray(result.devices) ? result.devices : [] };
+  if (!nearbyOnly && (desktopKey || shareKey)) {
+    showMessage(relayNotice, result.relayNotice ? "网络出口 · " + result.relayNotice : "");
+  }
+  if (!nearbyOnly && (desktopKey || shareKey) && result.relayAvailable === true) {
+    if (!relayControls) {
+      relayControls = createRelayControls(hostRequest);
+      if (shareKey) {
+        const title = "键鼠与网络设置";
+        document.querySelector("#settings-title").textContent = title;
+        openSettingsBtn.title = title;
+        openSettingsBtn.setAttribute("aria-label", title);
+      }
+    }
+    if (!settingsBackdrop.hidden && !document.hidden) void relayControls.refresh();
+  }
   render();
 }
 
@@ -970,7 +997,10 @@ async function refresh() {
   } finally {
     refreshing = false;
     if (pageAvailable) {
-      timer = setTimeout(() => void refresh(), document.hidden ? 1500 : 950);
+      // While accepting connections, keep checking for approval requests.
+      const idle = status.state === "idle" && !status.request && !connectionRequest && !hostAction && !viewerActive;
+      const delay = !document.hidden ? 950 : idle ? 6000 : 1500;
+      timer = setTimeout(() => void refresh(), delay);
     }
   }
 }
@@ -1143,17 +1173,22 @@ async function copyInvite(feedbackTarget = copyFeedback) {
     copied = true;
   } catch {
     if (hostInvite.value === value) {
-      hostInvite.select();
+      // Password inputs cannot be copied by the legacy browser command.
+      const masked = hostInvite.type === "password";
       try {
+        if (masked) hostInvite.type = "text";
+        hostInvite.select();
         copied = document.execCommand("copy");
       } catch {
         copied = false;
+      } finally {
+        if (masked) hostInvite.type = "password";
       }
     }
   }
   if (hostInvite.value === value && feedbackTarget) {
     feedbackTarget.dataset.error = String(!copied);
-    showMessage(feedbackTarget, copied ? "已复制本机链接" : "链接已选中，按 Ctrl+C 复制");
+    showMessage(feedbackTarget, copied ? "已复制本机链接" : "复制失败，请在手动连接中显示本机链接并手动复制。");
     if (copied && feedbackTarget === hostQuickFeedback) {
       setTimeout(() => showMessage(hostQuickFeedback), 2400);
     }
@@ -1468,7 +1503,9 @@ export function initializeDesktop(connect, selectConnected = null, options = {})
 }
 
 function initializeNearby(connect) {
+  if (!nearbyOnly) installDeviceSearch(deviceList);
   closeAliasBtn?.addEventListener("click", closeAliasModal);
+  document.querySelector("#alias-cancel")?.addEventListener("click", closeAliasModal);
   aliasBackdrop?.addEventListener("click", (event) => {
     if (event.target === aliasBackdrop) {
       closeAliasModal();
@@ -1482,10 +1519,9 @@ function initializeNearby(connect) {
     closeAliasModal();
   });
   aliasResetBtn?.addEventListener("click", () => {
-    if (aliasTarget) {
-      setDeviceAlias(aliasTarget, "");
-    }
-    closeAliasModal();
+    aliasInput.value = "";
+    aliasInput.dispatchEvent(new Event("input", { bubbles:true }));
+    aliasInput.focus();
   });
   onAliasesChange(() => {
     updateDevices(status.devices || [], true);

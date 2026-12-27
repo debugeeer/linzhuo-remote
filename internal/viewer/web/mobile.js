@@ -9,20 +9,138 @@ import {
   resetViewportZoom,
   sendMobileKey,
   setPointerStyle,
+  setRemotePinch,
   setStickyModifier,
   setTouchMode,
   triggerRemoteSas,
   typeAsciiText,
 } from "./app.js";
 import { pasteTypedText, readRemoteClipboardText, writeRemoteClipboardText } from "./clipboard.js";
+import { mobileTools } from "./mobile-tools.js";
 
 const POINTER_STORAGE_KEY = "linzhuo.mobile.pointerStyle.v1";
+
+// Reuse the desktop form, nearby actions and native platform panels. Moving
+// the nodes preserves their permission checks, submit handlers and live state.
+function initMobileHome() {
+  const nearby = document.querySelector("#nearby");
+  const panels = document.querySelector("#cli-manual-host");
+  const form = document.querySelector("#connection-form");
+  const block = form?.closest(".settings-block");
+  const invite = form?.querySelector("#invite");
+  if (!nearby || !block || !invite || !panels?.contains(block)) return;
+  const wasFocused = document.activeElement === invite;
+
+  const layout = document.createElement("div");
+  layout.className = "mobile-home";
+  const devices = document.createElement("div");
+  devices.className = "mobile-devices";
+  nearby.before(layout);
+  layout.append(panels, devices);
+  devices.append(nearby);
+  const saved = panels.querySelector(".ios-saved-panel");
+  if (saved) devices.append(saved);
+  const offline = document.querySelector("#offline-section");
+  if (offline) devices.append(offline);
+  const diagnostics = panels.querySelector(".ios-diag-panel");
+  if (diagnostics) layout.append(diagnostics);
+
+  const manual = document.createElement("details");
+  manual.className = "mobile-pair";
+  const heading = document.createElement("summary");
+  heading.textContent = "使用配对链接连接";
+  const original = block.querySelector("h3");
+  if (original) {
+    const head = original.closest(".settings-block-head");
+    if (head?.childElementCount === 1) head.hidden = true;
+    else original.hidden = true;
+  }
+  const description = block.querySelector(".section-desc");
+  if (description) description.textContent = "粘贴对方提供的完整配对链接。";
+  invite.type = "password";
+  invite.enterKeyHint = "go";
+  invite.setAttribute("autocorrect", "off");
+  invite.placeholder = "lanremote://…";
+  block.before(manual);
+  manual.append(heading, block);
+  manual.open = nearby.hidden || !!invite.value || wasFocused;
+  if (wasFocused) invite.focus();
+  const warning = form.querySelector("#manual-connect-error");
+  if (warning) {
+    new MutationObserver(() => {
+      if (warning.hidden || !warning.textContent) return;
+      manual.open = true;
+      warning.scrollIntoView({ block: "nearest" });
+    }).observe(warning, { attributes: true, attributeFilter: ["hidden"], childList: true });
+  }
+  invite.addEventListener("input", () => {
+    manual.open = true;
+    if (warning) warning.hidden = true;
+  });
+  form.addEventListener("invalid", () => { manual.open = true; }, true);
+  const alias = document.querySelector("#alias-input");
+  if (alias) alias.enterKeyHint = "done";
+  const list = nearby.querySelector("#device-list");
+  if (list) addDeviceSearch(devices, list, saved?.querySelector("ul"));
+}
+
+// Filter existing cards only. Discovery, saved credentials and reconnect
+// are independent of what is visible in the list.
+function addDeviceSearch(devices, nearby, saved) {
+  const lists = [nearby, saved].filter(Boolean);
+  const search = document.createElement("div");
+  search.className = "mobile-search";
+  search.innerHTML = `
+    <input type="search" autocomplete="off" autocapitalize="off" spellcheck="false"
+           placeholder="搜索名称、备注或地址" aria-label="搜索设备" enterkeyhint="search">
+    <span role="status"></span>
+    <button type="button" class="link-btn" aria-label="清除设备搜索" hidden>清除</button>`;
+  const input = search.querySelector("input");
+  const result = search.querySelector("span");
+  const clear = search.querySelector("button");
+  devices.prepend(search);
+  function matches(row, query) {
+    if (!query) return true;
+    const title = row.querySelector(".device-card")?.title || "";
+    if (title.toLowerCase().includes(query)) return true;
+    const fields = row.querySelectorAll(".device-name, .device-address, .ios-saved-name, .ios-saved-addr");
+    return Array.from(fields).some(field => field.textContent.toLowerCase().includes(query));
+  }
+  function filter() {
+    const query = input.value.trim().toLowerCase();
+    let total = 0;
+    let visible = 0;
+    for (const list of lists) {
+      for (const row of list.children) {
+        total++;
+        const match = matches(row, query);
+        row.classList.toggle("mobile-filtered", !match);
+        if (match) visible++;
+      }
+    }
+    search.hidden = !query && total < 6 && document.activeElement !== input;
+    result.textContent = query ? (visible ? "匹配 " + visible : "无匹配") : "";
+    result.hidden = !query;
+    clear.hidden = !input.value;
+  }
+  const observer = new MutationObserver(filter);
+  for (const list of lists) observer.observe(list, { childList: true });
+  input.addEventListener("input", filter);
+  input.addEventListener("blur", filter);
+  clear.addEventListener("click", () => {
+    input.value = "";
+    filter();
+    if (!search.hidden) input.focus();
+  });
+  filter();
+}
 
 export function initMobileRemoteControls(options = {}) {
   if (document.body.dataset.mobileUi === "true") {
     return window.__linzhuoMobileControls;
   }
   document.body.dataset.mobileUi = "true";
+  initMobileHome();
 
   const {
     onKeepScreenOn = null,
@@ -40,9 +158,11 @@ export function initMobileRemoteControls(options = {}) {
   remote.prepend(hud);
 
   let landscapeLocked = false;
+  let orientationOverridden = false;
   let drawerOpen = false;
   let fnRowOpen = false;
   let collapsed = false;
+  let desktopPointerStyle = null;
   let tipTimer = 0;
 
   // Floating zoom reset pill inside #screen so zooming never crowds the top HUD bar
@@ -66,6 +186,7 @@ export function initMobileRemoteControls(options = {}) {
     rotateBtn.className = "hud-btn mobile-hud-chip";
     rotateBtn.textContent = "横屏";
     rotateBtn.addEventListener("click", () => {
+      orientationOverridden = true;
       landscapeLocked = !landscapeLocked;
       rotateBtn.textContent = landscapeLocked ? "竖屏" : "横屏";
       rotateBtn.setAttribute("aria-pressed", String(landscapeLocked));
@@ -190,11 +311,44 @@ export function initMobileRemoteControls(options = {}) {
   viewOnlyEl.textContent = "仅观看";
   toolbar.append(viewOnlyEl);
 
+  function phoneButton(label, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "hud-btn";
+    button.textContent = label;
+    button.hidden = true;
+    button.addEventListener("click", onClick);
+    toolbar.append(button);
+    return button;
+  }
+  const navigation = [
+    ["BrowserBack", "返回"],
+    ["Home", "桌面"],
+    ["AppSwitch", "最近任务"],
+  ].map(([code, label]) => {
+    const button = phoneButton(label, () => {
+      const info = getActiveSessionInfo();
+      if (info.hostOS !== "android" || info.viewOnly || (code === "AppSwitch" && !info.androidRecents)) return;
+      if (!sendMobileKey(code)) showTip("正在等待手机画面和控制权限", true);
+    });
+    button.dataset.androidKey = code;
+    return button;
+  });
+  const pinchButton = phoneButton("双指控对方", () => {
+    const next = !getActiveSessionInfo().remotePinch;
+    if (!setRemotePinch(next)) {
+      showTip("正在等待手机画面和控制权限", true);
+      return;
+    }
+    showTip(next ? "双指滑动、捏合会操作对方手机" : "双指只缩放和移动本机画面");
+  });
+  pinchButton.id = "mobile-remote-pinch";
+
   const modes = [
     ["left", "左键"],
     ["right", "右键"],
-    ["middle", "中键"],
     ["scroll", "滚动"],
+    ["middle", "中键"],
   ];
   const modeButtons = modes.map(([mode, label]) => {
     const btn = document.createElement("button");
@@ -253,7 +407,7 @@ export function initMobileRemoteControls(options = {}) {
     <form>
       <label id="phone-text-title" for="phone-text">发送文字到电脑</label>
       <textarea id="phone-text" rows="2" required autofocus placeholder="输入要发送的文字"></textarea>
-      <p class="phone-text-hint">在微信等风控敏感窗口建议点「仅复制」，再到输入框右键粘贴。</p>
+      <p class="phone-text-hint">点「仅复制」后，可在电脑的输入框里右键粘贴。</p>
       <p role="alert" hidden></p>
       <div class="phone-actions">
         <button type="button" class="btn-ghost" data-dialog-action="cancel">取消</button>
@@ -264,6 +418,8 @@ export function initMobileRemoteControls(options = {}) {
   document.body.append(dialog);
   const textField = dialog.querySelector("textarea");
   const textError = dialog.querySelector("[role=alert]");
+  const copyOnlyButton = dialog.querySelector('[data-dialog-action="copy-only"]');
+  const copyHint = dialog.querySelector(".phone-text-hint");
   function openTextDialog() {
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
@@ -281,7 +437,8 @@ export function initMobileRemoteControls(options = {}) {
   });
   dialog.addEventListener("close", notifyBackState);
   dialog.querySelector('[data-dialog-action="cancel"]').addEventListener("click", () => closeTextDialog());
-  dialog.querySelector('[data-dialog-action="copy-only"]').addEventListener("click", () => {
+  copyOnlyButton.addEventListener("click", () => {
+    if (!mobileTools(getActiveSessionInfo()).copyOnly) return;
     textError.hidden = true;
     const val = textField.value;
     if (!val) {
@@ -293,7 +450,6 @@ export function initMobileRemoteControls(options = {}) {
       writeRemoteClipboardText(val);
       textField.value = "";
       closeTextDialog();
-      showTip("已复制到电脑剪贴板，可右键粘贴");
     } catch (error) {
       textError.textContent = error.message;
       textError.hidden = false;
@@ -373,6 +529,7 @@ export function initMobileRemoteControls(options = {}) {
   });
 
   liveCopyBtn.addEventListener("click", () => {
+    if (!mobileTools(getActiveSessionInfo()).copyOnly) return;
     const val = liveInput.value;
     if (!val) {
       showTip("请先输入文字");
@@ -381,7 +538,6 @@ export function initMobileRemoteControls(options = {}) {
     try {
       writeRemoteClipboardText(val);
       liveInput.value = "";
-      showTip("已复制到电脑剪贴板，可右键粘贴");
     } catch (err) {
       showTip(err instanceof Error ? err.message : "写入电脑剪贴板失败", true);
     }
@@ -523,6 +679,35 @@ export function initMobileRemoteControls(options = {}) {
 
   function syncSessionUi(info = getActiveSessionInfo()) {
     const active = info.active && !remote.hidden;
+    const tools = mobileTools({ ...info, active });
+    const { phone } = tools;
+    remote.dataset.androidHost = String(phone);
+    toolbar.setAttribute("aria-label", phone ? "远程手机操作" : "触控模式");
+    viewOnlyEl.textContent = phone ? "仅观看 · 双指缩放画面" : "仅观看";
+    for (const button of navigation) {
+      button.hidden = button.dataset.androidKey === "AppSwitch" ? !tools.recents : !tools.navigation;
+    }
+    pinchButton.hidden = !tools.pinch;
+    pinchButton.setAttribute("aria-pressed", String(Boolean(info.remotePinch)));
+    for (const button of [...modeButtons, pointerBtn, kbdBtn]) button.hidden = !tools.desktop;
+    typeButton.hidden = !tools.clipboard;
+    clipPullBtn.hidden = !tools.clipboard;
+    liveCopyBtn.hidden = copyOnlyButton.hidden = copyHint.hidden = !tools.copyOnly;
+    if (!tools.clipboard && dialog.open) {
+      closeTextDialog();
+      textField.value = "";
+    }
+    if (phone && desktopPointerStyle === null) {
+      desktopPointerStyle = getPointerStyle();
+      setPointerStyle("touch");
+      selectMode("left");
+      clearStickyModifiers();
+      if (drawerOpen) setDrawerOpen(false);
+      liveInput.value = textField.value = "";
+    } else if (!phone && desktopPointerStyle !== null) {
+      setPointerStyle(desktopPointerStyle);
+      desktopPointerStyle = null;
+    }
     if (typeof onKeepScreenOn === "function") {
       onKeepScreenOn(active);
     }
@@ -530,7 +715,8 @@ export function initMobileRemoteControls(options = {}) {
       if (drawerOpen) setDrawerOpen(false);
       if (collapsed) setCollapsed(false);
       if (dialog.open) closeTextDialog();
-      if (landscapeLocked && typeof onSetOrientation === "function") {
+      if (orientationOverridden && typeof onSetOrientation === "function") {
+        orientationOverridden = false;
         landscapeLocked = false;
         if (rotateBtn) {
           rotateBtn.textContent = "横屏";
@@ -544,12 +730,9 @@ export function initMobileRemoteControls(options = {}) {
       renderZoom(1);
     } else {
       const mac = info.hostOS === "darwin";
-      const win = info.hostOS === "windows" || info.serviceMode;
       metaKeyBtn.textContent = mac ? "Cmd" : "Win";
-      sasComboBtn.hidden = info.viewOnly || !win;
-      taskMgrBtn.hidden = info.viewOnly || mac;
-      clipPullBtn.hidden = !info.clipboardSupported;
-      liveCopyBtn.hidden = !info.clipboardSupported;
+      sasComboBtn.hidden = !tools.windows;
+      taskMgrBtn.hidden = !tools.windows;
       if (info.viewOnly && drawerOpen) setDrawerOpen(false);
     }
     notifyBackState();
@@ -557,6 +740,7 @@ export function initMobileRemoteControls(options = {}) {
 
   function hasOpenOverlayOrSession() {
     return Boolean(
+      document.querySelector("#alias-backdrop:not([hidden])") ||
       dialog.open ||
       drawerOpen ||
       (qualityPopover && !qualityPopover.hidden) ||
@@ -571,6 +755,10 @@ export function initMobileRemoteControls(options = {}) {
   }
 
   function handleBack() {
+    if (document.querySelector("#alias-backdrop:not([hidden])")) {
+      document.querySelector("#close-alias")?.click();
+      return true;
+    }
     if (dialog.open) {
       closeTextDialog();
       return true;
@@ -597,6 +785,11 @@ export function initMobileRemoteControls(options = {}) {
   window.addEventListener("linzhuo-pointer-style-change", renderPointerButton);
   window.addEventListener("linzhuo-modifiers-change", ({ detail }) => renderModifiers(detail || {}));
   window.addEventListener("linzhuo-session-change", ({ detail }) => syncSessionUi(detail));
+
+  const aliasBackdrop = document.querySelector("#alias-backdrop");
+  if (aliasBackdrop && onBackStateChange) {
+    new MutationObserver(notifyBackState).observe(aliasBackdrop, { attributes: true, attributeFilter: ["hidden"] });
+  }
 
   new MutationObserver(() => {
     if (remote.hidden) {
