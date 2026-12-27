@@ -52,6 +52,10 @@ type seqClipboardDevice interface {
 	ClipboardSendPaste(ctx context.Context) error
 }
 
+type guardedClipboardDevice interface {
+	ClipboardPasteIfUnchanged(ctx context.Context, text string, expected uint64) (bool, error)
+}
+
 type asyncCopyDevice interface {
 	ClipboardBeginCopy(ctx context.Context) (uint64, error)
 	ClipboardWaitCopy(ctx context.Context, before uint64) (string, []string, error)
@@ -118,7 +122,9 @@ func (s *session) clipboardChangedSince(id string, current uint64) bool {
 	s.clipMu.Lock()
 	snapSeq, ok := s.clipSnapshots[id]
 	s.clipMu.Unlock()
-	return ok && current != snapSeq
+	// An expired focus snapshot is not proof that this desktop still holds
+	// the old content. Prefer a native paste to replacing an unknown value.
+	return !ok || current == 0 || snapSeq == 0 || current != snapSeq
 }
 
 func (s *session) cancelClipboardCopy() {
@@ -551,12 +557,26 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			result.Error = "请选择要粘贴的文本。"
 			return
 		}
-		if hasSeq && request.Anchor != "" && s.clipboardChangedSince(request.Anchor, seqDev.ClipboardSeq()) {
-			err = seqDev.ClipboardSendPaste(ctx)
-			if err == nil {
-				result.UsedRemote = true
+		if request.Anchor != "" {
+			if !hasSeq {
+				result.Error = "无法确认本机剪贴板状态，已取消跨设备写入"
+				return
 			}
-			break
+			current := seqDev.ClipboardSeq()
+			if s.clipboardChangedSince(request.Anchor, current) {
+				err = seqDev.ClipboardSendPaste(ctx)
+				result.UsedRemote = err == nil
+				break
+			}
+			if guarded, ok := device.(guardedClipboardDevice); ok {
+				// An IME can still finish dictation between the check above
+				// and acquiring the system clipboard for writing.
+				result.UsedRemote, err = guarded.ClipboardPasteIfUnchanged(ctx, *request.Text, current)
+				if err == nil && !result.UsedRemote {
+					result.Seq = seqDev.ClipboardSeq()
+				}
+				break
+			}
 		}
 		err = device.ClipboardPaste(ctx, *request.Text)
 		if err == nil && hasSeq {

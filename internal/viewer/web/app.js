@@ -2137,7 +2137,7 @@ function viewerControl(target) {
 }
 
 function sendRemotePasteChord(channel) {
-  if (active?.inputSupported === false || channel?.readyState !== "open") {
+  if (!captured || channel !== active?.control || active?.inputSupported === false || channel?.readyState !== "open") {
     return false;
   }
   const mod = active?.hostOS === "darwin" ? "MetaLeft" : "ControlLeft";

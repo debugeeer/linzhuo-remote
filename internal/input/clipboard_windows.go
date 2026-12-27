@@ -195,36 +195,53 @@ func setLocalClipboard(ctx context.Context, units []uint16) error {
 		return err
 	}
 	defer releaseWinClipboard()
-	return writeWinClipboard(ctx, units)
+	_, err := writeWinClipboard(ctx, units, 0)
+	return err
 }
 
 // ClipboardPaste replaces the clipboard and sends Ctrl+V to the focused window.
 func (c *Controller) ClipboardPaste(ctx context.Context, text string) error {
+	_, err := c.pasteWinClipboardText(ctx, text, 0)
+	return err
+}
+
+// ClipboardPasteIfUnchanged preserves newer text copied on the controlled PC.
+// A nonzero Windows sequence is required. A changed or unreadable sequence
+// selects the existing clipboard for the same native paste.
+func (c *Controller) ClipboardPasteIfUnchanged(ctx context.Context, text string, expected uint64) (usedRemote bool, err error) {
+	if expected == 0 || expected != uint64(uint32(expected)) {
+		return false, errors.New("invalid Windows clipboard sequence")
+	}
+	return c.pasteWinClipboardText(ctx, text, uint32(expected))
+}
+
+func (c *Controller) pasteWinClipboardText(ctx context.Context, text string, expected uint32) (bool, error) {
 	units, err := encodeWinClipboard(text)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := acquireWinClipboard(ctx); err != nil {
-		return err
+		return false, err
 	}
 	defer releaseWinClipboard()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, err := c.clipboardCtrlHeld("KeyV", vkV); err != nil {
-		return err
+		return false, err
 	}
-	if err := writeWinClipboard(ctx, units); err != nil {
-		return err
+	useRemote, err := writeWinClipboard(ctx, units, expected)
+	if err != nil {
+		return false, err
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	ctrlHeld, err := c.clipboardCtrlHeld("KeyV", vkV)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return c.sendClipboardChord(vkV, ctrlHeld)
+	return useRemote, c.sendClipboardChord(vkV, ctrlHeld)
 }
 
 // ClipboardCopy sends Ctrl+C to the focused window and returns newly copied text.
@@ -796,23 +813,25 @@ func acquireWinClipboard(ctx context.Context) error {
 
 func releaseWinClipboard() { <-clipboardGate }
 
-func writeWinClipboard(ctx context.Context, units []uint16) error {
+// A zero expected sequence is reserved for unconditional local writes and
+// legacy pastes. The returned flag requests a paste without replacing data.
+func writeWinClipboard(ctx context.Context, units []uint16, expected uint32) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	hwnd, _, err := createClipboardWindow.Call(0, uintptr(unsafe.Pointer(&clipboardOwnerClass[0])), 0,
 		0, 0, 0, 0, 0, hwndMessage, 0, 0, 0)
 	if hwnd == 0 {
-		return winClipboardError("create clipboard owner window", err)
+		return false, winClipboardError("create clipboard owner window", err)
 	}
 	defer destroyClipboardWindow.Call(hwnd)
 
 	bytes := uintptr(len(units)) * unsafe.Sizeof(units[0])
 	handle, _, err := globalAlloc.Call(gmemMoveable, bytes)
 	if handle == 0 {
-		return winClipboardError("allocate clipboard text", err)
+		return false, winClipboardError("allocate clipboard text", err)
 	}
 	defer func() {
 		if handle != 0 {
@@ -821,26 +840,40 @@ func writeWinClipboard(ctx context.Context, units []uint16) error {
 	}()
 	data, _, err := globalLock.Call(handle)
 	if data == 0 {
-		return winClipboardError("lock clipboard text", err)
+		return false, winClipboardError("lock clipboard text", err)
 	}
 	moveMemory.Call(data, uintptr(unsafe.Pointer(&units[0])), bytes)
 	globalUnlock.Call(handle)
 	if err := waitOpenClipboard(ctx, hwnd); err != nil {
-		return err
+		if expected != 0 && ctx.Err() == nil {
+			return true, nil
+		}
+		return false, err
 	}
 	defer closeClipboard.Call()
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
-	if emptied, _, err := emptyClipboard.Call(); emptied == 0 {
-		return winClipboardError("empty clipboard", err)
+	return replaceWinClipboardTextLocked(expected, clipboardSequenceNumber, func() error {
+		if emptied, _, err := emptyClipboard.Call(); emptied == 0 {
+			return winClipboardError("empty clipboard", err)
+		}
+		if set, _, err := setClipboardData.Call(cfUnicodeText, handle); set == 0 {
+			return winClipboardError("set clipboard text", err)
+		}
+		// SetClipboardData transfers the global memory handle to Windows.
+		handle = 0
+		return nil
+	})
+}
+
+// Check while OpenClipboard excludes other writers. A preflight check alone
+// can miss a new local copy while waiting to acquire the Windows clipboard.
+func replaceWinClipboardTextLocked(expected uint32, sequence func() uint32, replace func() error) (bool, error) {
+	if expected != 0 && sequence() != expected {
+		return true, nil
 	}
-	if set, _, err := setClipboardData.Call(cfUnicodeText, handle); set == 0 {
-		return winClipboardError("set clipboard text", err)
-	}
-	// SetClipboardData transfers the global memory handle to Windows.
-	handle = 0
-	return nil
+	return false, replace()
 }
 
 func readWinClipboard(ctx context.Context) (string, error) {

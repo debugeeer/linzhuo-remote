@@ -1,4 +1,5 @@
 import { randomUUID } from "./compat.js";
+import { needsTargetCheck, observeTarget, preferTarget } from "./clipboard-priority.js";
 import { appendResultChunk, maxTextLimit, sendChunkedPaste, sizeLimit } from "./clipboard-chunks.js";
 import { desktopKey } from "./host.js";
 import { clipboardModifier, clipboardModifierMatches, metaKeyLabel, viewerPlatform } from "./keymap.js";
@@ -22,6 +23,7 @@ let selectedRemote = null;
 let invalidSelection = null;
 let confirmingDirect = null;
 let snapshotCounter = 0;
+let incomingCopy = null;
 
 function hasNativeBridge() {
   return Boolean(desktopKey && typeof window.lanremoteClipboard === "function");
@@ -544,7 +546,8 @@ function consumeLocalPaste(context, seq = null, text = null) {
 // A copy started on A may reach the controller after B already took its
 // snapshot. Bind only this write to B's entry snapshot. A later copy on the
 // controller will have a different sequence and must remain eligible to paste.
-function markIncomingCopy(source, seq) {
+function markIncomingCopy(source, seq, automatic = false) {
+  incomingCopy = seq ? { seq, automatic } : null;
   const target = clipboard;
   if (!target || target === source) return;
   // A completed copy already supplied the result a retry would look for.
@@ -589,9 +592,7 @@ function receiveResult(context, message) {
       resolve(message);
       return;
     }
-    if (typeof message.seq === "number" && message.seq > 0) {
-      context.baselineSeq = message.seq;
-    }
+    observeTarget(context, message.seq, !message.error);
     if (typeof message.error === "string" && message.error) {
       finishPaste(context, pasteJob, message.error, true);
       return;
@@ -638,9 +639,7 @@ function receiveResult(context, message) {
     probeJob.posted = false;
     clearTimeout(probeJob.timer);
     context.probeJob = null;
-    if (probeJob.seqOnly && typeof message.seq === "number" && message.seq > 0) {
-      context.baselineSeq = message.seq;
-    }
+    if (probeJob.seqOnly && !message.error) observeTarget(context, message.seq);
     probeJob.resolve(message);
     return;
   }
@@ -649,9 +648,7 @@ function receiveResult(context, message) {
   if (copyJob && copyJob.posted && copyJob.id === message.id) {
     copyJob.posted = false;
     clearTimeout(copyJob.preparing);
-    if (typeof message.seq === "number" && message.seq > 0) {
-      context.baselineSeq = message.seq;
-    }
+    observeTarget(context, message.seq, !message.error && !message.unchanged);
     if (message.unchanged === true) {
       finishCopy(context, copyJob, "");
     } else if (typeof message.error === "string" && message.error) {
@@ -970,7 +967,7 @@ function syncRemoteOnLeave(ctx) {
         }
         if (selectedRemote) forgetSelection();
         invalidSelection = null;
-        markIncomingCopy(ctx, afterSeq);
+        markIncomingCopy(ctx, afterSeq, true);
         logClient("clipboard", `检测到离开设备时剪贴板新截图 bytes=${res.bytes || probed.imageBytes || 0}`, ctx.session?.name || "");
       } catch (error) {
         logClient("clipboard", `拉取离开设备截图异常: ${error?.message || error}`, ctx.session?.name || "", "warn");
@@ -997,7 +994,7 @@ function syncRemoteOnLeave(ctx) {
       }
       if (selectedRemote) forgetSelection();
       invalidSelection = null;
-      markIncomingCopy(ctx, afterSeq);
+      markIncomingCopy(ctx, afterSeq, true);
       logClient("clipboard", `检测到离开设备时剪贴板新文本 len=${probed.text.length}`, ctx.session?.name || "");
     }
   })().finally(() => {
@@ -1045,6 +1042,7 @@ export function attachClipboard(channel, session = null) {
       copyJob: null,
       probeJob: null,
       baselineSeq: null,
+      pasteBaselineSeq: null,
       leaveProbePromise: null,
       leaveProbed: false,
       localSeqAtLeave: null,
@@ -1735,11 +1733,32 @@ async function performPaste(context, onRemotePasteFallback) {
     return;
   }
 
-  const anchor = (typeof job.probedText === "string" || job.probedImage)
-    ? context.focusAnchor
-    : (context.anchorSupported && (localSeq === null || localSeq === context.anchoredLocalSeq)
-      ? context.anchorId
+  const automatic = typeof job.probedText === "string" || Boolean(job.probedImage);
+  const protect = !job.direct && needsTargetCheck(context, localSeq, automatic, incomingCopy);
+  const anchor = automatic ? context.focusAnchor
+    : (context.anchorSupported && (protect || localSeq === null || localSeq === context.anchoredLocalSeq)
+      ? (context.anchorId || context.focusAnchor)
       : "");
+
+  if (protect) {
+    // Compare only sequence numbers. Do not fetch dictation from the target.
+    const expected = context.pasteBaselineSeq;
+    const latest = await probeRemoteClipboard(context, true);
+    if (!currentPasteJob(context, job)) return;
+    if (context !== clipboard || !context.captured || job.targetChanged) {
+      finishPaste(context, job, "已切换粘贴位置，请重新粘贴");
+      return;
+    }
+    if (!anchor || preferTarget(expected, latest)) {
+      if (!onRemotePasteFallback?.(context.channel)) {
+        finishPaste(context, job, "无法确认对方剪贴板，请重新粘贴", true);
+        return;
+      }
+      consumeLocalPaste(context, job.localSeq);
+      finishPaste(context, job);
+      return;
+    }
+  }
 
   const request = { type: "clipboard-paste", id: job.id };
   if (anchor) {
@@ -1988,6 +2007,10 @@ async function performPaste(context, onRemotePasteFallback) {
   }
 
   if (!currentPasteJob(context, job)) {
+    return;
+  }
+  if (typeof request.text === "string" && (context !== clipboard || !context.captured || job.targetChanged)) {
+    finishPaste(context, job, "已切换粘贴位置，请重新粘贴");
     return;
   }
   const encoded = request.text?.length > sizeLimit ? null : JSON.stringify(request);
