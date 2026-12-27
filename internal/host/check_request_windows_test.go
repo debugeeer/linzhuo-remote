@@ -15,6 +15,7 @@ func TestTrialCheckAuth(t *testing.T) {
 	h := &host{}
 	h.options.serviceMode = true
 	h.invite.Token = "test-token"
+	h.options.policy = &policyStore{report: AccessReport{AccessPolicy: AccessPolicy{Mode: "lan"}}}
 	for _, tc := range []struct {
 		build, path, auth string
 		want              int
@@ -23,9 +24,11 @@ func TestTrialCheckAuth(t *testing.T) {
 		{"trial-test", "proxy", "", 401},
 		{"trial-test", "proxy", "wrong", 401},
 		{"trial-test", "version", "test-token", 200},
+		{"trial-test", "version", "test-token", 403},
 		{"trial-test", "proxy?cmd=x", "test-token", 400},
 		{"trial-test", "exec", "test-token", 400},
 	} {
+		h.options.policy.report.DenyLogs = tc.want == 403
 		update.BuildID = tc.build
 		mux := http.NewServeMux()
 		h.registerTrialChecks(mux)

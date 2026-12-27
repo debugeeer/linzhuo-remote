@@ -11,7 +11,7 @@ $hash = @{}
 foreach ($arch in 'amd64','386') {
     $label = if ($arch -eq '386') { 'x86' } else { 'x64' }
     $stem = "dist/Linzhuo-$Version-windows-$label"
-    ./scripts/build-windows.ps1 -Version $Version -Arch $arch -Output "dist/$arch/Linzhuo.exe" -PublicKey '7HzmhT46zRLVvVaLSyDqEh26YB3S+4AxDzEuhc/THR4='
+    ./scripts/build-windows.ps1 -Version $Version -Arch $arch -ResumeDesktop -Output "dist/$arch/Linzhuo.exe" -PublicKey '7HzmhT46zRLVvVaLSyDqEh26YB3S+4AxDzEuhc/THR4='
     Copy-Item -LiteralPath "dist/$arch/Linzhuo.exe" -Destination "$stem.exe"
     ./scripts/build-installer.ps1 -Version $Version -Arch $arch -PackageDir "dist/$arch" -CompilerPath $compiler
     $hash[$arch] = (Get-FileHash "$stem-setup.exe").Hash

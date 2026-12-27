@@ -32,9 +32,9 @@ try {
 
     $appDir = Join-Path $out 'app'
     $binary = Join-Path $appDir 'Linzhuo.exe'
-    & "$PSScriptRoot/build-windows.ps1" -Version $Version -Arch $Arch -Output $binary -BuildKind trial -PublicKey $PublicKey
+    & "$PSScriptRoot/build-windows.ps1" -Version $Version -Arch $Arch -Output $binary -BuildKind trial -ResumeDesktop -PublicKey $PublicKey
     $exe = Get-Item -LiteralPath $binary
-    $id = "trial-" + (git rev-parse --short=12 HEAD)
+    $id = "trial-" + (git rev-parse --short=12 HEAD) + "-resume"
     if (!$exe.VersionInfo.FileDescription.Contains("[$id]")) { throw 'Trial revision mismatch.' }
     $exeHash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
 

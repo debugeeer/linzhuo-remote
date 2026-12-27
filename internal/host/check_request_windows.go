@@ -25,8 +25,13 @@ func (h *host) trialCheck(w http.ResponseWriter, r *http.Request) {
 	if _, ok := localRequester(w, r); !ok {
 		return
 	}
+	policy := h.options.policy.read()
+	if policy.DenyLogs {
+		signaling.Error(w, 403, "机主已关闭此项管理权限")
+		return
+	}
 	// Ordinary LAN log access does not grant access to trial checks.
-	if !tokenEqual(bearer(r), h.invite.Token) && !(h.options.remembered != "" && requestDeviceFingerprint(r) != "" && h.options.remembered.contains(requestDeviceFingerprint(r))) {
+	if !tokenEqual(bearer(r), h.invite.Token) && !(policy.Mode != "strict" && h.options.remembered != "" && requestDeviceFingerprint(r) != "" && h.options.remembered.contains(requestDeviceFingerprint(r))) {
 		signaling.Error(w, 401, "请使用配对凭据")
 		return
 	}

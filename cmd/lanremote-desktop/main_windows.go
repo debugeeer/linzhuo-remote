@@ -197,6 +197,7 @@ func run() error {
 	guard.watch(stopWatch,
 		func() { window.Dispatch(func() { restoreFromTray(hwnd) }) },
 		func() { window.Dispatch(func() { quitApp(hwnd) }) },
+		updater.resumeAfterServiceUpdate,
 	)
 	if hasMinimizedArg(os.Args[1:]) {
 		hideToTray(hwnd)

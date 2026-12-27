@@ -26,7 +26,7 @@ if ((Test-Path -LiteralPath (Join-Path $repo '.git')) -and (Get-Command git -Err
     if ($changes) { $buildId += '-dirty' }
 }
 if ($ResumeDesktop) {
-    if ($BuildKind -ne 'trial' -or $DesktopInstall) { throw 'Desktop resume requires a standalone trial build.' }
+    if ($BuildKind -eq 'diagnostic' -or $DesktopInstall) { throw 'Cannot combine desktop resume with diagnostics or desktop repair.' }
     $buildId += '-resume'
 }
 if ($DesktopInstall) {
@@ -44,6 +44,7 @@ if ($PublicKey -eq '') {
         if ($LASTEXITCODE -ne 0) { throw 'Could not read public key from local LinzhuoRelease key.' }
     }
 }
+if ($ResumeDesktop -and !$PublicKey) { throw 'Desktop resume requires a configured update verification key.' }
 if ($PublicKey -ne '' -and [Convert]::FromBase64String($PublicKey).Length -ne 32) {
     throw 'PublicKey must encode a 32-byte Ed25519 key.'
 }

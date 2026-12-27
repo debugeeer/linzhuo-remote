@@ -171,6 +171,18 @@ func finishReplacedDesktop(continueUnchanged bool) bool {
 	if windows.GetProcessTimes(proc, &target.Start, &end, &kernel, &user) != nil {
 		return false
 	}
+	// Updated clients own their handoff. They save live controller sessions
+	// and launch the replacement only after the service is back online.
+	// A missing acknowledgement must never cause a forced fallback.
+	if desktopInstall == "resume" {
+		if signal := openEvent(upgradeEventName(pid)); signal != 0 {
+			defer windows.CloseHandle(signal)
+			if canFinishUserInstall(false) {
+				_ = windows.SetEvent(signal)
+			}
+			return false
+		}
+	}
 	rm := windows.NewLazySystemDLL("rstrtmgr.dll")
 	start, register := rm.NewProc("RmStartSession"), rm.NewProc("RmRegisterResources")
 	shutdown, finish := rm.NewProc("RmShutdown"), rm.NewProc("RmEndSession")

@@ -15,6 +15,59 @@ import (
 	"lanremote/internal/update"
 )
 
+func upgradeEventName(pid uint32) string {
+	return fmt.Sprintf("Local\\Linzhuo-Desktop-Upgrade-%d", pid)
+}
+
+// A session-local event is only a wakeup. Accept no paths, arguments or
+// version numbers from another process. Check both canonical files and
+// the live local service before handing over an ordinary user's desktop.
+func (u *desktopUpdater) resumeAfterServiceUpdate() {
+	if u.host == nil || u.ctx.Err() != nil {
+		return
+	}
+	u.mu.Lock()
+	if u.resuming || u.status.State == "installing" {
+		u.mu.Unlock()
+		return
+	}
+	u.resuming = true
+	u.mu.Unlock()
+	go func() {
+		defer func() { u.mu.Lock(); u.resuming = false; u.mu.Unlock() }()
+		_, version := newerDesktop()
+		if version == "" || version != desktopVersion(diag.DesktopBinaryVersion(serviceBinaryPath())) {
+			return
+		}
+		for i := 0; i < 20; i++ {
+			select {
+			case <-u.ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			if _, live := u.host.LocalServiceVersion(); live != version {
+				continue
+			}
+			if !canFinishUserInstall(false) {
+				return
+			}
+			u.mu.Lock()
+			switch u.status.State {
+			case "idle", "current", "error", "available", "ready":
+				u.status.State = "installing"
+				u.status.Message = ""
+				u.mu.Unlock()
+				u.handoff(0, version)
+				return
+			case "installing":
+				u.mu.Unlock()
+				return
+			}
+			u.mu.Unlock()
+		}
+	}()
+}
+
 func desktopVersion(resource string) string {
 	if strings.Count(resource, ".") == 3 {
 		resource = strings.TrimSuffix(resource, ".0")

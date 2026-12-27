@@ -35,6 +35,7 @@ type desktopUpdater struct {
 	autoInstall    bool
 	prepareID      string
 	prepared       chan bool
+	resuming       bool
 	installedCheck time.Time
 	installed      string
 }

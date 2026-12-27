@@ -43,6 +43,7 @@ type instanceGuard struct {
 	activate  windows.Handle
 	activated windows.Handle
 	handover  windows.Handle
+	upgrade   windows.Handle
 	desktop   string
 }
 
@@ -212,11 +213,12 @@ func (g *instanceGuard) createEvents() {
 	g.activate, _ = createEvent(eventName("Activate", g.desktop))
 	g.activated, _ = createEvent(eventName("Activated", g.desktop))
 	g.handover, _ = createEvent(handoverEventName)
+	g.upgrade, _ = createEvent(upgradeEventName(uint32(os.Getpid())))
 }
 
 // watch services activation and handover requests until stop is closed.
 // restore and quit are invoked from this goroutine; they must be thread-safe.
-func (g *instanceGuard) watch(stop <-chan struct{}, restore, quit func()) {
+func (g *instanceGuard) watch(stop <-chan struct{}, restore, quit, upgrade func()) {
 	if g == nil || g.activate == 0 || g.handover == 0 {
 		return
 	}
@@ -231,6 +233,9 @@ func (g *instanceGuard) watch(stop <-chan struct{}, restore, quit func()) {
 	go func() {
 		defer windows.CloseHandle(stopEvent)
 		handles := []windows.Handle{stopEvent, g.activate, g.handover}
+		if g.upgrade != 0 {
+			handles = append(handles, g.upgrade)
+		}
 		for {
 			index, err := windows.WaitForMultipleObjects(handles, false, windows.INFINITE)
 			if err != nil {
@@ -244,6 +249,8 @@ func (g *instanceGuard) watch(stop <-chan struct{}, restore, quit func()) {
 				if g.activated != 0 {
 					_ = windows.SetEvent(g.activated)
 				}
+			case waitObject0 + 3:
+				upgrade()
 			case waitObject0 + 2:
 				if g.desktop != userDesktopName {
 					log.Printf("用户在可见桌面重新打开邻桌，本实例退出")
@@ -259,7 +266,7 @@ func (g *instanceGuard) release() {
 	if g == nil {
 		return
 	}
-	for _, h := range []windows.Handle{g.activate, g.activated, g.handover} {
+	for _, h := range []windows.Handle{g.activate, g.activated, g.handover, g.upgrade} {
 		if h != 0 {
 			_ = windows.CloseHandle(h)
 		}
