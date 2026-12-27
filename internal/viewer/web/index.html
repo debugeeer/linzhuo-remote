@@ -7,7 +7,9 @@
   <meta name="application-name" content="邻桌 Linzhuo">
   <title>邻桌 Linzhuo · 局域网远控</title>
   <link rel="icon" type="image/png" href="/brand/linzhuo-app-icon.png">
+  <script src="/theme-init.js"></script>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/relay.css">
   <link rel="stylesheet" href="/device-library.css">
   <link rel="stylesheet" href="/curtain.css">
   <link rel="stylesheet" href="/ui-interactions.css">
@@ -570,31 +572,71 @@
         </button>
       </div>
       <form id="alias-form">
-        <div class="modal-body">
-          <p id="alias-origin" class="section-desc"></p>
-          <div class="alias-field">
-            <label for="alias-input">备注名<span>仅在本机显示</span></label>
-            <div class="link-row">
-              <input id="alias-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="留空使用设备原名">
-              <button id="alias-reset" class="btn-subtle btn-sm" type="button" hidden>恢复原名</button>
+        <div class="modal-body alias-modal-body">
+          <div class="device-summary-card">
+            <span id="alias-device-icon" class="computer-icon" aria-hidden="true"></span>
+            <div class="device-summary-info">
+              <div class="device-summary-head">
+                <span id="alias-origin" class="device-summary-name"></span>
+                <span id="alias-device-status" class="perm-pill" hidden></span>
+              </div>
+              <p id="device-info" class="device-summary-meta" hidden></p>
             </div>
           </div>
-          <div id="device-profile" hidden>
-            <label for="profile-group">分组</label>
-            <input id="profile-group" list="profile-groups" maxlength="18" autocomplete="off" placeholder="选择或输入分组，留空移出分组">
-            <datalist id="profile-groups"></datalist>
-            <div class="profile-options">
-              <label><input type="checkbox" id="profile-pin">置顶<span>优先显示</span></label>
-              <label><input type="checkbox" id="profile-favorite">收藏<span>加入已收藏</span></label>
-              <label><input type="checkbox" id="profile-hidden">隐藏<span>移到已隐藏</span></label>
+
+          <section class="manage-card">
+            <div class="alias-field">
+              <label for="alias-input">备注名<span>仅在本机显示</span></label>
+              <div class="link-row">
+                <input id="alias-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="留空使用设备原名">
+                <button id="alias-reset" class="btn-subtle btn-sm" type="button" hidden>恢复原名</button>
+              </div>
             </div>
-          </div>
-          <details id="device-details" hidden>
-            <summary>设备详情与操作</summary>
-            <p id="device-info" class="section-desc"></p>
+            <div id="device-profile" class="manage-group-section" hidden>
+              <div class="manage-section-head">
+                <label for="profile-group">分组</label>
+                <span class="manage-section-hint">本机保存，所有设备可选</span>
+              </div>
+              <div id="profile-group-chips" class="group-picker-chips" role="group" aria-label="选择设备分组"></div>
+              <div class="group-add-row">
+                <input id="profile-group" type="text" maxlength="18" autocomplete="off" spellcheck="false" placeholder="输入新分组名…">
+                <button id="profile-group-add" class="btn-subtle btn-sm" type="button">添加</button>
+              </div>
+            </div>
+          </section>
+
+          <section id="device-prefs-card" class="manage-card manage-toggle-card" hidden>
+            <label class="manage-toggle-row" for="profile-pin">
+              <span class="toggle-copy">
+                <strong>置顶显示</strong>
+                <span>优先排在列表最前</span>
+              </span>
+              <input type="checkbox" id="profile-pin">
+            </label>
+            <label class="manage-toggle-row" for="profile-favorite">
+              <span class="toggle-copy">
+                <strong>加入收藏</strong>
+                <span>可在「收藏」快速筛选</span>
+              </span>
+              <input type="checkbox" id="profile-favorite">
+            </label>
+            <label class="manage-toggle-row" for="profile-hidden">
+              <span class="toggle-copy">
+                <strong>隐藏设备</strong>
+                <span id="profile-hidden-desc">仅在本机列表隐藏，不影响连接权限</span>
+              </span>
+              <input type="checkbox" id="profile-hidden">
+            </label>
+          </section>
+
+          <section id="device-details" class="manage-card manage-actions-card" hidden>
+            <div class="manage-section-head">
+              <h3>快捷操作</h3>
+            </div>
             <div id="device-actions"></div>
-            <p id="device-action-hint" class="section-desc"></p>
-          </details>
+            <p id="device-action-hint" class="manage-section-hint"></p>
+          </section>
+
           <p id="profile-error" class="alert-banner alert-error" role="alert" hidden></p>
         </div>
         <div class="alias-footer">
@@ -663,6 +705,17 @@
         <div class="settings-content">
           <!-- 通用 -->
           <div class="settings-pane" data-settings-pane="general" role="tabpanel">
+            <section id="theme-settings" class="settings-block" aria-labelledby="theme-title">
+              <div class="settings-block-head">
+                <h3 id="theme-title">外观</h3>
+              </div>
+              <div class="scope-segmented theme-segmented" role="radiogroup" aria-labelledby="theme-title">
+                <button class="scope-seg-btn" type="button" role="radio" data-theme-value="system" aria-checked="true">跟随系统</button>
+                <button class="scope-seg-btn" type="button" role="radio" data-theme-value="light" aria-checked="false">浅色</button>
+                <button class="scope-seg-btn" type="button" role="radio" data-theme-value="dark" aria-checked="false">深色</button>
+              </div>
+            </section>
+
             <section id="device-name-settings" class="settings-block" aria-labelledby="device-name-title">
               <div class="settings-block-head">
                 <h3 id="device-name-title">本机设备名称</h3>
@@ -865,7 +918,6 @@
 
           <div class="settings-pane" data-settings-pane="relay" role="tabpanel" hidden>
             <section id="relay-settings" class="settings-block" aria-labelledby="relay-title" hidden>
-              <link rel="stylesheet" href="/relay.css">
               <div class="settings-block-head">
                 <h3 id="relay-title">网络出口</h3>
                 <span id="relay-state" class="version-tag" role="status">正在读取…</span>
@@ -991,11 +1043,11 @@
                 <button id="update-manual-download" class="btn-ghost btn-sm" type="button">官网手动下载</button>
               </div>
               <label id="update-beta-row" class="toggle-row" hidden>
-                <input id="update-beta-channel" type="checkbox">
                 <span class="toggle-copy">
                   <strong>接收测试版更新（Beta 通道）</strong>
                   <span>仅用于局域网测试机预先试装新版本，不影响正式版用户；无人值守服务会同步切换。</span>
                 </span>
+                <input id="update-beta-channel" type="checkbox">
               </label>
               <p id="update-summary" class="update-status" role="status" hidden></p>
               <ul id="update-peers" class="update-peers" hidden></ul>

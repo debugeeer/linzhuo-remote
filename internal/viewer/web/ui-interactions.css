@@ -1,45 +1,4 @@
-/* Give connection and editing separate hit areas without overlaying labels. */
-.device-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); }
-.device-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
-  box-shadow: var(--shadow-sm);
-}
-.device-item:focus-within { border-color: var(--focus); }
-.device-item .device-card {
-  min-height: 68px;
-  border: 0;
-  border-radius: 11px 0 0 11px;
-  background: transparent;
-  padding: 10px;
-  gap: 9px;
-}
-.device-item .device-card,
-.device-item .device-card:not(:disabled):hover {
-  transform: none;
-  box-shadow: none;
-}
-.device-item .device-card:not(:disabled):hover { background: var(--surface); }
-.device-item .device-rename {
-  position: static;
-  transform: none;
-  width: auto;
-  min-width: 48px;
-  min-height: 44px;
-  padding-inline: 10px;
-  font-weight: 500;
-  font-size: .93rem;
-  border-inline-start: 1px solid var(--line);
-  opacity: 1;
-  border-radius: 0 8px 8px 0;
-}
-.device-item .device-connect { padding: 5px 9px; }
-.device-item .device-address-row { display: flex; max-width: 100%; }
-.device-address-row .device-address { min-width: 0; }
+/* Shared helper styles for pairing visibility, modals, and mobile touch targets. */
 .compact-device-search {
   display: flex;
   align-items: center;
@@ -54,8 +13,8 @@
 .compact-device-search input { flex: 1; min-width: 0; }
 .compact-device-search button, .compact-device-search input { min-height: 44px; }
 .compact-device-search input::-webkit-search-cancel-button { display: none; }
-.device-item.is-connected .device-connect { color: var(--success); background: var(--success-wash); }
-.device-item.is-connected .computer-icon { background: var(--success-wash); color: var(--success); }
+.device-item .device-address-row { display: flex; max-width: 100%; }
+.device-address-row .device-address { min-width: 0; }
 .device-item .device-card:focus-visible, .device-item .device-rename:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
@@ -70,29 +29,31 @@
 .modal-backdrop { grid-template-columns: minmax(0, 1fr); }
 .modal { min-width: 0; }
 .modal-header { flex: none; }
-#alias-modal { width: min(31rem, 100%); }
+#alias-modal { width: min(34rem, 100%); }
+#alias-modal .modal-header { padding: 10px 14px; }
 #alias-form { min-height: 0; display: flex; flex-direction: column; }
 #alias-form .modal-body { min-height: 0; overscroll-behavior: contain; }
 #alias-form .modal-body > * { flex: none; min-width: 0; }
 #alias-origin {
-  color: var(--subtle-ink);
   overflow-wrap: anywhere;
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
-.alias-field, #device-profile { display: grid; gap: 7px; }
-.alias-field > label, #device-profile > label { font-weight: 600; }
-.alias-field label span { font-weight: 400; color: var(--subtle-ink); margin-inline-start: .65rem; font-size: .88rem; }
+.alias-field { display: grid; gap: 6px; }
+.alias-field > label { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.alias-field label span { font-weight: 400; color: var(--subtle-ink); margin-inline-start: .55rem; font-size: 11.5px; }
+.alias-field input { height: 32px; font-size: 12.5px; }
 .alias-footer {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
-  padding: 12px 18px;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--panel);
   border-top: 1px solid var(--line);
 }
-.alias-footer button { min-width: 6rem; }
+.alias-footer button { min-width: 5.2rem; min-height: 30px; font-size: 12.5px; }
 #manual-modal .settings-block, #settings-modal .settings-block { min-width: 0; }
 #manual-modal .settings-block { flex: none; }
 #manual-content .settings-block-head, #settings-modal .settings-block-head { flex-wrap: wrap; gap: 6px; }
@@ -104,7 +65,7 @@
   .has-visibility input, #settings-nav button, .modal-header .icon-btn { min-height: 44px; }
   .modal-header .icon-btn { min-width: 44px; }
   #alias-modal input:not([type=checkbox]), .has-visibility input { font-size: 16px; }
-  .device-item .device-rename { min-width: 52px; }
+  .device-item .device-rename, .offline-card .device-more { min-width: 44px; min-height: 44px; }
   .modal-header { padding: 6px 12px 6px 16px; }
 }
 @media (max-width: 480px) {

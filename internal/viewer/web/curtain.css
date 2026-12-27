@@ -7,11 +7,11 @@
   max-height: calc(100% - 28px);
   overflow: auto;
   padding: 14px;
-  border: 1px solid #435574;
-  border-radius: 14px;
-  background: #141d2efe;
-  box-shadow: 0 10px 28px #0005;
-  color: #f2f6fc;
+  border: 1px solid var(--hud-line-strong);
+  border-radius: 12px;
+  background: var(--hud-bg);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  color: var(--hud-ink);
   cursor: default;
   font-size: 13px;
   line-height: 1.6;
@@ -20,23 +20,23 @@
 .curtain-head, .curtain-actions { display: flex; align-items: center; gap: 8px; }
 .curtain-head { justify-content: space-between; }
 .curtain-head strong { flex-shrink: 0; }
-#curtain-device { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #acc1e4; }
+#curtain-device { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--hud-muted); }
 .curtain-panel p { margin: 8px 0 0; }
 .curtain-panel p:empty { display: none; }
-#curtain-note { color: #becde5; font-size: 12px; }
-.curtain-panel[data-state="active"] strong { color: #85e1be; }
-.curtain-panel[data-state="verify"] strong { color: #ffcf88; }
+#curtain-note { color: var(--hud-muted); font-size: 12px; }
+.curtain-panel[data-state="active"] strong { color: var(--hud-success); }
+.curtain-panel[data-state="verify"] strong { color: #ffc266; }
 .curtain-actions { margin-top: 12px; flex-wrap: wrap; justify-content: flex-end; }
 .curtain-actions button {
-  border: 1px solid #50617a;
+  border: 1px solid var(--hud-line-strong);
   border-radius: 8px;
-  padding: 7px 10px;
-  background: #25344b;
-  color: white;
+  padding: 6px 11px;
+  background: var(--hud-surface);
+  color: var(--hud-ink);
   font: inherit;
   cursor: pointer;
 }
-#curtain-request, #curtain-confirm { background: #2859c1; border-color: #5785e3; }
-#curtain-end { border-color: #9f5157; color: #ffd0d2; background: #48252d; }
-.curtain-actions button:hover { filter: brightness(1.2); }
-.curtain-actions button:focus-visible { outline: 2px solid #9fc1ff; outline-offset: 2px; }
+#curtain-request, #curtain-confirm { background: var(--hud-accent); border-color: var(--hud-accent); color: #fff; }
+#curtain-end { border-color: rgba(255, 69, 58, 0.45); color: #ffb3ad; background: rgba(255, 69, 58, 0.16); }
+.curtain-actions button:hover { filter: brightness(1.12); }
+.curtain-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

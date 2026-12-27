@@ -338,7 +338,10 @@ function openAliasModal(device, options = {}) {
   aliasTarget = device;
   const currentAlias = getDeviceAlias(device);
   if (aliasOrigin) {
-    aliasOrigin.textContent = [device.name || "未知设备", device.address].filter(Boolean).join(" · ");
+    const library = !nearbyOnly && Boolean(desktopKey || shareKey);
+    aliasOrigin.textContent = library
+      ? (device.name || "未知设备")
+      : [device.name || "未知设备", device.address].filter(Boolean).join(" · ");
   }
   aliasInput.value = currentAlias;
   if (aliasResetBtn) {
@@ -544,6 +547,25 @@ export function setViewerActive(active, deviceIds = []) {
   updateButtons();
 }
 
+const MORE_DOTS_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+
+function osIconSVG(os) {
+  switch (os) {
+    case "windows":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="7.5" height="6.5" rx="1"></rect><rect x="13" y="4.5" width="7.5" height="6.5" rx="1"></rect><rect x="3.5" y="13" width="7.5" height="6.5" rx="1"></rect><rect x="13" y="13" width="7.5" height="6.5" rx="1"></rect></svg>';
+    case "darwin":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.8"></rect><path d="M2 18.5h20"></path></svg>';
+    case "linux":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"></rect><path d="M7.5 9.5l3 2.5-3 2.5M12.5 14.5h4"></path></svg>';
+    case "android":
+    case "ios":
+    case "harmony":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.8" width="10" height="18.4" rx="2.2"></rect><line x1="11" y1="18" x2="13" y2="18"></line></svg>';
+    default:
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 20h8M12 17v3"></path></svg>';
+  }
+}
+
 let showingRuntimeProgress = false;
 function updateDevices(next, forceRender = false) {
   const library = !nearbyOnly && Boolean(desktopKey || shareKey);
@@ -593,10 +615,15 @@ function updateDevices(next, forceRender = false) {
     const icon = document.createElement("span");
     icon.className = "computer-icon";
     icon.setAttribute("aria-hidden", "true");
+    if (device.os) icon.dataset.os = device.os;
+    icon.innerHTML = osIconSVG(device.os);
     const label = document.createElement("span");
+    const nameRow = document.createElement("span");
+    nameRow.className = "device-name-row";
     const name = document.createElement("span");
     name.className = "device-name";
     name.textContent = device.displayName;
+    nameRow.append(name);
     const addressRow = document.createElement("span");
     addressRow.className = "device-address-row";
     const address = document.createElement("span");
@@ -609,7 +636,7 @@ function updateDevices(next, forceRender = false) {
       tag.textContent = device.link === "vpn" ? "组网" : "跨网段";
       addressRow.append(tag);
     }
-    label.append(name, addressRow);
+    label.append(nameRow, addressRow);
     const connect = document.createElement("span");
     connect.className = "device-connect";
     connect.textContent = "连接";
@@ -619,7 +646,7 @@ function updateDevices(next, forceRender = false) {
     renameBtn.className = "device-rename";
     renameBtn.type = "button";
     renameBtn.dataset.renameDevice = device.id;
-    renameBtn.textContent = library ? "更多" : "备注";
+    renameBtn.innerHTML = MORE_DOTS_SVG;
     renameBtn.title = library ? "编辑备注、分组和设备偏好" : "编辑备注名";
     renameBtn.setAttribute("aria-haspopup", "dialog");
     renameBtn.setAttribute("aria-label", device.displayName + " · " + renameBtn.title);

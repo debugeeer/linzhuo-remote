@@ -1,13 +1,24 @@
 import { displayDeviceName, getDeviceAlias, normalizeMac } from "./aliases.js";
 
 const key = "linzhuo.library.v1";
+const groupsKey = "linzhuo.groups.v1";
 const newProfileLimit = 512;
+const maxSavedGroups = 64;
 const maxProfileBytes = 512 * 1024;
 const labels = {windows:"Windows",linux:"Linux",darwin:"macOS",android:"Android",ios:"iOS",harmony:"鸿蒙"};
 const records = new Map();
+const savedGroups = new Set();
 const liveQuality = new Map();
+const MORE_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+const SEARCH_SVG = '<svg class="library-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line></svg>';
+const STAR_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2.5 15.1 8.8 22 9.8 17 14.6 18.2 21.5 12 18.2 5.8 21.5 7 14.6 2 9.8 8.9 8.8 12 2.5"></polygon></svg>';
+const STAR_FILL_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2.5 15.1 8.8 22 9.8 17 14.6 18.2 21.5 12 18.2 5.8 21.5 7 14.6 2 9.8 8.9 8.8 12 2.5"></polygon></svg>';
+const PIN_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 5 3 3v1.5H7V12l3-3-1-5Z"></path><path d="M12 13.5V20"></path></svg>';
+const HIDE_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-6.5 0-10-8-10-8a19.7 19.7 0 0 1 5.06-6.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a19.7 19.7 0 0 1-2.16 3.19"></path><line x1="2" y1="2" x2="22" y2="22"></line></svg>';
+const DESKTOP_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 20h8M12 17v3"></path></svg>';
+
 let toolbar, filter, groupAction, pending, notice, redrawList, showCount, saveError = "";
-let deviceList, wakeSection, wakeList, saved, savedHeading, scroller, editSaved;
+let deviceList, wakeSection, wakeList, saved, savedHeading, scroller, editSaved, contextMenu, hiddenToggleBtn, filterSep;
 let filters, clear, groupBox, groupStrip, expand, reset, summary, bottom;
 let selected = { tab: "", group: "", status: "" };
 let allRows = [], index = [];
@@ -60,10 +71,57 @@ export function readDeviceProfiles(raw, now = Date.now()) {
   return parseDeviceLibrary(raw, now).profiles;
 }
 
+export function readSavedGroups(raw) {
+  if (typeof raw !== "string" || !withinByteLimit(raw)) return [];
+  let rows;
+  try { rows = JSON.parse(raw); } catch { return []; }
+  if (!Array.isArray(rows)) return [];
+  const clean = new Set();
+  for (const row of rows) {
+    const name = profileText(row, 18);
+    if (name) clean.add(name);
+    if (clean.size >= maxSavedGroups) break;
+  }
+  return [...clean].sort(groupNames.compare);
+}
+
+export function allKnownGroups(groupSet, profiles) {
+  const merged = new Set();
+  if (groupSet) {
+    for (const item of groupSet) {
+      const name = profileText(item, 18);
+      if (name) merged.add(name);
+    }
+  }
+  if (profiles) {
+    const iter = typeof profiles.values === "function" ? profiles.values() : profiles;
+    for (const row of iter) {
+      const name = profileText(row?.group, 18);
+      if (name) merged.add(name);
+    }
+  }
+  return [...merged].sort(groupNames.compare);
+}
+
+function saveGroups() {
+  if (readOnly) return;
+  try {
+    localStorage.setItem(groupsKey, JSON.stringify([...savedGroups].sort(groupNames.compare)));
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
 try {
   const library = parseDeviceLibrary(localStorage.getItem(key));
   readOnly = library.readOnly;
-  for (const row of library.profiles) records.set(row.id, row);
+  for (const row of library.profiles) {
+    records.set(row.id, row);
+    if (row.group) savedGroups.add(row.group);
+  }
+  for (const name of readSavedGroups(localStorage.getItem(groupsKey))) {
+    savedGroups.add(name);
+  }
 } catch {
   readOnly = true;
 }
@@ -292,12 +350,20 @@ function renderResults(userAction = false) {
   }
   const { totals, counts, groups, shown, online, actionable } = result;
   const { tab, group, status } = selected;
+  const showHiddenBtn = totals.hidden > 0 || tab === "hidden";
+  if (hiddenToggleBtn) hiddenToggleBtn.hidden = !showHiddenBtn;
+  if (filterSep) filterSep.hidden = false;
   for (const pick of filters) {
     const value = pick.dataset.filter;
     const active = value === "all" ? !tab && !status : value === tab || value === status;
     const count = pick.querySelector("span");
     if (pick.getAttribute("aria-pressed") !== String(active)) pick.setAttribute("aria-pressed", String(active));
-    if (count.textContent !== String(counts[value])) count.textContent = counts[value];
+    const n = counts[value];
+    const hideZero = (value === "offline" || value === "fav") && n === 0 && !active;
+    if (count) {
+      if (count.textContent !== String(n)) count.textContent = String(n);
+      count.hidden = hideZero;
+    }
   }
   renderGroups(groups);
   const restore = tab === "hidden";
@@ -321,9 +387,9 @@ function renderResults(userAction = false) {
   let message = "";
   if (empty && (group || query)) message = "没有匹配的设备，可重置筛选。";
   else if (empty && status) message = "没有匹配的设备。再次点击已选条件即可取消。";
-  else if (empty && restore) message = "暂无隐藏设备。打开设备的「更多」即可隐藏，也可以选中分组后隐藏整组。";
-  else if (empty && tab === "fav") message = "暂无收藏。打开设备的「更多」，勾选「收藏」并保存。";
-  else if (empty && totals.hidden) message = "设备均已隐藏，请选择「已隐藏」查看。";
+  else if (empty && restore) message = "暂无隐藏设备。右键设备或点「···」即可隐藏。";
+  else if (empty && tab === "fav") message = "暂无收藏。右键设备即可快速收藏。";
+  else if (empty && totals.hidden) message = "设备均已隐藏，点击「已隐藏」查看。";
   else if (restore) message = "仅在本机列表隐藏，配对和连接权限不变。";
   notice.textContent = saveError || message;
   notice.hidden = !notice.textContent;
@@ -349,6 +415,107 @@ export function applyLibraryFilter() {
   renderResults();
 }
 
+export function toggleDeviceFlag(device, flag) {
+  const id = device?.id;
+  if (!toolbar || !/^[a-f0-9]{64}$/.test(id || "") || !["pin", "favorite", "hidden"].includes(flag)) return false;
+  if (!canStoreProfile(records, id)) {
+    saveError = "已达到 " + newProfileLimit + " 台设备的保存上限，请先清理离线记录。";
+    if (notice) {
+      notice.textContent = saveError;
+      notice.hidden = false;
+    }
+    return false;
+  }
+  const previous = records.get(id);
+  const nextChoices = {
+    group: previous?.group || "",
+    pin: Boolean(previous?.pin),
+    favorite: Boolean(previous?.favorite),
+    hidden: Boolean(previous?.hidden),
+  };
+  nextChoices[flag] = !nextChoices[flag];
+  const updated = editedProfile(previous, device, nextChoices, Date.now());
+  if (updated) records.set(id, updated);
+  else records.delete(id);
+  save();
+  redrawList?.();
+  return true;
+}
+
+function closeContextMenu() {
+  if (contextMenu) {
+    contextMenu.remove();
+    contextMenu = null;
+  }
+}
+
+function openContextMenu(event, card, source) {
+  const id = card?.dataset?.peerKey;
+  if (!id || !/^[a-f0-9]{64}$/.test(id)) return;
+  event.preventDefault();
+  closeContextMenu();
+  const row = records.get(id);
+  const isWake = source === "wake";
+  const isOnline = source === "online";
+  const displayName = card.querySelector(".device-name")?.textContent || row?.name || "远程电脑";
+  const device = {
+    id,
+    name: row?.name || card.querySelector(".device-card")?.title || displayName,
+    mac: card.dataset.mac || row?.mac || "",
+    address: row?.address || card.querySelector(".device-address")?.textContent || "",
+  };
+  const menu = document.createElement("div");
+  menu.className = "device-context-menu";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", displayName + " 操作");
+  const addItem = (label, handler, danger = false) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    if (danger) item.className = "is-danger";
+    item.textContent = label;
+    item.onclick = () => {
+      closeContextMenu();
+      handler();
+    };
+    menu.append(item);
+  };
+  const addSep = () => {
+    const sep = document.createElement("div");
+    sep.className = "device-context-sep";
+    sep.setAttribute("role", "separator");
+    menu.append(sep);
+  };
+  if (isOnline) {
+    const connectBtn = card.querySelector(".device-card");
+    const isConnected = card.classList.contains("is-connected");
+    addItem(isConnected ? "切换到此设备" : "连接", () => connectBtn?.click());
+    addSep();
+  } else if (isWake) {
+    const wakeBtn = card.querySelector('button[data-wake-action="wake"]');
+    if (wakeBtn) {
+      addItem("唤醒开机", () => wakeBtn.click());
+      addSep();
+    }
+  }
+  addItem(row?.favorite ? "取消收藏" : "收藏", () => toggleDeviceFlag(device, "favorite"));
+  addItem(row?.pin ? "取消置顶" : "置顶", () => toggleDeviceFlag(device, "pin"));
+  addItem("编辑备注与分组…", () => {
+    const trigger = card.querySelector(".device-rename, .offline-rename, .device-more");
+    trigger?.click();
+  });
+  addSep();
+  addItem(row?.hidden ? "取消隐藏" : "隐藏设备", () => toggleDeviceFlag(device, "hidden"), !row?.hidden);
+  document.body.append(menu);
+  contextMenu = menu;
+  const rect = menu.getBoundingClientRect();
+  const x = Math.max(8, Math.min(event.clientX, window.innerWidth - rect.width - 8));
+  const y = Math.max(8, Math.min(event.clientY, window.innerHeight - rect.height - 8));
+  menu.style.left = x + "px";
+  menu.style.top = y + "px";
+  menu.querySelector("button")?.focus({ preventScroll: true });
+}
+
 export function initLibrary(list, updateCount, edit) {
   if (toolbar) return;
   showCount = updateCount;
@@ -365,15 +532,21 @@ export function initLibrary(list, updateCount, edit) {
   toolbar.className = "library-tools";
   toolbar.innerHTML = `
     <div class="library-top">
-      <div class="library-tabs" role="group" aria-label="筛选设备，可组合在线状态和收藏或隐藏">
-        <button type="button" data-filter="all" title="清除状态和分类筛选，保留搜索与分组">全部 <span></span></button>
-        <button type="button" data-filter="online">在线 <span></span></button>
-        <button type="button" data-filter="offline">离线 <span></span></button>
-        <button type="button" data-filter="fav">已收藏 <span></span></button>
-        <button type="button" data-filter="hidden">已隐藏 <span></span></button>
+      <div class="library-filters">
+        <div class="library-seg" role="group" aria-label="按在线状态筛选">
+          <button type="button" data-filter="all" title="清除状态和收藏筛选，保留搜索与分组">全部 <span></span></button>
+          <button type="button" data-filter="online">在线 <span></span></button>
+          <button type="button" data-filter="offline">离线 <span></span></button>
+        </div>
+        <span class="library-sep" aria-hidden="true"></span>
+        <div class="library-toggles" role="group" aria-label="按集合筛选">
+          <button type="button" class="library-toggle-btn" data-filter="fav" title="仅显示已收藏设备">${STAR_SVG} 收藏 <span></span></button>
+          <button type="button" class="library-toggle-btn" data-filter="hidden" title="查看已隐藏的设备" hidden>${HIDE_SVG} 已隐藏 <span></span></button>
+        </div>
       </div>
       <div class="library-search">
-        <input type="search" maxlength="100" placeholder="搜索名称、备注、分组或 IP" aria-label="搜索设备">
+        ${SEARCH_SVG}
+        <input type="search" maxlength="100" placeholder="搜索设备、备注或 IP" aria-label="搜索设备">
         <button type="button" aria-label="清除搜索" title="清除搜索" hidden>×</button>
       </div>
     </div>
@@ -392,6 +565,8 @@ export function initLibrary(list, updateCount, edit) {
   list.before(toolbar, notice);
   filter = toolbar.querySelector("input");
   filters = toolbar.querySelectorAll("[data-filter]");
+  hiddenToggleBtn = toolbar.querySelector('[data-filter="hidden"]');
+  filterSep = toolbar.querySelector(".library-sep");
   bottom = toolbar.querySelector(".library-bottom");
   clear = toolbar.querySelector(".library-search button");
   groupBox = toolbar.querySelector(".library-groups");
@@ -425,6 +600,21 @@ export function initLibrary(list, updateCount, edit) {
   saved.className = "device-list"; saved.id = "saved-devices";
   saved.setAttribute("aria-label", "已保存的离线设备");
   list.after(savedHeading, saved);
+  deviceList.addEventListener("contextmenu", event => openContextMenu(event, event.target.closest("li.device-item"), "online"));
+  saved.addEventListener("contextmenu", event => openContextMenu(event, event.target.closest("li.offline-card"), "saved"));
+  wakeList.addEventListener("contextmenu", event => openContextMenu(event, event.target.closest("li.offline-card"), "wake"));
+  document.addEventListener("pointerdown", event => {
+    if (contextMenu && !contextMenu.contains(event.target)) closeContextMenu();
+  }, true);
+  document.addEventListener("keydown", event => {
+    if (contextMenu && event.key === "Escape") {
+      event.preventDefault();
+      closeContextMenu();
+    }
+  }, true);
+  window.addEventListener("blur", closeContextMenu);
+  window.addEventListener("resize", closeContextMenu);
+  scroller?.addEventListener("scroll", closeContextMenu, { passive: true });
   const initial = () => arrange(list, [], [], initial);
   initial();
   window.addEventListener("pagehide", () => {
@@ -456,30 +646,41 @@ export function arrange(list, online, cards, redraw) {
   saved.replaceChildren();
   for (const row of records.values()) {
     if (onlineIDs.has(row.id)) continue;
-    const item=document.createElement("li");item.className="offline-card";
-    item.dataset.peerKey=row.id;
+    const item = document.createElement("li");
+    item.className = "offline-card";
+    item.dataset.peerKey = row.id;
     item.dataset.mac = row.mac || "";
+    const icon = document.createElement("span");
+    icon.className = "computer-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = DESKTOP_SVG;
     const info = document.createElement("span");
     info.className = "offline-info";
+    const nameRow = document.createElement("span");
+    nameRow.className = "device-name-row";
     const name = document.createElement("span");
     name.className = "device-name";
     name.textContent = displayDeviceName(row);
     name.title = name.textContent;
+    nameRow.append(name);
+    appendProfileBadges(nameRow, row);
     item.dataset.search = name.textContent;
     const address = document.createElement("span");
     address.className = "device-address";
-    address.textContent = [row.group, row.address || "离线"].filter(Boolean).join(" · ");
-    info.append(name, address);
-    const more = button("更多", () => {
+    address.textContent = row.address ? row.address + " · 离线" : "离线";
+    info.append(nameRow, address);
+    const more = button("", () => {
       // Older records cached the alias as the name. A true broadcast name
       // cannot be recovered until the peer is seen again.
       const known = row.name !== getDeviceAlias(row);
       editSaved({ ...row, name:known ? row.name : "远程电脑" }, { offline:true, saved:true });
     });
     more.classList.add("device-more");
+    more.title = "更多操作";
+    more.innerHTML = MORE_SVG;
     more.setAttribute("aria-label", name.textContent + " 的更多操作");
     more.setAttribute("aria-haspopup", "dialog");
-    item.append(info, more);
+    item.append(icon, info, more);
     saved.append(item);
   }
   saved.hidden=!saved.children.length;
@@ -502,6 +703,34 @@ function versionName(d) {
   return typeof d.appVersion === "string" && d.appVersion ? "v" + d.appVersion.replace(/^v/i, "") : "";
 }
 
+function appendProfileBadges(container, row) {
+  if (!row || (!row.pin && !row.favorite && !row.group)) return;
+  const badges = document.createElement("span");
+  badges.className = "device-badges";
+  if (row.pin) {
+    const pin = document.createElement("span");
+    pin.className = "device-badge-pin";
+    pin.title = "已置顶";
+    pin.innerHTML = PIN_SVG;
+    badges.append(pin);
+  }
+  if (row.favorite) {
+    const fav = document.createElement("span");
+    fav.className = "device-badge-fav";
+    fav.title = "已收藏";
+    fav.innerHTML = STAR_FILL_SVG;
+    badges.append(fav);
+  }
+  if (row.group) {
+    const grp = document.createElement("span");
+    grp.className = "device-group-tag";
+    grp.textContent = row.group;
+    grp.title = "分组：" + row.group;
+    badges.append(grp);
+  }
+  container.append(badges);
+}
+
 export function decorateDevice(item, label, d) {
   const row = records.get(d.id);
   if (row) Object.assign(row, {name:d.name, mac:normalizeMac(d.mac) || row.mac, address:d.address, last:Date.now()});
@@ -512,11 +741,16 @@ export function decorateDevice(item, label, d) {
   const pairing = d.paired ? "已存配对" : "已发现";
   item.dataset.search = [d.name, d.displayName, d.address, row?.group, platform, versionName(d), pairing,
     d.link === "vpn" ? "组网" : d.link === "routed" ? "跨网段" : ""].join(" ");
-  const meta = document.createElement("span");
-  meta.className = "library-meta";
-  meta.textContent = [row?.pin && "置顶", row?.favorite && "★ 收藏", row?.group, platform, pairing].filter(Boolean).join(" · ");
-  meta.title = meta.textContent;
-  label.append(meta);
+  const nameRow = label.querySelector(".device-name-row");
+  if (nameRow) appendProfileBadges(nameRow, row);
+  const addressRow = label.querySelector(".device-address-row");
+  if (addressRow && platform) {
+    const meta = document.createElement("span");
+    meta.className = "device-meta-sep";
+    meta.textContent = "· " + platform;
+    meta.title = [platform, pairing].filter(Boolean).join(" · ");
+    addressRow.append(meta);
+  }
 }
 
 // Store only display preferences, never the full discovery response.
@@ -533,11 +767,32 @@ export function editedProfile(previous, device, choices, last) {
   return profile;
 }
 
+function editorOsSVG(os) {
+  switch (os) {
+    case "windows":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="7.5" height="6.5" rx="1"></rect><rect x="13" y="4.5" width="7.5" height="6.5" rx="1"></rect><rect x="3.5" y="13" width="7.5" height="6.5" rx="1"></rect><rect x="13" y="13" width="7.5" height="6.5" rx="1"></rect></svg>';
+    case "darwin":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.8"></rect><path d="M2 18.5h20"></path></svg>';
+    case "linux":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"></rect><path d="M7.5 9.5l3 2.5-3 2.5M12.5 14.5h4"></path></svg>';
+    case "android":
+    case "ios":
+    case "harmony":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.8" width="10" height="18.4" rx="2.2"></rect><line x1="11" y1="18" x2="13" y2="18"></line></svg>';
+    default:
+      return DESKTOP_SVG;
+  }
+}
+
 // Keep drafts outside the list. Discovery can replace a card while its editor
 // is open. Always resolve management actions against the current device list.
 export function prepareDeviceEditor(device, options) {
   const form = document.querySelector("#alias-form");
+  const summaryCard = form.querySelector(".device-summary-card");
+  const summaryIcon = form.querySelector("#alias-device-icon");
+  const summaryStatus = form.querySelector("#alias-device-status");
   const fields = form.querySelector("#device-profile");
+  const prefsCard = form.querySelector("#device-prefs-card");
   const actions = form.querySelector("#device-actions");
   const details = form.querySelector("#device-details");
   const hint = form.querySelector("#device-action-hint");
@@ -546,33 +801,158 @@ export function prepareDeviceEditor(device, options) {
   const editable = toolbar && /^[a-f0-9]{64}$/.test(id || "");
   const row = editable && records.get(id);
   const group = form.querySelector("#profile-group");
+  const groupChips = form.querySelector("#profile-group-chips");
+  const groupAddBtn = form.querySelector("#profile-group-add");
   const choices = ["pin", "favorite", "hidden"].map(name => [name, form.querySelector("#profile-" + name)]);
   document.querySelector("#alias-title").textContent = editable || options.forget ? "管理设备" : "设备备注";
   fields.hidden = !editable;
-  details.hidden = !editable && !options.forget;
-  details.open = false;
+  if (prefsCard) prefsCard.hidden = !editable;
   error.hidden = true;
   actions.replaceChildren();
   form.oninput = null;
-  if (details.hidden) return;
-  group.value = row?.group || "";
-  for (const [key, field] of choices) field.checked = Boolean(row?.[key]);
-  form.querySelector("#profile-hidden + span").textContent = row?.hidden ? "取消勾选恢复" : "移到已隐藏";
-  const groups = new Set([...records.values()].map(entry => entry.group).filter(Boolean));
-  form.querySelector("#profile-groups").replaceChildren(
-    ...[...groups].sort(groupNames.compare).map(name => new Option(name, name)));
-  const info = form.querySelector("#device-info");
-  const last = device.lastSeen || row?.last;
-  const state = options.offline ? "离线" : device.paired ? "已存配对" : "已发现";
-  info.textContent = [state, platformName(device), versionName(device),
-    device.proxyPort && "代理端口 " + device.proxyPort,
-    options.offline && last && "上次在线 " + new Date(last).toLocaleString()].filter(Boolean).join(" · ");
-  if (!options.offline) {
-    const quality = document.createElement("span");
-    quality.dataset.deviceQuality = id;
-    quality.textContent = options.connected ? liveQuality.get(id) || "已连接" : "";
-    info.append(quality);
+
+  // Populate summary card (icon, live status badge, expanded metadata)
+  const showMeta = editable || Boolean(options.forget);
+  if (summaryCard) {
+    summaryCard.dataset.status = options.offline ? "offline" : options.connected ? "connected" : "online";
   }
+  if (summaryIcon) {
+    summaryIcon.innerHTML = showMeta ? editorOsSVG(device.os) : "";
+  }
+  if (summaryStatus) {
+    summaryStatus.hidden = !showMeta;
+    if (showMeta) {
+      summaryStatus.textContent = options.offline ? "离线" : options.connected ? "已连接" : "在线";
+      summaryStatus.dataset.state = options.offline ? "checking" : options.connected ? "info" : "ok";
+    }
+  }
+  const info = form.querySelector("#device-info");
+  if (info) {
+    info.hidden = !showMeta;
+    if (showMeta) {
+      const last = device.lastSeen || row?.last;
+      const state = options.offline ? "" : (device.paired ? "已存配对" : "已发现");
+      info.textContent = [
+        device.address || "",
+        platformName(device),
+        versionName(device),
+        state,
+        device.proxyPort && "代理端口 " + device.proxyPort,
+        options.offline && last && "上次在线 " + new Date(last).toLocaleString(),
+      ].filter(Boolean).join(" · ");
+      if (!options.offline && editable) {
+        const quality = document.createElement("span");
+        quality.dataset.deviceQuality = id;
+        quality.textContent = options.connected ? liveQuality.get(id) || "" : "";
+        info.append(quality);
+      }
+    }
+  }
+
+  if (!showMeta) {
+    details.hidden = true;
+    return;
+  }
+
+  let selectedGroup = row?.group || "";
+  group.value = "";
+  for (const [key, field] of choices) field.checked = Boolean(row?.[key]);
+  const hiddenDesc = form.querySelector("#profile-hidden-desc");
+  if (hiddenDesc) {
+    hiddenDesc.textContent = row?.hidden ? "关闭开关恢复在列表中显示" : "仅在本机列表隐藏，不影响连接权限";
+  }
+
+  const usedGroups = () => {
+    const used = new Set();
+    for (const entry of records.values()) {
+      if (entry.group) used.add(entry.group);
+    }
+    return used;
+  };
+  const draft = () => Object.fromEntries(choices.map(([key, field]) => [key, field.checked]));
+  const initialAlias = form.querySelector("#alias-input").value;
+  const effectiveGroup = () => profileText(group.value, 18) || selectedGroup;
+  const changed = () => effectiveGroup() !== (row?.group || "") || choices.some(([key, field]) => field.checked !== Boolean(row?.[key]));
+  const syncDirty = () => {
+    error.hidden = true;
+    const dirty = changed() || initialAlias !== form.querySelector("#alias-input").value;
+    for (const control of actions.children) control.disabled = dirty;
+    hint.textContent = dirty ? "有未保存的修改，请先保存或取消后再执行操作。" : description;
+  };
+
+  function renderGroupChips() {
+    if (!groupChips) return;
+    const groups = allKnownGroups(savedGroups, records);
+    const used = usedGroups();
+    const frag = document.createDocumentFragment();
+    const addChip = (name, label) => {
+      const wrap = document.createElement("span");
+      wrap.className = "group-chip";
+      const canRemove = Boolean(name && !used.has(name) && name !== selectedGroup);
+      if (canRemove) wrap.classList.add("group-chip-has-remove");
+      wrap.dataset.selected = String(selectedGroup === name);
+      const pick = document.createElement("button");
+      pick.type = "button";
+      pick.className = "group-chip-select";
+      pick.textContent = label;
+      pick.setAttribute("aria-pressed", String(selectedGroup === name));
+      pick.onclick = () => {
+        selectedGroup = name;
+        group.value = "";
+        renderGroupChips();
+        syncDirty();
+      };
+      wrap.append(pick);
+      if (canRemove) {
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "group-chip-remove";
+        rm.textContent = "×";
+        rm.title = `删除分组「${name}」`;
+        rm.setAttribute("aria-label", `删除未使用分组 ${name}`);
+        rm.onclick = (event) => {
+          event.stopPropagation();
+          savedGroups.delete(name);
+          saveGroups();
+          renderGroupChips();
+        };
+        wrap.append(rm);
+      }
+      frag.append(wrap);
+    };
+    addChip("", "无分组");
+    for (const name of groups) addChip(name, name);
+    groupChips.replaceChildren(frag);
+  }
+
+  function addTypedGroup() {
+    const name = profileText(group.value, 18);
+    if (!name) {
+      group.focus();
+      return;
+    }
+    if (!savedGroups.has(name) && savedGroups.size >= maxSavedGroups) {
+      error.textContent = "最多可保存 " + maxSavedGroups + " 个分组，请先删除未使用的分组。";
+      error.hidden = false;
+      return;
+    }
+    savedGroups.add(name);
+    saveGroups();
+    selectedGroup = name;
+    group.value = "";
+    renderGroupChips();
+    syncDirty();
+  }
+
+  if (groupAddBtn) {
+    groupAddBtn.onclick = addTypedGroup;
+  }
+  group.onkeydown = (event) => {
+    if (event.key === "Enter" && group.value.trim()) {
+      event.preventDefault();
+      addTypedGroup();
+    }
+  };
 
   const fail = message => {
     error.textContent = message;
@@ -602,24 +982,31 @@ export function prepareDeviceEditor(device, options) {
     if (options.exit && !["vpn","routed"].includes(device.link)) action("选为出口", options.exit, true);
   }
   const description = options.offline ? "移除记录不会取消配对。" : "操作权限以对方设备的授权为准。";
+  details.hidden = !actions.childElementCount;
   hint.hidden = !actions.childElementCount;
   hint.textContent = description;
-  details.querySelector("summary").textContent = hint.hidden ? "设备详情" : "设备详情与操作";
-  const draft = () => Object.fromEntries(choices.map(([key, field]) => [key, field.checked]));
-  const initial = form.querySelector("#alias-input").value;
-  const changed = () => group.value !== (row?.group || "") || choices.some(([key, field]) => field.checked !== Boolean(row?.[key]));
+
+  renderGroupChips();
   form.oninput = () => {
-    error.hidden = true;
-    const dirty = changed() || initial !== form.querySelector("#alias-input").value;
-    for (const control of actions.children) control.disabled = dirty;
-    hint.textContent = dirty ? "有未保存的修改。请先保存或取消，再执行操作。" : description;
+    const typed = profileText(group.value, 18);
+    if (groupChips && typed) {
+      for (const chip of groupChips.children) chip.dataset.selected = "false";
+    } else {
+      renderGroupChips();
+    }
+    syncDirty();
   };
   return () => {
-    const clearedLegacyName = options.saved && row?.name === initial && initial !== form.querySelector("#alias-input").value;
+    const finalGroup = effectiveGroup();
+    const clearedLegacyName = options.saved && row?.name === initialAlias && initialAlias !== form.querySelector("#alias-input").value;
     if (!editable || (!changed() && !clearedLegacyName)) return true;
     if (!canStoreProfile(records, id)) return fail("已达到 " + newProfileLimit + " 台设备的保存上限，请先清理离线记录。");
+    if (finalGroup) {
+      if (!savedGroups.has(finalGroup) && savedGroups.size < maxSavedGroups) savedGroups.add(finalGroup);
+      saveGroups();
+    }
     const current = options.lookup();
-    const updated = editedProfile(row, current || device, { ...draft(), group:group.value },
+    const updated = editedProfile(row, current || device, { ...draft(), group: finalGroup },
       current ? Date.now() : last || (options.offline ? 0 : Date.now()));
     if (updated) records.set(id, updated);
     else records.delete(id);

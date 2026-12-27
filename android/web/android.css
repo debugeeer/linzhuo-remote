@@ -42,7 +42,7 @@ body { --header-height: 48px; }
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas: "status" "screen" "tools";
-  background: #10151f;
+  background: #141417;
 }
 #screen { grid-area: screen; }
 #remote-hud,
@@ -59,7 +59,7 @@ body { --header-height: 48px; }
   min-width: 0;
   padding: 2px 8px;
   gap: 6px;
-  background: #10151f;
+  background: #141417;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -118,7 +118,7 @@ body { --header-height: 48px; }
   transform: none;
   max-height: 70vh;
   overflow-y: auto;
-  background: rgba(16, 23, 35, 0.96);
+  background: rgba(24, 24, 28, 0.96);
 }
 .hud-quality-opt { min-height: 42px; }
 .phone-tools {
@@ -136,7 +136,7 @@ body { --header-height: 48px; }
   font-size: 14px;
   border-radius: 8px;
 }
-.phone-tools .hud-btn[aria-pressed="true"] { background: #284c79; border-color: #759bc9; color: #fff; }
+.phone-tools .hud-btn[aria-pressed="true"] { background: #0a84ff; border-color: #0a84ff; color: #fff; }
 .phone-view-only { display: none; color: #c5d3e8; padding: 8px; }
 #remote[data-view-only="true"] .phone-tools button { display: none; }
 #remote[data-view-only="true"] .phone-view-only { display: inline; }

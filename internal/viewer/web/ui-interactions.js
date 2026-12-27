@@ -148,6 +148,40 @@ export function initializeInteractions() {
     });
     syncSelection();
   }
+
+  // Theme switcher (system / light / dark)
+  const themeKey = "linzhuo.theme.v1";
+  const themeButtons = Array.from(document.querySelectorAll("[data-theme-value]"));
+  if (themeButtons.length) {
+    const readTheme = () => {
+      try {
+        const value = localStorage.getItem(themeKey);
+        return value === "light" || value === "dark" ? value : "system";
+      } catch {
+        return "system";
+      }
+    };
+    const applyTheme = (value, persist = false) => {
+      const next = value === "light" || value === "dark" ? value : "system";
+      if (next === "system") delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = next;
+      for (const btn of themeButtons) {
+        btn.setAttribute("aria-checked", String(btn.dataset.themeValue === next));
+      }
+      if (persist) {
+        try {
+          if (next === "system") localStorage.removeItem(themeKey);
+          else localStorage.setItem(themeKey, next);
+        } catch {
+          // Ignore storage write errors.
+        }
+      }
+    };
+    applyTheme(readTheme(), false);
+    for (const btn of themeButtons) {
+      btn.addEventListener("click", () => applyTheme(btn.dataset.themeValue, true));
+    }
+  }
 }
 
 // Small viewers do not have the full library. Filter mounted cards without

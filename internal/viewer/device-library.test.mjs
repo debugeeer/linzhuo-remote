@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  canStoreProfile, changeGroupVisibility, editedProfile, libraryResults, matchesDeviceFilter,
-  nextWakeHistory, parseDeviceLibrary, readDeviceProfiles, toggleLibraryFilter, uniqueLibraryRows, wakeProfile,
+  allKnownGroups, canStoreProfile, changeGroupVisibility, editedProfile, libraryResults, matchesDeviceFilter,
+  nextWakeHistory, parseDeviceLibrary, readDeviceProfiles, readSavedGroups, toggleLibraryFilter, uniqueLibraryRows, wakeProfile,
 } from "./web/device-library.js";
 import { streamHealth } from "./web/stream-health.js";
 
@@ -189,6 +189,23 @@ test("wake history skips redundant writes after discovery exceeds its capacity",
   assert.equal(added.history.size, 24);
   assert.equal(added.history.get(extra.mac).lastSeen, 32000);
   assert.equal(nextWakeHistory(added.history, added.online, [extra, ...peers], 33000).changed, false);
+});
+
+test("saved local groups sanitize, deduplicate, sort and merge with device groups", () => {
+  for (const invalid of [null, "", "{}", "broken", "123"]) {
+    assert.deepEqual(readSavedGroups(invalid), []);
+  }
+  const saved = readSavedGroups(JSON.stringify([
+    "  二组\n", "", 42, "一组", "一组", "\u0000" + "x".repeat(30),
+  ]));
+  const collator = new Intl.Collator("zh", { numeric: true });
+  assert.deepEqual(saved, ["x".repeat(18), "一组", "二组"].sort(collator.compare));
+  const merged = allKnownGroups(new Set(saved), new Map([
+    ["a", { group: "三组" }],
+    ["b", { group: "一组" }],
+    ["c", { group: "" }],
+  ]));
+  assert.deepEqual(merged, ["x".repeat(18), "三组", "一组", "二组"].sort(collator.compare));
 });
 
 test("stream health skips stale samples, negative deltas and no-packet decoder hints", () => {

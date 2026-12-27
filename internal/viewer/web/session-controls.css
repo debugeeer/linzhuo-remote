@@ -11,14 +11,14 @@ body[data-remote="true"]:not([data-fullscreen]):not([data-platform="android"]) .
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 26px;
-  padding: 0 8px;
-  color: #bdcade;
-  border: 1px solid #354156;
-  border-radius: 7px;
-  background: #1b2535;
+  min-height: 24px;
+  padding: 0 9px;
+  color: var(--hud-muted);
+  border: 1px solid var(--hud-line);
+  border-radius: 6px;
+  background: var(--hud-surface);
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -27,11 +27,11 @@ body[data-remote="true"]:not([data-fullscreen]):not([data-platform="android"]) .
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #8794ab;
+  background: var(--hud-subtle);
 }
-.session-quick button[aria-pressed="true"]::before { background: #68dfaf; }
-#session-mic[data-live="false"][aria-pressed="true"]::before { background: #ffd596; }
-.session-quick button:hover { background: #2b3950; color: white; }
+.session-quick button[aria-pressed="true"]::before { background: var(--hud-success); }
+#session-mic[data-live="false"][aria-pressed="true"]::before { background: var(--hud-warning); }
+.session-quick button:hover { background: var(--hud-surface-hover); color: #ffffff; }
 
 /* The device and its disconnect button are independent keyboard targets. */
 .session-tabs .session-tab { flex: none; }
@@ -69,13 +69,13 @@ body[data-remote="true"]:not([data-fullscreen]):not([data-platform="android"]) .
   font-weight: 600;
 }
 body[data-remote="true"] .session-tabs .session-tab[data-active="true"] {
-  background: #222e42;
-  border-color: #364764;
+  background: var(--hud-surface-hover);
+  border-color: var(--hud-line-strong);
   color: #fff;
 }
 body[data-remote="true"] .session-tab-close:hover {
-  background: #613040;
-  color: #ffdce2;
+  background: rgba(255, 69, 58, 0.28);
+  color: #ffd3d0;
 }
 .session-tabs button:focus-visible,
 .session-quick button:focus-visible,
@@ -85,7 +85,7 @@ body[data-remote="true"] .session-tab-close:hover {
   outline-offset: -2px;
 }
 body[data-remote="true"] :is(.session-tabs, .session-quick, #remote-hud) button:focus-visible,
-#hud-hotzone:focus-visible .hud-hotzone-pill { outline-color: #9fc6ff; }
+#hud-hotzone:focus-visible .hud-hotzone-pill { outline-color: var(--focus); }
 
 /* Keep the high-frame-rate surface free of backdrop readback. */
 body[data-remote="true"] #screen :is(.switch-toast, .stream-telemetry, .audio-handoff, .hud-popover),
@@ -94,9 +94,9 @@ body[data-remote="true"] #remote-hud {
   backdrop-filter: none;
 }
 body:not([data-platform="android"]) #remote-hud {
-  background: rgba(18, 26, 41, .97);
-  border-radius: 13px;
-  box-shadow: 0 6px 22px rgba(0, 0, 0, .28);
+  background: var(--hud-bg);
+  border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .38);
   transition: opacity .14s ease, transform .16s ease;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -110,31 +110,34 @@ body:not([data-platform="android"]) #remote-hud[data-autohide="true"]:not([data-
 body:not([data-platform="android"]) #remote-hud > * { flex-shrink: 0; }
 body:not([data-platform="android"]) #remote-hud .hud-actions { overflow: visible; }
 body:not([data-platform="android"]) .hud-footer {
-  border-bottom: 1px solid rgb(154 178 218 / 14%);
+  border-bottom: 1px solid var(--hud-line);
   padding-block: 8px;
 }
 .hud-switch-btn { overflow-wrap: anywhere; }
 #hud-hotzone {
-  width: 20px;
-  height: 76px;
+  width: 16px;
+  height: 96px;
   border: 0;
   padding: 0;
-  cursor: pointer;
-  color: #d5e2f4;
+  background: transparent;
+  cursor: default;
+  color: var(--hud-ink);
 }
 #hud-hotzone .hud-hotzone-pill {
+  display: none;
+}
+#hud-hotzone:focus-visible .hud-hotzone-pill {
   position: relative;
   display: grid;
   place-items: center;
   width: 16px;
   height: 52px;
-  background: rgba(18, 26, 41, .9);
-  border: 1px solid rgb(192 208 230 / 36%);
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-line-strong);
   border-inline-start: none;
-  border-radius: 0 9px 9px 0;
-  font-size: 21px;
+  border-radius: 0 8px 8px 0;
+  font-size: 20px;
 }
-#hud-hotzone[aria-expanded="true"]:not(:focus-visible) .hud-hotzone-pill { opacity: 0; }
 #hud-hotzone .hud-hotzone-dot { top: 5px; right: 4px; box-shadow: none; }
 
 @media (max-width: 700px) {
@@ -153,7 +156,6 @@ body:not([data-platform="android"]) .hud-footer {
 @media (pointer: coarse) {
   body[data-remote="true"]:not([data-platform="android"]) { --header-height: 48px; }
   #hud-hotzone { width: 44px; }
-  #hud-hotzone .hud-hotzone-pill { width: 26px; }
   #remote-hud :is(.hud-quality-opt, .hud-icon-btn, .hud-row-btn, .hud-foot-btn, .hud-disclosure-btn, .hud-switch-btn, .hud-text-link),
   .session-quick button { min-height: 44px; min-width: 44px; }
   .session-tabs .session-tab-open, .session-tabs .session-tab-close, .session-tabs > button {

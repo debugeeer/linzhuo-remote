@@ -67,6 +67,9 @@ function showFeedback(message = "", failed = false) {
 }
 
 
+const WAKE_DESKTOP_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 20h8M12 17v3"></path></svg>';
+const WAKE_MORE_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+
 function renderOffline(offline) {
   const labeled = offline.map(([mac, device]) => [
     mac,
@@ -91,13 +94,17 @@ function renderOffline(offline) {
     const icon = document.createElement("span");
     icon.className = "computer-icon";
     icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = WAKE_DESKTOP_SVG;
 
     const info = document.createElement("div");
     info.className = "offline-info";
+    const nameRow = document.createElement("span");
+    nameRow.className = "device-name-row";
     const name = document.createElement("span");
     name.className = "device-name";
     name.textContent = device.displayName;
     name.title = device.displayName !== device.name ? `${device.displayName}（原名：${device.name}）` : device.name;
+    nameRow.append(name);
     const address = document.createElement("span");
     address.className = "device-address";
     address.textContent = device.address ? `${device.address} · 离线` : "离线";
@@ -106,7 +113,7 @@ function renderOffline(offline) {
       address.textContent += " · " + last;
       address.title = "最后在线 " + last;
     }
-    info.append(name, address);
+    info.append(nameRow, address);
 
     const actions = document.createElement("div");
     actions.className = "offline-actions";
@@ -121,9 +128,10 @@ function renderOffline(offline) {
     renameBtn.type = "button";
     renameBtn.className = "offline-rename device-more";
     renameBtn.dataset.wakeAction = "rename";
+    renameBtn.title = "更多操作";
     renameBtn.setAttribute("aria-haspopup", "dialog");
     renameBtn.setAttribute("aria-label", device.displayName + " 的更多操作");
-    renameBtn.textContent = "更多";
+    renameBtn.innerHTML = WAKE_MORE_SVG;
     actions.append(wakeBtn, renameBtn);
     item.append(icon, info, actions);
     fragment.append(item);
