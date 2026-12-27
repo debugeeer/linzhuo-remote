@@ -56,7 +56,7 @@ func inspectLAN(args []string) error {
 				row["target"] = st.Version
 			}
 		}
-		logs, err := diag.FetchPeerLogs(ctx, inv, "summary", 80)
+		logs, err := diag.FetchPeerLogs(ctx, inv, "summary", 350)
 		if err != nil {
 			row["logsError"] = diag.Sanitize(err.Error())
 		} else {
@@ -65,10 +65,20 @@ func inspectLAN(args []string) error {
 				row["console"], row["imageVersion"], row["receipt"] = logs.Console.State, logs.Console.ImageVersion, logs.Console.RelayAdvertised
 				row["relayState"], row["relayCheck"], row["relayRead"] = logs.Console.RelayState, logs.Console.RelayVerification, logs.Console.RelayStatusRead
 			}
+			row["build"] = logs.BuildID
+			var install []string
 			for _, line := range logs.Lines {
+				if _, msg, ok := strings.Cut(line, "[install] "); ok {
+					if strings.HasPrefix(msg, "before desktop handoff:") || strings.HasPrefix(msg, "已在机主普通会话") || strings.HasPrefix(msg, "机主桌面未启动") || strings.HasPrefix(msg, "无法登记") || strings.HasPrefix(msg, "保留当前桌面") || strings.HasPrefix(msg, "旧版仍在运行") {
+						install = append(install, diag.Sanitize(msg))
+					}
+				}
 				if strings.Contains(line, "[viewer-rx]") && strings.Contains(line, "fps=") {
 					row["videoReceived"] = true
 				}
+			}
+			if len(install) > 0 {
+				row["installEvents"] = install[max(0, len(install)-4):]
 			}
 		}
 		return json.NewEncoder(os.Stdout).Encode(row)

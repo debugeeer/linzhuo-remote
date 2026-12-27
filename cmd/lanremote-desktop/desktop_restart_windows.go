@@ -95,7 +95,29 @@ func canFinishUserInstall(continueUnchanged bool) bool {
 		return false
 	}
 	lease := installProxyLease(filepath.Join(dir, "Linzhuo"))
+	if desktopInstall == "resume" && lease == installManaged {
+		return resumeManagedProxy(filepath.Join(dir, "Linzhuo"))
+	}
 	return lease == installIdle || (continueUnchanged && lease == installHeld)
+}
+
+func resumeManagedProxy(dir string) bool {
+	path := filepath.Join(dir, "netrelay.json")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() >= 8192 {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	var v struct {
+		netrelay.Config
+		OptionsVersion int    `json:"optionsVersion"`
+		Grant          string `json:"reconnectGrant"`
+	}
+	if err != nil || len(data) >= 8192 || json.Unmarshal(data, &v) != nil || v.OptionsVersion != 1 || v.Grant == "" {
+		return false
+	}
+	v.ReconnectGrant = v.Grant
+	return netrelay.CanResumeUpgrade(dir, v.Config)
 }
 
 func noRelayLease(dir string) bool {
@@ -177,7 +199,17 @@ func finishReplacedDesktop(continueUnchanged bool) bool {
 
 func replacedDesktopPath(file string) bool {
 	file = strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(file, `\\?\`), `\??\`))
-	base := strings.ToLower(serviceBinaryPath()) + ".old"
+	if replacedImageOf(file, serviceBinaryPath()) {
+		return true
+	}
+	// A service update also installs a copy under the console owner's
+	// per-user Programs folder. No other profile or custom path is eligible.
+	dir, err := os.UserCacheDir()
+	return err == nil && filepath.IsAbs(dir) && replacedImageOf(file, filepath.Join(dir, "Programs", "Linzhuo", "Linzhuo.exe"))
+}
+
+func replacedImageOf(file, exe string) bool {
+	base := strings.ToLower(exe) + ".old"
 	if file == base {
 		return true
 	}

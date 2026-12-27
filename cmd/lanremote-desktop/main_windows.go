@@ -83,7 +83,7 @@ func run() error {
 	}
 	if (desktopInstall == "once" || desktopInstall == "resume") && len(os.Args) == 2 && os.Args[1] == "--finish-desktop-install" && installedDesktopImage() {
 		lease, same := reportInstallProxy(autoStart)
-		if desktopInstall == "resume" && lease != installIdle {
+		if desktopInstall == "resume" && lease != installIdle && (lease != installManaged || !same || !canFinishUserInstall(false)) {
 			log.Print("[install] 保留当前桌面和代理，等待机主手动切换")
 			return nil
 		}
@@ -91,7 +91,7 @@ func run() error {
 			log.Print("[install] 代理状态不明，保留当前桌面会话")
 			return nil
 		}
-		if lease != installIdle {
+		if lease != installIdle && desktopInstall == "once" {
 			// Leave an active user's system proxy alone. The regular installer
 			// can continue only with a local decision and a fresh safety check.
 			title, _ := windows.UTF16PtrFromString("邻桌已更新")
