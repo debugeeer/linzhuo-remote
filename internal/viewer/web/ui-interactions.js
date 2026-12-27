@@ -1,151 +1,153 @@
 // Shared by the desktop viewer, browser and embedded mobile viewers.
-const maskLinks = [];
-for (const id of ["invite", "host-invite"]) {
-  const input = document.getElementById(id);
-  if (!input) continue;
-  const button = document.createElement("button");
-  const label = id === "invite" ? "对方配对链接" : "本机配对链接";
-  button.type = "button";
-  button.className = "btn-subtle code-visibility";
-  button.setAttribute("aria-controls", id);
-  input.parentElement.classList.add("has-visibility");
-  input.after(button);
-  function syncLabel() {
-    const action = input.type === "password" ? "显示" : "隐藏";
-    if (button.textContent === action) return;
-    button.textContent = action;
-    button.setAttribute("aria-label", action + label);
-  }
-  // Native paste and saved-device flows can re-mask the input directly.
-  new MutationObserver(syncLabel).observe(input, {attributes:true, attributeFilter:["type"]});
-  let timer;
-  function reveal(show) {
-    clearTimeout(timer);
-    const type = show ? "text" : "password";
-    if (input.type !== type) input.type = type;
-    syncLabel();
-    if (show) timer = setTimeout(() => reveal(false), 30000);
-  }
-  button.onclick = () => reveal(input.type === "password");
-  maskLinks.push(() => reveal(false));
-  reveal(false);
-}
-function maskAll() {
-  for (const mask of maskLinks) mask();
-}
-document.addEventListener("visibilitychange", () => { if (document.hidden) maskAll(); });
-window.addEventListener("pagehide", maskAll);
-window.addEventListener("blur", maskAll);
-document.querySelector("#connection-form")?.addEventListener("submit", maskAll);
-document.addEventListener("toggle", event => {
-  if (!event.target.open && event.target.contains?.(document.querySelector("#invite"))) maskAll();
-}, true);
-
-// Do not let an accidental file drop navigate away from an active session.
-// Preserve file inputs and drop zones with their own drop handlers.
-function protectSession(event) {
-  if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
-  if (event.target.closest?.('input[type="file"]')) return;
-  event.preventDefault();
-  if (event.type === "dragover") event.dataTransfer.dropEffect = "none";
-}
-window.addEventListener("dragover", protectSession);
-window.addEventListener("drop", protectSession);
-
-// Dialogs keep their own close/escape handlers, including shortcut recording.
-// Limit Tab to the active dialog and restore focus even after a list redraw.
-const modals = Array.from(document.querySelectorAll(".modal-backdrop"));
-for (const modal of modals) modal.dataset.viewerUi = "";
-const activeDialog = () => modals.slice().reverse().find(el => !el.hidden);
-const visible = el => el && !el.disabled && el.getClientRects().length > 0;
-const focusable = 'button, input, select, textarea, a[href], summary, [tabindex]';
-let opener;
-function remember(event) {
-  if (activeDialog()) return;
-  const control = event.target.closest?.(focusable);
-  if (!control) return;
-  const row = control.closest("li");
-  opener = {control, id:control.dataset.renameDevice || row?.dataset.peerKey, mac:row?.dataset.mac};
-}
-document.addEventListener("click", remember, true);
-document.addEventListener("focusin", remember, true);
-const dialogChanges = new MutationObserver(changes => {
-  if (changes.some(({target}) => target.id === "manual-backdrop" && target.hidden)) maskAll();
-  const dialog = activeDialog();
-  if (dialog) {
-    if (!dialog.contains(document.activeElement)) {
-      Array.from(dialog.querySelectorAll(focusable)).find(visible)?.focus();
+export function initializeInteractions() {
+  const maskLinks = [];
+  for (const id of ["invite", "host-invite"]) {
+    const input = document.getElementById(id);
+    if (!input) continue;
+    const button = document.createElement("button");
+    const label = id === "invite" ? "对方配对链接" : "本机配对链接";
+    button.type = "button";
+    button.className = "btn-subtle code-visibility";
+    button.setAttribute("aria-controls", id);
+    input.parentElement.classList.add("has-visibility");
+    input.after(button);
+    function syncLabel() {
+      const action = input.type === "password" ? "显示" : "隐藏";
+      if (button.textContent === action) return;
+      button.textContent = action;
+      button.setAttribute("aria-label", action + label);
     }
-    return;
+    // Native paste and saved-device flows can re-mask the input directly.
+    new MutationObserver(syncLabel).observe(input, {attributes:true, attributeFilter:["type"]});
+    let timer;
+    function reveal(show) {
+      clearTimeout(timer);
+      const type = show ? "text" : "password";
+      if (input.type !== type) input.type = type;
+      syncLabel();
+      if (show) timer = setTimeout(() => reveal(false), 30000);
+    }
+    button.onclick = () => reveal(input.type === "password");
+    maskLinks.push(() => reveal(false));
+    reveal(false);
   }
-  if (!opener || document.body.dataset.remote === "true") return;
-  if (document.activeElement !== document.body && visible(document.activeElement)) return;
-  let {control, id, mac} = opener;
-  opener = null;
-  if (!visible(control) && (id || mac)) {
-    control = Array.from(document.querySelectorAll(".device-rename, .offline-rename, .device-more")).find(btn => {
-      const row = btn.closest("li")?.dataset;
-      return visible(btn) && (id ? (btn.dataset.renameDevice || row?.peerKey) === id : row?.mac === mac);
-    }) || document.querySelector(".library-search input");
+  function maskAll() {
+    for (const mask of maskLinks) mask();
   }
-  if (visible(control)) control.focus({preventScroll:true});
-});
-for (const modal of modals) dialogChanges.observe(modal, {attributes:true, attributeFilter:["hidden"]});
-document.addEventListener("keydown", event => {
-  if (event.defaultPrevented || event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
-  const dialog = activeDialog();
-  if (!dialog) return;
-  const items = Array.from(dialog.querySelectorAll(focusable)).filter(el => el.tabIndex >= 0 && visible(el));
-  const first = items[0], last = items[items.length - 1];
-  if (!first) return;
-  if (!dialog.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+  document.addEventListener("visibilitychange", () => { if (document.hidden) maskAll(); });
+  window.addEventListener("pagehide", maskAll);
+  window.addEventListener("blur", maskAll);
+  document.querySelector("#connection-form")?.addEventListener("submit", maskAll);
+  document.addEventListener("toggle", event => {
+    if (!event.target.open && event.target.contains?.(document.querySelector("#invite"))) maskAll();
+  }, true);
+
+  // Do not let an accidental file drop navigate away from an active session.
+  // Preserve file inputs and drop zones with their own drop handlers.
+  function protectSession(event) {
+    if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
+    if (event.target.closest?.('input[type="file"]')) return;
     event.preventDefault();
-    (event.shiftKey ? last : first).focus();
+    if (event.type === "dragover") event.dataTransfer.dropEffect = "none";
   }
-});
+  window.addEventListener("dragover", protectSession);
+  window.addEventListener("drop", protectSession);
 
-const nav = document.querySelector("#settings-nav");
-if (nav) {
-  const buttons = Array.from(nav.querySelectorAll("[data-settings-tab]"));
-  const content = document.querySelector("#settings-modal .settings-content");
-  function syncSelection() {
-    const active = buttons.find(btn => btn.getAttribute("aria-selected") === "true");
-    if (!active) return;
-    for (const btn of buttons) btn.tabIndex = btn === active ? 0 : -1;
-    if (!visible(active)) return;
-    active.scrollIntoView({inline:"nearest", block:"nearest"});
-    if (content) content.scrollTop = 0;
+  // Dialogs keep their own close/escape handlers, including shortcut recording.
+  // Limit Tab to the active dialog and restore focus even after a list redraw.
+  const modals = Array.from(document.querySelectorAll(".modal-backdrop"));
+  for (const modal of modals) modal.dataset.viewerUi = "";
+  const activeDialog = () => modals.slice().reverse().find(el => !el.hidden);
+  const visible = el => el && !el.disabled && el.getClientRects().length > 0;
+  const focusable = 'button, input, select, textarea, a[href], summary, [tabindex]';
+  let opener;
+  function remember(event) {
+    if (activeDialog()) return;
+    const control = event.target.closest?.(focusable);
+    if (!control) return;
+    const row = control.closest("li");
+    opener = {control, id:control.dataset.renameDevice || row?.dataset.peerKey, mac:row?.dataset.mac};
   }
-  const observer = new MutationObserver(syncSelection);
-  for (const btn of buttons) {
-    const key = btn.dataset.settingsTab;
-    const pane = document.querySelector('[data-settings-pane="' + key + '"]');
-    if (pane) {
-      btn.id ||= "settings-tab-" + key;
-      pane.id ||= "settings-panel-" + key;
-      btn.setAttribute("aria-controls", pane.id);
-      pane.setAttribute("aria-labelledby", btn.id);
-      pane.setAttribute("role", "tabpanel");
+  document.addEventListener("click", remember, true);
+  document.addEventListener("focusin", remember, true);
+  const dialogChanges = new MutationObserver(changes => {
+    if (changes.some(({target}) => target.id === "manual-backdrop" && target.hidden)) maskAll();
+    const dialog = activeDialog();
+    if (dialog) {
+      if (!dialog.contains(document.activeElement)) {
+        Array.from(dialog.querySelectorAll(focusable)).find(visible)?.focus();
+      }
+      return;
     }
-    observer.observe(btn, {attributes:true, attributeFilter:["aria-selected"]});
-  }
-  nav.addEventListener("keydown", event => {
-    const items = buttons.filter(visible);
-    const current = items.indexOf(event.target);
-    if (current < 0 || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-    let next;
-    switch (event.key) {
-      case "ArrowRight": case "ArrowDown": next = (current + 1) % items.length; break;
-      case "ArrowLeft": case "ArrowUp": next = (current + items.length - 1) % items.length; break;
-      case "Home": next = 0; break;
-      case "End": next = items.length - 1; break;
-      default: return;
+    if (!opener || document.body.dataset.remote === "true") return;
+    if (document.activeElement !== document.body && visible(document.activeElement)) return;
+    let {control, id, mac} = opener;
+    opener = null;
+    if (!visible(control) && (id || mac)) {
+      control = Array.from(document.querySelectorAll(".device-rename, .offline-rename, .device-more")).find(btn => {
+        const row = btn.closest("li")?.dataset;
+        return visible(btn) && (id ? (btn.dataset.renameDevice || row?.peerKey) === id : row?.mac === mac);
+      }) || document.querySelector(".library-search input");
     }
-    event.preventDefault();
-    items[next].focus();
-    items[next].click();
+    if (visible(control)) control.focus({preventScroll:true});
   });
-  syncSelection();
+  for (const modal of modals) dialogChanges.observe(modal, {attributes:true, attributeFilter:["hidden"]});
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+    const dialog = activeDialog();
+    if (!dialog) return;
+    const items = Array.from(dialog.querySelectorAll(focusable)).filter(el => el.tabIndex >= 0 && visible(el));
+    const first = items[0], last = items[items.length - 1];
+    if (!first) return;
+    if (!dialog.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  });
+
+  const nav = document.querySelector("#settings-nav");
+  if (nav) {
+    const buttons = Array.from(nav.querySelectorAll("[data-settings-tab]"));
+    const content = document.querySelector("#settings-modal .settings-content");
+    function syncSelection() {
+      const active = buttons.find(btn => btn.getAttribute("aria-selected") === "true");
+      if (!active) return;
+      for (const btn of buttons) btn.tabIndex = btn === active ? 0 : -1;
+      if (!visible(active)) return;
+      active.scrollIntoView({inline:"nearest", block:"nearest"});
+      if (content) content.scrollTop = 0;
+    }
+    const observer = new MutationObserver(syncSelection);
+    for (const btn of buttons) {
+      const key = btn.dataset.settingsTab;
+      const pane = document.querySelector('[data-settings-pane="' + key + '"]');
+      if (pane) {
+        btn.id ||= "settings-tab-" + key;
+        pane.id ||= "settings-panel-" + key;
+        btn.setAttribute("aria-controls", pane.id);
+        pane.setAttribute("aria-labelledby", btn.id);
+        pane.setAttribute("role", "tabpanel");
+      }
+      observer.observe(btn, {attributes:true, attributeFilter:["aria-selected"]});
+    }
+    nav.addEventListener("keydown", event => {
+      const items = buttons.filter(visible);
+      const current = items.indexOf(event.target);
+      if (current < 0 || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      let next;
+      switch (event.key) {
+        case "ArrowRight": case "ArrowDown": next = (current + 1) % items.length; break;
+        case "ArrowLeft": case "ArrowUp": next = (current + items.length - 1) % items.length; break;
+        case "Home": next = 0; break;
+        case "End": next = items.length - 1; break;
+        default: return;
+      }
+      event.preventDefault();
+      items[next].focus();
+      items[next].click();
+    });
+    syncSelection();
+  }
 }
 
 // Small viewers do not have the full library. Filter mounted cards without

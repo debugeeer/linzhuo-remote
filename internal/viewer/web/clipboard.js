@@ -1,18 +1,18 @@
 import { randomUUID } from "./compat.js";
+import { contexts, prepareClipboard, setClipboardCapabilities } from "./clipboard-channel.js";
 import { needsTargetCheck, observeTarget, preferTarget, readWindowsPaste, writeWindowsCopy } from "./clipboard-priority.js";
 import { appendResultChunk, maxTextLimit, sendChunkedPaste, sizeLimit } from "./clipboard-chunks.js";
 import { desktopKey } from "./host.js";
 import { clipboardModifier, clipboardModifierMatches, metaKeyLabel, viewerPlatform } from "./keymap.js";
 import { logClient } from "./logs.js";
 
-const feedback = document.querySelector("#clipboard-feedback");
-const fileFeedback = document.querySelector("#clipboard-file-feedback");
-const fileTemplate = document.querySelector("#clipboard-transfer");
-const selectionTemplate = document.querySelector("#clipboard-selection");
+const feedback = globalThis.document?.querySelector("#clipboard-feedback");
+const fileFeedback = globalThis.document?.querySelector("#clipboard-file-feedback");
+const fileTemplate = globalThis.document?.querySelector("#clipboard-transfer");
+const selectionTemplate = globalThis.document?.querySelector("#clipboard-selection");
 const fileEventType = "application/x-ndjson";
 const encoder = new TextEncoder();
 
-const contexts = new WeakMap();
 const priorityTransfers = new Set();
 let clipboard = null;
 let previousRemote = null;
@@ -35,6 +35,7 @@ function remotePasteKeys(context) {
 }
 
 function showMessage(text = "", failed = false) {
+  if (!feedback) return;
   clearTimeout(messageTimer);
   feedback.textContent = text;
   feedback.dataset.error = String(failed);
@@ -128,12 +129,12 @@ async function verifySelection() {
     forgetSelection("主控剪贴板已更改，已取消原来的远端选择");
   }
 }
-window.addEventListener("focus", verifySelection);
+globalThis.window?.addEventListener?.("focus", verifySelection);
 
 // Keep the two directions independent. A background session may finish while
 // another device is visible. Only start its dismissal timer once it is shown.
 function renderFileFeedback(context, relay = null) {
-  if (clipboard !== context) return;
+  if (!fileFeedback || clipboard !== context) return;
   const cards = [...(context?.fileCards.values() || [])];
   const elements = cards.map(card => card.element);
   // Keep remote copy selections completely silent during copy and tab switch;
@@ -1041,45 +1042,8 @@ export function attachClipboard(channel, session = null) {
     renderFileFeedback(null);
     return;
   }
-  let ctx = contexts.get(channel);
-  if (!ctx) {
-    ctx = {
-      channel,
-      session,
-      supported: false,
-      filesSupported: false,
-      imagesSupported: false,
-      fileBatches: false,
-      folders: false,
-      direct: false,
-      fileCards: new Map(),
-      anchorSupported: false,
-      hostOS: "",
-      ready: false,
-      captured: false,
-      pasteJob: null,
-      copyJob: null,
-      probeJob: null,
-      baselineSeq: null,
-      pasteBaselineSeq: null,
-      leaveProbePromise: null,
-      leaveProbed: false,
-      localSeqAtLeave: null,
-      consumedLocalSeq: null,
-      anchoredLocalSeq: null,
-      anchorId: "",
-      focusAnchor: "",
-      consumedLocalText: null,
-      needsLocalCheck: true,
-      hasPendingLocalPaste: false,
-      localCheckPromise: null,
-      localCheckToken: 0,
-    };
-    contexts.set(channel, ctx);
-  } else {
-    ctx.session = session || ctx.session;
-    ctx.needsLocalCheck = true;
-  }
+  const ctx = prepareClipboard(channel, session);
+  ctx.needsLocalCheck = true;
   clipboard = ctx;
   if (pendingCopy && pendingCopy !== ctx && pendingCopy.copyJob?.choose && !pendingCopy.direct) {
     showMessage(`来源设备不支持直传。只能经主控中转，会占用主控磁盘。请先回到${pendingCopy.session?.name || "来源电脑"}选择速度，下载完成后再粘贴。`);
@@ -1286,12 +1250,7 @@ export function clipboardMessage(channel, message, encoded) {
     return;
   }
   if (message.type === "capabilities") {
-    ctx.supported = message.clipboard === true;
-    ctx.filesSupported = message.clipboardFiles === true;
-    ctx.imagesSupported = message.clipboardImages === true;
-    ctx.fileBatches = ctx.filesSupported && message.clipboardFileBatches === true;
-    ctx.folders = ctx.fileBatches && message.clipboardFolders === true;
-    ctx.direct = ctx.folders && message.clipboardDirect === true;
+    setClipboardCapabilities(ctx, message);
     logClient("clipboard", `能力 files=${ctx.filesSupported} images=${ctx.imagesSupported} batches=${ctx.fileBatches} folders=${ctx.folders} direct=${ctx.direct}`, ctx.session?.name || "");
     if (!ctx.direct || !ctx.supported) {
       releaseSource(ctx, "来源设备已停止支持直传，请重新复制");
@@ -1299,8 +1258,6 @@ export function clipboardMessage(channel, message, encoded) {
         finishPaste(ctx, ctx.pasteJob, "目标设备已停止支持直传", true);
       }
     }
-    ctx.anchorSupported = message.clipboardAnchor === true;
-    ctx.hostOS = typeof message.hostOS === "string" ? message.hostOS : "";
     if (selectedRemote) renderFileFeedback(clipboard);
     if (ctx === clipboard && ctx.captured && ctx.supported && ctx.ready && ctx.needsLocalCheck) {
       clipboardFocusGained();

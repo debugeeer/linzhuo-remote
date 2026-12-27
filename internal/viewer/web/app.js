@@ -13,6 +13,7 @@ import {
   clipboardReading, clipboardShortcut, clipboardTransfers, detachClipboard, noteClipboardInput, noteRemoteClipboardWrite,
   performClipboard, readyClipboard,
 } from "./clipboard.js";
+import { prepareClipboard } from "./clipboard-channel.js";
 import { attachFiles, updateFiles } from "./files.js";
 import { attachInbox, updateInbox, fileInboxChanged } from "./file-inbox.js";
 import {
@@ -1052,6 +1053,7 @@ function activateSession(session) {
   }
   if (active === session && !remote.hidden) {
     sizePicture();
+    if (canCapture() && document.hasFocus()) captureInput();
     return;
   }
   releaseInput();
@@ -1653,9 +1655,10 @@ function monitorSession(session) {
                 if (pressedKeys.size || pressedButtons.size) releaseChannelInput(session.control, true);
                 clearInputCapture();
               }
-            } else if (wasViewOnly && active === session) {
-              attachClipboard(session.control, session);
-              readyClipboard(session.control, session.hasFrame);
+            } else if (wasViewOnly) {
+              prepareClipboard(session.control, session);
+              if (active === session) attachClipboard(session.control, session);
+              readyClipboard(session.control, session.hasFrame && session.recoveryTimer == null);
             }
           }
           if (typeof message.hostLink === "string") {
@@ -1841,6 +1844,7 @@ async function connect(invite, preset, meta = {}) {
   }
 
   sessions.set(key, session);
+  prepareClipboard(session.control, session);
   prepareAudio(session);
   logClient("connect", `start preset=${preset} sessions=${sessions.size}`, session.name);
   syncHostViewerState();
@@ -2346,9 +2350,12 @@ function toggleSessionMic() {
 shortcutMic?.addEventListener("click", toggleSessionMic);
 quickMic?.addEventListener("click", toggleSessionMic);
 // Mouse users can mute without taking keyboard focus off the remote screen.
-document.querySelector(".session-quick")?.addEventListener("mousedown", event => {
-  if (captured && event.button === 0) event.preventDefault();
-});
+for (const control of [document.querySelector(".session-quick"), hudHotzone, sessionTabs]) {
+  control?.addEventListener("mousedown", event => {
+    if (control === sessionTabs && !event.target.closest(".session-tab-open")) return;
+    if (captured && event.button === 0) event.preventDefault();
+  });
+}
 hudQualityBtn?.addEventListener("click", (event) => {
   event.stopPropagation();
   const nextOpen = Boolean(hudQualityPopover?.hidden);

@@ -1,7 +1,7 @@
 import { hasOwn, timeoutSignal } from "./compat.js";
 import { pairingFingerprint, unattendedNetworkNote } from "./connection-status.js";
 import { displayDeviceName, getDeviceAlias, onAliasesChange, setDeviceAlias } from "./aliases.js";
-import { installDeviceSearch } from "./ui-interactions.js";
+import { initializeInteractions, installDeviceSearch } from "./ui-interactions.js";
 import { initializeWake, updateWake } from "./wake.js";
 import { updateTargetShare } from "./file-inbox.js";
 import { initializeUpdates, setSyncPeerCount, setUpdateBusy } from "./updates.js";
@@ -1532,6 +1532,7 @@ export function initializeDesktop(connect, selectConnected = null, options = {})
     return;
   }
   initialized = true;
+  initializeInteractions();
   connectHandler = connect;
   onSelectConnected = selectConnected;
   onDevicesChange = typeof options.onDevicesUpdated === "function" ? options.onDevicesUpdated : null;
