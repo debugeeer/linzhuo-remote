@@ -8,7 +8,7 @@ const records = new Map();
 const liveQuality = new Map();
 let toolbar, filter, groupAction, pending, notice, redrawList, showCount, saveError = "";
 let deviceList, wakeSection, wakeList, saved, savedHeading, scroller, editSaved;
-let tabs, statuses, clear, groupBox, groupStrip, expand, reset, summary;
+let filters, clear, groupBox, groupStrip, expand, reset, summary, bottom;
 let selected = { tab: "", group: "", status: "" };
 let allRows = [], index = [];
 let readOnly = false;
@@ -185,10 +185,19 @@ export function uniqueLibraryRows(rows) {
   return result;
 }
 
-// The three primary totals stay stable as the user types. Group counts
-// describe the selected category, including offline members.
+// Availability and collection are independent. "All" clears both without
+// discarding the search or group. Clicking a selected option removes it.
+export function toggleLibraryFilter(selection, value) {
+  if (value === "all") return { ...selection, tab: "", status: "" };
+  const key = value === "online" || value === "offline" ? "status" : "tab";
+  return { ...selection, [key]: selection[key] === value ? "" : value };
+}
+
+// Counts reflect the other active choice, independent of group and search.
+// Typing a query must never disclose matches among hidden devices.
 export function libraryResults(rows, { tab = "", group = "", status = "", query = "" } = {}) {
   const totals = { all: 0, fav: 0, hidden: 0 };
+  const counts = { online: 0, offline: 0, fav: 0, hidden: 0 };
   const groups = new Map();
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown = [];
@@ -200,16 +209,26 @@ export function libraryResults(rows, { tab = "", group = "", status = "", query 
       totals.all++;
       if (row?.favorite) totals.fav++;
     }
+    const availability = item.online ? "online" : "offline";
+    const matchesStatus = !status || status === availability;
+    if (matchesStatus) {
+      if (row?.hidden) counts.hidden++;
+      else if (row?.favorite) counts.fav++;
+    }
+    // Keep an explicitly selected group even when this category has no
+    // members there. Silently dropping it could show unrelated devices.
+    if (group && row?.group === group && !groups.has(group)) groups.set(group, 0);
     if (!matchesDeviceFilter(row, tab)) continue;
+    counts[availability]++;
     if (row?.group) groups.set(row.group, (groups.get(row.group) || 0) + 1);
     if (group && row?.group !== group) continue;
     if (group && (!row.hidden || row.hiddenTogether)) actionable++;
-    if (status && (status === "online") !== item.online) continue;
+    if (!matchesStatus) continue;
     if (!terms.every(word => item.search.includes(word))) continue;
     shown.push(item);
     if (item.online) online++;
   }
-  return { totals, groups, shown, online, actionable };
+  return { totals, counts: { all: totals.all, ...counts }, groups, shown, online, actionable };
 }
 
 function collectRows(list) {
@@ -222,8 +241,8 @@ function collectRows(list) {
   });
 }
 
-function setSelection(tab = "") {
-  selected = { tab, group: "", status: "" };
+function resetSelection() {
+  selected = { tab: "", group: "", status: "" };
   filter.value = "";
   setExpanded(false);
   renderResults(true);
@@ -271,13 +290,15 @@ function renderResults(userAction = false) {
     selected.group = "";
     result = libraryResults(index, { ...selected, query });
   }
-  const { totals, groups, shown, online, actionable } = result;
+  const { totals, counts, groups, shown, online, actionable } = result;
   const { tab, group, status } = selected;
-  for (const pick of tabs) {
-    pick.setAttribute("aria-pressed", String(pick.dataset.tab === tab));
-    pick.querySelector("span").textContent = totals[pick.dataset.tab || "all"];
+  for (const pick of filters) {
+    const value = pick.dataset.filter;
+    const active = value === "all" ? !tab && !status : value === tab || value === status;
+    const count = pick.querySelector("span");
+    if (pick.getAttribute("aria-pressed") !== String(active)) pick.setAttribute("aria-pressed", String(active));
+    if (count.textContent !== String(counts[value])) count.textContent = counts[value];
   }
-  for (const pick of statuses) pick.setAttribute("aria-pressed", String(pick.dataset.status === status));
   renderGroups(groups);
   const restore = tab === "hidden";
   groupAction.hidden = !actionable || tab === "fav";
@@ -293,11 +314,13 @@ function renderResults(userAction = false) {
   const filtered = Boolean(tab || group || status || query);
   showCount(online, filtered || totals.hidden > 0 || shown.length > 0);
   clear.hidden = !filter.value;
-  reset.hidden = !filtered;
-  summary.textContent = (query || group || status) ? "匹配 " + shown.length + " 台" : "在线 " + online + " · 离线 " + (shown.length - online);
+  bottom.hidden = !query && !group;
+  const summaryText = bottom.hidden ? "" : "匹配 " + shown.length + " 台";
+  if (summary.textContent !== summaryText) summary.textContent = summaryText;
   const empty = !shown.length;
   let message = "";
-  if (empty && (group || status || query)) message = "没有匹配的设备，可清除搜索或重置筛选。";
+  if (empty && (group || query)) message = "没有匹配的设备，可重置筛选。";
+  else if (empty && status) message = "没有匹配的设备。再次点击已选条件即可取消。";
   else if (empty && restore) message = "暂无隐藏设备。打开设备的「更多」即可隐藏，也可以选中分组后隐藏整组。";
   else if (empty && tab === "fav") message = "暂无收藏。打开设备的「更多」，勾选「收藏」并保存。";
   else if (empty && totals.hidden) message = "设备均已隐藏，请选择「已隐藏」查看。";
@@ -342,10 +365,12 @@ export function initLibrary(list, updateCount, edit) {
   toolbar.className = "library-tools";
   toolbar.innerHTML = `
     <div class="library-top">
-      <div class="library-tabs" role="group" aria-label="设备分类">
-        <button type="button" data-tab="">全部设备 <span></span></button>
-        <button type="button" data-tab="fav">已收藏 <span></span></button>
-        <button type="button" data-tab="hidden">已隐藏 <span></span></button>
+      <div class="library-tabs" role="group" aria-label="筛选设备，可组合在线状态和收藏或隐藏">
+        <button type="button" data-filter="all" title="清除状态和分类筛选，保留搜索与分组">全部 <span></span></button>
+        <button type="button" data-filter="online">在线 <span></span></button>
+        <button type="button" data-filter="offline">离线 <span></span></button>
+        <button type="button" data-filter="fav">已收藏 <span></span></button>
+        <button type="button" data-filter="hidden">已隐藏 <span></span></button>
       </div>
       <div class="library-search">
         <input type="search" maxlength="100" placeholder="搜索名称、备注、分组或 IP" aria-label="搜索设备">
@@ -356,23 +381,18 @@ export function initLibrary(list, updateCount, edit) {
       <div class="library-strip" id="library-strip" role="group" aria-label="设备分组"></div>
       <button type="button" class="library-expand" aria-controls="library-strip" aria-expanded="false">展开分组 ▾</button>
     </div>
-    <div class="library-bottom">
-      <div class="library-status" role="group" aria-label="连接状态">
-        <button type="button" data-status="">全部状态</button>
-        <button type="button" data-status="online">在线</button>
-        <button type="button" data-status="offline">离线</button>
-      </div>
+    <div class="library-bottom" hidden>
       <button type="button" class="library-group-action" hidden></button>
       <span class="library-count" role="status"></span>
-      <button type="button" class="library-reset" hidden>重置筛选</button>
+      <button type="button" class="library-reset">重置筛选</button>
     </div>`;
   notice = document.createElement("p");
   notice.className = "library-notice";
   notice.setAttribute("role", "status");
   list.before(toolbar, notice);
   filter = toolbar.querySelector("input");
-  tabs = toolbar.querySelectorAll("[data-tab]");
-  statuses = toolbar.querySelectorAll("[data-status]");
+  filters = toolbar.querySelectorAll("[data-filter]");
+  bottom = toolbar.querySelector(".library-bottom");
   clear = toolbar.querySelector(".library-search button");
   groupBox = toolbar.querySelector(".library-groups");
   groupStrip = toolbar.querySelector(".library-strip");
@@ -380,14 +400,13 @@ export function initLibrary(list, updateCount, edit) {
   reset = toolbar.querySelector(".library-reset");
   summary = toolbar.querySelector(".library-count");
   groupAction = toolbar.querySelector(".library-group-action");
-  for (const pick of tabs) pick.onclick = () => setSelection(pick.dataset.tab);
-  for (const pick of statuses) pick.onclick = () => {
-    selected.status = pick.dataset.status;
+  for (const pick of filters) pick.onclick = () => {
+    selected = toggleLibraryFilter(selected, pick.dataset.filter);
     renderResults(true);
   };
   expand.onclick = () => setExpanded(expand.getAttribute("aria-expanded") !== "true");
   clear.onclick = () => { filter.value = ""; filter.focus(); renderResults(true); };
-  reset.onclick = () => setSelection();
+  reset.onclick = resetSelection;
   filter.oninput = () => renderResults(true);
   groupAction.onclick = () => {
     if (!selected.group || selected.tab === "fav") return;

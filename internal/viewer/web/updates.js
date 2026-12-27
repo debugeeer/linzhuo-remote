@@ -143,8 +143,8 @@ function render() {
       sidebarHint = "已是最新";
       break;
     case "available":
-      statusText = "发现新版本 v" + state.version + "，下载并校验后可选择安装。";
-      label = failure ? "重试下载" : "下载更新";
+      statusText = "发现新版 v" + state.version + "。更新会重启邻桌，连接将短暂中断。";
+      label = failure ? "重试更新" : "下载并安装";
       pillText = "新版 v" + state.version;
       sidebarHint = "有新版本";
       break;
@@ -156,27 +156,27 @@ function render() {
       break;
     case "downloading": {
       const pct = state.totalBytes > 0 ? Math.floor(100 * state.receivedBytes / state.totalBytes) : 0;
-      statusText = "正在下载 v" + state.version + " 安装包…";
+      statusText = "正在下载 v" + state.version + "…";
       label = "正在下载…";
       pillText = `下载中 ${pct}%`;
       sidebarHint = `下载 ${pct}%`;
       break;
     }
     case "verifying":
-      statusText = "正在校验安装包签名与哈希…";
+      statusText = "正在校验安装包…";
       label = "正在校验…";
       pillText = "校验中…";
       sidebarHint = "正在校验";
       break;
     case "ready":
-      statusText = "v" + state.version + " 已校验完成。安装时邻桌会重启，随后尝试恢复局域网连接。";
-      label = failure ? "重试安装" : "更新本机并重启";
+      statusText = "v" + state.version + " 已就绪。邻桌将重启并尝试重连。";
+      label = failure ? "重试安装" : "更新并重启邻桌";
       pillText = "安装 v" + state.version;
       sidebarHint = "可安装";
       break;
     case "installing":
       statusText = installHint || "正在安装并重启邻桌…";
-      label = installHint ? "正在准备更新…" : "正在重启更新…";
+      label = installHint ? "正在准备更新…" : "正在更新…";
       pillText = "正在更新…";
       sidebarHint = "正在安装";
       break;
@@ -353,7 +353,7 @@ export function initializeUpdates(desktopKey, onOpenSettings) {
       if (ids.length === 1 && syncPeers[0]?.selectable) selected.add(ids[0]);
       reviewing = syncPeers.some(peer => peer.selectable);
       syncSummary = reviewing
-        ? "仅更新勾选的设备。设备按各自的更新通道检查版本，安装时会短暂断开。"
+        ? "仅更新所选设备，各用原更新通道。连接会短暂中断。"
         : "暂无可更新的设备。请检查设备状态和机主授权。";
     } catch (error) {
       syncSummary = "无法核对更新权限。" + error.message;

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   canStoreProfile, changeGroupVisibility, editedProfile, libraryResults, matchesDeviceFilter,
-  nextWakeHistory, parseDeviceLibrary, readDeviceProfiles, uniqueLibraryRows, wakeProfile,
+  nextWakeHistory, parseDeviceLibrary, readDeviceProfiles, toggleLibraryFilter, uniqueLibraryRows, wakeProfile,
 } from "./web/device-library.js";
 import { streamHealth } from "./web/stream-health.js";
 
@@ -100,6 +100,32 @@ test("device counts deduplicate online, saved and wake identities without exposi
   assert.equal(result.online, 1);
   assert.equal(libraryResults(rows, { query: "secret" }).shown.length, 0);
   assert.equal(libraryResults(rows, { tab: "hidden", status: "offline" }).shown[0].wake, undefined);
+});
+
+test("one device bar combines status and category, toggles off and preserves group on All", () => {
+  const rows = [
+    { online: true, profile: { group: "lab", favorite: true }, search: "work" },
+    { online: false, profile: { group: "lab", favorite: true }, search: "work" },
+    { online: true, profile: { group: "lab", hidden: true, favorite: true }, search: "secret" },
+    { online: true, profile: {}, search: "work" },
+  ];
+  const base = { group: "lab", tab: "", status: "", query: "work" };
+  const online = toggleLibraryFilter(base, "online");
+  const favorites = toggleLibraryFilter(online, "fav");
+  assert.deepEqual(libraryResults(rows, favorites).shown, [rows[0]]);
+  assert.deepEqual(toggleLibraryFilter(favorites, "fav"), online);
+  assert.deepEqual(toggleLibraryFilter(favorites, "online"), toggleLibraryFilter(base, "fav"));
+  const offline = toggleLibraryFilter(favorites, "offline");
+  assert.deepEqual(libraryResults(rows, offline).shown, [rows[1]]);
+  assert.deepEqual(libraryResults(rows, offline).counts, { all: 3, online: 1, offline: 1, fav: 1, hidden: 0 });
+  const hidden = toggleLibraryFilter(favorites, "hidden");
+  assert.deepEqual(libraryResults(rows, hidden).shown, []);
+  assert.deepEqual(libraryResults(rows, { ...hidden, query: "" }).shown, [rows[2]]);
+  assert.deepEqual(toggleLibraryFilter(hidden, "all"), base);
+  const hiddenOnly = libraryResults([rows[2]], base);
+  assert.equal(hiddenOnly.groups.get("lab"), 0);
+  assert.equal(hiddenOnly.shown.length, 0);
+  assert.deepEqual(libraryResults(rows, base).shown, rows.slice(0, 2));
 });
 
 test("group and search narrow the selected list without changing category totals or batch scope", () => {
