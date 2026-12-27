@@ -223,6 +223,7 @@ const scopeLabels = {
   custom: "自定义网段",
 };
 
+let accessControls;
 function setSettingsTab(tab) {
   let target = tab || activeSettingsTab || "general";
   if (!desktopKey && !(shareKey && relayControls && target === "relay")) target = "input";
@@ -235,6 +236,7 @@ function setSettingsTab(tab) {
     pane.hidden = pane.dataset.settingsPane !== target;
   }
   relayControls?.setVisible(!settingsBackdrop.hidden && target === "relay");
+  if (!settingsBackdrop.hidden) accessControls?.load(target);
 }
 
 function renderKeymapControls() {
@@ -503,9 +505,9 @@ function updateButtons() {
   const requesting = Boolean(connectionRequest);
   for (const button of deviceList.querySelectorAll("button.device-card")) {
     const isConnected = connectedDeviceIds.has(button.dataset.device);
-    button.disabled = requesting && !isConnected;
+    if (button.disabled !== (requesting && !isConnected)) button.disabled = requesting && !isConnected;
     const badge = button.querySelector(".device-connect");
-    if (badge) {
+    if (badge && badge.textContent !== (isConnected ? "切换" : "连接")) {
       badge.textContent = isConnected ? "切换" : "连接";
     }
   }
@@ -531,8 +533,11 @@ export function setViewerActive(active, deviceIds = []) {
   updateButtons();
 }
 
+let showingRuntimeProgress = false;
 function updateDevices(next, forceRender = false) {
   const library = !nearbyOnly && Boolean(desktopKey || shareKey);
+  const progressChanged = showingRuntimeProgress !== Boolean(status.runtimeProgress);
+  showingRuntimeProgress = Boolean(status.runtimeProgress);
   if (library) {
     initLibrary(deviceList, showNearbyCount);
     rememberSeen(next);
@@ -541,21 +546,28 @@ function updateDevices(next, forceRender = false) {
     ...device,
     displayName: displayDeviceName(device),
   }));
-  const unchanged = !forceRender && labeled.length === devices.length && labeled.every((device, index) =>
-    device.id === devices[index].id && device.name === devices[index].name
-    && device.displayName === devices[index].displayName
-    && device.address === devices[index].address && (device.mac || "") === (devices[index].mac || "")
-    && (device.link || "") === (devices[index].link || "")
-    && ["os","appVersion","proxyPort","paired"].every(key => device[key] === devices[index][key])
-  );
+  const same = (device, old) => old && device.id === old.id && device.name === old.name &&
+    device.displayName === old.displayName && device.address === old.address &&
+    (device.mac || "") === (old.mac || "") && (device.link || "") === (old.link || "") &&
+    ["os", "appVersion", "proxyPort", "paired"].every(key => device[key] === old[key]);
+  const unchanged = !forceRender && labeled.length === devices.length &&
+    labeled.every((device, index) => same(device, devices[index]));
   if (unchanged) {
+    if (library && progressChanged) applyLibraryFilter();
     onDevicesChange?.(devices);
     return;
   }
 
+  const reuse = library && !forceRender;
+  const prior = reuse ? new Map(devices.map(d => [d.id, d])) : null;
+  const mounted = reuse ? new Map(Array.from(deviceList.children, el => [el.dataset.peerKey, el])) : null;
   devices = labeled;
-  const cards = new DocumentFragment();
+  const cards = [];
   for (const device of devices) {
+    if (reuse && same(device, prior.get(device.id)) && mounted.has(device.id)) {
+      cards.push(mounted.get(device.id));
+      continue;
+    }
     const item = document.createElement("li");
     item.className = "device-item";
 
@@ -606,10 +618,10 @@ function updateDevices(next, forceRender = false) {
       redraw: () => { updateDevices(devices, true); updateButtons(); },
       exit: relayControls ? () => { setSettingsOpen(true,"relay"); relayControls.selectDevice(device); } : null,
     });
-    cards.append(item);
+    cards.push(item);
   }
-  deviceList.replaceChildren(cards);
-  if (library) arrange(deviceList, devices, status.wake, () => { updateDevices(devices,true); updateButtons(); });
+  if (library) arrange(deviceList, devices, cards, () => { updateDevices(devices,true); updateButtons(); });
+  else deviceList.replaceChildren(...cards);
   onDevicesChange?.(devices);
 }
 
@@ -652,7 +664,7 @@ function renderIncoming(request) {
 
 function showNearbyCount(count, filtered = false) {
   if (deviceCount) {
-    deviceCount.textContent = String(count);
+    deviceCount.textContent = desktopKey || shareKey ? count + " 在线" : String(count);
     deviceCount.hidden = count === 0;
   }
   deviceList.hidden = !count;
@@ -1095,7 +1107,6 @@ function render() {
     navHostDot.hidden = !hostNeedsAttention;
   }
   updateWake(status);
-  applyLibraryFilter();
   updateTargetShare(status, desktopKey);
 }
 
@@ -1139,10 +1150,13 @@ function updateStatus(result) {
   if (!nearbyOnly && (desktopKey || shareKey)) {
     showMessage(relayNotice, result.relayNotice ? "网络出口 · " + result.relayNotice : "");
   }
+  if (!nearbyOnly && !accessControls && (desktopKey || shareKey) && status.platform) {
+    accessControls = mountAccess(hostRequest, status.platform);
+    if (!settingsBackdrop.hidden) accessControls?.load(activeSettingsTab);
+  }
   if (!nearbyOnly && (desktopKey || shareKey) && result.relayAvailable === true) {
     if (!relayControls) {
       relayControls = createRelayControls(hostRequest);
-      mountAccess(hostRequest, status.platform);
       relayTab.hidden = false;
       if (!desktopKey) {
         const title = "键鼠与网络设置";
@@ -1348,7 +1362,10 @@ export async function connectDiscoveredDevice(device, entry, attempt) {
     const result = await hostRequest("request", { id: device.id }, attempt.signal);
     clearTimeout(timer);
     if (attempt.signal.aborted) return "stop";
-    if (typeof result?.invite !== "string" || pairingFingerprint(result.invite) !== entry.fingerprint) {
+    // A Windows service may delegate to an approved temporary desktop.
+    // Its certificate changes, but Go has pinned the original service.
+    if (typeof result?.invite !== "string" || !pairingFingerprint(result.invite) ||
+        (result.sourceFingerprint || pairingFingerprint(result.invite)) !== entry.fingerprint) {
       throw new Error("设备身份已变化，请核实后重新连接。");
     }
     await connectHandler(result.invite, {

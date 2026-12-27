@@ -30,6 +30,13 @@ func RetryableDiscoveryError(err error) bool {
 }
 
 func (d *Desktop) RequestConnection(ctx context.Context, id string) (string, error) {
+	invite, _, err := d.RequestConnectionWithIdentity(ctx, id)
+	return invite, err
+}
+
+// RequestConnectionWithIdentity retains the pinned discovery identity when a
+// service delegates this one connection to a separately certified desktop.
+func (d *Desktop) RequestConnectionWithIdentity(ctx context.Context, id string) (string, string, error) {
 	d.mu.Lock()
 	run := d.run
 	parentCtx := d.ctx
@@ -40,7 +47,7 @@ func (d *Desktop) RequestConnection(ctx context.Context, id string) (string, err
 
 	devices := d.discoveredDevices()
 	if len(devices) == 0 {
-		return "", temporaryDiscoveryError("自动发现当前不可用，请使用配对链接")
+		return "", "", temporaryDiscoveryError("自动发现当前不可用，请使用配对链接")
 	}
 	for _, device := range devices {
 		if device.ID != id {
@@ -66,16 +73,19 @@ func (d *Desktop) RequestConnection(ctx context.Context, id string) (string, err
 		} else {
 			log.Printf("[viewer] 已获得 %s (%s) 连接授权", device.Name, device.Address)
 		}
-		return invite, reqErr
+		return invite, hex.EncodeToString(peer.Fingerprint[:]), reqErr
 	}
 	log.Printf("[viewer] 找不到待连接设备 id=%s（当前已发现 %d 台设备）", id, len(devices))
-	return "", temporaryDiscoveryError("找不到该设备，请确认对方仍在同一局域网内开启应用")
+	return "", "", temporaryDiscoveryError("找不到该设备，请确认对方仍在同一局域网内开启应用")
 }
 
 func (d *Desktop) requestNearby(ctx context.Context, peer pairing.Invite, name string) (string, error) {
 	invite, err := requestConnection(ctx, peer, name)
 	var status *requestStatusError
-	if !errors.As(err, &status) || !status.canFallbackToOwnerInvite() {
+	if errors.As(err, &status) && status.requireLANApproval && status.interactive {
+		return postConnectionRequest(ctx, peer, name, true)
+	}
+	if status == nil || !status.canFallbackToOwnerInvite() {
 		return invite, err
 	}
 	if saved, ok := d.savedOwnerInvite(peer.Fingerprint, peer.Address); ok {
@@ -114,10 +124,11 @@ func (d *Desktop) savedOwnerInvite(fingerprint [32]byte, address netip.AddrPort)
 }
 
 type requestStatusError struct {
-	status        int
-	message       string
-	requireInvite bool
-	interactive   bool
+	status             int
+	message            string
+	requireLANApproval bool
+	requireInvite      bool
+	interactive        bool
 }
 
 func (e *requestStatusError) Error() string {
@@ -125,7 +136,7 @@ func (e *requestStatusError) Error() string {
 }
 
 func (e *requestStatusError) canFallbackToOwnerInvite() bool {
-	return e.requireInvite || e.status == http.StatusNotFound
+	return !e.requireLANApproval && (e.requireInvite || e.status == http.StatusNotFound)
 }
 
 func requestConnection(ctx context.Context, peer pairing.Invite, name string) (string, error) {
@@ -139,11 +150,16 @@ func postConnectionRequest(ctx context.Context, peer pairing.Invite, name string
 	if err != nil {
 		return "", err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+peer.Address.String()+"/request", bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+peer.Authority()+"/request", bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	if peer.Token != "" {
+		// Only an explicitly supplied owner link has a token here. The
+		// connection is pinned to its certificate and redirects are disabled.
+		request.Header.Set("Authorization", "Bearer "+peer.Token)
+	}
 	if interactive {
 		request.Header.Set(interactiveHeader, "1")
 	}
@@ -205,6 +221,15 @@ func postConnectionRequest(ctx context.Context, peer pairing.Invite, name string
 	case http.StatusForbidden:
 		var payload struct {
 			Error string `json:"error"`
+		}
+		if response.Header.Get(lanApprovalHeader) == "required" {
+			if json.Unmarshal(rawBody, &payload) != nil || payload.Error == "" {
+				payload.Error = "对方未确认本次局域网连接"
+			}
+			return "", &requestStatusError{
+				status: response.StatusCode, message: payload.Error, requireLANApproval: true,
+				interactive: response.Header.Get(interactiveHeader) == "1",
+			}
 		}
 		if json.Unmarshal(rawBody, &payload) == nil && strings.Contains(payload.Error, "配对链接") {
 			return "", &requestStatusError{

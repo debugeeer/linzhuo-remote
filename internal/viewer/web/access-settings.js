@@ -6,16 +6,25 @@ export function mountAccess(request, platform) {
   const linux = platform === "linux";
   const parent = document.querySelector(linux ? "#relay-settings" : '[data-settings-pane="host"]');
   if (!parent) return;
-  const pane = document.createElement("details");
+  const pane = document.createElement("section");
   pane.className = "settings-block access-controls";
   pane.innerHTML = `
-    <summary>被控权限与代理端口公布</summary>
+    <div class="settings-block-head">
+      <h3>被控权限</h3>
+      <button type="button" data-refresh class="btn-subtle btn-sm">重新读取</button>
+    </div>
     <p class="section-desc" data-source></p>
     <fieldset disabled>
+      <div data-lan hidden>
+        <label><input name="allowLAN" type="checkbox" aria-describedby="lan-approval-hint">允许局域网设备免确认控制</label>
+        <p id="lan-approval-hint" class="section-desc" aria-live="polite"></p>
+      </div>
+      <details>
+      <summary>其他接入规则、操作权限与代理端口</summary>
       <label>附近设备接入方式
         <select name="mode">
           <option value="lan">沿用平台默认</option>
-        <option value="known">仅已记住的设备免确认</option>
+          <option value="known">仅已记住的设备免确认</option>
           <option value="strict">每次确认或使用配对链接</option>
         </select>
       </label>
@@ -43,12 +52,14 @@ export function mountAccess(request, platform) {
           <select name="proxyNetwork"></select>
         </label>
         <p class="section-desc">只在所选局域网公布已有的 HTTP 或混合代理端口。换网后暂停公布，回到原网络后恢复。不会开启代理服务。</p>
-      <button type="button" class="btn-primary btn-sm" data-save>保存权限</button>
       <div data-trusted></div>
+      </details>
+      <button type="button" class="btn-primary btn-sm" data-save>保存权限</button>
     </fieldset>
-    <p role="status" data-message></p>
-    <button type="button" data-refresh class="btn-subtle btn-sm">重新读取</button>`;
-  parent.append(pane);
+    <p role="status" data-message></p>`;
+  const networkCard = parent.querySelector("#host-network-card");
+  if (networkCard) networkCard.after(pane);
+  else parent.append(pane);
   const find = selector => pane.querySelector(selector);
   const field = name => find('[name="'+name+'"]');
   const flags = ["denyLogs","denyUpdates","denyFiles"];
@@ -58,13 +69,24 @@ export function mountAccess(request, platform) {
   let report, busy = false;
   const hint = () => {
     const mode = field("mode").value;
-    find("[data-reason]").textContent = mode === "strict"
+    const force = report.canRequireLANApproval && !field("allowLAN").checked;
+    find("#lan-approval-hint").textContent = force
+      ? "每次局域网连接都需在本机确认，已记住的设备和配对链接也一样。无人确认时无法连接。" + (report.service ? "请保持普通桌面已登录并解锁。" : "")
+      : mode !== "lan" || linux
+        ? "仍按下方接入规则和系统限制执行。取消勾选后，局域网每次连接都要确认。"
+        : "同一有线或 Wi-Fi 局域网内的设备可以直接控制本机。仅建议在可信网络中开启。";
+    find("[data-reason]").textContent = force
+      ? "此规则仍适用于组网等其他连接。局域网连接始终需要本机确认。" +
+        (mode === "known" && report.service ? "无人值守服务还需要机主配对链接。" : "")
+      : mode === "strict"
       ? "忽略已记住的设备。有效配对链接仍可直接接入。" + (report?.service ? "临时确认需要机主已登录并解锁。" : "")
       : mode === "known" && report?.service ? "无人值守仅允许使用机主配对链接。"
       : mode === "known" || linux ? "未记住的设备需要机主确认，可在确认时选择记住。"
       : "允许范围内的同一物理局域网设备可免确认连接，仅适合可信网络。";
   };
   field("mode").onchange = hint;
+  field("allowLAN").onchange = hint;
+  find("fieldset").addEventListener("change", () => { feedback.textContent = "修改后请保存权限。"; });
     const showNetwork = () => {
       find("[data-network]").hidden = !field("proxyPort").value;
     };
@@ -91,6 +113,9 @@ export function mountAccess(request, platform) {
       find("[data-source]").textContent = (report.service ? "当前管理无人值守服务。" : "当前管理普通桌面。") +
         "请在空闲时修改权限。";
       field("mode").value = report.mode;
+      find("[data-lan]").hidden = report.canRequireLANApproval !== true;
+      field("allowLAN").checked = !report.requireLANApproval;
+      if (!report.canRequireLANApproval || report.invalid) find("details").open = true;
       find("[data-curtain]").hidden = report.canCurtain !== true;
       const curtain = field("curtainFor");
       curtain.replaceChildren(new Option("不允许（默认）", ""), new Option("持有本机机主配对链接的主控", "owner"));
@@ -119,7 +144,7 @@ export function mountAccess(request, platform) {
         list.append(btn);
       }
         feedback.textContent = report.invalid ? "原设置不可读，已限制访问，请重新保存。" :
-          payload ? (payload.revoke ? "已撤销记住的授权。配对链接和局域网免确认规则仍有效。" : "已保存权限设置。") : "";
+          payload ? (payload.revoke ? "已撤销记住的授权。其他接入规则保持不变。" : "已保存权限设置。") : "";
       find("fieldset").disabled = false;
     } catch (error) {
       feedback.textContent = error.message || "无法读取权限。请稍后重试。";
@@ -127,7 +152,6 @@ export function mountAccess(request, platform) {
       busy = false;
     }
   }
-  pane.ontoggle = () => { if (pane.open) void sync(null); };
   find("[data-refresh]").onclick = () => sync(null);
   find("[data-save]").onclick = () => {
     const port = field("proxyPort");
@@ -145,10 +169,11 @@ export function mountAccess(request, platform) {
         }
       }
     for (const name of flags) change[name] = field(name).checked;
+    if (report.canRequireLANApproval) change.requireLANApproval = !field("allowLAN").checked;
     if (report.canCurtain === true) change.curtainFor = field("curtainFor").value;
     if (report.canLock === true) change.lockOnDisconnect = field("lockOnDisconnect").checked;
     void sync(change);
   };
-  mounted = pane;
-  return pane;
+  mounted = { load(tab) { if (tab === (linux ? "relay" : "host")) void sync(null); } };
+  return mounted;
 }

@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { changeGroupVisibility, matchesDeviceFilter, readDeviceProfiles, wakeProfile } from "./web/device-library.js";
+import {
+  canStoreProfile, changeGroupVisibility, libraryResults, matchesDeviceFilter,
+  nextWakeHistory, parseDeviceLibrary, readDeviceProfiles, uniqueLibraryRows, wakeProfile,
+} from "./web/device-library.js";
 import { streamHealth } from "./web/stream-health.js";
 
 test("device profile cache ignores broken rows and never restores authority", () => {
@@ -65,14 +68,86 @@ test("wake records prefer a fingerprint over a reused hardware address", () => {
   assert.equal(wakeProfile(records, "c".repeat(64), mac), undefined);
 });
 
-test("cached records and group sizes are bounded", () => {
-  const rows = Array.from({ length: 140 }, (_, i) => ({
-    id: i.toString(16).padStart(64, "0"), group: "a".repeat(50), last: 200,
+test("device counts deduplicate online, saved and wake identities without exposing hidden devices", () => {
+  const rows = uniqueLibraryRows([
+    { id: "a", mac: "1", online: true, profile: { favorite: true }, search: "main" },
+    { id: "a", wake: true, mac: "2", online: false, search: "stale" },
+    { id: "b", wake: true, mac: "3", online: false, profile: { hidden: true }, search: "secret" },
+    { id: "b", online: false, profile: { hidden: true, favorite: true, group: "only-hidden" }, search: "secret" },
+    { id: "c", wake: true, online: false, profile: { group: "lab" }, search: "wake" },
+    { id: "c", online: false, profile: { group: "lab" }, search: "saved" },
+    { id: "", mac: "1", wake: true, online: false, search: "old" },
+  ]);
+  assert.deepEqual(rows.map(item => item.search), ["main", "secret", "wake"]);
+  const result = libraryResults(rows);
+  assert.deepEqual(result.totals, { all: 2, fav: 1, hidden: 1 });
+  assert.deepEqual([...result.groups], [["lab", 1]]);
+  assert.equal(result.online, 1);
+  assert.equal(libraryResults(rows, { query: "secret" }).shown.length, 0);
+  assert.equal(libraryResults(rows, { tab: "hidden", status: "offline" }).shown[0].wake, undefined);
+});
+
+test("group and search narrow the selected list without changing category totals or batch scope", () => {
+  const rows = Array.from({ length: 180 }, (_, i) => ({
+    id: String(i), online: i % 2 === 0, search: "office pc " + i,
+    profile: { favorite: i < 6, group: "room" + Math.floor(i / 3) },
+  }));
+  const found = libraryResults(rows, { tab: "fav", group: "room1", status: "offline", query: "PC  5 office" });
+  assert.deepEqual(found.shown.map(item => item.id), ["5"]);
+  assert.deepEqual(found.totals, { all: 180, fav: 6, hidden: 0 });
+  assert.equal(found.online, 0);
+  assert.equal(found.actionable, 3);
+  assert.equal(found.groups.size, 2);
+  assert.equal(libraryResults(rows).groups.size, 60);
+  rows[3].profile.hidden = rows[4].profile.hidden = true;
+  rows[3].profile.hiddenTogether = true;
+  const restored = libraryResults(rows, { tab: "hidden", group: "room1" });
+  assert.equal(restored.groups.get("room1"), 2);
+  assert.equal(restored.actionable, 1);
+});
+
+test("the 512-device limit never discards existing hidden entries or prevents editing them", () => {
+  const rows = Array.from({ length: 513 }, (_, i) => ({
+    id: i.toString(16).padStart(64, "0"), group: "a".repeat(50), last: 200, hidden: i >= 128,
   }));
   const saved = readDeviceProfiles(JSON.stringify(rows), 100);
-  assert.equal(saved.length, 128);
+  assert.equal(saved.length, 513);
   assert.equal(saved[0].group.length, 18);
   assert.equal(saved[0].last, 0);
+  assert.equal(saved[128].hidden, true);
+  assert.equal(saved[512].hidden, true);
+  const profiles = new Map(saved.slice(0, 511).map(d => [d.id, d]));
+  assert.equal(canStoreProfile(profiles, saved[511].id), true);
+  profiles.set(saved[511].id, saved[511]);
+  assert.equal(canStoreProfile(profiles, saved[512].id), false);
+  assert.equal(canStoreProfile(profiles, saved[511].id), true);
+});
+
+test("unreadable or oversized archives are read-only, including UTF-8 byte overflow", () => {
+  assert.equal(parseDeviceLibrary(null).readOnly, false);
+  assert.equal(parseDeviceLibrary("[]").readOnly, false);
+  for (const bad of ["{", "null", "{}", JSON.stringify(["中".repeat(180000)])]) {
+    assert.equal(parseDeviceLibrary(bad).readOnly, true);
+  }
+});
+
+test("wake history skips redundant writes after discovery exceeds its capacity", () => {
+  const row = n => ({ id: String(n), name: "device " + n, mac: "02:00:00:00:00:" + n.toString(16).padStart(2, "0") });
+  const peers = Array.from({ length: 100 }, (_, i) => row(i));
+  const first = nextWakeHistory(new Map(), new Set(), peers, 1000);
+  assert.equal(first.history.size, 24);
+  assert.equal(first.online.size, 100);
+  assert.equal(first.changed, true);
+  const again = nextWakeHistory(first.history, first.online, [...peers].reverse(), 2000);
+  assert.equal(again.changed, false);
+  const refreshed = nextWakeHistory(again.history, again.online, peers, 31000);
+  assert.equal(refreshed.changed, true);
+  const extra = row(101);
+  const added = nextWakeHistory(refreshed.history, refreshed.online, [extra, ...peers], 32000);
+  assert.equal(added.changed, true);
+  assert.equal(added.history.size, 24);
+  assert.equal(added.history.get(extra.mac).lastSeen, 32000);
+  assert.equal(nextWakeHistory(added.history, added.online, [extra, ...peers], 33000).changed, false);
 });
 
 test("stream health skips stale samples, negative deltas and no-packet decoder hints", () => {

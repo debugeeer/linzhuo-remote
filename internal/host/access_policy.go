@@ -28,23 +28,26 @@ type AccessPolicy struct {
 }
 type AccessReport struct {
 	AccessPolicy
-	Service          bool               `json:"service"`
-	Trusted          []string           `json:"trusted,omitempty"`
-	Networks         []string           `json:"networks,omitempty"`
-	Available        []netrelay.Network `json:"available,omitempty"`
-	Invalid          bool               `json:"invalid,omitempty"`
-	CanCurtain       bool               `json:"canCurtain,omitempty"`
-	CurtainFor       string             `json:"curtainFor,omitempty"`
-	CanLock          bool               `json:"canLock,omitempty"`
-	LockOnDisconnect bool               `json:"lockOnDisconnect,omitempty"`
+	Service               bool               `json:"service"`
+	Trusted               []string           `json:"trusted,omitempty"`
+	Networks              []string           `json:"networks,omitempty"`
+	Available             []netrelay.Network `json:"available,omitempty"`
+	Invalid               bool               `json:"invalid,omitempty"`
+	CanRequireLANApproval bool               `json:"canRequireLANApproval,omitempty"`
+	RequireLANApproval    bool               `json:"requireLANApproval,omitempty"`
+	CanCurtain            bool               `json:"canCurtain,omitempty"`
+	CurtainFor            string             `json:"curtainFor,omitempty"`
+	CanLock               bool               `json:"canLock,omitempty"`
+	LockOnDisconnect      bool               `json:"lockOnDisconnect,omitempty"`
 }
 type AccessChange struct {
 	AccessPolicy
-	Service          bool    `json:"service"`
-	Revoke           string  `json:"revoke,omitempty"`
-	ProxyNetwork     string  `json:"proxyNetwork,omitempty"`
-	CurtainFor       *string `json:"curtainFor,omitempty"`
-	LockOnDisconnect *bool   `json:"lockOnDisconnect,omitempty"`
+	Service            bool    `json:"service"`
+	Revoke             string  `json:"revoke,omitempty"`
+	ProxyNetwork       string  `json:"proxyNetwork,omitempty"`
+	RequireLANApproval *bool   `json:"requireLANApproval,omitempty"`
+	CurtainFor         *string `json:"curtainFor,omitempty"`
+	LockOnDisconnect   *bool   `json:"lockOnDisconnect,omitempty"`
 }
 type policyStore struct {
 	mu       sync.RWMutex
@@ -70,7 +73,7 @@ func accessFields(data []byte, disk bool) error {
 			return errInvalidAccess
 		}
 		switch key {
-		case "mode", "service", "denyLogs", "denyUpdates", "denyFiles", "proxyPort", "lockOnDisconnect", "curtainFor":
+		case "mode", "service", "denyLogs", "denyUpdates", "denyFiles", "proxyPort", "lockOnDisconnect", "curtainFor", "requireLANApproval":
 		case "networks":
 			if !disk {
 				return errInvalidAccess
@@ -161,7 +164,7 @@ func newPolicyStore(service bool) *policyStore {
 			}
 		}
 	}
-	p.report = AccessReport{Invalid: true, Service: service, AccessPolicy: AccessPolicy{Mode: "strict", DenyLogs: true, DenyUpdates: true, DenyFiles: true}}
+	p.report = AccessReport{Invalid: true, RequireLANApproval: true, Service: service, AccessPolicy: AccessPolicy{Mode: "strict", DenyLogs: true, DenyUpdates: true, DenyFiles: true}}
 	return p
 }
 func (p *policyStore) read() AccessReport {
@@ -218,7 +221,7 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 			return AccessReport{}, errors.New("被控服务已切换，请重新读取权限")
 		}
 		if change.Revoke != "" {
-			if change.AccessPolicy != (AccessPolicy{}) || change.ProxyNetwork != "" || change.LockOnDisconnect != nil || change.CurtainFor != nil {
+			if change.AccessPolicy != (AccessPolicy{}) || change.ProxyNetwork != "" || change.LockOnDisconnect != nil || change.CurtainFor != nil || change.RequireLANApproval != nil {
 				return AccessReport{}, errInvalidAccess
 			}
 			if remembered == "" || !validDeviceFingerprint(change.Revoke) || !remembered.contains(change.Revoke) {
@@ -238,8 +241,12 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 			if !change.valid() || (change.ProxyPort == 0 && change.ProxyNetwork != "") {
 				return AccessReport{}, errInvalidAccess
 			}
-			// Older clients omit this setting. Preserve the owner's choice.
+			// Preserve local choices omitted by older clients.
 			next := AccessReport{AccessPolicy: change.AccessPolicy, Service: change.Service, LockOnDisconnect: p.report.LockOnDisconnect, CurtainFor: p.report.CurtainFor}
+			next.RequireLANApproval = p.report.RequireLANApproval
+			if change.RequireLANApproval != nil {
+				next.RequireLANApproval = *change.RequireLANApproval
+			}
 			if change.CurtainFor != nil {
 				target := *change.CurtainFor
 				if !validCurtainTarget(target) || target != "" && (!curtainSupported() || target != "owner" && !remembered.contains(target)) {
@@ -268,6 +275,7 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 	}
 	result := p.report
 	result.Networks = slices.Clone(result.Networks)
+	result.CanRequireLANApproval = true
 	result.CanLock = canLockOnDisconnect()
 	result.CanCurtain = curtainSupported() || result.CurtainFor != ""
 	result.Available = networks

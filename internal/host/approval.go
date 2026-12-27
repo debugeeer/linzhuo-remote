@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	lanApprovalHeader  = "X-Linzhuo-LAN-Approval"
 	interactiveHeader  = "X-Linzhuo-Interactive"
 	interactiveDesktop = "desktop"
 	approvalWait       = 22 * time.Second
@@ -52,6 +53,7 @@ type approvalGrant struct {
 	token                 string
 	source                netip.Addr
 	expires               time.Time
+	approved              bool // issued only after explicit consent at the desktop
 	rememberedFingerprint string
 }
 
@@ -112,6 +114,7 @@ func (h *host) approve(id string, allow, remember bool) error {
 		if result.token, err = h.issueGrant(id, pending.source); err != nil {
 			return err
 		}
+		h.grant.approved = true
 		if remember {
 			if err := h.options.remembered.add(pending.fingerprint); err != nil {
 				h.grant = nil
@@ -125,11 +128,9 @@ func (h *host) approve(id string, allow, remember bool) error {
 	return nil
 }
 
-func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
-	source, ok := localRequester(w, r)
-	if !ok {
-		return
-	}
+// Determine the physical route from the socket, never from forwarded headers.
+// Use the same check at both ticket issuance and consumption.
+func (h *host) approvalRoute(r *http.Request, source netip.Addr) (netip.AddrPort, bool) {
 	local := requestLocalAddress(r)
 	if !local.IsValid() {
 		local = h.invite.Address
@@ -138,7 +139,17 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 	if directLANCheck == nil {
 		directLANCheck = netinfo.IsDirectLANPeer
 	}
-	directLAN := directLANCheck(local.Addr(), source)
+	return local, directLANCheck(local.Addr(), source)
+}
+
+func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
+	source, ok := localRequester(w, r)
+	if !ok {
+		return
+	}
+	local, directLAN := h.approvalRoute(r, source)
+	policy := h.options.policy.read()
+	forceLAN := directLAN && policy.RequireLANApproval
 	// A local proxy is not the remote controller. Never treat forwarding
 	// headers as proof of LAN membership or use their contents as an address.
 	if h.options.serviceMode && (local.Addr().IsLoopback() || source.IsLoopback() ||
@@ -146,23 +157,25 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 		r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "") {
 		directLAN = false
 	}
-	if h.options.requireInvite && !(h.options.serviceMode && directLAN) {
-		if h.options.serviceMode && h.logger != nil {
+	// A host that already required the owner link must still verify it
+	// before offering local confirmation.
+	ownerRequired := h.options.requireInvite && !(h.options.serviceMode && directLAN)
+	ownerRequired = ownerRequired || h.options.serviceMode && policy.Mode == "known"
+	if ownerRequired && !(forceLAN && directLAN && tokenEqual(bearer(r), h.invite.Token)) {
+		if h.options.serviceMode && !directLAN && h.logger != nil {
 			h.logger.Printf("[host] /request mode=owner-link local=%s peer=%s 未识别为物理局域网直连", local.Addr(), source)
 		}
 		signaling.Error(w, http.StatusForbidden, "此设备需要机主提供的配对链接")
 		return
 	}
-	policy := h.options.policy.read()
-	if h.options.serviceMode && policy.Mode != "lan" {
-		if policy.Mode == "known" {
-			signaling.Error(w, http.StatusForbidden, "此设备需要机主提供的配对链接")
-			return
-		}
+	if forceLAN {
+		w.Header().Set(lanApprovalHeader, "required")
+	}
+	if h.options.serviceMode && (policy.Mode != "lan" || forceLAN) {
 		h.requestInteractive(w, r, local, source)
 		return
 	}
-	needsConfirm := h.options.confirmRequests || !directLAN || policy.Mode != "lan"
+	needsConfirm := forceLAN || h.options.confirmRequests || !directLAN || policy.Mode != "lan"
 	peerLink := ""
 	if !directLAN {
 		peerLink = string(netinfo.PeerLink(local.Addr(), source))
@@ -180,7 +193,7 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 	requestID := rand.Text()
 
 	h.mu.Lock()
-	if h.options.policy.read().Mode != policy.Mode {
+	if current := h.options.policy.read(); current.Mode != policy.Mode || current.RequireLANApproval != policy.RequireLANApproval {
 		h.mu.Unlock()
 		signaling.Error(w, http.StatusConflict, "被控权限已更新，请重试")
 		return
@@ -207,12 +220,12 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 			signaling.Error(w, http.StatusConflict, "对方设备正在处理另一项连接")
 			return
 		}
-		if h.options.remembered != "" && policy.Mode != "strict" {
+		if !forceLAN && h.options.remembered != "" && policy.Mode != "strict" {
 			fingerprint = requestDeviceFingerprint(r)
 		}
 	}
 	mode := "direct-lan"
-	if needsConfirm && !h.options.remembered.contains(fingerprint) {
+	if needsConfirm && (forceLAN || !h.options.remembered.contains(fingerprint)) {
 		mode = "confirmed"
 		pending := &pendingApproval{
 			info: ApprovalRequest{

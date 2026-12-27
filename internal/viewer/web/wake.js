@@ -1,12 +1,12 @@
 import { displayDeviceName, normalizeMac, onAliasesChange } from "./aliases.js";
-import { applyLibraryFilter, wakeVisibilityButton } from "./device-library.js";
+import { applyLibraryFilter, nextWakeHistory, wakeVisibilityButton } from "./device-library.js";
 
 const STORAGE_KEY = "linzhuo.knownDevices.v1";
 const section = document.querySelector("#offline-section");
 const list = document.querySelector("#offline-list");
 const feedback = document.querySelector("#wake-feedback");
 
-const remembered = new Map();
+let remembered = new Map();
 let sendWake = null;
 let editAlias = null;
 let wakeEnabled = false;
@@ -75,8 +75,10 @@ function renderOffline(offline) {
     { ...device, displayName: displayDeviceName({ mac, name: device.name }) },
   ]);
   const nextKey = JSON.stringify(labeled);
+  const wasHidden = section.hidden;
   section.hidden = !wakeEnabled || labeled.length === 0;
   if (nextKey === renderedKey) {
+    if (section.hidden !== wasHidden) applyLibraryFilter();
     return;
   }
   renderedKey = nextKey;
@@ -86,7 +88,7 @@ function renderOffline(offline) {
     item.className = "offline-card";
     item.dataset.mac = mac;
     item.dataset.peerKey = device.id || "";
-    item.dataset.search = device.name;
+    item.dataset.search = [device.name, device.displayName, device.address].join(" ");
 
     const icon = document.createElement("span");
     icon.className = "computer-icon";
@@ -148,29 +150,9 @@ let lastOnline = new Set();
 
 export function updateWake(status) {
   wakeEnabled = status.wake === true;
-  const online = new Set();
-  let changed = false;
-  for (const device of status.devices) {
-    const mac = macAddress(typeof device.mac === "string" ? device.mac : "");
-    if (mac) {
-      online.add(mac);
-      const prev = remembered.get(mac);
-      const nextAddress = device.address || "";
-      if (!prev || prev.id !== device.id || prev.name !== device.name || prev.address !== nextAddress || Date.now() - (prev.lastSeen || 0) >= 30000) {
-        changed = true;
-      }
-      remembered.delete(mac);
-      remembered.set(mac, { name: device.name, address: nextAddress, id:device.id,
-        lastSeen: changed ? Date.now() : prev.lastSeen });
-    }
-  }
-  while (remembered.size > 24) {
-    remembered.delete(remembered.keys().next().value);
-    changed = true;
-  }
-  if (changed) {
-    saveRemembered();
-  }
+  const { history, online, changed } = nextWakeHistory(remembered, lastOnline, status.devices);
+  remembered = history;
+  if (changed) saveRemembered();
   lastOnline = online;
   const offline = [...remembered].filter(([mac]) => !online.has(mac)).reverse();
   renderOffline(offline);

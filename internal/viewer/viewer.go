@@ -50,6 +50,8 @@ func localServer(port uint16, desktop *desktopEndpoints) (*http.Server, *net.TCP
 		return nil, nil, "", err
 	}
 	routes := http.NewServeMux()
+	approvals := newLANApprovals(desktop)
+	routes.HandleFunc("POST /api/pairing/lan-approval", approvals.request)
 	routes.HandleFunc("POST /api/connect", func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Invite       string `json:"invite"`
@@ -74,7 +76,7 @@ func localServer(port uint16, desktop *desktopEndpoints) (*http.Server, *net.TCP
 			}
 			headers["X-Linzhuo-Cursor"] = "local"
 		}
-		forwardWithHeaders(w, r, request.Invite, "/connect", request.Offer, headers)
+		forwardWithHeaders(w, r, request.Invite, "/connect", request.Offer, headers, approvals)
 	})
 	routes.HandleFunc("POST /api/disconnect", func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
@@ -179,10 +181,10 @@ func serveLocal(ctx context.Context, server *http.Server, listener net.Listener)
 }
 
 func forward(w http.ResponseWriter, r *http.Request, rawInvite string, path string, value any) {
-	forwardWithHeaders(w, r, rawInvite, path, value, nil)
+	forwardWithHeaders(w, r, rawInvite, path, value, nil, nil)
 }
 
-func forwardWithHeaders(w http.ResponseWriter, r *http.Request, rawInvite string, path string, value any, extraHeaders map[string]string) {
+func forwardWithHeaders(w http.ResponseWriter, r *http.Request, rawInvite string, path string, value any, extraHeaders map[string]string, approvals *lanApprovals) {
 	invite, err := pairing.Parse(rawInvite)
 	if err != nil {
 		signaling.Error(w, http.StatusBadRequest, err.Error())
@@ -207,9 +209,16 @@ func forwardWithHeaders(w http.ResponseWriter, r *http.Request, rawInvite string
 	// Trace the outbound connection so a TLS timeout is distinguishable from
 	// a blocked TCP port, including when http.Client wraps the underlying error.
 	var tcpConnected, tlsConnected atomic.Bool
+	var endpoint atomic.Pointer[netip.AddrPort]
 	trace := &httptrace.ClientTrace{
 		TLSHandshakeStart: func() { tcpConnected.Store(true) },
-		GotConn:           func(httptrace.GotConnInfo) { tlsConnected.Store(true) },
+		GotConn: func(info httptrace.GotConnInfo) {
+			tlsConnected.Store(true)
+			if addr, ok := info.Conn.RemoteAddr().(*net.TCPAddr); ok {
+				actual := addr.AddrPort()
+				endpoint.Store(&actual)
+			}
+		},
 	}
 	request = request.WithContext(httptrace.WithClientTrace(request.Context(), trace))
 	timeout := 14 * time.Second
@@ -237,6 +246,9 @@ func forwardWithHeaders(w http.ResponseWriter, r *http.Request, rawInvite string
 			w.Header().Set("X-LanRemote-Retryable", "1")
 		}
 		signaling.Error(w, http.StatusBadGateway, message)
+		return
+	}
+	if path == "/connect" && approvals != nil && approvals.challenge(w, response, invite, endpoint.Load()) {
 		return
 	}
 	writePeerResponse(w, response)

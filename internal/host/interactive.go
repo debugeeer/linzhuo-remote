@@ -31,13 +31,20 @@ type interactiveDenyFilesKey struct{}
 type interactiveLockOnDisconnectKey struct{}
 
 func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local netip.AddrPort, source netip.Addr) {
+	mandatory := w.Header().Get(lanApprovalHeader) == "required"
+	reject := func(message, required string) {
+		if mandatory {
+			message = required
+		}
+		signaling.Error(w, http.StatusForbidden, message)
+	}
 	broker := h.options.interactive
 	direct := h.options.isDirectLAN
 	if direct == nil {
 		direct = netinfo.IsDirectLANPeer
 	}
 	if broker == nil {
-		signaling.Error(w, http.StatusForbidden, "被控服务不支持本次确认，请更新被控端或使用机主配对链接。")
+		reject("被控服务不支持本次确认，请更新被控端或使用机主配对链接。", "被控服务无法确认本次局域网连接，请更新被控端。")
 		return
 	}
 	if !direct(local.Addr(), source) {
@@ -50,14 +57,14 @@ func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local 
 		if h.logger != nil {
 			h.logger.Printf("[host] 暂无法在机主桌面确认连接: %v", err)
 		}
-		signaling.Error(w, http.StatusForbidden, "请机主在被控电脑上登录并解锁普通桌面后重试，或使用最新的机主配对链接。")
+		reject("请机主在被控电脑上登录并解锁普通桌面后重试，或使用最新的机主配对链接。", "局域网连接需要机主本次确认，请在被控电脑登录并解锁普通桌面后重试。")
 		return
 	}
 	// Existing viewers understand the pairing response. Updated viewers check
 	// their saved owner links first, so paired connections never show a dialog.
 	if r.Header.Get(interactiveHeader) != "1" {
 		w.Header().Set(interactiveHeader, "1")
-		signaling.Error(w, http.StatusForbidden, "请使用机主配对链接，或更新主控端后从附近设备申请本次连接。")
+		reject("请使用机主配对链接，或更新主控端后从附近设备申请本次连接。", "局域网连接需要机主本次确认，请使用支持此功能的主控端申请连接。")
 		return
 	}
 	var body struct {
@@ -69,7 +76,9 @@ func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local 
 	}
 	h.mu.Lock()
 	policy := h.options.policy.read()
-	if h.options.policy != nil && policy.Mode != "strict" {
+	if h.options.policy != nil && (policy.RequireLANApproval != mandatory ||
+		!mandatory && policy.Mode != "strict" ||
+		policy.Mode == "known" && !tokenEqual(bearer(r), h.invite.Token)) {
 		h.mu.Unlock()
 		signaling.Error(w, http.StatusConflict, "被控权限已更新，请重新连接")
 		return
@@ -109,7 +118,7 @@ func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local 
 			if err != nil && !errors.Is(err, context.Canceled) && h.logger != nil {
 				h.logger.Printf("[host] 在机主桌面确认连接失败: %v", err)
 			}
-			signaling.Error(w, http.StatusForbidden, "本次确认已失效，请使用机主配对链接")
+			reject("本次确认已失效，请使用机主配对链接", "本次确认已失效，请重新申请连接")
 		}
 		return
 	}
@@ -160,7 +169,7 @@ func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local 
 	case <-startDeadline.Done():
 	}
 	cancel()
-	signaling.Error(w, http.StatusForbidden, "普通桌面连接未就绪，请重试或使用机主配对链接")
+	reject("普通桌面连接未就绪，请重试或使用机主配对链接", "普通桌面连接未就绪，请重新申请连接")
 }
 
 func watchInteractiveDesktop(ctx context.Context, available func() bool, cancel context.CancelFunc) {

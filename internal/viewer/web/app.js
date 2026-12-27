@@ -17,7 +17,7 @@ import { attachFiles, updateFiles } from "./files.js";
 import { attachInbox, updateInbox, fileInboxChanged } from "./file-inbox.js";
 import {
   attachAudio, audioError, detachAudio, isMicActive, micError, onAudioStateChange,
-  receiveAudio, refreshAudioLabels, retryActiveAudio, toggleVoiceInput, updateAudio, voiceInputEnabled,
+  prepareAudio, receiveAudio, refreshAudioLabels, retryActiveAudio, toggleVoiceInput, updateAudio, voiceInputEnabled,
 } from "./audio.js";
 import { makeFullscreen } from "./fullscreen.js";
 import { makeCurtain } from "./curtain.js";
@@ -1101,7 +1101,7 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
   }
   sessions.delete(session.key);
   curtain.dispose(session);
-  session.reconnect?.finish(message && notifyHost && !privateSession ? "retry" : "stop");
+  session.reconnect?.finish(message && notifyHost && !privateSession && !session.requiresApproval ? "retry" : "stop");
   if (message) window.linzhuoPhoneHost?.resume?.lost(session.deviceId);
   detachClipboard(session.control);
   detachAudio(session);
@@ -1284,6 +1284,10 @@ async function updateStats(session) {
   const jbMinMs = jitterDelayMs(inbound, prev, "jitterBufferMinimumDelay");
   const jbTargetMs = jitterDelayMs(inbound, prev, "jitterBufferTargetDelay");
   const audioJbMs = jitterDelayMs(audioInbound, prevAudio, "jitterBufferDelay");
+  if (!session.audioPacketsReported && audioInbound?.packetsReceived > 0) {
+    session.audioPacketsReported = true;
+    logClient("audio", "remote audio packets received", session.name);
+  }
   let decMs = -1;
   if (prev && dt > 0) {
     dDecoded = Math.max(0, decoded - (prev.framesDecoded ?? 0));
@@ -1434,7 +1438,9 @@ function enterSetupStage(session, stage, label) {
   if (active === session) {
     showStatus(label);
   }
-  session.setupTimer = setTimeout(() => endSession(session, `${session.name}：${connectionProblem(session)}`), 25000);
+  session.setupTimer = setTimeout(() => {
+    endSession(session, `${session.name}：${stage === "approval" ? "等待被控端确认超时" : connectionProblem(session)}`);
+  }, stage === "approval" ? 45000 : 25000);
 }
 
 function monitorSession(session) {
@@ -1807,6 +1813,7 @@ async function connect(invite, preset, meta = {}) {
   }
 
   sessions.set(key, session);
+  prepareAudio(session);
   logClient("connect", `start preset=${preset} sessions=${sessions.size}`, session.name);
   syncHostViewerState();
   monitorSession(session);
@@ -1878,7 +1885,7 @@ async function connect(invite, preset, meta = {}) {
       headers: { "Content-Type": "application/json" },
       signal: session.abort.signal,
       body: JSON.stringify({
-        invite,
+        invite: session.invite,
         preset: chosenPreset,
         offer: peer.localDescription,
         viewerWidth,
@@ -1889,6 +1896,27 @@ async function connect(invite, preset, meta = {}) {
     enterSetupStage(session, "signaling", `正在交换配对信令（${session.endpoint || "被控端"}）`);
     let response = await postOffer(requestedPreset);
     let result = await response.json();
+    if (response.status === 428 && response.headers.get("X-Linzhuo-LAN-Approval") === "required" &&
+        typeof result?.challenge === "string" && result.challenge) {
+      enterSetupStage(session, "approval", "等待被控端人员确认本次局域网连接");
+      session.requiresApproval = true;
+      const approval = await fetch("/api/pairing/lan-approval", {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: session.abort.signal,
+        body: JSON.stringify({ challenge: result.challenge }),
+      });
+      const grant = await approval.json();
+      if (!approval.ok || typeof grant?.invite !== "string" || !pairingFingerprint(grant.invite)) {
+        throw new Error(grant?.error || "未获得本次连接授权");
+      }
+      if (sessions.get(session.key) !== session || session.abort.signal.aborted) return;
+      // Keep the original host fingerprint for discovery and the original
+      // owner link for rememberOwnerLink. Only this session uses the grant.
+      session.invite = grant.invite;
+      session.endpoint = pairingEndpoint(grant.invite);
+      enterSetupStage(session, "signaling", "本次连接已获确认，正在建立连接");
+      response = await postOffer(requestedPreset);
+      result = await response.json();
+    }
     if (response.status === 400 && (requestedPreset === "auto" || requestedPreset === "auto-wifi")) {
       // Backwards compatibility with <= v0.5.4 hosts that do not know "auto".
       logClient("connect", `host rejected preset=${requestedPreset} (400), retrying legacy preset`, session.name, "warn");

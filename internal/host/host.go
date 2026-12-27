@@ -426,6 +426,17 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 		pairingExpired(w)
 		return
 	}
+	// Check again under the same lock as policy edits and ticket consumption.
+	// A valid owner link identifies the peer but cannot replace local consent.
+	if h.options.policy.read().RequireLANApproval && (manual || !h.grant.approved) {
+		if _, direct := h.approvalRoute(r, source); direct {
+			h.mu.Unlock()
+			cancel()
+			w.Header().Set(lanApprovalHeader, "required")
+			signaling.Error(w, http.StatusPreconditionRequired, "此设备需要在本机确认每次局域网连接，请重新申请连接")
+			return
+		}
+	}
 	// A manual connection can win the slot just after local approval.
 	if h.interactive != nil {
 		h.interactive.cancel()

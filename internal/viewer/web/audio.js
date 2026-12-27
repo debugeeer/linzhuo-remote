@@ -2,11 +2,11 @@ import { viewerPlatform } from "./keymap.js";
 import { logClient } from "./logs.js";
 import { platformShortcuts } from "./shortcuts.js";
 
-const button = document.querySelector("#audio-toggle");
-const buttonState = document.querySelector("#audio-toggle-state");
-const feedback = document.querySelector("#audio-feedback");
-const handoffButton = document.querySelector("#audio-handoff");
-const handoffText = document.querySelector("#audio-handoff-text");
+const button = globalThis.document?.querySelector("#audio-toggle");
+const buttonState = globalThis.document?.querySelector("#audio-toggle-state");
+const feedback = globalThis.document?.querySelector("#audio-feedback");
+const handoffButton = globalThis.document?.querySelector("#audio-handoff");
+const handoffText = globalThis.document?.querySelector("#audio-handoff-text");
 
 const VOICE_KEY = "linzhuo.voiceInput.v3";
 // Consider remote audio "actively outputting" if non-silent audio was observed
@@ -315,7 +315,7 @@ function setSessionAudio(context, enabled, userInitiated = false) {
 
 function micTarget() {
   const ctx = activeAudio;
-  if (!voiceEnabled || !ctx || document.hidden) {
+  if (!voiceEnabled || !ctx || globalThis.document?.hidden) {
     return null;
   }
   if (!ctx.ready || !ctx.micSupported || ctx.micPausedError || !ctx.micSender || !contexts.has(ctx.session)) {
@@ -383,7 +383,7 @@ function canAutoRecoverMic() {
     micTimedOut &&
     !micUserDisabled &&
     ctx &&
-    !document.hidden &&
+    !globalThis.document?.hidden &&
     ctx.ready &&
     ctx.micSupported &&
     !ctx.micPausedError &&
@@ -550,6 +550,8 @@ async function detachMic(ctx) {
       await replaceMicTrack(ctx.micSender, null);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error || "unknown");
+      // Never reuse a track with a sender we could not detach.
+      releaseSourceMic();
       logClient("mic", `detach replaceTrack(null) failed: ${detail}`, ctx.session?.name || "", "warn");
     }
   }
@@ -571,6 +573,7 @@ async function syncMicOnce() {
   }
   const senderMatches = !("track" in target.micSender) || target.micSender.track === sourceMicTrack;
   if (micOwner === target && target.micEnabled && sourceMicTrack?.readyState === "live" && senderMatches) {
+    sourceMicTrack.enabled = true;
     return;
   }
   let track;
@@ -591,6 +594,9 @@ async function syncMicOnce() {
     requestMicSync();
     return;
   }
+  // A switch can complete while replaceTrack is pending. Do not feed the
+  // former session until its identity and foreground state are rechecked.
+  track.enabled = false;
   try {
     await replaceMicTrack(target.micSender, track);
   } catch (error) {
@@ -602,16 +608,23 @@ async function syncMicOnce() {
     notify(target.session);
     return;
   }
-  track.enabled = true;
+  if (micTarget() !== target || sourceMicTrack !== track || track.readyState !== "live") {
+    await detachMic(target);
+    void requestMicSync();
+    return;
+  }
   if (!target.micEnabled) {
     if (!sendControl(target, "mic-start")) {
       logClient("mic", "mic-start skipped: control channel not open", target.session?.name || "", "warn");
+      await detachMic(target);
+      releaseSourceMic();
       notify(target.session);
       return;
     }
     target.micEnabled = true;
     logClient("mic", "mic-start sent", target.session?.name || "");
   }
+  track.enabled = true;
   micOwner = target;
   notify(target.session);
 }
@@ -638,7 +651,7 @@ export function setVoiceInput(enabled) {
   }
   logClient(
     "mic",
-    `toggle enabled=${voiceEnabled} ready=${Boolean(activeAudio?.ready)} supported=${Boolean(activeAudio?.micSupported)} hidden=${Boolean(document.hidden)}`,
+    `toggle enabled=${voiceEnabled} ready=${Boolean(activeAudio?.ready)} supported=${Boolean(activeAudio?.micSupported)} hidden=${Boolean(globalThis.document?.hidden)}`,
     activeAudio?.session?.name || "",
   );
   if (voiceEnabled && activeAudio?.ready && !activeAudio.micSupported) {
@@ -672,22 +685,12 @@ export function isMicActive(session) {
 
 // ---------- Session lifecycle ----------
 
-export function attachAudio(session) {
-  if (!session) {
-    if (soundOwner) {
-      setSessionAudio(soundOwner, false, false);
-      soundOwner = null;
-    }
-    activeAudio = null;
-    render();
-    syncSoundMonitor();
-    show();
-    void requestMicSync();
-    return;
-  }
+// A background reconnect negotiates tracks before it is ever selected.
+// Register it without selecting a sound owner or opening the microphone.
+export function prepareAudio(session) {
   let ctx = contexts.get(session);
   if (!ctx) {
-    const player = document.createElement("audio");
+    const player = new Audio();
     player.preload = "none";
     player.muted = true;
     ctx = {
@@ -708,9 +711,29 @@ export function attachAudio(session) {
       micProblem: "",
       micSender: null,
       micEnabled: false,
+      reportedReady: false,
     };
     contexts.set(session, ctx);
   }
+  return ctx;
+}
+
+export function attachAudio(session) {
+  if (!session) {
+    if (soundOwner) {
+      setSessionAudio(soundOwner, false, false);
+      soundOwner = null;
+    }
+    if (sourceMicTrack) sourceMicTrack.enabled = false;
+    activeAudio = null;
+    render();
+    syncSoundMonitor();
+    show();
+    void requestMicSync();
+    return;
+  }
+  const ctx = prepareAudio(session);
+  if (ctx !== activeAudio && sourceMicTrack) sourceMicTrack.enabled = false;
   const keepPreviousSound = Boolean(
     soundOwner &&
     soundOwner !== ctx &&
@@ -769,6 +792,10 @@ export function updateAudio(session, options) {
     return;
   }
   Object.assign(ctx, options);
+  if (!ctx.reportedReady && ctx.ready && ctx.supported && ctx.micSender && ctx.player.srcObject) {
+    ctx.reportedReady = true;
+    logClient("audio", `audio session ready background=${activeAudio !== ctx} mic=${ctx.micSupported}`, session.name);
+  }
   if (!ctx.ready || !ctx.supported) {
     if (ctx.enabled) {
       send(ctx, false);
@@ -865,11 +892,11 @@ export function micError(session, message, reason = "") {
   void requestMicSync();
 }
 
-document.addEventListener("visibilitychange", () => {
+globalThis.document?.addEventListener("visibilitychange", () => {
   void requestMicSync();
 });
 
-navigator.mediaDevices?.addEventListener?.("devicechange", () => {
+globalThis.navigator?.mediaDevices?.addEventListener?.("devicechange", () => {
   void requestMicSync();
 });
 
@@ -884,5 +911,5 @@ button?.addEventListener("click", () => {
 handoffButton?.addEventListener("click", (event) => {
   event.stopPropagation();
   switchSoundToActive();
-  document.querySelector("#screen")?.focus?.({ preventScroll: true });
+  globalThis.document?.querySelector("#screen")?.focus?.({ preventScroll: true });
 });

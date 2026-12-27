@@ -54,6 +54,24 @@ func macUpdateHistory(lines []string) []string {
 // process lifetime. Never copy device names, paths, input or display data.
 var curtainTrialEvent = regexp.MustCompile(`\[curtain-test\] (ready screens=(?:[1-9]|[12][0-9]|3[0-2])|interrupted reason=(?:activity|hotkey|display|other)|removed result=(?:completed|interrupted|cancelled)|failed reason=(?:affinity|opacity|hotkey|activity|visibility|desktop|layout|cleanup|other)|skipped reason=(?:marker|duplicate|service|owner|desktop|cancelled))\b`)
 
+// Count only fixed diagnostic events in the current process. Do not expose
+// device names, audio samples or arbitrary error text from the logs.
+var mediaEvents = []struct{ match, label string }{
+	{"[mic] 已转发首个主控端语音包", "micReceived"},
+	{"[mic] 已开启远端语音输入", "micEnabled"},
+	{"[mic] 启动远端语音输入失败", "micFailed"},
+	{"[mic] 检测到啸叫回声", "micFeedback"},
+	{"[audio] 系统声音采集停止", "soundStopped"},
+	{"mic-start sent", "micRequested"},
+	{"openSourceMic failed", "micOpenFailed"},
+	{"replaceTrack failed", "micTrackFailed"},
+	{"mic-error reason=", "micError"},
+	{"audio-error:", "soundError"},
+	{"audio session ready background=true", "backgroundAudioReady"},
+	{"audio session ready background=false", "foregroundAudioReady"},
+	{"remote audio packets received", "soundReceived"},
+}
+
 // Read only. Never print tokens or raw log lines. Use pinned identities from
 // fresh local discovery and the existing owner capability only for this PC.
 func inspectLAN(args []string) error {
@@ -131,11 +149,18 @@ func inspectLAN(args []string) error {
 			var install, curtainTest []string
 			now, _ := time.Parse(time.RFC3339, logs.Now)
 			ready := 0
+			media := make(map[string]int)
 			for _, line := range logs.Lines {
 				stamp, _, _ := strings.Cut(strings.TrimPrefix(line, "time="), " ")
 				at, err := time.Parse(time.RFC3339Nano, stamp)
 				if err != nil || at.Before(now.Add(-time.Duration(logs.UptimeSec+1)*time.Second)) || at.After(now.Add(2*time.Second)) {
 					continue
+				}
+				for _, event := range mediaEvents {
+					if strings.Contains(line, event.match) {
+						media[event.label]++
+						break
+					}
 				}
 				if event := curtainTrialEvent.FindStringSubmatch(line); len(event) == 2 {
 					curtainTest = append(curtainTest, event[1])
@@ -160,6 +185,9 @@ func inspectLAN(args []string) error {
 			}
 			if len(curtainTest) != 0 {
 				row["curtainTest"] = curtainTest[max(0, len(curtainTest)-5):]
+			}
+			if len(media) > 0 {
+				row["media"] = media
 			}
 			if ready > 0 {
 				row["reconnectReceipts"] = ready

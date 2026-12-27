@@ -392,7 +392,7 @@ func (d *desktopEndpoints) request(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusBadRequest, "请选择有效的局域网设备")
 		return
 	}
-	invite, err := d.host.RequestConnection(r.Context(), request.ID)
+	invite, source, err := d.host.RequestConnectionWithIdentity(r.Context(), request.ID)
 	if r.Context().Err() != nil {
 		return
 	}
@@ -404,8 +404,9 @@ func (d *desktopEndpoints) request(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	signaling.JSON(w, http.StatusOK, struct {
-		Invite string `json:"invite"`
-	}{Invite: invite})
+		Invite            string `json:"invite"`
+		SourceFingerprint string `json:"sourceFingerprint"`
+	}{Invite: invite, SourceFingerprint: source})
 }
 
 func (d *desktopEndpoints) approve(w http.ResponseWriter, r *http.Request) {
