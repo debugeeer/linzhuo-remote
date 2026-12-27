@@ -16,56 +16,72 @@ import (
 )
 
 func upgradeEventName(pid uint32) string {
-	return fmt.Sprintf("Local\\Linzhuo-Desktop-Upgrade-%d", pid)
+	return fmt.Sprintf("Local\\Linzhuo-Desktop-SaveForUpgrade-%d", pid)
 }
 
-// A session-local event is only a wakeup. Accept no paths, arguments or
-// version numbers from another process. Check both canonical files and
-// the live local service before handing over an ordinary user's desktop.
-func (u *desktopUpdater) resumeAfterServiceUpdate() {
-	if u.host == nil || u.ctx.Err() != nil {
+// Only stage the current viewer sessions. This signal conveys no commands,
+// arguments or paths. Only the already running replacement owns the restart.
+func (u *desktopUpdater) saveForServiceUpdate() {
+	ack := openEvent(upgradeEventName(uint32(os.Getpid())) + "-Saved")
+	if ack == 0 {
 		return
 	}
 	u.mu.Lock()
-	if u.resuming || u.status.State == "installing" {
+	if u.resuming || u.status.State == "installing" || u.ctx.Err() != nil {
 		u.mu.Unlock()
+		windows.CloseHandle(ack)
 		return
 	}
 	u.resuming = true
 	u.mu.Unlock()
 	go func() {
+		defer windows.CloseHandle(ack)
 		defer func() { u.mu.Lock(); u.resuming = false; u.mu.Unlock() }()
-		_, version := newerDesktop()
-		if version == "" || version != desktopVersion(diag.DesktopBinaryVersion(serviceBinaryPath())) {
+		// A signal on its own is not an update. Our mapped image must
+		// have been moved to a known backup in this installation.
+		var path [1024]uint16
+		n := uint32(len(path))
+		if windows.QueryFullProcessImageName(windows.CurrentProcess(), 0, &path[0], &n) != nil || !replacedDesktopPath(windows.UTF16ToString(path[:n])) {
 			return
 		}
-		for i := 0; i < 20; i++ {
-			select {
-			case <-u.ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-			if _, live := u.host.LocalServiceVersion(); live != version {
-				continue
-			}
-			if !canFinishUserInstall(false) {
-				return
-			}
+		if !u.prepareRestart() {
+			return
+		}
+		_ = windows.SetEvent(ack)
+		// Retire staged entries if the replacement is unable to continue.
+		select {
+		case <-u.ctx.Done():
+			return
+		case <-time.After(25 * time.Second):
 			u.mu.Lock()
-			switch u.status.State {
-			case "idle", "current", "error", "available", "ready":
-				u.status.State = "installing"
-				u.status.Message = ""
-				u.mu.Unlock()
-				u.handoff(0, version)
-				return
-			case "installing":
-				u.mu.Unlock()
-				return
+			defer u.mu.Unlock()
+			if u.ctx.Err() == nil && u.status.State != "installing" {
+				u.window.Dispatch(func() { u.window.Eval("window.dispatchEvent(new Event('linzhuo:update-cancelled'))") })
 			}
-			u.mu.Unlock()
 		}
 	}()
+}
+
+// Only the verified same-user, older process is eligible for this step.
+// A non-responsive modern client stays running. Older clients (without
+// this protocol) continue using the Windows installer lifecycle.
+func stageBeforeReplacement(pid uint32) bool {
+	name := upgradeEventName(pid)
+	signal := openEvent(name)
+	if signal == 0 {
+		return true
+	}
+	defer windows.CloseHandle(signal)
+	ack, err := createEvent(name + "-Saved")
+	if err != nil || ack == 0 {
+		return false
+	}
+	defer windows.CloseHandle(ack)
+	if windows.ResetEvent(ack) != nil || windows.SetEvent(signal) != nil {
+		return false
+	}
+	result, err := windows.WaitForSingleObject(ack, 9000)
+	return err == nil && result == windows.WAIT_OBJECT_0
 }
 
 func desktopVersion(resource string) string {
@@ -152,6 +168,10 @@ func (u *desktopUpdater) prepareRestart() bool {
 	id := rand.Text()
 	done := make(chan bool, 1)
 	u.mu.Lock()
+	if u.ctx.Err() != nil || u.prepared != nil {
+		u.mu.Unlock()
+		return false
+	}
 	u.prepareID, u.prepared = id, done
 	u.mu.Unlock()
 	defer func() {

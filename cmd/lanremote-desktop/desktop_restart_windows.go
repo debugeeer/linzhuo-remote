@@ -143,6 +143,7 @@ func finishReplacedDesktop(continueUnchanged bool) bool {
 	n := uint32(len(path))
 	if windows.QueryFullProcessImageName(proc, 0, &path[0], &n) != nil ||
 		!replacedDesktopPath(windows.UTF16ToString(path[:n])) {
+		log.Print("[install] 未识别当前用户的标准备份路径")
 		return false
 	}
 	var sid, self uint32
@@ -171,18 +172,6 @@ func finishReplacedDesktop(continueUnchanged bool) bool {
 	if windows.GetProcessTimes(proc, &target.Start, &end, &kernel, &user) != nil {
 		return false
 	}
-	// Updated clients own their handoff. They save live controller sessions
-	// and launch the replacement only after the service is back online.
-	// A missing acknowledgement must never cause a forced fallback.
-	if desktopInstall == "resume" {
-		if signal := openEvent(upgradeEventName(pid)); signal != 0 {
-			defer windows.CloseHandle(signal)
-			if canFinishUserInstall(false) {
-				_ = windows.SetEvent(signal)
-			}
-			return false
-		}
-	}
 	rm := windows.NewLazySystemDLL("rstrtmgr.dll")
 	start, register := rm.NewProc("RmStartSession"), rm.NewProc("RmRegisterResources")
 	shutdown, finish := rm.NewProc("RmShutdown"), rm.NewProc("RmEndSession")
@@ -196,6 +185,10 @@ func finishReplacedDesktop(continueUnchanged bool) bool {
 	}
 	defer finish.Call(uintptr(handle))
 	if code, _, _ := register.Call(uintptr(handle), 0, 0, 1, uintptr(unsafe.Pointer(&target)), 0, 0); code != 0 {
+		return false
+	}
+	if !stageBeforeReplacement(pid) {
+		log.Printf("[install] 未收到旧桌面会话保存回执，保持原会话")
 		return false
 	}
 	if !canFinishUserInstall(continueUnchanged) {
