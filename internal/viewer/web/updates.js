@@ -107,7 +107,8 @@ function render() {
   const unconfigured = state.state === "unconfigured";
   const phase = pendingAction === "check" ? "checking" : pendingAction === "install"
     ? (state.state === "ready" ? "installing" : "connecting") : state.state;
-  const failure = actionError || state.message || "";
+  const installHint = phase === "installing" && state.state === "installing" && state.message;
+  const failure = actionError || (installHint ? "" : state.message) || "";
   panel.dataset.state = phase;
   panel.dataset.error = String(Boolean(failure));
 
@@ -174,8 +175,8 @@ function render() {
       sidebarHint = "可安装";
       break;
     case "installing":
-      statusText = "正在安装并重启邻桌…";
-      label = "正在重启更新…";
+      statusText = installHint || "正在安装并重启邻桌…";
+      label = installHint ? "正在准备更新…" : "正在重启更新…";
       pillText = "正在更新…";
       sidebarHint = "正在安装";
       break;

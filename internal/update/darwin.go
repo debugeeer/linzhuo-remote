@@ -106,6 +106,13 @@ func (s *Stage) Path() string {
 // Start re-verifies the staged macOS archive, extracts Linzhuo.app, and spawns a
 // detached updater script that swaps the running .app bundle and relaunches it.
 func (s *Stage) Start() error {
+	return s.StartAfter(nil)
+}
+
+// StartAfter runs prepare only after the signed app passes preflight. The old
+// desktop may need to wait for a local decision before the helper's short
+// process-exit timeout is allowed to begin.
+func (s *Stage) StartAfter(prepare func() error) error {
 	release, err := s.verify()
 	if err != nil {
 		return err
@@ -154,6 +161,11 @@ func (s *Stage) Start() error {
 	// prompt (if required) still belongs to the active local user.
 	if err := verifyExtractedApp(newApp, release.Version()); err != nil {
 		return err
+	}
+	if prepare != nil {
+		if err := prepare(); err != nil {
+			return err
+		}
 	}
 	receipt := filepath.Join(s.dir, "apply-state")
 	if err := os.WriteFile(receipt, []byte(release.Version()+" pending\n"), 0o600); err != nil {

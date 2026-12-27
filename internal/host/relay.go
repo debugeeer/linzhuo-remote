@@ -181,12 +181,12 @@ func (d *Desktop) closeRelay() {
 	}
 	r.closed = true
 	r.follow.Publish(nil)
-	r.enabled.Store(false)
+	wasEnabled := r.enabled.Swap(false)
 	r.readback.Store(nil)
 	if r.cancel != nil {
 		r.cancel()
 	}
-	if r.client != nil {
+	if wasEnabled && r.client != nil {
 		if err := r.client.Close(); err != nil {
 			log.Printf("[relay] 代理恢复未完成，请重开邻桌修复: %v", err)
 		}
@@ -205,6 +205,12 @@ func (d *Desktop) watchRelay(ctx context.Context) {
 			return
 		case <-ticker.C:
 			r.mu.Lock()
+			// A prepared update has restored the system proxy. A pending
+			// startup grant must not reapply it before this process exits.
+			if !r.enabled.Load() {
+				r.mu.Unlock()
+				continue
+			}
 			if !r.closed && r.client.Active() {
 				r.client.Tick(ctx, d.discoveredDevices(), netrelay.Networks())
 				r.updateNotice()

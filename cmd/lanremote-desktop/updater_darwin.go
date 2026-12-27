@@ -380,17 +380,42 @@ func (u *desktopUpdater) restart(grace time.Duration) {
 		u.mu.Unlock()
 		return
 	}
-	if err := u.stage.Start(); err != nil {
+	stage := u.stage
+	var resume func()
+	var relayFailed bool
+	err := stage.StartAfter(func() error {
+		if u.host == nil {
+			return nil
+		}
+		var err error
+		resume, err = u.prepareRestartLocked(stage, u.host.PrepareRelayForUpdate)
+		relayFailed = err != nil
+		return err
+	})
+	if err != nil {
+		if u.ctx.Err() != nil || u.stage != stage {
+			u.mu.Unlock()
+			return
+		}
 		result := "preflight-failed"
+		if relayFailed {
+			result = "relay-not-ready"
+		}
 		if errors.Is(err, update.ErrMacAppReadOnly) {
 			result = "read-only"
 		}
 		log.Printf("[update] macOS install v%s result=%s", ver, result)
 		u.autoInstall = false
 		u.status.AutoInstall = false
-		u.status.State, u.status.Message = "ready", strings.TrimSpace(err.Error())+"。你也可以打开安装包位置手动替换。"
+		u.status.State, u.status.Message = "ready", strings.TrimSpace(err.Error())
+		if !relayFailed {
+			u.status.Message += "。你也可以打开安装包位置手动替换。"
+		}
 		u.status.CanReveal = true
 		u.mu.Unlock()
+		if resume != nil {
+			resume()
+		}
 		return
 	}
 	log.Printf("[update] 已启动 macOS v%s 自动更新，邻桌即将退出并重启", ver)
@@ -421,6 +446,21 @@ func (u *desktopUpdater) restart(grace time.Duration) {
 	if u.quitFn != nil {
 		u.quitFn()
 	}
+}
+
+// Called with u.mu held. Do not block update status or application shutdown
+// while macOS asks the owner to restore the system proxy. Revalidate the
+// exact staged update before permitting the helper to launch.
+func (u *desktopUpdater) prepareRestartLocked(stage *update.Stage, prepare func(context.Context) (func(), error)) (func(), error) {
+	u.status.Message = "正在恢复网络出口设置。如 macOS 提示授权，请在本机确认。"
+	u.mu.Unlock()
+	resume, err := prepare(u.ctx)
+	u.mu.Lock()
+	if u.ctx.Err() != nil || u.stage != stage || u.status.State != "installing" {
+		return nil, context.Canceled
+	}
+	u.status.Message = ""
+	return resume, err
 }
 
 func (u *desktopUpdater) close() {
