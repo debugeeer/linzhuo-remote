@@ -53,6 +53,8 @@ type session struct {
 	pointerSeen        bool
 	eventMu            sync.Mutex
 	recoveryTimer      *time.Timer // protected by eventMu; non-nil suspends input
+	endLockMu          sync.Mutex
+	lockOnEnd          func() error // protected by endLockMu, armed by the control channel
 	uploadMu           sync.Mutex
 	shared             fileShare
 	clipFiles          clipboardFileStore
@@ -278,6 +280,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 	switch channel.Label() {
 	case "control":
 		channel.OnOpen(func() {
+			s.armDisconnectLock(bindDisconnectLock)
 			s.prepareAudioRouting()
 			micAvailable, micDevice, micProblem := s.host.micInfo()
 			clipboardEnabled := clipboard != nil && clipboard.ClipboardAvailable()
@@ -1508,6 +1511,7 @@ func (s *session) close() {
 	s.stopRecoveryLocked()
 	s.host.input.ReleaseAll()
 	s.eventMu.Unlock()
+	s.lockAfterDisconnect()
 	if s.pc != nil {
 		_ = s.pc.Close()
 	}

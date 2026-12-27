@@ -28,6 +28,7 @@ type interactiveRequest struct {
 }
 
 type interactiveDenyFilesKey struct{}
+type interactiveLockOnDisconnectKey struct{}
 
 func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local netip.AddrPort, source netip.Addr) {
 	broker := h.options.interactive
@@ -127,6 +128,7 @@ func (h *host) requestInteractive(w http.ResponseWriter, r *http.Request, local 
 		defer release()
 		connected := false
 		workerCtx := context.WithValue(ctx, interactiveDenyFilesKey{}, policy.DenyFiles)
+		workerCtx = context.WithValue(workerCtx, interactiveLockOnDisconnectKey{}, policy.LockOnDisconnect)
 		err := broker.serve(workerCtx, local.Addr(), source, ready, func() {
 			connected = true
 			if h.options.onSession != nil {

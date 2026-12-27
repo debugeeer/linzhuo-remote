@@ -26,6 +26,10 @@ export function mountAccess(request, platform) {
         <label><input name="denyUpdates" type="checkbox"> 禁止远程检查和触发更新</label>
         <label><input name="denyFiles" type="checkbox"> 禁止文件和剪贴板图片传输</label>
       </div>
+      <div data-lock hidden>
+        <label><input name="lockOnDisconnect" type="checkbox"> 被控结束后自动锁定本机</label>
+        <p class="section-desc">主动断开、更新中断或网络断联导致会话结束时，请求系统锁屏。短暂掉线后原会话恢复则不锁屏。仅适用于本机当前登录会话。</p>
+      </div>
         <label>公布代理端口
         <input type="number" name="proxyPort" min="1" max="65535" placeholder="留空关闭">
       </label>
@@ -81,6 +85,8 @@ export function mountAccess(request, platform) {
       find("[data-source]").textContent = (report.service ? "当前管理无人值守服务。" : "当前管理普通桌面。") +
         "限制只会收紧原有权限。请在空闲时修改。";
       field("mode").value = report.mode;
+      find("[data-lock]").hidden = report.canLock !== true;
+      field("lockOnDisconnect").checked = report.lockOnDisconnect === true;
       for (const name of flags) field(name).checked = !!report[name];
       field("proxyPort").value = report.proxyPort || "";
         loadNetworks();
@@ -123,6 +129,7 @@ export function mountAccess(request, platform) {
         }
       }
     for (const name of flags) change[name] = field(name).checked;
+    if (report.canLock === true) change.lockOnDisconnect = field("lockOnDisconnect").checked;
     void sync(change);
   };
   mounted = pane;

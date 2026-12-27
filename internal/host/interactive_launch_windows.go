@@ -188,6 +188,9 @@ func exchangeDesktopGrant(ctx context.Context, cmd *exec.Cmd, local, peer netip.
 	if deny, _ := ctx.Value(interactiveDenyFilesKey{}).(bool); deny {
 		arguments = append(arguments, "deny-files")
 	}
+	if lock, _ := ctx.Value(interactiveLockOnDisconnectKey{}).(bool); lock {
+		arguments = append(arguments, "lock-on-disconnect")
+	}
 	if _, err := fmt.Fprintln(stdin, arguments...); err != nil {
 		_ = stdin.Close()
 		_ = cmd.Wait()

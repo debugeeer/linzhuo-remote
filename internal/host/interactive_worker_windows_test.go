@@ -62,8 +62,12 @@ func TestAccessWorkerDenyFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := opts.policy.read()
-		if p.DenyFiles != deny || !p.DenyLogs || !p.DenyUpdates || p.Mode != "strict" || p.ProxyPort != 0 {
+		if p.LockOnDisconnect || p.DenyFiles != deny || !p.DenyLogs || !p.DenyUpdates || p.Mode != "strict" || p.ProxyPort != 0 {
 			t.Fatalf("unexpected worker access: %+v", p)
+		}
+		opts, _, err = interactiveWorkerOptions(bufio.NewReader(strings.NewReader(line + " lock-on-disconnect\n")))
+		if err != nil || !opts.policy.read().LockOnDisconnect || opts.policy.read().DenyFiles != deny {
+			t.Fatalf("lost worker lock/file policy: %v", err)
 		}
 	}
 }

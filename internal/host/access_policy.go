@@ -28,17 +28,20 @@ type AccessPolicy struct {
 }
 type AccessReport struct {
 	AccessPolicy
-	Service   bool               `json:"service"`
-	Trusted   []string           `json:"trusted,omitempty"`
-	Networks  []string           `json:"networks,omitempty"`
-	Available []netrelay.Network `json:"available,omitempty"`
-	Invalid   bool               `json:"invalid,omitempty"`
+	Service          bool               `json:"service"`
+	Trusted          []string           `json:"trusted,omitempty"`
+	Networks         []string           `json:"networks,omitempty"`
+	Available        []netrelay.Network `json:"available,omitempty"`
+	Invalid          bool               `json:"invalid,omitempty"`
+	CanLock          bool               `json:"canLock,omitempty"`
+	LockOnDisconnect bool               `json:"lockOnDisconnect,omitempty"`
 }
 type AccessChange struct {
 	AccessPolicy
-	Service      bool   `json:"service"`
-	Revoke       string `json:"revoke,omitempty"`
-	ProxyNetwork string `json:"proxyNetwork,omitempty"`
+	Service          bool   `json:"service"`
+	Revoke           string `json:"revoke,omitempty"`
+	ProxyNetwork     string `json:"proxyNetwork,omitempty"`
+	LockOnDisconnect *bool  `json:"lockOnDisconnect,omitempty"`
 }
 type policyStore struct {
 	mu       sync.RWMutex
@@ -64,7 +67,7 @@ func accessFields(data []byte, disk bool) error {
 			return errInvalidAccess
 		}
 		switch key {
-		case "mode", "service", "denyLogs", "denyUpdates", "denyFiles", "proxyPort":
+		case "mode", "service", "denyLogs", "denyUpdates", "denyFiles", "proxyPort", "lockOnDisconnect":
 		case "networks":
 			if !disk {
 				return errInvalidAccess
@@ -201,7 +204,7 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 			return AccessReport{}, errors.New("被控服务已切换，请重新读取权限")
 		}
 		if change.Revoke != "" {
-			if change.AccessPolicy != (AccessPolicy{}) || change.ProxyNetwork != "" {
+			if change.AccessPolicy != (AccessPolicy{}) || change.ProxyNetwork != "" || change.LockOnDisconnect != nil {
 				return AccessReport{}, errInvalidAccess
 			}
 			if remembered == "" || !validDeviceFingerprint(change.Revoke) || !remembered.contains(change.Revoke) {
@@ -214,7 +217,14 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 			if !change.valid() || (change.ProxyPort == 0 && change.ProxyNetwork != "") {
 				return AccessReport{}, errInvalidAccess
 			}
-			next := AccessReport{AccessPolicy: change.AccessPolicy, Service: change.Service}
+			// Older clients omit this setting. Preserve the owner's choice.
+			next := AccessReport{AccessPolicy: change.AccessPolicy, Service: change.Service, LockOnDisconnect: p.report.LockOnDisconnect}
+			if change.LockOnDisconnect != nil {
+				if *change.LockOnDisconnect && !canLockOnDisconnect() {
+					return AccessReport{}, errInvalidAccess
+				}
+				next.LockOnDisconnect = *change.LockOnDisconnect
+			}
 			if change.ProxyPort != 0 {
 				_, found := netrelay.FindNetwork(networks, change.ProxyNetwork)
 				unchanged := p.report.ProxyPort == change.ProxyPort && slices.Contains(p.report.Networks, change.ProxyNetwork)
@@ -233,6 +243,7 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 	}
 	result := p.report
 	result.Networks = slices.Clone(result.Networks)
+	result.CanLock = canLockOnDisconnect()
 	result.Available = networks
 	if remembered != "" {
 		entries, _ := os.ReadDir(string(remembered))
