@@ -408,10 +408,21 @@ func (p *SystemProxy) apply() error {
 			err = p.backend.write(e.Key, e.Before, e.After)
 		}
 		if err != nil {
+			// On macOS the authorization prompt may have been open for a
+			// while. The native adapter reports this specific error only
+			// before writing. Never roll back someone else's confirmed edit.
+			var change *proxyChangeError
+			if errors.As(err, &change) {
+				e.Pending = false
+			}
 			return err
 		}
 		if current, err = p.backend.read(e.Key); err != nil {
-			return err
+			var change *proxyChangeError
+			if errors.As(err, &change) {
+				return err
+			}
+			return errors.New("代理写入后校验失败，请检查系统权限或管理策略")
 		}
 		if err = p.compare(e.After, current); err != nil {
 			var change *proxyChangeError

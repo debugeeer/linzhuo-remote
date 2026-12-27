@@ -11,7 +11,8 @@ import (
 // Exercise the journal with synthetic SCPreferences read-backs only.
 type macSnapshotProxy struct {
 	nativeProxy
-	current string
+	current         string
+	editBeforeWrite string
 }
 
 func (m *macSnapshotProxy) plan(r proxyRequest) ([]proxyEntry, error) {
@@ -19,6 +20,9 @@ func (m *macSnapshotProxy) plan(r proxyRequest) ([]proxyEntry, error) {
 }
 func (m *macSnapshotProxy) read(string) (string, error) { return m.current, nil }
 func (m *macSnapshotProxy) write(_, expected, raw string) error {
+	if m.editBeforeWrite != "" {
+		m.current, m.editBeforeWrite = m.editBeforeWrite, ""
+	}
 	if err := m.compare(expected, m.current); err != nil {
 		return err
 	}
@@ -108,6 +112,20 @@ func TestSystemProxyMacChangeCategories(t *testing.T) {
 	subset, err := macProxySubset(got)
 	if err != nil || p.compare(want, subset) != nil {
 		t.Fatal("unrelated service metadata marked as an external edit")
+	}
+}
+
+func TestSystemProxyMacEditDuringAuthorization(t *testing.T) {
+	external := proxyJSON(macProxyValues(testProxyEndpoint))
+	backend := &macSnapshotProxy{current: "{}", editBeforeWrite: external}
+	p := NewSystemProxy(t.TempDir())
+	p.backend = backend
+	t.Cleanup(p.release)
+	if err := p.Apply(testProxyEndpoint, true, false, false); !errors.Is(err, errProxyChanged) {
+		t.Fatal("expected conflict under preference lock", err)
+	}
+	if backend.current != external {
+		t.Fatal("rolled back a setting written by another app")
 	}
 }
 
