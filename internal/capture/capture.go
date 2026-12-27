@@ -31,7 +31,7 @@ const (
 type encoderReportKey struct{}
 type surfaceReportKey struct{}
 
-// WithSurfaceReport notifies the host on the first packet from each Windows
+// WithSurfaceReport notifies the host on the first packet from each
 // capture attempt. Changing the capture path invalidates the viewer's check.
 func WithSurfaceReport(ctx context.Context, fn func(composited bool)) context.Context {
 	return context.WithValue(ctx, surfaceReportKey{}, fn)
@@ -319,15 +319,26 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 			// A live update carries over if the active backend has to restart.
 			iterConfig.BitrateKbps = config.BitrateUpdates.currentOr(config.BitrateKbps)
 			send := write
-			if report, ok := ctx.Value(encoderReportKey{}).(func(string)); ok {
+			report, _ := ctx.Value(encoderReportKey{}).(func(string))
+			surface, _ := ctx.Value(surfaceReportKey{}).(func(bool))
+			if report != nil || surface != nil {
 				var once sync.Once
 				send = func(packet []byte) error {
 					once.Do(func() {
-						report(encoder.name)
-						if surface, ok := ctx.Value(surfaceReportKey{}).(func(bool)); ok {
-							surface(!encoder.useGDI)
+						if report != nil {
+							report(encoder.name)
+						}
+						if surface != nil {
+							compatible := !encoder.useGDI
+							if runtime.GOOS == "darwin" {
+								compatible = encoder.useSCK && DarwinCurtainCaptureReady()
+							}
+							surface(compatible)
 						}
 					})
+					if err := ctx.Err(); err != nil {
+						return err
+					}
 					return write(packet)
 				}
 			}
@@ -337,6 +348,9 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 				started, err = streamCGDSVideo(iterCtx, iterConfig, encoder, send)
 			} else {
 				started, err = stream(iterCtx, iterConfig, encoder, targetDesktop, send)
+			}
+			if runtime.GOOS == "darwin" && encoder.useSCK && surface != nil {
+				surface(false)
 			}
 			if ctx.Err() != nil {
 				if started && encoderTarget.Attached && !encoder.useGDI && encoder.name != "libx264" {

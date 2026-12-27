@@ -35,12 +35,13 @@ type ApprovalRequest struct {
 }
 
 type pendingApproval struct {
-	info        ApprovalRequest
-	source      netip.Addr
-	fingerprint string
-	deadline    time.Time
-	canceled    <-chan struct{}
-	result      chan approvalResult
+	info             ApprovalRequest
+	source           netip.Addr
+	fingerprint      string
+	curtainPrincipal string
+	deadline         time.Time
+	canceled         <-chan struct{}
+	result           chan approvalResult
 }
 
 type approvalResult struct {
@@ -55,6 +56,28 @@ type approvalGrant struct {
 	expires               time.Time
 	approved              bool // issued only after explicit consent at the desktop
 	rememberedFingerprint string
+	curtainPrincipal      string // never used to skip connection approval
+}
+
+// The viewer proves its identity on /request. Its subsequent /connect only
+// presents the single-use ticket. Never infer screen permission from the
+// connection mode, address or device name.
+func (h *host) requestCurtainPrincipal(r *http.Request, policy AccessReport) string {
+	target := policy.CurtainFor
+	if target == "" || policy.Invalid || h.options.serviceMode || !h.curtainIdentityAllowed() ||
+		r.TLS == nil || !r.TLS.HandshakeComplete {
+		return ""
+	}
+	if target == "owner" {
+		if tokenEqual(bearer(r), h.invite.Token) {
+			return target
+		}
+		return ""
+	}
+	if policy.Mode != "strict" && requestDeviceFingerprint(r) == target && h.options.remembered.contains(target) {
+		return target
+	}
+	return ""
 }
 
 // validGrant is called with the host mutex held.
@@ -115,6 +138,7 @@ func (h *host) approve(id string, allow, remember bool) error {
 			return err
 		}
 		h.grant.approved = true
+		h.grant.curtainPrincipal = pending.curtainPrincipal
 		if remember {
 			if err := h.options.remembered.add(pending.fingerprint); err != nil {
 				h.grant = nil
@@ -193,7 +217,8 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 	requestID := rand.Text()
 
 	h.mu.Lock()
-	if current := h.options.policy.read(); current.Mode != policy.Mode || current.RequireLANApproval != policy.RequireLANApproval {
+	current := h.options.policy.read()
+	if current.Mode != policy.Mode || current.RequireLANApproval != policy.RequireLANApproval {
 		h.mu.Unlock()
 		signaling.Error(w, http.StatusConflict, "被控权限已更新，请重试")
 		return
@@ -224,6 +249,7 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 			fingerprint = requestDeviceFingerprint(r)
 		}
 	}
+	principal := h.requestCurtainPrincipal(r, current)
 	mode := "direct-lan"
 	if needsConfirm && (forceLAN || !h.options.remembered.contains(fingerprint)) {
 		mode = "confirmed"
@@ -235,8 +261,9 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 				Link:        peerLink,
 				CanRemember: validDeviceFingerprint(fingerprint),
 			},
-			fingerprint: fingerprint,
-			source:      source, deadline: time.Now().Add(approvalWait), canceled: r.Context().Done(),
+			fingerprint:      fingerprint,
+			curtainPrincipal: principal,
+			source:           source, deadline: time.Now().Add(approvalWait), canceled: r.Context().Done(),
 			result: make(chan approvalResult, 1),
 		}
 		h.pending = pending
@@ -253,6 +280,7 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 		token, err = h.issueGrant(requestID, source)
 		if err == nil {
 			h.grant.rememberedFingerprint = fingerprint
+			h.grant.curtainPrincipal = principal
 		}
 		h.mu.Unlock()
 		if err != nil {

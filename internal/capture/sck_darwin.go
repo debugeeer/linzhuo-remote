@@ -225,6 +225,7 @@ static void linzhuoCalcScaledSize(size_t srcW, size_t srcH, int maxW, int maxH, 
     _Atomic int _vtLastErr;
     _Atomic int _keyFramePending;
     _Atomic uint64_t _capFrames;
+    CGDirectDisplayID _captureDisplay;
     _Atomic uint64_t _lastKeyMs;
     _Atomic uint64_t _lastKeySubmitMs;
     pthread_mutex_t _writeLock;
@@ -1039,6 +1040,7 @@ static uintptr_t linzhuoSCKStartVideo(
             Class clsFilter = NSClassFromString(@"SCContentFilter");
             Class clsCfg = NSClassFromString(@"SCStreamConfiguration");
             SCContentFilter *filter = [(SCContentFilter *)[clsFilter alloc] initWithDisplay:target excludingWindows:@[]];
+            sess->_captureDisplay = target.displayID;
             SCStreamConfiguration *cfg = [[clsCfg alloc] init];
             cfg.width = outW;
             cfg.height = outH;
@@ -1093,6 +1095,66 @@ static uintptr_t linzhuoSCKStartVideo(
         }
     }
     *errOut = strdup("ScreenCaptureKit requires macOS 12.3+");
+    return 0;
+}
+
+// The caller holds the stream lease through this call. Keep completions
+// self-contained so a late OS reply never refers to Go or a released session.
+static int lzCurtainCaptureValid(uintptr_t handle, uint32_t display) {
+    if (@available(macOS 13.0, *)) {
+        if (!handle || !ensureSCKLoaded()) return 0;
+        LinzhuoSCKSession *sess = (__bridge LinzhuoSCKSession *)(void *)handle;
+        return !atomic_load(&sess->_stopped) && !sess.audioOnly && sess.stream &&
+               sess->_captureDisplay == CGMainDisplayID() &&
+               (!display || display == sess->_captureDisplay);
+    }
+    return 0;
+}
+
+static int lzCurtainFilter(uintptr_t handle, uint32_t display, uint32_t panel, uint32_t button) {
+    if (@available(macOS 13.0, *)) {
+        @autoreleasepool {
+            if (!display || !panel || !button || panel == button ||
+                !lzCurtainCaptureValid(handle, display)) return 0;
+            LinzhuoSCKSession *sess = (__bridge LinzhuoSCKSession *)(void *)handle;
+            SCStream *stream = (SCStream *)sess.stream;
+            __block SCShareableContent *content = nil;
+            dispatch_semaphore_t listed = dispatch_semaphore_create(0);
+            Class cls = NSClassFromString(@"SCShareableContent");
+            [(id)cls getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+                completionHandler:^(SCShareableContent *c, NSError *err) {
+                    if (!err) content = c;
+                    dispatch_semaphore_signal(listed);
+                }];
+            if (dispatch_semaphore_wait(listed, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) ||
+                content.displays.count != 1 || content.displays[0].displayID != display) return 0;
+            SCWindow *cover = nil, *exit = nil;
+            for (SCWindow *w in content.windows) {
+                if (w.owningApplication.processID != getpid() || !w.onScreen) continue;
+                if (w.windowID == panel) cover = w;
+                if (w.windowID == button) exit = w;
+            }
+            if (!cover || !exit || !lzCurtainCaptureValid(handle, display)) return 0;
+            Class filterClass = NSClassFromString(@"SCContentFilter");
+            SCContentFilter *filter = [(SCContentFilter *)[filterClass alloc]
+                initWithDisplay:content.displays[0] excludingWindows:@[cover,exit]];
+            if (!filter) return 0;
+            __block BOOL ok = NO;
+            dispatch_semaphore_t applied = dispatch_semaphore_create(0);
+            [stream updateContentFilter:filter completionHandler:^(NSError *err) {
+                ok = (err == nil);
+                dispatch_semaphore_signal(applied);
+            }];
+            if (dispatch_semaphore_wait(applied, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) || !ok) return 0;
+            // A cached heartbeat from before the change cannot confirm it.
+            uint64_t baseline = atomic_load(&sess->_capFrames);
+            atomic_store(&sess->_keyFramePending, 1);
+            for (int i = 0; i < 60 && lzCurtainCaptureValid(handle, display); i++) {
+                if (atomic_load(&sess->_capFrames) != baseline) return 1;
+                usleep(20000);
+            }
+        }
+    }
     return 0;
 }
 
@@ -1462,6 +1524,55 @@ func sckVideoSupported() bool {
 	return C.linzhuoSCKVideoSupported() != 0
 }
 
+// SCKCurtainTarget binds one active SCK video stream. Neither a subsequent
+// controller nor a replacement encoder may inherit its filter or confirmation.
+type SCKCurtainTarget struct {
+	ctx    context.Context
+	handle uintptr
+}
+
+var curtainStreams = struct {
+	sync.RWMutex
+	live map[*SCKCurtainTarget]bool
+}{live: make(map[*SCKCurtainTarget]bool)}
+
+func DarwinCurtainCaptureReady() bool {
+	return ActiveSCKCurtainTarget() != nil
+}
+
+func ActiveSCKCurtainTarget() *SCKCurtainTarget {
+	curtainStreams.RLock()
+	defer curtainStreams.RUnlock()
+	for t := range curtainStreams.live {
+		if t.validLocked() {
+			return t
+		}
+	}
+	return nil
+}
+
+func (t *SCKCurtainTarget) validLocked() bool {
+	return t != nil && len(curtainStreams.live) == 1 && curtainStreams.live[t] &&
+		t.ctx.Err() == nil && C.lzCurtainCaptureValid(C.uintptr_t(t.handle), 0) != 0
+}
+
+func (t *SCKCurtainTarget) Valid() bool {
+	if t == nil || t.ctx.Err() != nil {
+		return false
+	}
+	curtainStreams.RLock()
+	defer curtainStreams.RUnlock()
+	return t.validLocked()
+}
+
+func (t *SCKCurtainTarget) ExcludeCurtain(display, panel, button uint32) bool {
+	curtainStreams.RLock()
+	defer curtainStreams.RUnlock()
+	return t.validLocked() &&
+		C.lzCurtainFilter(C.uintptr_t(t.handle), C.uint32_t(display), C.uint32_t(panel), C.uint32_t(button)) != 0 &&
+		t.validLocked()
+}
+
 func cgdsVideoSupported() bool {
 	return C.linzhuoCGDSVideoSupported() != 0
 }
@@ -1601,6 +1712,14 @@ func streamNativeDarwinVideo(ctx context.Context, config Config, encoder encoder
 		return false, sckStartError(r, fd, uintptr(failedHandle), cErr, label+" 视频启动失败")
 	}
 
+	var cover *SCKCurtainTarget
+	if !useCGDS {
+		cover = &SCKCurtainTarget{ctx: ctx, handle: handle}
+		curtainStreams.Lock()
+		curtainStreams.live[cover] = true
+		curtainStreams.Unlock()
+	}
+
 	stopFPSUpdates := config.FrameRateUpdates.bind(func(fps int) {
 		C.linzhuoSCKSetVideoFPS(C.uintptr_t(handle), C.int(fps))
 	})
@@ -1645,6 +1764,11 @@ func streamNativeDarwinVideo(ctx context.Context, config Config, encoder encoder
 			_ = r.Close()
 			stopFPSUpdates()
 			stopUpdates()
+			if cover != nil {
+				curtainStreams.Lock()
+				delete(curtainStreams.live, cover)
+				curtainStreams.Unlock()
+			}
 			C.linzhuoSCKStop(C.uintptr_t(handle))
 		})
 	}

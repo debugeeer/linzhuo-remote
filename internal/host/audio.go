@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
 	"time"
 
@@ -119,6 +120,8 @@ func (s *session) handleAudio(channel *webrtc.DataChannel, action string, length
 	}
 	if action == "audio-stop" {
 		s.stopAudio()
+	} else if runtime.GOOS == "linux" && s.curtain.Load() != nil {
+		sendAudioError(channel, "独立虚拟桌面保密期间不传输系统声音。")
 	} else if s.audioTrack == nil {
 		sendAudioError(channel, "当前远控会话不支持系统声音。")
 	} else {
@@ -130,7 +133,7 @@ func (s *session) handleAudio(channel *webrtc.DataChannel, action string, length
 func (s *session) startAudio(channel *webrtc.DataChannel) {
 	s.audioMu.Lock()
 	defer s.audioMu.Unlock()
-	if s.audioRun != nil || s.ctx.Err() != nil {
+	if s.audioRun != nil || s.ctx.Err() != nil || (runtime.GOOS == "linux" && s.curtain.Load() != nil) {
 		return
 	}
 	ctx, cancel := context.WithCancel(s.ctx)

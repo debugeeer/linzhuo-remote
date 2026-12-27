@@ -124,17 +124,22 @@
   .library-tools button, .library-search input, .library-actions button, .library-actions input,
   .has-library .offline-actions button, .has-library #saved-devices button { min-height: 44px; min-width: 44px; }
 }
+[data-settings-pane="host"][data-access-only="true"] > :not(.access-controls) {display:none}
 .access-controls {margin-block:10px}
-.access-controls [data-lan] {
+.access-controls .access-option {
   border:1px solid var(--line); background:var(--bg); border-radius:10px;
   padding:2px 12px 12px; margin-block:10px 6px;
 }
-.access-controls [data-lan] label {
+.access-controls .access-choice {
   display:grid; grid-template-columns:auto 1fr; min-height:44px;
   font-weight:600; cursor:pointer; margin:0;
 }
-.access-controls [data-lan] input {width:18px;height:18px; margin:0}
-.access-controls [data-lan] p {margin:0;line-height:1.55}
+.access-controls .access-choice input {width:18px;height:18px; margin:0}
+.access-controls .access-option p {margin:0;line-height:1.55}
+.access-controls .access-option p + p {margin-top:4px}
+.access-controls #curtain-target select {flex:1;min-width:min(180px,100%);max-width:100%}
+.access-controls .access-option [hidden], .access-controls .access-option[hidden] {display:none}
+.access-controls [data-curtain-route] {overflow-wrap:anywhere}
 .access-controls details {padding-block:10px 14px}
 .access-controls details summary {color:var(--accent-text);padding-block:6px}
 .access-controls [data-message]:empty {display:none}

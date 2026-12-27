@@ -4,8 +4,18 @@ let mounted;
 export function mountAccess(request, platform) {
   if (mounted) return mounted;
   const linux = platform === "linux";
-  const parent = document.querySelector(linux ? "#relay-settings" : '[data-settings-pane="host"]');
+  const mac = platform === "darwin";
+  const requirements = linux
+    ? "仅支持机主在 X11 中单独启动的 Xvfb 虚拟桌面。开启后锁定实体桌面并暂停系统声音。普通 X11 和 Wayland 桌面不可用。"
+    : mac ? "需要 macOS 13 或更高版本、单屏、原生采集和系统锁屏能力。请在系统设置的「隐私与安全性」中检查屏幕录制、输入监控权限。"
+    : "需要 Windows 10 2004 或更高版本、桌面合成和系统锁屏能力。";
+  const privacyNote = linux
+    ? "现场解锁会中断远控。最长 15 分钟，结束时断开并请求锁屏。"
+    : "现场键鼠仍可能生效。检测到现场活动、" + (mac ? "现场点击退出" : "按 Ctrl+Shift+F10") +
+      "或满 15 分钟会结束连接并请求锁屏。";
+  const parent = document.querySelector('[data-settings-pane="host"]');
   if (!parent) return;
+  if (linux) parent.dataset.accessOnly = "true";
   const pane = document.createElement("section");
   pane.className = "settings-block access-controls";
   pane.innerHTML = `
@@ -15,9 +25,26 @@ export function mountAccess(request, platform) {
     </div>
     <p class="section-desc" data-source></p>
     <fieldset disabled>
-      <div data-lan hidden>
-        <label><input name="allowLAN" type="checkbox" aria-describedby="lan-approval-hint">允许局域网设备免确认控制</label>
+      <div class="access-option" data-lan hidden>
+        <label class="access-choice"><input name="allowLAN" type="checkbox" aria-describedby="lan-approval-hint">允许局域网设备免确认控制</label>
         <p id="lan-approval-hint" class="section-desc" aria-live="polite"></p>
+      </div>
+      <div class="access-option" data-curtain hidden>
+        <label class="access-choice">
+          <input name="allowCurtain" type="checkbox" aria-describedby="curtain-policy-hint" aria-controls="curtain-target">
+          <span>允许主控开启保密屏（试用）</span>
+        </label>
+        <p id="curtain-policy-hint" class="section-desc" aria-live="polite"></p>
+        <p class="section-desc" data-platform-note>${requirements}</p>
+        <div id="curtain-target" hidden>
+          <label>授权对象 <select name="curtainFor"></select></label>
+          <p class="section-desc" data-curtain-route></p>
+          <p class="section-desc">${privacyNote}</p>
+        </div>
+      </div>
+      <div class="access-option" data-lock hidden>
+        <label class="access-choice"><input name="lockOnDisconnect" type="checkbox"> 被控结束后自动锁定本机</label>
+        <p class="section-desc">会话结束时请求系统锁屏，短暂掉线后原会话恢复则不锁屏。${linux ? "需要 login1 和支持锁屏的本地图形桌面。" : "仅适用于本机当前物理控制台的登录用户。"}</p>
       </div>
       <details>
       <summary>其他接入规则、操作权限与代理端口</summary>
@@ -34,16 +61,6 @@ export function mountAccess(request, platform) {
         <label><input name="denyLogs" type="checkbox"> 禁止拉取本机诊断日志</label>
         <label><input name="denyUpdates" type="checkbox"> 禁止远程检查和触发更新</label>
         <label><input name="denyFiles" type="checkbox"> 禁止文件和剪贴板图片传输</label>
-      </div>
-      <div data-curtain hidden>
-        <label>允许使用保密屏（试用）的主控
-          <select name="curtainFor"></select>
-        </label>
-        <p class="section-desc">仅向信任的主控开放。现场会显示遮挡提示，无法完全隔离键鼠。检测到现场活动、按 Ctrl+Shift+F10 或满 15 分钟会结束连接并请求锁屏。仅在空闲时可修改。</p>
-      </div>
-      <div data-lock hidden>
-        <label><input name="lockOnDisconnect" type="checkbox"> 被控结束后自动锁定本机</label>
-        <p class="section-desc">主动断开、更新中断或网络断联导致会话结束时，请求系统锁屏。短暂掉线后原会话恢复则不锁屏。${linux ? "需要 login1 和支持锁屏的本地图形桌面。" : "仅适用于本机当前物理控制台的登录用户。"}</p>
       </div>
         <label>公布代理端口
         <input type="number" name="proxyPort" min="1" max="65535" placeholder="留空关闭">
@@ -67,7 +84,32 @@ export function mountAccess(request, platform) {
   const scope = find("[data-scope]");
   scope.hidden = linux;
   let report, busy = false;
+  const updateCurtain = () => {
+    const allowed = field("allowCurtain");
+    const target = field("curtainFor");
+    const checked = allowed.checked;
+    const blocked = report.service && report.canRequireLANApproval && !field("allowLAN").checked;
+    const strict = field("mode").value === "strict";
+    find("#curtain-target").hidden = !checked;
+    target.disabled = !checked;
+    find("#curtain-policy-hint").textContent = report.curtainUnavailable && checked
+      ? "已保存授权，当前环境不支持开启。可取消勾选以撤销授权。"
+      : allowed.disabled
+      ? "当前环境不支持开启保密屏。"
+      : !checked ? "默认关闭。普通远控不会自动遮挡现场屏幕。"
+      : "保存后仅授予使用权限。主控还需在每次连接时手动开启并确认画面。";
+    find("[data-curtain-route]").textContent = blocked
+      ? "当前局域网逐次确认使用临时桌面，不支持保密屏。"
+      : target.value === "owner"
+      ? "主控需用「配对链接连接」接入。任何持有本机机主链接的人都具有这项权限，请妥善保管链接。"
+      : target.value && strict ? "当前接入规则忽略已记住的设备，这项授权暂不生效。"
+      : target.value ? "使用授权的主控从附近设备连接。"
+      : "请先选择授权对象。普通局域网连接不会自动获得权限。";
+  };
+  field("curtainFor").onchange = updateCurtain;
+  field("allowCurtain").onchange = updateCurtain;
   const hint = () => {
+    updateCurtain();
     const mode = field("mode").value;
     const force = report.canRequireLANApproval && !field("allowLAN").checked;
     find("#lan-approval-hint").textContent = force
@@ -116,9 +158,11 @@ export function mountAccess(request, platform) {
       find("[data-lan]").hidden = report.canRequireLANApproval !== true;
       field("allowLAN").checked = !report.requireLANApproval;
       if (!report.canRequireLANApproval || report.invalid) find("details").open = true;
-      find("[data-curtain]").hidden = report.canCurtain !== true;
+      find("[data-curtain]").hidden = false;
+      field("allowCurtain").disabled = !report.canCurtain;
+      field("allowCurtain").checked = Boolean(report.curtainFor);
       const curtain = field("curtainFor");
-      curtain.replaceChildren(new Option("不允许（默认）", ""), new Option("持有本机机主配对链接的主控", "owner"));
+      curtain.replaceChildren(new Option("请选择授权对象", ""), new Option("持有本机机主配对链接的主控", "owner"));
       for (const id of report.trusted || []) {
         const option = new Option("已记住的主控 " + id.slice(0, 12) + "…", id);
         option.title = id;
@@ -170,10 +214,17 @@ export function mountAccess(request, platform) {
       }
     for (const name of flags) change[name] = field(name).checked;
     if (report.canRequireLANApproval) change.requireLANApproval = !field("allowLAN").checked;
-    if (report.canCurtain === true) change.curtainFor = field("curtainFor").value;
+    if (report.canCurtain) {
+      change.curtainFor = field("allowCurtain").checked ? field("curtainFor").value : "";
+      if (field("allowCurtain").checked && !change.curtainFor) {
+        feedback.textContent = "请先选择允许开启保密屏的主控，或关闭保密屏授权。";
+        field("curtainFor").focus();
+        return;
+      }
+    }
     if (report.canLock === true) change.lockOnDisconnect = field("lockOnDisconnect").checked;
     void sync(change);
   };
-  mounted = { load(tab) { if (tab === (linux ? "relay" : "host")) void sync(null); } };
+  mounted = { load(tab) { if (tab === "host") void sync(null); } };
   return mounted;
 }

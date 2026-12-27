@@ -290,6 +290,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 			clipboardFilesEnabled := clipboardEnabled && s.host.options.approvals && s.host.allowFiles() && hasFileClipboard
 			clipboardImagesEnabled := clipboardEnabled && s.host.options.approvals && s.host.allowFiles() && hasImageClipboard
 			filesEnabled := s.host.options.approvals && !s.host.options.restrictedHost && s.host.allowFiles()
+			canCurtain := curtainSupported() && s.host.curtainIdentityAllowed()
 			capabilities := struct {
 				CurtainSupport       bool   `json:"curtainSupport,omitempty"`
 				CurtainAllowed       bool   `json:"curtainAllowed,omitempty"`
@@ -318,7 +319,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				BackgroundMode       string `json:"backgroundMode,omitempty"`
 				LocalCursor          bool   `json:"localCursor,omitempty"`
 			}{
-				CurtainSupport: curtainSupported(), CurtainAllowed: curtainSupported() && s.curtainAllowed(),
+				CurtainSupport: canCurtain, CurtainAllowed: canCurtain && s.curtainAllowed(),
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
 				ClipboardFiles: clipboardFilesEnabled, ClipboardImages: clipboardImagesEnabled,
 				ClipboardFileBatches: clipboardFilesEnabled, ClipboardFolders: clipboardFilesEnabled,
@@ -1061,9 +1062,7 @@ func (s *session) run(config capture.Config) {
 	for {
 		captureCtx, cancelCapture := context.WithCancel(s.ctx)
 		var liveEncoder atomic.Pointer[string]
-		if runtime.GOOS == "windows" {
-			captureCtx = capture.WithSurfaceReport(captureCtx, s.observeSurface)
-		}
+		captureCtx = capture.WithSurfaceReport(captureCtx, s.observeSurface)
 		captureCtx = capture.WithEncoderReport(captureCtx, func(name string) { liveEncoder.Store(&name) })
 		s.qualityMu.Lock()
 		if s.bgPaused {

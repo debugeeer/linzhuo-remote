@@ -18,7 +18,7 @@ func (target lockConsole) unlocked(service bool) bool {
 	return ok && info.allowsApproval(windows.WTSGetActiveConsoleSessionId(), target.user, now.user, capture.ActiveInputDesktop())
 }
 
-func prepareCurtain(service bool) (curtainPlatform, error) {
+func prepareCurtain(service bool, _ inputDevice) (curtainPlatform, error) {
 	target, err := currentLockConsole(service)
 	if err != nil {
 		return curtainPlatform{}, err

@@ -10,8 +10,7 @@ export function makeCurtain({ current, send, ready, release, forget, disconnect,
     requested: "等待响应", starting: "正在准备", verify: "请确认画面",
     confirming: "等待确认", active: "已开启", ending: "正在结束",
   };
-  const limit = "最长 15 分钟。现场可按 Ctrl+Shift+F10 退出。结束时断开会话并请求锁屏。";
-  const ownership = "请在被控电脑空闲时，由机主打开「被控权限与代理端口公布」选择这台主控。再使用配对链接或已记住的主控重新连接。";
+  const ownership = "请机主在被控电脑空闲时，打开「设置 → 被控 → 被控权限」，勾选「允许主控开启保密屏」，选择授权对象并保存。若授权给机主链接，请用「配对链接连接」重新接入。";
   const protecting = s => Boolean(s?.curtain?.state);
   const tabName = s => protecting(s) ? s.name + " · 保密屏" + labels[s.curtain.state] : s.name;
 
@@ -28,15 +27,20 @@ export function makeCurtain({ current, send, ready, release, forget, disconnect,
     el("device").textContent = s.name;
     el("title").textContent = busy ? "保密屏 · " + labels[state] : "保密屏（试用）";
     const count = c.monitors ? c.monitors + " 块屏幕" : "被控端的屏幕";
+    const isolated = s.hostOS === "linux";
+    const exit = isolated ? "现场解锁会中止远控。" : s.hostOS === "darwin"
+      ? "现场可点击退出。" : "现场可按 Ctrl+Shift+F10 退出。";
+    const limit = "最长 15 分钟。" + exit + "结束时断开会话并请求锁屏。";
     const texts = {
       requested: "请求已发出。收到确认前，请勿打开敏感内容。",
       starting: "正在准备遮挡。请等待被控端返回结果。",
       verify: "请确认远程画面仍正常，且能看到正在更新的桌面。黑屏、画面冻结或出现遮罩时，请立即结束。",
       confirming: "正在等待被控端确认，请勿打开敏感内容。",
-      active: "被控端报告已遮挡" + count + "。现场键鼠活动会中止会话。",
+      active: isolated ? "实体桌面已锁定，当前控制独立虚拟桌面。" : "被控端报告已遮挡" + count + "。现场键鼠活动会中止会话。",
       ending: "正在结束会话并请求系统锁屏。尚未确认锁屏结果。",
     };
     const review = !c.allowed ? ownership : !ready(s) ? "请先等待画面和控制通道就绪。" :
+      isolated ? "将锁定实体桌面并停用系统声音，仅保留当前独立虚拟桌面的远控。" :
       "尝试遮挡被控端的所有物理屏幕。无法彻底隔离现场键鼠，检测到现场活动会中止会话。";
     el("text").textContent = texts[state] || c.message || review;
     el("note").textContent = busy ? (state === "active" ? limit : c.message) :

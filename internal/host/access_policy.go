@@ -36,6 +36,7 @@ type AccessReport struct {
 	CanRequireLANApproval bool               `json:"canRequireLANApproval,omitempty"`
 	RequireLANApproval    bool               `json:"requireLANApproval,omitempty"`
 	CanCurtain            bool               `json:"canCurtain,omitempty"`
+	CurtainUnavailable    bool               `json:"curtainUnavailable,omitempty"`
 	CurtainFor            string             `json:"curtainFor,omitempty"`
 	CanLock               bool               `json:"canLock,omitempty"`
 	LockOnDisconnect      bool               `json:"lockOnDisconnect,omitempty"`
@@ -249,7 +250,8 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 			}
 			if change.CurtainFor != nil {
 				target := *change.CurtainFor
-				if !validCurtainTarget(target) || target != "" && (!curtainSupported() || target != "owner" && !remembered.contains(target)) {
+				if !validCurtainTarget(target) || target != "" && target != p.report.CurtainFor &&
+					(!curtainSupported() || target != "owner" && !remembered.contains(target)) {
 					return AccessReport{}, errInvalidAccess
 				}
 				next.CurtainFor = target
@@ -277,7 +279,8 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 	result.Networks = slices.Clone(result.Networks)
 	result.CanRequireLANApproval = true
 	result.CanLock = canLockOnDisconnect()
-	result.CanCurtain = curtainSupported() || result.CurtainFor != ""
+	result.CurtainUnavailable = !curtainSupported()
+	result.CanCurtain = !result.CurtainUnavailable || result.CurtainFor != ""
 	result.Available = networks
 	if remembered != "" {
 		entries, _ := os.ReadDir(string(remembered))

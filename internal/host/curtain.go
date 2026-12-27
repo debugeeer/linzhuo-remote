@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -14,9 +15,23 @@ func validCurtainTarget(id string) bool {
 	return id == "" || id == "owner" || validDeviceFingerprint(id)
 }
 
+// Only pass fixed, user-facing reasons to the remote controller. Backend
+// errors may contain local paths, display IDs or private account details.
+type curtainUnavailable string
+
+func (e curtainUnavailable) Error() string { return string(e) }
+
+func (h *host) curtainIdentityAllowed() bool {
+	// A restricted host cannot use the ordinary service or file endpoints.
+	// Only a Linux desktop with a locally managed policy can also offer
+	// isolated sharing. Actual display isolation is checked at activation.
+	return !h.options.restrictedHost || (runtime.GOOS == "linux" && h.options.confirmRequests &&
+		!h.options.serviceMode && !h.options.requireInvite && h.options.policy != nil)
+}
+
 func (s *session) curtainAllowed() bool {
 	id := s.curtainPrincipal
-	if id == "" || !validCurtainTarget(id) || s.host.options.restrictedHost {
+	if id == "" || !validCurtainTarget(id) || !s.host.curtainIdentityAllowed() {
 		return false
 	}
 	policy := s.host.options.policy.read()
@@ -85,9 +100,13 @@ func (s *session) handleCurtain(channel *webrtc.DataChannel, command string, siz
 			s.sendCurtain("off", "本次连接没有机主的保密屏授权。", 0)
 			return true
 		}
-		guard, err := prepareCurtain(s.host.options.serviceMode)
+		guard, err := prepareCurtain(s.host.options.serviceMode, s.host.input)
 		if err != nil || !guard.valid() {
-			s.sendCurtain("off", "需要机主已登录并解锁的 Windows 本机桌面。", 0)
+			reason := "需要机主登录并解锁对应的本机桌面，且当前屏幕和采集方式支持保密屏。"
+			if safe, ok := err.(curtainUnavailable); ok {
+				reason = safe.Error()
+			}
+			s.sendCurtain("off", reason, 0)
 			return true
 		}
 		s.eventMu.Lock()
@@ -127,7 +146,12 @@ func (s *session) guardCurtain(c *curtainSession, platform curtainPlatform, send
 	defer hide()
 	ready := make(chan int, 1)
 	stopped := make(chan struct{})
-	send("starting", "正在核对现场显示器和紧急退出。", 0)
+	send("starting", "正在核对显示环境和现场退出方式。", 0)
+	if runtime.GOOS == "linux" {
+		// The normal sound server may also mix audio from the physical
+		// desktop. It cannot be treated as part of an isolated display.
+		s.stopAudio()
+	}
 	go func() {
 		defer close(stopped)
 		if err := platform.run(ctx, s.source.String(), func(n int) {
@@ -176,7 +200,11 @@ loop:
 			if s.host.logger != nil {
 				s.host.logger.Printf("[curtain] 现场遮挡已获主控确认，显示器 %d", n)
 			}
-			send("active", "已确认现场遮挡。系统未隔离键鼠，现场操作会中断会话。", n)
+			if runtime.GOOS == "linux" {
+				send("active", "已确认实体桌面锁定和虚拟桌面隔离，系统声音已停用。", n)
+			} else {
+				send("active", "已确认现场遮挡。系统未隔离键鼠，现场操作会中断会话。", n)
+			}
 		}
 	}
 	s.cancel()

@@ -226,7 +226,8 @@ const scopeLabels = {
 let accessControls;
 function setSettingsTab(tab) {
   let target = tab || activeSettingsTab || "general";
-  if (!desktopKey && !(shareKey && relayControls && target === "relay")) target = "input";
+  if (!desktopKey && !(shareKey && ((accessControls && target === "host") ||
+      (relayControls && target === "relay")))) target = "input";
   if (target === "relay" && !relayControls) target = "general";
   activeSettingsTab = target;
   for (const btn of settingsNavButtons) {
@@ -1152,25 +1153,25 @@ function updateStatus(result) {
   }
   if (!nearbyOnly && !accessControls && (desktopKey || shareKey) && status.platform) {
     accessControls = mountAccess(hostRequest, status.platform);
+    if (!desktopKey && accessControls) {
+      const title = "被控与连接设置";
+      document.querySelector("#settings-title").textContent = title;
+      openSettingsBtn.title = title;
+      openSettingsBtn.setAttribute("aria-label", title);
+      delete settingsModal.dataset.viewerOnly;
+      for (const btn of settingsNavButtons) {
+        const tab = btn.dataset.settingsTab;
+        btn.hidden = tab !== "input" && tab !== "host" && !(tab === "relay" && relayControls);
+        if (["host", "input", "relay"].includes(tab)) btn.addEventListener("click", () => setSettingsTab(tab));
+      }
+      settingsNav.hidden = false;
+    }
     if (!settingsBackdrop.hidden) accessControls?.load(activeSettingsTab);
   }
   if (!nearbyOnly && (desktopKey || shareKey) && result.relayAvailable === true) {
     if (!relayControls) {
       relayControls = createRelayControls(hostRequest);
       relayTab.hidden = false;
-      if (!desktopKey) {
-        const title = "键鼠与网络设置";
-        document.querySelector("#settings-title").textContent = title;
-        openSettingsBtn.title = title;
-        openSettingsBtn.setAttribute("aria-label", title);
-        delete settingsModal.dataset.viewerOnly;
-        for (const btn of settingsNavButtons) {
-          const tab = btn.dataset.settingsTab;
-          btn.hidden = tab !== "input" && tab !== "relay";
-          if (!btn.hidden) btn.addEventListener("click", () => setSettingsTab(tab));
-        }
-        settingsNav.hidden = false;
-      }
     }
     if (activeSettingsTab === "relay" && !settingsBackdrop.hidden && !document.hidden) {
       void relayControls.refresh();

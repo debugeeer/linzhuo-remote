@@ -19,12 +19,16 @@ type nativeInput struct {
 	portal         *linuxdesktop.PortalSession
 	ctx            context.Context
 	conn           *xgb.Conn
+	xvfb           *linuxdesktop.Xvfb
 	root           xproto.Window
 	clipboard      *x11Clipboard
 	width, height  int
 	geometryAt     time.Time
 	wheelX, wheelY float64
 }
+
+// Xvfb exposes an optional verifier for this input connection only.
+func (c *Controller) Xvfb() *linuxdesktop.Xvfb { return c.native.xvfb }
 
 // NewPortal operates only on the desktop selected in the portal dialog.
 // The controller closes the shared capture/input session when the host exits.
@@ -40,7 +44,16 @@ func openNativeInput() (nativeInput, error) {
 	if err != nil {
 		return nativeInput{}, err
 	}
-	conn, err := xgb.NewConnDisplay(display)
+	var conn *xgb.Conn
+	var virtual *linuxdesktop.Xvfb
+	if linuxdesktop.XvfbRequested() {
+		conn, virtual = linuxdesktop.OpenXvfb(display)
+		if conn == nil {
+			return nativeInput{}, errors.New("未确认机主独享的单屏 Xvfb，已停止共享。请检查 Xvfb、私有 Xauthority 和禁用 TCP 监听的设置。")
+		}
+	} else {
+		conn, err = xgb.NewConnDisplay(display)
+	}
 	if err != nil {
 		return nativeInput{}, fmt.Errorf("无法连接当前 X11 桌面 %s：%w", display, err)
 	}
@@ -48,7 +61,7 @@ func openNativeInput() (nativeInput, error) {
 		conn.Close()
 		return nativeInput{}, fmt.Errorf("X11 键鼠控制需要 XTEST 扩展：%w", err)
 	}
-	n := nativeInput{conn: conn}
+	n := nativeInput{conn: conn, xvfb: virtual}
 	if err := n.refreshGeometry(); err != nil {
 		conn.Close()
 		return nativeInput{}, err

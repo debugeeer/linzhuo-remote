@@ -8,10 +8,11 @@ import (
 	"os"
 )
 
-func sckVideoSupported() bool     { return false }
-func cgdsVideoSupported() bool    { return false }
-func preferCGDisplayStream() bool { return false }
-func sckAudioSupported() bool     { return false }
+func sckVideoSupported() bool         { return false }
+func DarwinCurtainCaptureReady() bool { return false }
+func cgdsVideoSupported() bool        { return false }
+func preferCGDisplayStream() bool     { return false }
+func sckAudioSupported() bool         { return false }
 
 type sckAudioStream struct {
 	reader *os.File

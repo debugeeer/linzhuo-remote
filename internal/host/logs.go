@@ -121,6 +121,15 @@ func (h *host) nodeReport(mode string, linesLimit int) diag.NodeReport {
 		Peers:       peers,
 		Lines:       lines,
 	}
+	// Passive capability checks only. A receipt must never create a cover,
+	// request permissions, start capture or claim that a session is protected.
+	report.CurtainCheck = "unavailable"
+	if !canLockOnDisconnect() {
+		report.CurtainCheck = "lock-unavailable"
+	} else if curtainSupported() && h.curtainIdentityAllowed() {
+		report.CurtainCheck = "supported"
+	}
+	report.CurtainOptIn = h.options.policy.read().CurtainFor != ""
 	if h.options.serviceMode && report.ServiceMode {
 		report.Console, _ = diag.ReadConsole(update.BuildVersion, update.BuildID)
 	}

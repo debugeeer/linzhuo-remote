@@ -437,25 +437,7 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// A manual connection can win the slot just after local approval.
-	if h.interactive != nil {
-		h.interactive.cancel()
-	}
-	// Bind the separate, local curtain permission to the actual authenticated
-	// connection. A direct-LAN grant, peer name or IP is not an identity.
-	if manual {
-		s.curtainPrincipal = "owner"
-	} else if id := requestDeviceFingerprint(r); id != "" && h.options.remembered.contains(id) {
-		s.curtainPrincipal = id
-	} else if h.grant != nil {
-		s.curtainPrincipal = h.grant.rememberedFingerprint
-	}
-	h.grant = nil
-	if h.pending != nil {
-		h.pending.result <- approvalResult{occupied: true}
-		h.pending = nil
-	}
-	h.active = s
+	h.bindApprovedSession(s, manual)
 	h.mu.Unlock()
 
 	answer, err := s.negotiate(r.Context(), request.Offer, &config)
@@ -467,6 +449,26 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	go s.run(config)
 	signaling.JSON(w, http.StatusOK, signaling.Answer{Session: s.id, Answer: answer})
+}
+
+// Called with h.mu held after checking the owner link or the single-use
+// grant and any required local consent. A manual connection can win the slot
+// just after local approval, but must never inherit the other device's grant.
+func (h *host) bindApprovedSession(s *session, manual bool) {
+	if h.interactive != nil {
+		h.interactive.cancel()
+	}
+	if manual {
+		s.curtainPrincipal = "owner"
+	} else {
+		s.curtainPrincipal = h.grant.curtainPrincipal
+	}
+	h.grant = nil
+	if h.pending != nil {
+		h.pending.result <- approvalResult{occupied: true}
+		h.pending = nil
+	}
+	h.active = s
 }
 
 func (h *host) disconnect(w http.ResponseWriter, r *http.Request) {

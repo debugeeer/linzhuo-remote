@@ -44,7 +44,10 @@ func main() {
 	defer stop()
 	desktop.StartSharingIfConfigured()
 	fmt.Printf("请在本机支持 WebRTC 和 H.264 的浏览器中打开：\n%s\n请保留此终端，按 Ctrl+C 可退出邻桌并停止共享。\n", launchURL)
-	if os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" {
+	if linuxdesktop.XvfbRequested() {
+		fmt.Println("已关闭自动打开管理页。请仅在本机实体桌面的浏览器中打开上面的私密地址，切勿分享。")
+		fmt.Println("请先确认共享的是独立 Xvfb 桌面。保密功能须由机主授权，主控开启并确认后才生效。")
+	} else if os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" {
 		page, err := openBrowser(ctx, launchURL)
 		if err == nil {
 			defer os.Remove(page)

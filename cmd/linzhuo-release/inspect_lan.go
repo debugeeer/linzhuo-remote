@@ -127,6 +127,10 @@ func inspectLAN(args []string) error {
 				row["relayState"], row["relayCheck"], row["relayRead"] = logs.Console.RelayState, logs.Console.RelayVerification, logs.Console.RelayStatusRead
 			}
 			row["build"] = logs.BuildID
+			switch logs.CurtainCheck {
+			case "supported", "lock-unavailable", "unavailable":
+				row["curtainCheck"], row["curtainOptIn"] = logs.CurtainCheck, logs.CurtainOptIn
+			}
 			if logs.OS == "darwin" {
 				row["appHistory"] = macUpdateHistory(logs.Lines)
 				if logs.Relay != nil {
