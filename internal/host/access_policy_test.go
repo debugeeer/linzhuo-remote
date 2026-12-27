@@ -131,6 +131,30 @@ func TestAccessPolicyGrantAndRevocation(t *testing.T) {
 	}
 }
 
+func TestAccessPolicyDisableDuringNetworkCheck(t *testing.T) {
+	p := accessTestProfile(t)
+	id := strings.Repeat("b", 64)
+	p.report.ProxyPort = 8888
+	p.report.Networks = []string{id}
+	started, release := make(chan struct{}), make(chan struct{})
+	p.networks = func() []netrelay.Network {
+		close(started)
+		<-release
+		return []netrelay.Network{{ID: id, Address: "192.168.0.2"}}
+	}
+	result := make(chan uint16, 1)
+	go func() { result <- p.proxyPort(netip.MustParseAddr("192.168.0.2")) }()
+	<-started
+	p.mu.Lock()
+	p.report.ProxyPort = 0
+	p.report.Networks = nil
+	p.mu.Unlock()
+	close(release)
+	if port := <-result; port != 0 {
+		t.Fatal("published stale port after disabling it")
+	}
+}
+
 func TestAccessPolicyLocalOwnerOnly(t *testing.T) {
 	h := &host{ctx: t.Context(), options: Options{policy: &policyStore{report: AccessReport{Service: true, AccessPolicy: AccessPolicy{Mode: "strict"}}}, serviceMode: true}, invite: pairing.Invite{Token: "owner"}}
 	for _, tc := range []struct {
