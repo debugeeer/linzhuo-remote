@@ -4,8 +4,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IOS_ROOT="$REPO_ROOT/ios"
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/dist}"
-VERSION="${VERSION:-0.1.0}"
-BUILD_NUMBER="${BUILD_NUMBER:-1}"
+VERSION="${VERSION:-0.1.2}"
+BUILD_NUMBER="${BUILD_NUMBER:-3}"
 BUNDLE_ID="${BUNDLE_ID:-cn.zj-ai.linzhuo}"
 RUN_TESTS="${RUN_TESTS:-1}"
 
@@ -14,7 +14,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-for cmd in xcodegen xcodebuild zip; do
+for cmd in xcodegen xcodebuild zip python3; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "Missing required tool: $cmd" >&2
     exit 1
@@ -89,6 +89,34 @@ if [[ ! -f "$APP_PATH/viewer/index.html" ]]; then
   echo "Viewer assets missing from built app bundle." >&2
   exit 1
 fi
+
+# Both IPAs copy this bundle. Check the processed plist before either is signed.
+python3 - "$APP_PATH/Info.plist" "$VERSION" "$BUILD_NUMBER" "$BUNDLE_ID" <<'PY'
+import plistlib
+import sys
+
+path, version, build_number, bundle_id = sys.argv[1:]
+with open(path, "rb") as f:
+    info = plistlib.load(f)
+for key, expected in {
+    "CFBundleShortVersionString": version,
+    "CFBundleVersion": build_number,
+    "CFBundleIdentifier": bundle_id,
+    "CFBundleDisplayName": "邻桌",
+}.items():
+    if info.get(key) != expected:
+        raise SystemExit(f"Invalid {key}: expected {expected!r}, got {info.get(key)!r}")
+scenes = info.get("UIApplicationSceneManifest", {}).get("UISceneConfigurations", {})
+if not any(scene.get("UISceneDelegateClassName") == "Linzhuo.SceneDelegate"
+           for scene in scenes.get("UIWindowSceneSessionRoleApplication", [])):
+    raise SystemExit("Missing app scene delegate")
+if not info.get("NSLocalNetworkUsageDescription") or not info.get("NSAppTransportSecurity", {}).get("NSAllowsLocalNetworking"):
+    raise SystemExit("Missing local network settings")
+if not any("lanremote" in item.get("CFBundleURLSchemes", []) for item in info.get("CFBundleURLTypes", [])):
+    raise SystemExit("Missing lanremote URL scheme")
+if "UILaunchScreen" not in info:
+    raise SystemExit("Missing launch screen")
+PY
 
 mkdir -p "$OUT_DIR"
 

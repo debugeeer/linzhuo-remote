@@ -30,16 +30,15 @@ targets:
       - path: Resources/viewer
         type: folder
         buildPhase: resources
-    info:
-      path: Sources/App/Info.plist
-    entitlements:
-      path: Entitlements/Linzhuo.entitlements
+    # Use the checked-in files directly. XcodeGen's info and entitlements
+    # sections generate files and replace the app's scene and LAN settings.
     settings:
       base:
         PRODUCT_NAME: Linzhuo
         PRODUCT_BUNDLE_IDENTIFIER: cn.zj-ai.linzhuo
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Entitlements/Linzhuo.entitlements
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/Frameworks"
