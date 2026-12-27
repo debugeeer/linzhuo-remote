@@ -47,6 +47,21 @@ func (s *session) isCursorPaused() bool {
 	return paused || s.bgStandby.Load()
 }
 
+// The periodic poll and a movement notification can arrive in the same
+// scheduler turn. Two reads are not evidence of a sustained hidden cursor.
+type cursorHideFilter struct{ since time.Time }
+
+func (f *cursorHideFilter) transient(shape string, now time.Time) bool {
+	if shape != "none" {
+		f.since = time.Time{}
+		return false
+	}
+	if f.since.IsZero() {
+		f.since = now
+	}
+	return now.Sub(f.since) < 30*time.Millisecond
+}
+
 func (s *session) watchCursor() {
 	if s == nil || !s.localCursor || s.host == nil {
 		return
@@ -60,10 +75,10 @@ func (s *session) watchCursor() {
 	defer ticker.Stop()
 
 	var (
-		lastKey      uint64
-		lastShape    string
-		lastDC       *webrtc.DataChannel
-		hiddenStreak int
+		lastKey   uint64
+		lastShape string
+		lastDC    *webrtc.DataChannel
+		hide      cursorHideFilter
 	)
 
 	syncOnce := func() {
@@ -75,22 +90,16 @@ func (s *session) watchCursor() {
 			lastDC = dc
 			lastKey = 0
 			lastShape = ""
-			hiddenStreak = 0
+			hide = cursorHideFilter{}
 		}
 		state, ok := cd.ReadCursor()
 		if !ok || state.Shape == "" {
 			return
 		}
-		if state.Shape == "none" {
-			hiddenStreak++
-			// Debounce transient 1-sample SetCursor(NULL) during window switches.
-			if lastShape != "none" && hiddenStreak < 2 {
-				return
-			}
-		} else {
-			hiddenStreak = 0
+		if hide.transient(state.Shape, time.Now()) {
+			return
 		}
-		if state.Key != 0 && state.Key == lastKey {
+		if state.Key != 0 && state.Key == lastKey && state.Shape == lastShape {
 			return
 		}
 		payload, err := json.Marshal(cursorMessage{

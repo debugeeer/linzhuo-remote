@@ -42,6 +42,18 @@ func (f *fakeCursorInput) setCursor(state input.CursorState) {
 	f.mu.Unlock()
 }
 
+func TestCursorTransientHideUsesElapsedTime(t *testing.T) {
+	var f cursorHideFilter
+	now := time.Unix(100, 0)
+	if !f.transient("none", now) || !f.transient("none", now.Add(time.Millisecond)) ||
+		!f.transient("none", now.Add(12*time.Millisecond)) || f.transient("pointer", now.Add(13*time.Millisecond)) {
+		t.Fatal("adjacent poll and wake must not hide a visible cursor")
+	}
+	if !f.transient("none", now.Add(time.Second)) || f.transient("none", now.Add(time.Second+33*time.Millisecond)) {
+		t.Fatal("sustained hide not delivered")
+	}
+}
+
 func TestLocalCursorProfilePreservationAndStreaming(t *testing.T) {
 	fake := &fakeCursorInput{
 		testInput: testInput{released: make(chan struct{}, 1)},
