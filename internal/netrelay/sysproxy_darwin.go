@@ -352,20 +352,27 @@ func (*nativeProxy) write(key, expected, raw string) error {
 
 func (*nativeProxy) mergeRestore(e proxyEntry, current string) (string, error) {
 	var old, after, now map[string]any
-	if json.Unmarshal([]byte(e.Before), &old) != nil || json.Unmarshal([]byte(e.After), &after) != nil || json.Unmarshal([]byte(current), &now) != nil || now == nil {
+	if json.Unmarshal([]byte(e.Before), &old) != nil || json.Unmarshal([]byte(e.After), &after) != nil || json.Unmarshal([]byte(current), &now) != nil || now == nil || old == nil || after == nil {
 		return "", errProxySnapshot
 	}
-	for k, v := range after {
-		// Host, port and enable switch form a unit. If another proxy
-		// took over this protocol its switch and port must be left alone.
-		skip := false
-		for _, prefix := range []string{"HTTP", "HTTPS", "SOCKS"} {
-			if k == prefix+"Enable" || k == prefix+"Proxy" || k == prefix+"Port" {
-				skip = proxyJSON(now[prefix+"Proxy"]) != proxyJSON(after[prefix+"Proxy"]) || proxyJSON(now[prefix+"Port"]) != proxyJSON(after[prefix+"Port"])
+	// Decide ownership from the original snapshot. Looking up a port
+	// after restoring its host made the outcome depend on Go map order.
+	preserve := make(map[string]bool)
+	for _, prefix := range []string{"HTTP", "HTTPS", "SOCKS"} {
+		keys := []string{prefix + "Enable", prefix + "Proxy", prefix + "Port"}
+		for _, k := range keys {
+			value, present := now[k]
+			want, managed := after[k]
+			if present != managed || proxyJSON(value) != proxyJSON(want) {
+				for _, key := range keys {
+					preserve[key] = true
+				}
 				break
 			}
 		}
-		if skip {
+	}
+	for k, v := range after {
+		if preserve[k] {
 			continue
 		}
 		if proxyJSON(now[k]) != proxyJSON(v) {

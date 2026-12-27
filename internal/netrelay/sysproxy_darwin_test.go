@@ -27,6 +27,36 @@ func TestSystemProxyMacMerge(t *testing.T) {
 		t.Fatal("prior PAC configuration was not restored")
 	}
 }
+
+func TestSystemProxyMacRestoreProtocolGroups(t *testing.T) {
+	old := map[string]any{"HTTPEnable": 0, "HTTPProxy": "old.invalid", "HTTPPort": 7777, "ProxyAutoConfigEnable": 1}
+	for _, changed := range []string{"", "HTTPProxy", "HTTPPort", "HTTPEnable", "SOCKSProxy"} {
+		t.Run("edit-"+changed, func(t *testing.T) {
+			for i := 0; i < 64; i++ {
+				managed := macProxyValues(testProxyEndpoint)
+				current := macProxyValues(testProxyEndpoint)
+				want := map[string]any{"HTTPEnable": 0, "HTTPProxy": "old.invalid", "HTTPPort": 7777, "ProxyAutoConfigEnable": 1}
+				if changed != "" {
+					current[changed] = map[string]any{"HTTPProxy": "custom.invalid", "HTTPPort": 5678, "HTTPEnable": 0, "SOCKSProxy": "changed.invalid"}[changed]
+					prefix := "HTTP"
+					if changed == "SOCKSProxy" {
+						prefix = "SOCKS"
+					}
+					for _, suffix := range []string{"Enable", "Proxy", "Port"} {
+						if v, ok := current[prefix+suffix]; ok {
+							want[prefix+suffix] = v
+						}
+					}
+				}
+				got, err := (&nativeProxy{}).mergeRestore(proxyEntry{Before: proxyJSON(old), After: proxyJSON(managed)}, proxyJSON(current))
+				if err != nil || got != proxyJSON(want) {
+					t.Fatalf("restore = %s, %v, want %s", got, err, proxyJSON(want))
+				}
+			}
+		})
+	}
+}
+
 func TestSystemProxyMacRejectCredentials(t *testing.T) {
 	if _, err := macProxySubset(map[string]any{"HTTPUser": "someone"}); err == nil {
 		t.Fatal("accepted credentials")
