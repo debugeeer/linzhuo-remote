@@ -124,6 +124,9 @@ func (h *host) nodeReport(mode string, linesLimit int) diag.NodeReport {
 	if h.options.serviceMode && report.ServiceMode {
 		report.Console, _ = diag.ReadConsole(update.BuildVersion, update.BuildID)
 	}
+	if runtime.GOOS == "darwin" && h.options.relayReadback != nil {
+		report.Relay = h.options.relayReadback()
+	}
 	return report
 }
 

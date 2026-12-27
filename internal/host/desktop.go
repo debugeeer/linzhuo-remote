@@ -1041,6 +1041,7 @@ func (d *Desktop) runHost(run *desktopRun) string {
 		restrictedHost:  runtime.GOOS == "linux",
 		deviceName:      currentName,
 		onRename:        d.applyLocalRename,
+		relayReadback:   d.relay.readback.Load,
 		peers: func() []diag.PeerInfo {
 			d.mu.Lock()
 			var search *discovery.Service

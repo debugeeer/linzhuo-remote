@@ -55,6 +55,7 @@ type Status struct {
 	Error             string             `json:"error"`
 	ProxyApps         []string           `json:"proxyApps,omitempty"`
 	ProxySource       string             `json:"proxySource,omitempty"`
+	ProxyChange       string             `json:"proxyChange,omitempty"`
 	Verification      string             `json:"verification,omitempty"`
 	VerifiedAt        int64              `json:"verifiedAt,omitempty"`
 	VerificationError string             `json:"verificationError,omitempty"`
@@ -180,6 +181,7 @@ type Manager struct {
 	failures                        int
 	latency                         int64
 	changed                         bool
+	proxyChange                     string
 	verification, verificationError string
 	verifiedAt                      int64
 	portCheckedAt                   int64
@@ -212,6 +214,7 @@ func (m *Manager) FillSupport(s *Status) {
 
 func (m *Manager) Fill(s *Status) {
 	s.Error = m.problem
+	s.ProxyChange = m.proxyChange
 	if !m.Active() {
 		if len(s.Networks) > 0 {
 			s.PortHints = connectedProxyHints(s.Devices, s.Networks)
@@ -268,7 +271,23 @@ func (m *Manager) Test(ctx context.Context, c Config, devices []discovery.Device
 	return Status{Config: c, Endpoint: ep.String(), Online: true, LatencyMS: max(int64(1), elapsed.Milliseconds())}, nil
 }
 
-func (m *Manager) Start(ctx context.Context, c Config, devices []discovery.Device, nets []Network) error {
+// Keep only a fixed category for diagnostics, including when the first
+// read-back fails and AbortStart has already released the lease.
+func (m *Manager) rememberProxyChange(err error) {
+	var change *proxyChangeError
+	switch {
+	case errors.As(err, &change):
+		m.proxyChange = change.code
+	case errors.Is(err, errProxyChanged):
+		m.proxyChange = "unknown"
+	default:
+		return
+	}
+	m.problem = err.Error()
+}
+
+func (m *Manager) Start(ctx context.Context, c Config, devices []discovery.Device, nets []Network) (startErr error) {
+	defer func() { m.rememberProxyChange(startErr) }()
 	if c.Replace != "" {
 		// Preflight the requested target while the old lease remains intact.
 		// Never disconnect a different lease selected by another local page.
@@ -327,6 +346,7 @@ func (m *Manager) Start(ctx context.Context, c Config, devices []discovery.Devic
 	err = m.proxy.applyForExit(s.Endpoint, c, func() {
 		m.config = s.Config
 		m.changed = false
+		m.proxyChange = ""
 		m.online, m.suspended, m.frozen = true, false, false
 		m.problem, m.failures, m.latency = "", 0, s.LatencyMS
 		m.portCheckedAt = time.Now().UnixMilli()
@@ -361,6 +381,7 @@ func (m *Manager) Stop() error {
 		return err
 	}
 	m.config = Config{}
+	m.proxyChange = ""
 	m.online, m.frozen, m.suspended = false, false, false
 	m.problem = ""
 	return nil
@@ -373,7 +394,11 @@ func (m *Manager) pause(reason string, freeze bool) {
 	m.online, m.latency, m.frozen, m.problem = false, 0, freeze, reason
 	if !m.suspended && (freeze || !m.config.Wait) {
 		if err := m.proxy.Suspend(); err != nil {
-			m.problem = err.Error()
+			// A preserved external edit may also differ from the original
+			// baseline. Keep the reason that first paused the lease.
+			if m.proxyChange == "" || !errors.Is(err, errProxyChanged) {
+				m.problem = err.Error()
+			}
 			m.frozen = true
 			return
 		}
@@ -397,6 +422,7 @@ func (m *Manager) Tick(ctx context.Context, devices []discovery.Device, nets []N
 	m.nextCheck = time.Now().Add(12 * time.Second)
 	if err := m.proxy.Check(); err != nil {
 		m.changed = errors.Is(err, errProxyChanged)
+		m.rememberProxyChange(err)
 		m.pause(err.Error(), true)
 		return
 	}
@@ -427,6 +453,7 @@ func (m *Manager) Tick(ctx context.Context, devices []discovery.Device, nets []N
 			return
 		}
 		if err := m.proxy.Resume(); err != nil {
+			m.rememberProxyChange(err)
 			m.pause(err.Error(), true)
 			return
 		}

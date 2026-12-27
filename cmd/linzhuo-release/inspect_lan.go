@@ -107,6 +107,13 @@ func inspectLAN(args []string) error {
 			row["build"] = logs.BuildID
 			if logs.OS == "darwin" {
 				row["appHistory"] = macUpdateHistory(logs.Lines)
+				if logs.Relay != nil {
+					relay := logs.Relay.Safe()
+					row["relayState"], row["relayCheck"] = relay.State, relay.Verification
+					if relay.Change != "" {
+						row["relayChange"] = relay.Change
+					}
+				}
 			}
 			if *witness != "" {
 				row["seenByPeer"] = false

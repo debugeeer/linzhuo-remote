@@ -57,6 +57,7 @@ type Options struct {
 	downloads       string
 	deviceName      string
 	peers           func() []diag.PeerInfo
+	relayReadback   func() *diag.RelayReadback
 	updater         func() UpdateController
 	audio           audioCaptureFunc
 	mic             micStartFunc

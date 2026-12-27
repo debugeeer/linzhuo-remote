@@ -72,6 +72,37 @@ func (f *relayManagerCase) tick() {
 }
 func (f *relayManagerCase) status() Status { var s Status; f.m.Fill(&s); return s }
 
+func TestRelayProxyChangeReceipts(t *testing.T) {
+	for _, stage := range []string{"start", "tick", "verify"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newRelayManagerCase(t)
+			change := &proxyChangeError{"https", " HTTPS 代理"}
+			if stage == "start" {
+				f.proxy.applyErr = change
+				if err := f.start(); !errors.Is(err, errProxyChanged) || f.m.Active() {
+					t.Fatal("initial conflict was not rolled back", err)
+				}
+			} else {
+				if err := f.start(); err != nil {
+					t.Fatal(err)
+				}
+				f.proxy.checkErr = change
+				if stage == "tick" {
+					f.tick()
+				} else if err := f.m.Verify(t.Context(), f.devices, f.nets); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if s := f.status(); s.ProxyChange != "https" || !strings.Contains(s.Error, "HTTPS") || s.Online {
+				t.Fatalf("missing change receipt: %+v", s)
+			}
+			if err := f.m.Stop(); err != nil || f.status().ProxyChange != "" {
+				t.Fatal("disconnect retained old change", err)
+			}
+		})
+	}
+}
+
 func TestRelayDirectSelection(t *testing.T) {
 	f := newRelayManagerCase(t)
 	f.devices = append(f.devices, discovery.Device{Address: "10.2.3.4:48731"}, discovery.Device{Address: "192.168.13.10:48731"})

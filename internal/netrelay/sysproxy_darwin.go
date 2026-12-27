@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/netip"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unsafe"
@@ -248,24 +250,92 @@ func (p *nativeProxy) plan(r proxyRequest) ([]proxyEntry, error) {
 	return []proxyEntry{{Key: id, Before: before, After: proxyJSON(values)}}, nil
 }
 
-func macProxyFields() map[string]any {
-	// The older loopback gateway changed the SOCKS server and port too.
-	// Keep them in the snapshot to allow an interrupted lease to recover.
-	fields := macProxyValues("127.0.0.1:1")
-	fields["SOCKSProxy"], fields["SOCKSPort"] = nil, nil
-	return fields
+// Match only keys managed by Linzhuo. Keep SOCKS host/port for recovery
+// of older loopback leases. Never compare unrelated network preferences.
+var macProxyGroups = []struct {
+	code, label string
+	keys        []string
+}{
+	{"http", " HTTP 代理", []string{"HTTPEnable", "HTTPProxy", "HTTPPort"}},
+	{"https", " HTTPS 代理", []string{"HTTPSEnable", "HTTPSProxy", "HTTPSPort"}},
+	{"socks", " SOCKS 代理", []string{"SOCKSEnable", "SOCKSProxy", "SOCKSPort"}},
+	{"pac", "代理自动配置（PAC）开关", []string{"ProxyAutoConfigEnable"}},
+	{"auto-detect", "自动检测代理开关", []string{"ProxyAutoDiscoveryEnable"}},
+	{"bypass", "代理绕过规则", []string{"ExceptionsList", "ExcludeSimpleHostnames"}},
+}
+
+// Compare the effective settings, never writing normalized data back.
+// SCPreferences snapshots are decoded from plutil JSON, so numbers here
+// are float64. Unknown types and malformed values must not become defaults.
+func macField(config map[string]any, key string) string {
+	value, present := config[key]
+	if strings.HasSuffix(key, "Enable") || key == "ExcludeSimpleHostnames" {
+		switch {
+		case !present || value == false || value == "0":
+			return "0"
+		case value == true || value == "1":
+			return "1"
+		}
+	}
+	if !present {
+		return ""
+	}
+	if strings.HasSuffix(key, "Port") {
+		if s, ok := value.(string); ok {
+			if n, err := strconv.ParseUint(s, 10, 16); err == nil && n > 0 && strconv.FormatUint(n, 10) == s {
+				return s
+			}
+		}
+	}
+	if key == "ExceptionsList" {
+		if items, ok := value.([]any); ok {
+			sorted := make([]string, len(items))
+			for i, item := range items {
+				s, ok := item.(string)
+				if !ok {
+					return proxyJSON(value)
+				}
+				sorted[i] = s
+			}
+			slices.Sort(sorted)
+			return proxyJSON(sorted)
+		}
+	}
+	return proxyJSON(value)
+}
+
+func (*nativeProxy) compare(want, current string) error {
+	var desired, actual map[string]any
+	if json.Unmarshal([]byte(want), &desired) != nil || json.Unmarshal([]byte(current), &actual) != nil || desired == nil || actual == nil {
+		return errProxySnapshot
+	}
+	for _, group := range macProxyGroups {
+		for _, k := range group.keys {
+			if macField(desired, k) != macField(actual, k) {
+				return &proxyChangeError{group.code, group.label}
+			}
+			delete(desired, k)
+			delete(actual, k)
+		}
+	}
+	if len(desired) != 0 || len(actual) != 0 {
+		return errProxySnapshot
+	}
+	return nil
 }
 
 func macProxySubset(config map[string]any) (string, error) {
 	for k, v := range config {
 		if (strings.Contains(k, "User") || strings.Contains(k, "Password")) && v != "" {
-			return "", errors.New("当前 macOS 代理包含认证设置，无法保证完整还原，已取消切换")
+			return "", &proxyChangeError{"auth", "代理认证设置"}
 		}
 	}
 	fields := map[string]any{}
-	for k := range macProxyFields() {
-		if v, exists := config[k]; exists {
-			fields[k] = v
+	for _, group := range macProxyGroups {
+		for _, k := range group.keys {
+			if v, exists := config[k]; exists {
+				fields[k] = v
+			}
 		}
 	}
 	return proxyJSON(fields), nil
@@ -316,7 +386,7 @@ func (*nativeProxy) read(key string) (string, error) {
 	return result, err
 }
 
-func (*nativeProxy) write(key, expected, raw string) error {
+func (p *nativeProxy) write(key, expected, raw string) error {
 	api, err := macAPI()
 	if err != nil {
 		return err
@@ -336,14 +406,16 @@ func (*nativeProxy) write(key, expected, raw string) error {
 		if err != nil {
 			return err
 		}
-		if current != expected {
-			return errProxyChanged
+		if err := p.compare(expected, current); err != nil {
+			return err
 		}
-		for k := range macProxyFields() {
-			if value, exists := target[k]; exists {
-				config[k] = value
-			} else {
-				delete(config, k)
+		for _, group := range macProxyGroups {
+			for _, k := range group.keys {
+				if value, exists := target[k]; exists {
+					config[k] = value
+				} else {
+					delete(config, k)
+				}
 			}
 		}
 		return api.save(prefs, proto, config)
@@ -361,9 +433,7 @@ func (*nativeProxy) mergeRestore(e proxyEntry, current string) (string, error) {
 	for _, prefix := range []string{"HTTP", "HTTPS", "SOCKS"} {
 		keys := []string{prefix + "Enable", prefix + "Proxy", prefix + "Port"}
 		for _, k := range keys {
-			value, present := now[k]
-			want, managed := after[k]
-			if present != managed || proxyJSON(value) != proxyJSON(want) {
+			if macField(now, k) != macField(after, k) {
 				for _, key := range keys {
 					preserve[key] = true
 				}
@@ -371,11 +441,11 @@ func (*nativeProxy) mergeRestore(e proxyEntry, current string) (string, error) {
 			}
 		}
 	}
-	for k, v := range after {
+	for k := range after {
 		if preserve[k] {
 			continue
 		}
-		if proxyJSON(now[k]) != proxyJSON(v) {
+		if macField(now, k) != macField(after, k) {
 			continue
 		}
 		if original, exists := old[k]; exists {
@@ -392,8 +462,8 @@ func (*nativeProxy) confirm(_ proxyRequest, entries []proxyEntry) error {
 	if err != nil {
 		return err
 	}
-	if id != entries[0].Key {
-		return errors.New("当前网络服务已切换，请在新网络上重新选择出口")
+	if len(entries) != 1 || !strings.EqualFold(id, entries[0].Key) {
+		return &proxyChangeError{"service", "当前网络服务"}
 	}
 	return nil
 }

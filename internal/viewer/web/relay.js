@@ -411,7 +411,7 @@ export function createRelayControls(hostRequest) {
     const badge = element("state");
     const warning = data.paused || data.canReclaim || data.verification === "failed" || (online && data.portFailures > 0);
     badge.dataset.tone = data.error || (active && (!online || warning)) ? "warn" : active ? "ok" : "";
-    show(badge, data.reconnectPending ? "等待重连" : !active ? (data.error ? "需检查" : "未切换") :
+    show(badge, data.paused ? "已暂停" : data.reconnectPending ? "等待重连" : !active ? (data.error ? "需检查" : "未切换") :
       warning ? "需检查" : online ? "已接入" : "代理离线");
     show(element("error"), pending ? "" : data.error || "");
     show(element("apps"), data.proxyApps?.length ?
@@ -428,7 +428,10 @@ export function createRelayControls(hostRequest) {
       const source = existing ? "已沿用原有系统代理，断开后保留原设置。" :
         adopted ? "已备份并接管同址代理，断开后移除该代理，保留原有例外。" :
         data.proxySource === "managed" ? "邻桌已设置系统代理。" + policy : "";
-      show(element("policy"), data.canReclaim ? "重新接管前，建议先暂停其他程序的自动设置代理功能。" :
+      const review = platform === "darwin"
+        ? "请核对 macOS 当前网络的代理设置。要保留你修改的项目，请选择“断开”。要再次使用所选出口，请重新接管。"
+        : "重新接管前，建议先暂停其他程序的自动设置代理功能。";
+      show(element("policy"), data.canReclaim ? review :
         data.paused || (!online && !adopted) ? "" : source);
       const enabled = [
         config.environment && "代理环境变量",

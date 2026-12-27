@@ -52,6 +52,42 @@ type proxyBackend interface {
 	confirm(proxyRequest, []proxyEntry) error
 }
 
+// Native representations may change when the OS serializes preferences.
+// Retain the original journal and consent bytes for exact restoration and
+// reconnect authorization. Only the platform adapter can declare equivalence.
+func (p *SystemProxy) compare(want, current string) error {
+	if want == current {
+		return nil
+	}
+	if native, ok := p.backend.(interface{ compare(string, string) error }); ok {
+		return native.compare(want, current)
+	}
+	return errProxyChanged
+}
+
+// The code and label are fixed by the adapter. Values, names and PAC URLs
+// must never become diagnostic fields.
+type proxyChangeError struct {
+	code, label string
+}
+
+func (e *proxyChangeError) Error() string {
+	switch e.code {
+	case "auth":
+		return "当前 macOS 代理包含认证设置，无法保证完整还原，已取消切换"
+	case "service":
+		return "当前网络服务已切换，请在新网络上重新选择出口"
+	}
+	return "检测到" + e.label + "变化，已停止自动接管。请核对设置后重新启用"
+}
+
+func (e *proxyChangeError) Unwrap() error {
+	if e.code == "service" || e.code == "auth" {
+		return nil // Requires a new selection or owner intervention.
+	}
+	return errProxyChanged
+}
+
 // SystemProxy owns an OS file lock for the entire lease, including temporary
 // fallback. A process crash releases the lock but leaves the write-ahead record.
 type SystemProxy struct {
@@ -308,9 +344,11 @@ func (p *SystemProxy) applyForExit(address string, c Config, ready func()) error
 		}
 		// A platform plan may depend on an existing setting that must be
 		// preserved. Do not overwrite it if the preflight read went stale.
-		if (entries[i].Before != "" || (runtime.GOOS == "windows" && entries[i].Key == "NO_PROXY")) && entries[i].Before != value {
-			p.release()
-			return errProxyChanged
+		if entries[i].Before != "" || (runtime.GOOS == "windows" && entries[i].Key == "NO_PROXY") {
+			if err := p.compare(entries[i].Before, value); err != nil {
+				p.release()
+				return err
+			}
 		}
 		entries[i].Before = value
 	}
@@ -337,8 +375,12 @@ func (p *SystemProxy) apply() error {
 	for i := range p.journal.Entries {
 		e := &p.journal.Entries[i]
 		if e.Before == e.After {
-			if current, err := p.backend.read(e.Key); err != nil || current != e.Before {
-				return errProxyChanged
+			current, err := p.backend.read(e.Key)
+			if err != nil {
+				return err
+			}
+			if err := p.compare(e.Before, current); err != nil {
+				return err
 			}
 			continue
 		}
@@ -354,9 +396,9 @@ func (p *SystemProxy) apply() error {
 			e.Pending = false
 			return err
 		}
-		if current != e.Before {
+		if err := p.compare(e.Before, current); err != nil {
 			e.Pending = false
-			return errProxyChanged
+			return err
 		}
 		if writer, ok := p.backend.(interface {
 			writeUserHTTP(proxyEntry, string) error
@@ -368,7 +410,14 @@ func (p *SystemProxy) apply() error {
 		if err != nil {
 			return err
 		}
-		if current, err = p.backend.read(e.Key); err != nil || current != e.After {
+		if current, err = p.backend.read(e.Key); err != nil {
+			return err
+		}
+		if err = p.compare(e.After, current); err != nil {
+			var change *proxyChangeError
+			if errors.As(err, &change) {
+				return fmt.Errorf("接入后系统回读与预期不符。%w", err)
+			}
 			return errors.New("代理写入后校验失败，请检查系统权限或管理策略")
 		}
 	}
@@ -413,7 +462,7 @@ func (p *SystemProxy) restoreOne(e proxyEntry) error {
 	if err = p.backend.write(e.Key, current, target); err != nil {
 		return err
 	}
-	if current, err = p.backend.read(e.Key); err != nil || current != target {
+	if current, err = p.backend.read(e.Key); err != nil || p.compare(target, current) != nil {
 		return errProxyRestore
 	}
 	return nil
@@ -495,8 +544,16 @@ func (p *SystemProxy) Resume() error {
 		return errProxyChanged
 	}
 	for i, e := range p.journal.Entries {
-		if next[i].Key != e.Key || (next[i].After != e.After && !adoptedSetting(p.journal, e)) || next[i].Before != "" && next[i].Before != e.Before {
+		if next[i].Key != e.Key {
 			return errProxyChanged
+		}
+		if err := p.compare(e.After, next[i].After); err != nil && !adoptedSetting(p.journal, e) {
+			return err
+		}
+		if next[i].Before != "" {
+			if err := p.compare(e.Before, next[i].Before); err != nil {
+				return err
+			}
 		}
 	}
 	p.suspended = false
@@ -529,8 +586,8 @@ func (p *SystemProxy) check() error {
 		if err != nil {
 			return err
 		}
-		if value != want {
-			return errProxyChanged
+		if err := p.compare(want, value); err != nil {
+			return err
 		}
 	}
 	if p.suspended {

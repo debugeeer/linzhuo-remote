@@ -27,6 +27,33 @@ func TestRelayDesktopPreferences(t *testing.T) {
 	}
 }
 
+func TestRelayReadback(t *testing.T) {
+	for _, tc := range []struct {
+		state  string
+		status netrelay.Status
+	}{
+		{"off", netrelay.Status{}},
+		{"active", netrelay.Status{Online: true}},
+		{"failed", netrelay.Status{ProxyChange: "auth"}},
+		{"paused", netrelay.Status{Paused: true, Suspended: true, ProxyChange: "https"}},
+		{"pending", netrelay.Status{ReconnectPending: true, Error: "waiting"}},
+		{"suspended", netrelay.Status{Suspended: true, Error: "offline"}},
+	} {
+		got := relayReadback(&tc.status)
+		if got.State != tc.state || got.Change != tc.status.ProxyChange {
+			t.Errorf("expected %s, got %+v", tc.state, got)
+		}
+	}
+	readback := relayReadback(&netrelay.Status{Online: true, Verification: "ok", ProxyChange: "bypass"})
+	if readback.Verification != "ok" || readback.Change != "bypass" {
+		t.Fatal("missing safe labels")
+	}
+	readback.State, readback.Change, readback.Verification = "peer address", "PAC URL", "secret"
+	if got := readback.Safe(); got.State != "unknown" || got.Change != "" || got.Verification != "" {
+		t.Fatal("accepted non-enum proxy metadata")
+	}
+}
+
 func TestRelayDesktopOnly(t *testing.T) {
 	d := &Desktop{ctx: t.Context(), serviceMode: true}
 	d.InitRelay()

@@ -64,6 +64,34 @@ type ConsoleReport struct {
 	ProxyAppRunning   *bool  `json:"proxyAppRunning,omitempty"`
 }
 
+// RelayReadback is an in-memory summary, never a copy of the local proxy
+// configuration. Keep credentials, addresses, service names and errors local.
+type RelayReadback struct {
+	State        string `json:"state"`
+	Verification string `json:"verification,omitempty"`
+	Change       string `json:"change,omitempty"`
+}
+
+// Safe also applies to older or untrusted peers before rendering CLI output.
+func (r RelayReadback) Safe() RelayReadback {
+	switch r.State {
+	case "off", "active", "paused", "suspended", "pending", "failed":
+	default:
+		r.State = "unknown"
+	}
+	switch r.Verification {
+	case "ok", "failed":
+	default:
+		r.Verification = ""
+	}
+	switch r.Change {
+	case "http", "https", "socks", "pac", "auto-detect", "bypass", "auth", "service", "unknown":
+	default:
+		r.Change = ""
+	}
+	return r
+}
+
 // NodeReport is the diagnostic payload returned by GET /logs on any LAN node.
 type NodeReport struct {
 	Device      string                      `json:"device"`
@@ -81,6 +109,7 @@ type NodeReport struct {
 	VDD         string                      `json:"vdd,omitempty"`
 	ServiceMode bool                        `json:"serviceMode,omitempty"`
 	Console     *ConsoleReport              `json:"console,omitempty"`
+	Relay       *RelayReadback              `json:"relay,omitempty"`
 	MicDevice   string                      `json:"micDevice,omitempty"`
 	MicProblem  string                      `json:"micProblem,omitempty"`
 	UptimeSec   int64                       `json:"uptimeSec"`

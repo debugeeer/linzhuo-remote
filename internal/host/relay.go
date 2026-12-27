@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"lanremote/internal/diag"
 	"lanremote/internal/discovery"
 	"lanremote/internal/netrelay"
 )
@@ -21,6 +22,7 @@ type relayRuntime struct {
 	mu            sync.Mutex
 	enabled       atomic.Bool
 	notice        atomic.Pointer[string]
+	readback      atomic.Pointer[diag.RelayReadback]
 	client        *netrelay.Manager
 	prefs         netrelay.Config
 	armed         bool
@@ -39,12 +41,40 @@ func (r *relayRuntime) updateNotice() {
 	r.follow.Publish(r.client)
 	var s netrelay.Status
 	r.client.Fill(&s)
-	r.stopIfEdited(&s)
-	msg := s.Error
-	if msg == "" {
-		msg = r.retryMessage
+	r.publish(&s)
+}
+
+// Store a single immutable snapshot alongside the desktop notice. Reading
+// /logs must never initiate a proxy check, authorization or network request.
+func (r *relayRuntime) publish(s *netrelay.Status) {
+	r.stopIfEdited(s)
+	s.ReconnectPending = r.pending != nil
+	if s.Error == "" {
+		s.Error = r.retryMessage
 	}
+	msg := s.Error
 	r.notice.Store(&msg)
+	if runtime.GOOS == "darwin" {
+		receipt := relayReadback(s)
+		r.readback.Store(&receipt)
+	}
+}
+
+func relayReadback(s *netrelay.Status) diag.RelayReadback {
+	state := "off"
+	switch {
+	case s.Paused:
+		state = "paused"
+	case s.Suspended:
+		state = "suspended"
+	case s.ReconnectPending:
+		state = "pending"
+	case s.Online:
+		state = "active"
+	case s.Error != "" || s.ProxyChange != "":
+		state = "failed"
+	}
+	return diag.RelayReadback{State: state, Verification: s.Verification, Change: s.ProxyChange}.Safe()
 }
 
 func (r *relayRuntime) stopIfEdited(s *netrelay.Status) {
@@ -152,6 +182,7 @@ func (d *Desktop) closeRelay() {
 	r.closed = true
 	r.follow.Publish(nil)
 	r.enabled.Store(false)
+	r.readback.Store(nil)
 	if r.cancel != nil {
 		r.cancel()
 	}
@@ -298,16 +329,10 @@ func (d *Desktop) relayStatus(ctx context.Context, c *netrelay.Config, verify bo
 	s.FavoriteError = r.favoriteError
 	r.client.FillSupport(&s)
 	r.client.Fill(&s)
-	r.stopIfEdited(&s)
-	s.ReconnectPending = r.pending != nil
+	r.publish(&s)
 	r.follow.Publish(r.client)
 	s.HasProxyBackup = r.client.HasBackup()
-	if s.Error == "" {
-		s.Error = r.retryMessage
-	}
 	netrelay.FillWindowsStatus(&s)
-	msg := s.Error
-	r.notice.Store(&msg)
 	return s, nil
 }
 

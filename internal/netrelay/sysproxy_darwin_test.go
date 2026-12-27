@@ -2,9 +2,114 @@ package netrelay
 
 import (
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// Exercise the journal with synthetic SCPreferences read-backs only.
+type macSnapshotProxy struct {
+	nativeProxy
+	current string
+}
+
+func (m *macSnapshotProxy) plan(r proxyRequest) ([]proxyEntry, error) {
+	return []proxyEntry{{Key: "test", Before: m.current, After: proxyJSON(macProxyValues(r.Address))}}, nil
+}
+func (m *macSnapshotProxy) read(string) (string, error) { return m.current, nil }
+func (m *macSnapshotProxy) write(_, expected, raw string) error {
+	if err := m.compare(expected, m.current); err != nil {
+		return err
+	}
+	m.current = raw
+	if raw == proxyJSON(macProxyValues(testProxyEndpoint)) {
+		m.current = proxyJSON(macSerializedSettings())
+	}
+	return nil
+}
+func (*macSnapshotProxy) confirm(proxyRequest, []proxyEntry) error         { return nil }
+func (*macSnapshotProxy) conflicts([]proxyEntry, string) ([]string, error) { return nil, nil }
+
+func macSerializedSettings() map[string]any {
+	got := macProxyValues(testProxyEndpoint)
+	got["HTTPEnable"] = true
+	got["HTTPSPort"] = "48745"
+	got["ExcludeSimpleHostnames"] = "1"
+	got["ProxyAutoDiscoveryEnable"] = false
+	delete(got, "ProxyAutoConfigEnable")
+	delete(got, "SOCKSEnable")
+	slices.Reverse(got["ExceptionsList"].([]string))
+	return got
+}
+
+func TestSystemProxyMacEquivalentReadBack(t *testing.T) {
+	original := proxyJSON(map[string]any{"ProxyAutoConfigEnable": true, "HTTPEnable": false, "ExceptionsList": []string{"*.example.invalid"}})
+	backend := &macSnapshotProxy{current: original}
+	p := NewSystemProxy(t.TempDir())
+	p.backend = backend
+	t.Cleanup(p.release)
+	if err := p.Apply(testProxyEndpoint, true, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Suspend(); err != nil || backend.current != original {
+		t.Fatal("lost original snapshot", backend.current, err)
+	}
+	if err := p.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	user := macSerializedSettings()
+	user["HTTPSProxy"] = "edited.invalid"
+	backend.current = proxyJSON(user)
+	if err := p.Check(); !errors.Is(err, errProxyChanged) {
+		t.Fatal("missed external edit", err)
+	}
+	if err := p.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	want := proxyJSON(map[string]any{"ProxyAutoConfigEnable": true, "HTTPEnable": false, "ExceptionsList": []string{"*.example.invalid"},
+		"HTTPSEnable": 1, "HTTPSPort": "48745", "HTTPSProxy": "edited.invalid"})
+	if backend.current != want {
+		t.Fatalf("restore changed user fields or kept owned fields: %s, want %s", backend.current, want)
+	}
+}
+
+func TestSystemProxyMacChangeCategories(t *testing.T) {
+	p := &nativeProxy{}
+	want := proxyJSON(macProxyValues(testProxyEndpoint))
+	for _, tt := range []struct {
+		key, kind string
+		value     any
+	}{
+		{"HTTPProxy", "http", "private.invalid"},
+		{"HTTPPort", "http", "048745"},
+		{"HTTPEnable", "http", false},
+		{"HTTPSPort", "https", 8443},
+		{"SOCKSEnable", "socks", true},
+		{"ProxyAutoConfigEnable", "pac", 1},
+		{"ProxyAutoDiscoveryEnable", "auto-detect", "invalid"},
+		{"ExceptionsList", "bypass", []string{"*.private.invalid"}},
+		{"ExcludeSimpleHostnames", "bypass", false},
+	} {
+		got := macSerializedSettings()
+		got[tt.key] = tt.value
+		err := p.compare(want, proxyJSON(got))
+		var change *proxyChangeError
+		if !errors.As(err, &change) || !errors.Is(err, errProxyChanged) || change.code != tt.kind || strings.Contains(err.Error(), "private.invalid") {
+			t.Fatalf("%s: unexpected change receipt %v", tt.key, err)
+		}
+	}
+	got := macSerializedSettings()
+	got["FTPPassive"] = 1
+	got["SomeOtherSetting"] = "private.invalid"
+	subset, err := macProxySubset(got)
+	if err != nil || p.compare(want, subset) != nil {
+		t.Fatal("unrelated service metadata marked as an external edit")
+	}
+}
 
 func TestSystemProxyMacMerge(t *testing.T) {
 	old := map[string]any{"ProxyAutoConfigEnable": 1, "HTTPEnable": 0}

@@ -88,6 +88,7 @@ func (m *Manager) Verify(ctx context.Context, devices []discovery.Device, nets [
 	// Preserve an external edit until the user explicitly chooses a new
 	// takeover or disconnect. A read-only verification must never restore it.
 	m.recordVerification(err)
+	m.rememberProxyChange(err)
 	m.online, m.frozen, m.changed, m.problem = false, true, errors.Is(err, errProxyChanged), err.Error()
 	return nil
 }
