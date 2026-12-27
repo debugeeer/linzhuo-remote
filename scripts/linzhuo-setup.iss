@@ -1,4 +1,4 @@
-﻿#define AppName "邻桌 Linzhuo"
+#define AppName "邻桌 Linzhuo"
 #ifndef AppArch
   #define AppArch "x64"
 #endif
@@ -83,30 +83,18 @@ Filename: "{app}\Linzhuo.exe"; Description: "{cm:LaunchLinzhuo}"; Flags: postins
 Filename: "{app}\Linzhuo.exe"; Flags: nowait skipifnotsilent; Check: ShouldRelaunch
 
 [Code]
-const
-  WM_CLOSE = $0010;
-
-// Gracefully close a tray-resident desktop GUI instance before overwriting
-// Linzhuo.exe so the post-install launch opens the new version instead of
-// activating the old single-instance window. Never touches LinzhuoService.
+// The updater owns session persistence and exit. Never close a window based
+// on a non-unique title. Give it time to release the single-instance mutex.
+// Inno's Restart Manager handles actual file owners during manual upgrades.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Wnd: HWND;
   Attempts: Integer;
 begin
   Result := '';
-  Wnd := FindWindowByWindowName('邻桌 Linzhuo');
-  if Wnd <> 0 then
-    PostMessage(Wnd, WM_CLOSE, 0, 0);
+  if not WizardSilent then Exit;
   Attempts := 0;
-  while (Attempts < 40) and CheckForMutexes('Local\Linzhuo-Desktop-Instance') do
+  while (Attempts < 100) and CheckForMutexes('Local\Linzhuo-Desktop-Instance') do
   begin
-    if (Attempts = 10) or (Attempts = 20) then
-    begin
-      Wnd := FindWindowByWindowName('邻桌 Linzhuo');
-      if Wnd <> 0 then
-        PostMessage(Wnd, WM_CLOSE, 0, 0);
-    end;
     Sleep(100);
     Attempts := Attempts + 1;
   end;
