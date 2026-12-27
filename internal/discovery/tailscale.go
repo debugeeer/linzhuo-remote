@@ -25,6 +25,10 @@ var tailscaleCache struct {
 // for 15 seconds and return nil immediately if Tailscale is not active.
 func TailscalePeerIPs(ctx context.Context) []netip.Addr {
 	if !hasCGNATOverlayInterface() {
+		tailscaleCache.mu.Lock()
+		tailscaleCache.checked = time.Time{}
+		tailscaleCache.peers = nil
+		tailscaleCache.mu.Unlock()
 		return nil
 	}
 	now := time.Now()
@@ -37,12 +41,23 @@ func TailscalePeerIPs(ctx context.Context) []netip.Addr {
 	tailscaleCache.mu.Unlock()
 
 	peers := queryTailscalePeers(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
 	tailscaleCache.mu.Lock()
 	tailscaleCache.checked = time.Now()
 	tailscaleCache.peers = peers
 	cached := append([]netip.Addr(nil), peers...)
 	tailscaleCache.mu.Unlock()
 	return cached
+}
+
+// TailscaleDiscoveryStatus reports only whether discovery has recently read
+// the local client and found online peers. Never expose the tailnet directory.
+func TailscaleDiscoveryStatus() (checked, online bool) {
+	tailscaleCache.mu.Lock()
+	defer tailscaleCache.mu.Unlock()
+	return time.Since(tailscaleCache.checked) < 20*time.Second, len(tailscaleCache.peers) > 0
 }
 
 func hasCGNATOverlayInterface() bool {

@@ -1,4 +1,5 @@
 import { displayDeviceName, normalizeMac, onAliasesChange } from "./aliases.js";
+import { applyLibraryFilter, wakeVisibilityButton } from "./device-library.js";
 
 const STORAGE_KEY = "linzhuo.knownDevices.v1";
 const section = document.querySelector("#offline-section");
@@ -132,11 +133,15 @@ function renderOffline(offline) {
     forgetBtn.setAttribute("aria-label", `移除离线设备 ${device.displayName}`);
     forgetBtn.innerHTML = CLOSE_SVG;
 
-    actions.append(wakeBtn, renameBtn, forgetBtn);
+    const hide = wakeVisibilityButton(device, mac);
+    actions.append(wakeBtn);
+    if (hide) actions.append(hide);
+    actions.append(renameBtn, forgetBtn);
     item.append(icon, info, actions);
     fragment.append(item);
   }
   list.replaceChildren(fragment);
+  applyLibraryFilter();
 }
 
 let lastOnline = new Set();

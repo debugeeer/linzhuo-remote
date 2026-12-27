@@ -27,5 +27,12 @@
 .access-controls [data-trusted] {display:flex;flex-wrap:wrap;gap:6px;margin-block:8px}
 .stream-telemetry {white-space:pre-line;max-width:min(475px,90%);line-height:1.6;overflow-wrap:anywhere}
 #saved-devices {margin-top:10px}
-#saved-devices>li {justify-content:space-between;overflow-wrap:anywhere;font-size:12px}
+#saved-devices>li {justify-content:space-between;overflow-wrap:anywhere;font-size:12px;gap:6px}
+#saved-devices .offline-card > span {flex:1;min-width:0}
+#saved-devices .offline-card > button {flex-shrink:0}
+#offline-section.library-empty {display:none}
+@media (max-width:420px) {
+  #offline-list .offline-card {flex-wrap:wrap}
+  #offline-list .offline-actions {width:100%;justify-content:flex-end}
+}
 #device-list>li[hidden],#offline-list>li[hidden],#saved-devices>li[hidden] {display:none}

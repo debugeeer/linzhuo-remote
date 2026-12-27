@@ -71,6 +71,7 @@ type Options struct {
 	AllowLocal   func(netip.Addr) bool
 	AllowPeer    func(netip.Addr) bool
 	ProbeTargets func() []netip.Addr
+	repliesOnly  bool
 }
 
 // Device describes a host and its advertised TLS certificate fingerprint.
@@ -161,6 +162,18 @@ func ListenWithOptions(ctx context.Context, opts Options) (*Service, error) {
 	return listen(ctx, Port, netip.Addr{}, announcement{}, opts)
 }
 
+// ListenTailscale supplements a service that owns Port. The desktop uses an
+// ephemeral reply port and never advertises or accepts unsolicited devices.
+func ListenTailscale(ctx context.Context, allowed func(netip.Addr) bool) (*Service, error) {
+	if !hasCGNATOverlayInterface() {
+		return nil, nil
+	}
+	return listen(ctx, 0, netip.Addr{}, announcement{}, Options{
+		repliesOnly: true,
+		AllowPeer:   allowed,
+	})
+}
+
 // Scan passively listens for LAN discovery announcements for duration without
 // broadcasting its own presence. Used by CLI diagnostics when no desktop app
 // is holding UDP port 48732.
@@ -244,9 +257,11 @@ func listen(ctx context.Context, port int, bind netip.Addr, msg announcement, op
 		advertise:    msg,
 		name:         msg.Name,
 		devices:      make(map[string]seenDevice),
-		subnets:      localSubnets(),
 		probeTargets: make(map[netip.Addr]time.Time),
 		probeReplied: make(map[netip.Addr]time.Time),
+	}
+	if !opts.repliesOnly {
+		s.subnets = localSubnets()
 	}
 	go s.run(ctx, bind, msg)
 	return s, nil
@@ -317,6 +332,9 @@ func (s *Service) run(ctx context.Context, bind netip.Addr, msg announcement) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	port := s.conn.LocalAddr().(*net.UDPAddr).AddrPort().Port()
+	if s.opts.repliesOnly {
+		port = Port
+	}
 	tickCount := 0
 	for {
 		if ctx.Err() != nil {
@@ -350,8 +368,12 @@ func (s *Service) run(ctx context.Context, bind netip.Addr, msg announcement) {
 				}
 			}
 		}
-		if s.opts.ProbeTargets != nil && tickCount%2 == 0 {
-			s.sendProbes(networks, port)
+		if tickCount%2 == 0 {
+			if s.opts.repliesOnly {
+				s.sendProbes(ctx, TailscalePeerIPs(ctx), networks, port)
+			} else if s.opts.ProbeTargets != nil {
+				s.sendProbes(ctx, s.opts.ProbeTargets(), networks, port)
+			}
 		}
 		tickCount++
 
@@ -362,7 +384,9 @@ func (s *Service) run(ctx context.Context, bind netip.Addr, msg announcement) {
 			continue
 		case <-ticker.C:
 		}
-		networks = localSubnets()
+		if !s.opts.repliesOnly {
+			networks = localSubnets()
+		}
 		s.mu.Lock()
 		s.subnets = networks
 		s.expire(time.Now())
@@ -370,9 +394,8 @@ func (s *Service) run(ctx context.Context, bind netip.Addr, msg announcement) {
 	}
 }
 
-func (s *Service) sendProbes(networks []subnet, port uint16) {
-	targets := s.opts.ProbeTargets()
-	if len(targets) == 0 {
+func (s *Service) sendProbes(ctx context.Context, targets []netip.Addr, networks []subnet, port uint16) {
+	if len(targets) == 0 || ctx.Err() != nil {
 		return
 	}
 	selfIPs := make(map[netip.Addr]bool)
@@ -385,11 +408,14 @@ func (s *Service) sendProbes(networks []subnet, port uint16) {
 	seen := make(map[netip.Addr]bool, len(targets))
 	sent := 0
 	for _, raw := range targets {
-		if sent >= maxProbes {
+		if sent >= maxProbes || ctx.Err() != nil {
 			break
 		}
 		ip := raw.Unmap()
 		if !privateIPv4(ip) || selfIPs[ip] || seen[ip] {
+			continue
+		}
+		if s.opts.AllowPeer != nil && !s.opts.AllowPeer(ip) {
 			continue
 		}
 		if sub, ok := subnetFor(ip, networks); ok && sub.link != netinfo.Overlay {
@@ -417,6 +443,9 @@ func (s *Service) receive(fingerprint string) {
 			return
 		}
 		address := sender.Addr().Unmap()
+		if s.opts.repliesOnly && (sender.Port() != Port || !pairing.IsOverlayAddress(address)) {
+			continue
+		}
 		if isProbe(buffer[:n]) {
 			s.replyProbe(sender, address)
 			continue
@@ -490,7 +519,7 @@ func (s *Service) record(peer Device, address netip.Addr, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var link netinfo.Link
-	if sub, ok := subnetFor(address, s.subnets); ok {
+	if sub, ok := subnetFor(address, s.subnets); ok && !s.opts.repliesOnly {
 		link = sub.link
 	} else if s.isProbedTargetLocked(address, now) && (s.opts.AllowPeer == nil || s.opts.AllowPeer(address)) {
 		if pairing.IsOverlayAddress(address) {
@@ -506,6 +535,9 @@ func (s *Service) record(peer Device, address netip.Addr, now time.Time) {
 	}
 	if link != netinfo.Wired && link != netinfo.WiFi {
 		peer.ProxyPort = 0
+		if s.opts.repliesOnly {
+			peer.MAC = ""
+		}
 	}
 	if prev, exists := s.devices[peer.ID]; exists {
 		// Keep a fresh direct LAN route over a slower overlay/routed announcement

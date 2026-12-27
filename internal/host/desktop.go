@@ -81,6 +81,7 @@ type DesktopStatus struct {
 	Devices                        []discovery.Device       `json:"devices"`
 	Request                        *ApprovalRequest         `json:"request,omitempty"`
 	DiscoveryError                 string                   `json:"discoveryError,omitempty"`
+	OverlayNotice                  string                   `json:"overlayNotice,omitempty"`
 	MicDevice                      string                   `json:"micDevice,omitempty"`
 	MicProblem                     string                   `json:"micProblem,omitempty"`
 	VDDInstalled                   bool                     `json:"vddInstalled"`
@@ -109,6 +110,7 @@ type Desktop struct {
 	mu               sync.Mutex
 	run              *desktopRun
 	passive          *discovery.Service
+	serviceOverlay   serviceOverlay
 	lastListen       time.Time
 	status           DesktopStatus
 	updater          UpdateController
@@ -305,6 +307,7 @@ func (d *Desktop) Status() DesktopStatus {
 	status.ServiceInstalled, status.ServiceRunning = svcInstalled, svcRunning
 	status.ServiceManaged = !svcMode && svcRunning && listener == nil && search == nil
 
+	var serviceNetwork *DesktopNetworkSettings
 	if search != nil {
 		status.Devices = search.Devices()
 	} else if status.ServiceManaged {
@@ -334,6 +337,7 @@ func (d *Desktop) Status() DesktopStatus {
 			if snap.Network != nil {
 				network := *snap.Network
 				status.Network = &network
+				serviceNetwork = &network
 			}
 			status.ServiceVersion = snap.Version
 			status.Interactive = snap.Interactive
@@ -348,6 +352,13 @@ func (d *Desktop) Status() DesktopStatus {
 		}
 	} else if !svcMode && !svcRunning {
 		d.readPassiveDevices(&status)
+	}
+	if !svcMode {
+		overlay := d.serviceOverlayDevices(serviceNetwork)
+		status.Devices = mergeServiceDevices(status.Devices, overlay)
+		if !status.ServiceManaged || serviceNetwork != nil {
+			status.OverlayNotice = overlayNotice(status.Network, status.Devices)
+		}
 	}
 	if listener != nil {
 		status.Request = listener.pendingRequest()
@@ -397,13 +408,13 @@ func (d *Desktop) discoveredDevices() []discovery.Device {
 	}
 	if !svcMode {
 		if _, running := d.serviceState(); running {
-			if snap, ok := readServiceStatusSnapshot(); ok && len(snap.Devices) > 0 {
+			if snap, ok := readServiceStatusSnapshot(); ok {
 				for i := range snap.Devices {
 					if snap.Devices[i].Fingerprint == "" {
 						snap.Devices[i].Fingerprint = snap.Devices[i].ID
 					}
 				}
-				return snap.Devices
+				return mergeServiceDevices(snap.Devices, d.serviceOverlayDevices(snap.Network))
 			}
 		}
 	}
@@ -422,7 +433,9 @@ func (d *Desktop) readPassiveDevices(status *DesktopStatus) {
 		if scope == "" {
 			scope = pairing.ScopePrivate
 		}
+		allowed := d.network.CIDRs
 		d.passive, _ = discovery.ListenWithOptions(d.ctx, discovery.Options{
+			AllowPeer:    func(ip netip.Addr) bool { return pairing.IsAllowedPeer(ip, allowed) },
 			ProbeTargets: d.discoveryProbeTargets(d.ctx, scope),
 		})
 	}
@@ -856,6 +869,7 @@ func (d *Desktop) Close() {
 	d.mu.Lock()
 	run := d.run
 	d.stopPassive()
+	d.serviceOverlay.stop()
 	d.mu.Unlock()
 	if run != nil {
 		<-run.done

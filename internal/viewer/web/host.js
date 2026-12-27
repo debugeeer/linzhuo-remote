@@ -39,6 +39,7 @@ const localNameCancelBtn = document.querySelector("#local-name-cancel");
 const localState = document.querySelector("#local-state");
 const localStateText = document.querySelector("#local-state-text");
 const deviceList = document.querySelector("#device-list");
+const overlayNotice = document.querySelector("#overlay-notice");
 const emptyDevices = document.querySelector("#empty-devices");
 const emptyTitle = document.querySelector("#empty-title");
 const emptyDetail = document.querySelector("#empty-detail");
@@ -533,7 +534,7 @@ export function setViewerActive(active, deviceIds = []) {
 function updateDevices(next, forceRender = false) {
   const library = !nearbyOnly && Boolean(desktopKey || shareKey);
   if (library) {
-    initLibrary(deviceList);
+    initLibrary(deviceList, showNearbyCount);
     rememberSeen(next);
   }
   const labeled = next.map((device) => ({
@@ -649,16 +650,20 @@ function renderIncoming(request) {
   }
 }
 
+function showNearbyCount(count, filtered = false) {
+  if (deviceCount) {
+    deviceCount.textContent = String(count);
+    deviceCount.hidden = count === 0;
+  }
+  deviceList.hidden = !count;
+  emptyDevices.hidden = Boolean(count || (filtered && !status.runtimeProgress));
+}
+
 function renderNearby(title, detail) {
   updateDevices(status.devices);
   window.linzhuoPhoneHost?.resume?.seen(devices);
   updateButtons();
-  if (deviceCount) {
-    deviceCount.textContent = String(devices.length);
-    deviceCount.hidden = devices.length === 0;
-  }
-  deviceList.hidden = !devices.length;
-  emptyDevices.hidden = Boolean(devices.length);
+  if (nearbyOnly || !(desktopKey || shareKey)) showNearbyCount(devices.length);
   if (emptyTitle.textContent !== title) {
     emptyTitle.textContent = title;
   }
@@ -1090,7 +1095,7 @@ function render() {
     navHostDot.hidden = !hostNeedsAttention;
   }
   updateWake(status);
-    applyLibraryFilter();
+  applyLibraryFilter();
   updateTargetShare(status, desktopKey);
 }
 
@@ -1130,6 +1135,7 @@ function updateStatus(result) {
     throw new Error("无法读取本机远控状态。");
   }
   status = { ...result, devices: Array.isArray(result.devices) ? result.devices : [] };
+  showMessage(overlayNotice, desktopKey ? result.overlayNotice : "");
   if (!nearbyOnly && (desktopKey || shareKey)) {
     showMessage(relayNotice, result.relayNotice ? "网络出口 · " + result.relayNotice : "");
   }
