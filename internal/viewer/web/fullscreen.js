@@ -60,20 +60,26 @@ export function makeFullscreen({ canCapture, capture, release, onError, onLog })
     if (collapsed) {
       delete hud.dataset.peek;
     } else {
+      if (hud.dataset.peek !== "true" && !hud.contains(document.activeElement)) hud.scrollTop = 0;
       hud.dataset.peek = "true";
     }
     if (hudHotzone) {
       hudHotzone.dataset.collapsed = String(collapsed);
+      hudHotzone.setAttribute("aria-expanded", String(!collapsed));
     }
   }
 
+  function keepHudOpen() {
+    return pointerInsideHud || hud?.dataset.menuOpen === "true" || hud?.contains(document.activeElement);
+  }
+
   function scheduleHideHud(delayMs = HUD_LEAVE_HIDE_MS) {
-    if (!shouldAutoHide() || pointerInsideHud || hud?.dataset.menuOpen === "true") {
+    if (!shouldAutoHide() || keepHudOpen()) {
       return;
     }
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (shouldAutoHide() && !pointerInsideHud && hud?.dataset.menuOpen !== "true") {
+      if (shouldAutoHide() && !keepHudOpen()) {
         setCollapsedVisual(true);
       }
     }, delayMs);
@@ -289,10 +295,20 @@ export function makeFullscreen({ canCapture, capture, release, onError, onLog })
     }
   }
 
-  hudHotzone?.addEventListener("pointerenter", peekHud);
+  hudHotzone?.addEventListener("pointerenter", event => {
+    if (event.pointerType !== "touch") peekHud();
+  });
   hudHotzone?.addEventListener("click", (event) => {
     event.stopPropagation();
     revealHud(HUD_INITIAL_AUTOHIDE_MS);
+    if (event.detail === 0) hud?.querySelector("#hud-home-btn")?.focus();
+  });
+  hud?.addEventListener("focusin", () => {
+    clearTimeout(hideTimer);
+    if (shouldAutoHide()) setCollapsedVisual(false);
+  });
+  hud?.addEventListener("focusout", () => {
+    queueMicrotask(() => scheduleHideHud());
   });
   hud?.addEventListener("pointerenter", () => {
     pointerInsideHud = true;
@@ -302,10 +318,10 @@ export function makeFullscreen({ canCapture, capture, release, onError, onLog })
       setCollapsedVisual(false);
     }
   });
-  hud?.addEventListener("pointerleave", () => {
+  hud?.addEventListener("pointerleave", event => {
     pointerInsideHud = false;
     stickyUntil = 0;
-    scheduleHideHud(HUD_LEAVE_HIDE_MS);
+    scheduleHideHud(event.pointerType === "touch" ? HUD_INITIAL_AUTOHIDE_MS : HUD_LEAVE_HIDE_MS);
   });
   // Keep #screen keyboard focus intact when clicking sidebar controls so
   // remote input does not flicker/blur mid-click.
@@ -326,6 +342,7 @@ export function makeFullscreen({ canCapture, capture, release, onError, onLog })
       applyAutoHide(false);
     } else {
       collapseHud();
+      if (event.detail === 0) hudHotzone?.focus();
     }
   });
   screen.addEventListener("pointermove", (event) => {

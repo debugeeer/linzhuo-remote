@@ -7,7 +7,23 @@ body { --header-height: 48px; }
 #nearby .lan-diagram { display: none; }
 #nearby .device-card, #nearby .device-rename, #cancel-request { min-height: 44px; }
 .cli-manual-host { max-width: 540px; width: 100%; margin: 0 auto; }
-.cli-manual-host .settings-block { padding: 18px; margin: 0 0 12px; }
+.cli-manual-host .settings-block { padding: 12px 14px; margin: 0; }
+.cli-manual-host .phone-panel { flex: none; border-block-end: 1px solid var(--line); }
+.phone-panel summary { padding: 14px 4px; font-weight: 600; font-size: 16px; color: var(--accent-text); cursor: pointer; }
+.phone-panel .settings-block { background: transparent; border: 0; }
+#nearby { flex: none; }
+#nearby .compact-device-search input { font-size: 16px; }
+@media (min-width: 840px) {
+  .stage-body:has(#nearby:not([hidden])) {
+    display: grid;
+    align-content: start;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 36%);
+  }
+  .stage-body > * { grid-column: 1 / -1; }
+  .stage-body #nearby { grid-column: 1; grid-row: 1; max-width: none; }
+  .stage-body #cli-manual-host { grid-column: 2; grid-row: 1; }
+}
 .cli-manual-host h3 { font-size: 18px; }
 .cli-manual-host .section-desc { font-size: 14px; line-height: 1.6; }
 .cli-manual-host input:not([type="checkbox"]), .cli-manual-host button {

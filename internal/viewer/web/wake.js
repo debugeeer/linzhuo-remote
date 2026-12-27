@@ -1,5 +1,5 @@
 import { displayDeviceName, normalizeMac, onAliasesChange } from "./aliases.js";
-import { applyLibraryFilter, nextWakeHistory, wakeVisibilityButton } from "./device-library.js";
+import { applyLibraryFilter, nextWakeHistory } from "./device-library.js";
 
 const STORAGE_KEY = "linzhuo.knownDevices.v1";
 const section = document.querySelector("#offline-section");
@@ -66,13 +66,11 @@ function showFeedback(message = "", failed = false) {
   }
 }
 
-const PENCIL_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>';
-const CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
 
 function renderOffline(offline) {
   const labeled = offline.map(([mac, device]) => [
     mac,
-    { ...device, displayName: displayDeviceName({ mac, name: device.name }) },
+    { ...device, displayName: displayDeviceName({ ...device, mac }) },
   ]);
   const nextKey = JSON.stringify(labeled);
   const wasHidden = section.hidden;
@@ -121,24 +119,12 @@ function renderOffline(offline) {
 
     const renameBtn = document.createElement("button");
     renameBtn.type = "button";
-    renameBtn.className = "offline-rename";
+    renameBtn.className = "offline-rename device-more";
     renameBtn.dataset.wakeAction = "rename";
-    renameBtn.title = "编辑备注名";
-    renameBtn.setAttribute("aria-label", `编辑离线设备 ${device.displayName} 的备注名`);
-    renameBtn.innerHTML = PENCIL_SVG;
-
-    const forgetBtn = document.createElement("button");
-    forgetBtn.type = "button";
-    forgetBtn.className = "offline-forget";
-    forgetBtn.dataset.wakeAction = "forget";
-    forgetBtn.title = "移除此记录";
-    forgetBtn.setAttribute("aria-label", `移除离线设备 ${device.displayName}`);
-    forgetBtn.innerHTML = CLOSE_SVG;
-
-    const hide = wakeVisibilityButton(device, mac);
-    actions.append(wakeBtn);
-    if (hide) actions.append(hide);
-    actions.append(renameBtn, forgetBtn);
+    renameBtn.setAttribute("aria-haspopup", "dialog");
+    renameBtn.setAttribute("aria-label", device.displayName + " 的更多操作");
+    renameBtn.textContent = "更多";
+    actions.append(wakeBtn, renameBtn);
     item.append(icon, info, actions);
     fragment.append(item);
   }
@@ -179,14 +165,16 @@ export function initializeWake(send, onEditAlias = null) {
       return;
     }
     if (button.dataset.wakeAction === "rename") {
-      editAlias?.({ mac, name: device.name, address: device.address || "" });
-      return;
-    }
-    if (button.dataset.wakeAction === "forget") {
-      remembered.delete(mac);
-      saveRemembered();
-      const offline = [...remembered].filter(([key]) => !lastOnline.has(key)).reverse();
-      renderOffline(offline);
+      editAlias?.({ ...device, mac }, {
+        offline:true,
+        forget: () => {
+          // A device with the same MAC may have replaced the record.
+          if (remembered.get(mac)?.id !== device.id || lastOnline.has(mac)) return;
+          remembered.delete(mac);
+          saveRemembered();
+          renderOffline([...remembered].filter(([key]) => !lastOnline.has(key)).reverse());
+        },
+      });
       return;
     }
     if (button.disabled || !sendWake) {

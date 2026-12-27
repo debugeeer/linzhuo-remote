@@ -1,12 +1,13 @@
 import { hasOwn, timeoutSignal } from "./compat.js";
 import { pairingFingerprint, unattendedNetworkNote } from "./connection-status.js";
 import { displayDeviceName, getDeviceAlias, onAliasesChange, setDeviceAlias } from "./aliases.js";
+import { installDeviceSearch } from "./ui-interactions.js";
 import { initializeWake, updateWake } from "./wake.js";
 import { updateTargetShare } from "./file-inbox.js";
 import { initializeUpdates, setSyncPeerCount, setUpdateBusy } from "./updates.js";
 import { initializeLanLogs, logClient } from "./logs.js";
 import { mountAccess } from "./access-settings.js";
-import { initLibrary, decorateDevice, arrange, rememberSeen, applyLibraryFilter } from "./device-library.js";
+import { initLibrary, decorateDevice, arrange, rememberSeen, applyLibraryFilter, prepareDeviceEditor } from "./device-library.js";
 import { createRelayControls } from "./relay.js";
 import {
   SHORTCUT_LABELS, SHORTCUT_SLOTS, formatShortcut, loadShortcuts, platformShortcuts,
@@ -100,7 +101,6 @@ const windowControls = document.querySelector("#window-controls");
 const dragRegion = document.querySelector("#title-drag");
 const brandDragRegion = document.querySelector("#brand-drag");
 
-const PENCIL_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>';
 
 const openSettingsBtn = document.querySelector("#open-settings");
 const closeSettingsBtn = document.querySelector("#close-settings");
@@ -211,6 +211,7 @@ let headlessBusy = false;
 let localNameEditing = false;
 let localNameSaving = false;
 let aliasTarget = null;
+let commitProfile;
 let initialized = false;
 let pageAvailable = true;
 let viewerShortcuts = loadShortcuts();
@@ -330,26 +331,34 @@ function setLocalNameEditing(editing) {
   }
 }
 
-function openAliasModal(device) {
+function openAliasModal(device, options = {}) {
   if (!aliasBackdrop || !aliasInput || !device) {
     return;
   }
   aliasTarget = device;
   const currentAlias = getDeviceAlias(device);
   if (aliasOrigin) {
-    aliasOrigin.textContent = `对方广播名称：${device.name || "未知设备"}（仅在当前主控端显示，不影响对方设备）`;
+    aliasOrigin.textContent = [device.name || "未知设备", device.address].filter(Boolean).join(" · ");
   }
   aliasInput.value = currentAlias;
   if (aliasResetBtn) {
     aliasResetBtn.hidden = !currentAlias;
   }
+  commitProfile = prepareDeviceEditor(device, {
+    ...options, admin: Boolean(desktopKey), connected: connectedDeviceIds.has(device.id),
+    lookup: () => devices.find(d => device.id ? d.id === device.id : d.mac === device.mac),
+    close: closeAliasModal,
+    exit: relayControls ? current => { setSettingsOpen(true, "relay"); relayControls.selectDevice(current); } : null,
+  });
   aliasBackdrop.hidden = false;
+  aliasForm.querySelector(".modal-body").scrollTop = 0;
   aliasInput.focus();
   aliasInput.select();
 }
 
 function closeAliasModal() {
   aliasTarget = null;
+  commitProfile = null;
   if (aliasBackdrop) {
     aliasBackdrop.hidden = true;
   }
@@ -506,6 +515,7 @@ function updateButtons() {
   const requesting = Boolean(connectionRequest);
   for (const button of deviceList.querySelectorAll("button.device-card")) {
     const isConnected = connectedDeviceIds.has(button.dataset.device);
+    button.parentElement.classList.toggle("is-connected", isConnected);
     if (button.disabled !== (requesting && !isConnected)) button.disabled = requesting && !isConnected;
     const badge = button.querySelector(".device-connect");
     if (badge && badge.textContent !== (isConnected ? "切换" : "连接")) {
@@ -540,7 +550,7 @@ function updateDevices(next, forceRender = false) {
   const progressChanged = showingRuntimeProgress !== Boolean(status.runtimeProgress);
   showingRuntimeProgress = Boolean(status.runtimeProgress);
   if (library) {
-    initLibrary(deviceList, showNearbyCount);
+    initLibrary(deviceList, showNearbyCount, openAliasModal);
     rememberSeen(next);
   }
   const labeled = next.map((device) => ({
@@ -609,16 +619,13 @@ function updateDevices(next, forceRender = false) {
     renameBtn.className = "device-rename";
     renameBtn.type = "button";
     renameBtn.dataset.renameDevice = device.id;
-    renameBtn.title = "编辑备注名";
-    renameBtn.setAttribute("aria-label", `编辑 ${device.displayName} 的备注名`);
-    renameBtn.innerHTML = PENCIL_SVG;
+    renameBtn.textContent = library ? "更多" : "备注";
+    renameBtn.title = library ? "编辑备注、分组和设备偏好" : "编辑备注名";
+    renameBtn.setAttribute("aria-haspopup", "dialog");
+    renameBtn.setAttribute("aria-label", device.displayName + " · " + renameBtn.title);
 
     item.append(button, renameBtn);
-    if (library) decorateDevice(item, label, device, {
-      admin: Boolean(desktopKey), connected: connectedDeviceIds.has(device.id),
-      redraw: () => { updateDevices(devices, true); updateButtons(); },
-      exit: relayControls ? () => { setSettingsOpen(true,"relay"); relayControls.selectDevice(device); } : null,
-    });
+    if (library) decorateDevice(item, label, device);
     cards.push(item);
   }
   if (library) arrange(deviceList, devices, cards, () => { updateDevices(devices,true); updateButtons(); });
@@ -765,7 +772,7 @@ function renderHostNetwork(phase) {
 function render() {
   if (nearbyOnly) {
     const title = status.state === "starting" ? "正在查找附近设备…" : "暂未发现附近设备";
-    renderNearby(title, "请在同一局域网的电脑上打开邻桌并开启被控。也可以粘贴配对链接连接。");
+    renderNearby(title, "请在同一局域网的对方设备上开启被控或共享，也可以使用配对链接。");
     return;
   }
   const syncCount = Number.isFinite(Number(status.syncUpdatePeerCount)) && status.syncUpdatePeerCount > 0
@@ -876,8 +883,8 @@ function render() {
   const detail = status.error || (phase === "starting" ? status.detail : "") || (shareKey
     ? "请确认对方在同一局域网打开邻桌并开启被控。也可以使用对方的配对链接连接。"
     : phase === "idle"
-    ? "点击「开启被控」后，当前直连局域网的设备可控制本机，无需逐次确认。也可用配对链接连接其他电脑。"
-    : "在同一局域网的另一台电脑打开邻桌 Linzhuo 即可自动发现。");
+    ? "请在对方设备上开启被控。连接其他设备时，本机可以保持暂停被控。"
+    : "请在同一局域网的对方设备上打开邻桌并开启被控。");
   renderNearby(title, detail);
   if (ffmpegProgressBox) {
     ffmpegProgressBox.hidden = !rt;
@@ -1199,7 +1206,10 @@ async function refresh() {
   } finally {
     refreshing = false;
     if (pageAvailable) {
-      timer = setTimeout(() => void refresh(), document.hidden ? 1500 : 950);
+      // While accepting connections, keep checking for approval requests.
+      const idle = status.state === "idle" && !status.request && !connectionRequest && !hostAction && !viewerActive;
+      const delay = !document.hidden ? 950 : idle ? 6000 : 1500;
+      timer = setTimeout(() => void refresh(), delay);
     }
   }
 }
@@ -1405,17 +1415,22 @@ async function copyInvite(feedbackTarget = copyFeedback) {
     copied = true;
   } catch {
     if (hostInvite.value === value) {
-      hostInvite.select();
+      // Password inputs cannot be copied by the legacy browser command.
+      const masked = hostInvite.type === "password";
       try {
+        if (masked) hostInvite.type = "text";
+        hostInvite.select();
         copied = document.execCommand("copy");
       } catch {
         copied = false;
+      } finally {
+        if (masked) hostInvite.type = "password";
       }
     }
   }
   if (hostInvite.value === value && feedbackTarget) {
     feedbackTarget.dataset.error = String(!copied);
-    showMessage(feedbackTarget, copied ? "已复制本机链接" : "链接已选中，按 Ctrl+C 复制");
+    showMessage(feedbackTarget, copied ? "已复制本机链接" : "复制失败，请在手动连接中显示本机链接并手动复制。");
     if (copied && feedbackTarget === hostQuickFeedback) {
       setTimeout(() => showMessage(hostQuickFeedback), 2400);
     }
@@ -1761,7 +1776,9 @@ export function initializeDesktop(connect, selectConnected = null, options = {})
 }
 
 function initializeNearby(connect) {
+  if (nearbyOnly) installDeviceSearch(deviceList);
   closeAliasBtn?.addEventListener("click", closeAliasModal);
+  document.querySelector("#alias-cancel")?.addEventListener("click", closeAliasModal);
   aliasBackdrop?.addEventListener("click", (event) => {
     if (event.target === aliasBackdrop) {
       closeAliasModal();
@@ -1769,16 +1786,16 @@ function initializeNearby(connect) {
   });
   aliasForm?.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (aliasTarget) {
-      setDeviceAlias(aliasTarget, aliasInput?.value || "");
+    if (commitProfile && !commitProfile()) return;
+    if (aliasTarget && aliasInput.value !== getDeviceAlias(aliasTarget)) {
+      setDeviceAlias(aliasTarget, aliasInput.value);
     }
     closeAliasModal();
   });
   aliasResetBtn?.addEventListener("click", () => {
-    if (aliasTarget) {
-      setDeviceAlias(aliasTarget, "");
-    }
-    closeAliasModal();
+    aliasInput.value = "";
+    aliasInput.dispatchEvent(new Event("input", { bubbles:true }));
+    aliasInput.focus();
   });
   onAliasesChange(() => {
     updateDevices(status.devices || [], true);

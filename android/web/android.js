@@ -6,15 +6,29 @@ import { NearbyResume } from "./nearby-resume.js";
 document.body.dataset.platform = "android";
 const form = document.querySelector("#connection-form");
 const connectPanel = form.closest(".settings-block");
-connectPanel.querySelector("h3").textContent = "使用配对链接";
-connectPanel.querySelector(".section-desc").textContent =
-  "也可以在电脑上复制邻桌配对链接，粘贴到这里连接。";
-document.querySelector("#invite").enterKeyHint = "go";
+const invite = document.querySelector("#invite");
+invite.enterKeyHint = "go";
+connectPanel.querySelector(".settings-block-head").hidden = true;
+connectPanel.querySelector(".section-desc").textContent = "粘贴对方提供的完整配对链接。";
+const manual = document.createElement("details");
+manual.className = "phone-panel";
+const summary = document.createElement("summary");
+summary.textContent = "使用配对链接连接";
+connectPanel.before(manual);
+manual.append(summary, connectPanel);
+manual.open = !window.linzhuoPhoneHost?.nearby || !!invite.value;
+const warning = form.querySelector("#manual-connect-error");
+new MutationObserver(() => {
+  if (!warning.hidden && warning.textContent) manual.open = true;
+}).observe(warning, {attributes:true, attributeFilter:["hidden"], childList:true});
+form.addEventListener("invalid", () => { manual.open = true; }, true);
+invite.addEventListener("input", () => { warning.hidden = true; });
 
-const sharePanel = document.createElement("section");
-sharePanel.className = "settings-block phone-share";
+const sharePanel = document.createElement("details");
+sharePanel.className = "phone-panel phone-share";
 sharePanel.innerHTML = `
-  <h3>共享手机屏幕</h3>
+  <summary>共享手机屏幕</summary>
+  <div class="settings-block">
   <p class="section-desc">开启后，在电脑的「附近设备」中选择这台手机，在手机上确认连接。</p>
   <label class="phone-consent"><input id="phone-allow-input" type="checkbox"> 允许电脑操作手机</label>
   <div class="phone-actions">
@@ -23,8 +37,11 @@ sharePanel.innerHTML = `
     <button id="phone-copy" type="button" class="btn-subtle" hidden>复制配对链接</button>
     <button id="phone-stop" type="button" class="btn-ghost" hidden>停止共享</button>
   </div>
-  <p id="phone-state" role="status" hidden></p>`;
-connectPanel.after(sharePanel);
+  <p id="phone-state" role="status" hidden></p></div>`;
+manual.after(sharePanel);
+const panels = manual.parentElement;
+const nearby = document.querySelector("#nearby");
+if (nearby && !nearby.hidden) nearby.before(panels);
 const allowInput = sharePanel.querySelector("#phone-allow-input");
 const accessibility = sharePanel.querySelector("#phone-enable-accessibility");
 const start = sharePanel.querySelector("#phone-start");
@@ -42,6 +59,8 @@ function request(action) {
 
 function renderShare() {
   const busy = phone.sharing || phone.pending;
+  sharePanel.querySelector("summary").textContent = phone.sharing ? "正在共享手机屏幕" :
+    phone.pending ? "正在准备共享…" : "共享手机屏幕";
   const needsAccess = allowInput.checked && !phone.accessibility;
   allowInput.disabled = busy;
   accessibility.hidden = busy || !needsAccess;

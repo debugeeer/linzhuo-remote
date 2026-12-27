@@ -61,6 +61,7 @@ const shortcutSwitchKeys = document.querySelector("#shortcut-switch-keys");
 const shortcutSwitchKeysPanel = document.querySelector("#shortcut-switch-keys-panel");
 const switchFeedback = document.querySelector("#switch-feedback");
 const shortcutMic = document.querySelector("#shortcut-mic");
+const quickMic = document.querySelector("#session-mic");
 const shortcutMicRow = document.querySelector("#hud-sc-row-mic");
 const shortcutMicKeys = document.querySelector("#shortcut-mic-keys");
 const shortcutMicLabel = document.querySelector("#shortcut-mic-label");
@@ -476,6 +477,14 @@ function renderMicHint() {
   shortcutMicLabel.textContent = on ? (live ? "通话中" : "待命") : "已关";
   shortcutMic.dataset.on = String(on);
   shortcutMic.dataset.live = String(live);
+  shortcutMic.setAttribute("aria-pressed", String(on));
+  if (quickMic) {
+    quickMic.hidden = shortcutMic.hidden || !active?.micSupported;
+    quickMic.setAttribute("aria-pressed", String(on));
+    quickMic.dataset.live = String(live);
+    quickMic.textContent = live ? "麦克风开" : on ? "麦克风待命" : "麦克风关";
+    quickMic.title = (on ? "关闭" : "开启") + "本机麦克风 · " + shortcutMicKeys.textContent;
+  }
   if (hudHotzone) {
     if (live) {
       hudHotzone.dataset.micLive = "true";
@@ -548,6 +557,7 @@ function renderCapabilityHints(session) {
   }
   const micUnavailable = phoneViewer() || ((viewOnly || session.hostOS === "linux") && !session.micSupported);
   shortcutMic.hidden = micUnavailable;
+  renderMicHint();
   if (shortcutMicRow) {
     shortcutMicRow.hidden = micUnavailable;
   }
@@ -726,6 +736,10 @@ function syncHostViewerState() {
 
 function renderSessionTabs() {
   const list = [...sessions.values()];
+  const focused = document.activeElement;
+  const previousTabCount = sessionTabs.childElementCount;
+  const focusIndex = sessionTabs.contains(focused)
+    ? [...sessionTabs.querySelectorAll("button")].indexOf(focused) : -1;
   sessionTabs.hidden = list.length === 0;
   const tabFrag = new DocumentFragment();
 
@@ -733,7 +747,7 @@ function renderSessionTabs() {
     const homeBtn = document.createElement("button");
     homeBtn.type = "button";
     homeBtn.className = "session-tab";
-    homeBtn.setAttribute("aria-selected", String(active === null));
+    homeBtn.setAttribute("aria-current", String(active === null));
     homeBtn.title = "返回设备列表（可同时连接更多电脑）";
     homeBtn.textContent = "设备";
     homeBtn.addEventListener("click", () => showHome());
@@ -741,10 +755,13 @@ function renderSessionTabs() {
   }
 
   for (const session of list) {
+    const group = document.createElement("div");
+    group.className = "session-tab";
+    group.dataset.active = String(active === session);
     const tab = document.createElement("button");
     tab.type = "button";
-    tab.className = "session-tab";
-    tab.setAttribute("aria-selected", String(active === session));
+    tab.className = "session-tab-open";
+    tab.setAttribute("aria-current", String(active === session));
     tab.title = session.name;
 
     const dot = document.createElement("span");
@@ -755,22 +772,30 @@ function renderSessionTabs() {
     label.className = "session-tab-name";
     label.textContent = curtain.tabName(session);
 
-    const closeBtn = document.createElement("span");
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
     closeBtn.className = "session-tab-close";
-    closeBtn.textContent = "✕";
+    closeBtn.textContent = "×";
     closeBtn.title = `断开 ${session.name}`;
-    closeBtn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      window.linzhuoPhoneHost?.resume?.forget();
-      forgetReconnect(session.fingerprint);
-      endSession(session);
-    });
+    closeBtn.setAttribute("aria-label", closeBtn.title);
+    closeBtn.addEventListener("click", () => disconnectSession(session));
 
-    tab.append(dot, label, closeBtn);
+    tab.append(dot, label);
     tab.addEventListener("click", () => activateSession(session));
-    tabFrag.append(tab);
+    group.append(tab, closeBtn);
+    tabFrag.append(group);
   }
   sessionTabs.replaceChildren(tabFrag);
+  if (focusIndex >= 0 && list.length) {
+    const buttons = sessionTabs.querySelectorAll("button");
+    const next = buttons[Math.min(focusIndex, buttons.length - 1)];
+    // Closing one device must not leave Enter aimed at another disconnect.
+    const restore = list.length + 1 < previousTabCount && next.matches(".session-tab-close")
+      ? next.previousElementSibling : next;
+    restore.focus();
+  } else if (active && !fullscreen.active) {
+    sessionTabs.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 
   // Sidebar quick switcher when 2+ PCs are connected
   const showSwitcher = list.length >= 2;
@@ -1154,11 +1179,14 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
 
 export function disconnectActiveSession() {
   if (!active) return false;
-  const session = active;
+  disconnectSession(active, false);
+  return true;
+}
+
+function disconnectSession(session, focus = true) {
   window.linzhuoPhoneHost?.resume?.forget();
   forgetReconnect(session.fingerprint);
-  endSession(session, "", false);
-  return true;
+  endSession(session, "", focus);
 }
 
 function endInterruptedSession(session, message) {
@@ -2311,9 +2339,15 @@ stats?.addEventListener("click", () => {
   telemetryVisible = !telemetryVisible;
   syncTelemetry(active);
 });
-shortcutMic?.addEventListener("click", () => {
+function toggleSessionMic() {
   toggleVoiceInput();
   renderMicHint();
+}
+shortcutMic?.addEventListener("click", toggleSessionMic);
+quickMic?.addEventListener("click", toggleSessionMic);
+// Mouse users can mute without taking keyboard focus off the remote screen.
+document.querySelector(".session-quick")?.addEventListener("mousedown", event => {
+  if (captured && event.button === 0) event.preventDefault();
 });
 hudQualityBtn?.addEventListener("click", (event) => {
   event.stopPropagation();
@@ -2326,11 +2360,28 @@ hudQualityBtn?.addEventListener("click", (event) => {
   }
   renderQualityHud(active);
   setQualityMenuOpen(nextOpen);
+  if (nextOpen && event.detail === 0) {
+    hudQualityPopover.querySelector('[aria-checked="true"]')?.focus();
+  }
+});
+hudQualityPopover?.addEventListener("keydown", event => {
+  const index = hudQualityOptions.indexOf(event.target);
+  if (index < 0 || event.altKey || event.metaKey || event.ctrlKey) return;
+  const count = hudQualityOptions.length;
+  const next = {
+    ArrowUp: (index + count - 1) % count, ArrowDown: (index + 1) % count,
+    Home: 0, End: count - 1,
+  }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  event.stopPropagation();
+  hudQualityOptions[next].focus();
 });
 for (const opt of hudQualityOptions) {
   opt.addEventListener("click", (event) => {
     event.stopPropagation();
     applyLiveQuality(opt.dataset.preset || "auto");
+    if (event.detail === 0) hudQualityBtn.focus();
   });
 }
 hudSendSas?.addEventListener("click", (event) => {
@@ -2637,8 +2688,16 @@ window.addEventListener("keydown", (event) => {
   const code = resolveEventCode(event);
   if (code === "Escape" && ((hudQualityPopover && !hudQualityPopover.hidden) || (hudShortcutsPanel && !hudShortcutsPanel.hidden))) {
     event.preventDefault();
+    const opener = !hudQualityPopover.hidden ? hudQualityBtn : hudShortcutsToggle;
     setQualityMenuOpen(false);
     setShortcutsPanelOpen(false);
+    if (remoteHud?.contains(event.target)) opener?.focus();
+    return;
+  }
+  if (code === "Escape" && remoteHud?.contains(event.target) && !hudHotzone?.hidden && !phoneViewer()) {
+    event.preventDefault();
+    fullscreen.collapseHud();
+    hudHotzone.focus();
     return;
   }
   if (!isShortcutRecording()) {
@@ -2663,8 +2722,7 @@ window.addEventListener("keydown", (event) => {
     if (!shortcutMic.hidden && isMicToggleEvent(event, code, localOS, viewerShortcuts)) {
       event.preventDefault();
       if (!event.repeat) {
-        toggleVoiceInput();
-        renderMicHint();
+        toggleSessionMic();
       }
       return;
     }
@@ -2691,7 +2749,7 @@ window.addEventListener("keydown", (event) => {
       return;
     }
   }
-  if (!captured || !code || isEditableTarget(event.target)) {
+  if (!captured || !code || isEditableTarget(event.target) || viewerControl(event.target)) {
     return;
   }
   event.preventDefault();

@@ -3,6 +3,7 @@ import { logClient } from "./logs.js";
 import { platformShortcuts } from "./shortcuts.js";
 
 const button = globalThis.document?.querySelector("#audio-toggle");
+const quickAudio = globalThis.document?.querySelector("#session-audio");
 const buttonState = globalThis.document?.querySelector("#audio-toggle-state");
 const feedback = globalThis.document?.querySelector("#audio-feedback");
 const handoffButton = globalThis.document?.querySelector("#audio-handoff");
@@ -188,7 +189,7 @@ export function switchSoundToActive() {
 }
 
 export function refreshAudioLabels() {
-  renderHandoff();
+  render();
 }
 
 function render() {
@@ -199,7 +200,15 @@ function render() {
   const target = soundOwner || activeAudio;
   const enabled = Boolean(target?.enabled);
   button.hidden = !target?.ready || !target.supported;
-  button.setAttribute("aria-pressed", String(enabled));
+  const source = target?.session?.name || "远端设备";
+  for (const control of [button, quickAudio]) {
+    if (!control) continue;
+    control.hidden = button.hidden;
+    control.setAttribute("aria-pressed", String(enabled));
+    control.setAttribute("aria-label", `远端声音，来自 ${source}`);
+    control.title = `${enabled ? "静音" : "开启声音"} · ${source}`;
+  }
+  if (quickAudio) quickAudio.textContent = enabled ? "声音开" : "已静音";
   if (buttonState) {
     buttonState.textContent = enabled ? "已开" : "静音";
   } else {
@@ -900,13 +909,16 @@ globalThis.navigator?.mediaDevices?.addEventListener?.("devicechange", () => {
   void requestMicSync();
 });
 
-button?.addEventListener("click", () => {
+function toggleSoundOutput() {
   show();
   const target = soundOwner || activeAudio;
   if (target) {
     setSessionAudio(target, !target.enabled, true);
   }
-});
+}
+
+button?.addEventListener("click", toggleSoundOutput);
+quickAudio?.addEventListener("click", toggleSoundOutput);
 
 handoffButton?.addEventListener("click", (event) => {
   event.stopPropagation();

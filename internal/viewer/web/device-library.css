@@ -6,6 +6,7 @@
 .has-library .device-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 288px), 1fr)); gap: 8px; }
 .has-library #offline-section { margin-top: 8px; }
 .has-library .section-head { flex-wrap: wrap; }
+.has-library #device-count { display: none; }
 .library-tools {
   display: grid;
   gap: 8px;
@@ -20,7 +21,7 @@
   .has-library .device-list > li { scroll-margin-block-start: 14rem; }
 }
 .library-top, .library-bottom, .library-groups, .library-status, .library-strip,
-.library-actions>div, .access-controls label {
+.access-controls label {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
 }
 .library-top, .library-groups, .library-strip { min-width: 0; }
@@ -63,7 +64,7 @@
 }
 .library-tabs [aria-pressed="true"] span { background: #ffffff33; }
 .library-search { position: relative; display: flex; flex: 1 1 218px; min-width: 0; }
-.library-search input, .library-actions input,.access-controls select,.access-controls input[type=number] {
+.library-search input, .access-controls select, .access-controls input[type=number] {
   padding:6px 9px;color:var(--ink);background:var(--panel);border:1px solid var(--line-strong);border-radius:8px;
   font:inherit;font-size:.93rem;max-width:100%;min-height:32px
 }
@@ -86,42 +87,86 @@
 .library-tools .library-group-action { color: var(--accent-text); font-weight: 500; }
 .library-tools .library-expand { flex: none; }
 .library-status { gap: 4px; }
-.library-status button { min-width: 48px; padding-inline: 8px; }
+.library-status button { min-width: 48px; padding-inline: 8px; background: transparent; border-color: transparent; }
+.library-status button[aria-pressed="true"] { border-color: transparent; font-weight: 600; }
+.library-tools .library-reset { background: transparent; border-color: transparent; }
+.library-tools .library-group-action { margin-inline-start: 4px; }
 .library-count { margin-inline-start: auto; color: var(--subtle-ink); font-size: .86rem; font-variant-numeric: tabular-nums; }
 .library-notice, .access-controls [role=status] { font-size: .9rem; color: var(--subtle-ink); }
 .library-notice { margin: 0; padding: 10px 12px; background: var(--surface); border-radius: 8px; }
 .library-offline-heading { font-size: 1rem; font-weight: 600; margin: 8px 0 0; }
-.library-item .device-card { padding: 8px 54px 8px 10px; min-height: 80px; gap: 8px; }
-.library-item .device-rename { top: 20px; right: 12px; }
-.library-item .device-connect { padding: 5px 8px; }
+.library-item .device-card { min-height: 84px; }
 .library-item .computer-icon, .has-library .offline-card .computer-icon { width: 32px; height: 32px; }
-.library-meta {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--subtle-ink);font-size:.8rem;margin-top:3px}
-.library-meta:empty {display:none}
-.library-actions summary {
-  position:absolute;right:6px;top:42px;list-style:none;cursor:pointer;color:var(--accent-text);
-  padding:5px;font-size:.86rem;border-radius:5px
+.library-meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--subtle-ink);
+  font-size: .86rem;
+  margin-top: 3px;
 }
-.library-actions>div {padding:9px;border:1px solid var(--line);background:var(--panel);border-radius:10px}
-.library-actions input {flex:1;min-width:90px}
-.library-actions summary:hover {background:var(--surface-hover)}
+.offline-card .device-more {
+  color: var(--muted);
+  border: 0;
+  width: auto;
+  min-width: 48px;
+  min-height: 44px;
+  font-size: .93rem;
+  padding-inline: 8px;
+}
+.profile-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 6px;
+  margin-top: 7px;
+}
+.profile-options label {
+  background: var(--surface);
+  border-radius: 9px;
+  cursor: pointer;
+  padding: 10px 8px;
+  display: grid;
+  align-items: center;
+  justify-content: center;
+  gap: 3px 6px;
+  grid-template-columns: auto auto;
+  font-weight: 600;
+}
+.profile-options input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.profile-options label:has(:checked) { color: var(--accent-text); background: var(--accent-wash); }
+.profile-options label:focus-within { outline: 2px solid var(--focus); }
+.profile-options span { grid-column: 1 / -1; font-size: .85rem; color: var(--subtle-ink); font-weight: 400; text-align: center; }
+#device-details { border-top: 1px solid var(--line); }
+#device-details summary { color: var(--accent-text); font-size: .94rem; padding-block: 13px 6px; cursor: pointer; }
+#device-details p { overflow-wrap: anywhere; margin: 5px 0; }
+#device-details [data-device-quality] { display: block; }
+#device-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#device-actions button { min-height: 36px; flex: 1 1 auto; }
+#device-action-hint { font-size: .85rem; }
+@media (pointer: coarse) {
+  #device-actions button, #device-details summary { min-height: 44px; }
+}
+@media (max-width: 380px) {
+  .profile-options { grid-template-columns: 1fr; }
+  .profile-options label { grid-template-columns: auto 1fr auto; min-height: 44px; }
+  .profile-options span { grid-column: auto; }
+}
 @container device-library (max-width: 550px) {
   .library-tabs,.library-search { flex-basis: 100%; }
-  .library-tools button, .library-search input, .library-actions button, .library-actions input,
+  .library-tools button, .library-search input,
   .has-library .offline-actions button, .has-library #saved-devices button { min-height: 44px; min-width: 44px; }
   .library-status { gap: 8px; }
   .library-tabs button { padding-inline: 2px; gap: 4px; font-size: .89rem; }
   .library-count { margin-inline-start: 0; }
   .library-bottom { justify-content: space-between; }
-  .library-item .device-card { min-height: 90px; }
-  .library-item .device-rename { top: 23px; right: 4px; width: 44px; min-height: 44px; }
-  .library-actions summary { top: 45px; right: 4px; min-height: 44px; min-width: 44px; display: grid; place-items: center; }
 }
 @container device-library (max-width: 310px) {
   .library-tabs button { flex-direction: column; gap: 1px; }
   .library-item .computer-icon, .has-library .offline-card .computer-icon { display: none; }
 }
 @media (pointer: coarse) {
-  .library-tools button, .library-search input, .library-actions button, .library-actions input,
+  .library-tools button, .library-search input,
   .has-library .offline-actions button, .has-library #saved-devices button { min-height: 44px; min-width: 44px; }
 }
 [data-settings-pane="host"][data-access-only="true"] > :not(.access-controls) {display:none}

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  canStoreProfile, changeGroupVisibility, libraryResults, matchesDeviceFilter,
+  canStoreProfile, changeGroupVisibility, editedProfile, libraryResults, matchesDeviceFilter,
   nextWakeHistory, parseDeviceLibrary, readDeviceProfiles, uniqueLibraryRows, wakeProfile,
 } from "./web/device-library.js";
 import { streamHealth } from "./web/stream-health.js";
@@ -16,6 +16,21 @@ test("device profile cache ignores broken rows and never restores authority", ()
   assert.deepEqual(rows, [{ id: id.toLowerCase(), name: "电脑", group: "工作", last: 0,
     address: "", mac: "", pin: true, favorite: false, hidden: false }]);
   for (const invalid of [null, "null", "{}", "broken", "[]"]) assert.deepEqual(readDeviceProfiles(invalid), []);
+});
+
+test("editing an offline profile preserves group hiding but never stores permissions or the alias as its name", () => {
+  const device = { id:"a".repeat(64), name:"原名", displayName:"备注", paired:true, admin:true };
+  const prefs = {group:"办公室", hidden:true, pin:false, favorite:true};
+  const before = {...prefs, hiddenTogether:true};
+  const after = editedProfile(before, device, {...prefs, pin:true}, 123);
+  assert.equal(after.name, "原名");
+  assert.equal(after.hiddenTogether, true);
+  assert.equal(after.pin, true);
+  assert.equal(before.pin, false);
+  assert.deepEqual(readDeviceProfiles(JSON.stringify([after]), 124), [after]);
+  assert.ok(!editedProfile(before, device, {...prefs, group:"其他"}, 123).hiddenTogether);
+  assert.ok(!editedProfile(before, device, {...prefs, hidden:false}, 123).hiddenTogether);
+  assert.equal(editedProfile(before, device, {group:"  ", pin:false, favorite:false, hidden:false}, 123), null);
 });
 
 test("hidden devices survive reload and only show in the hidden filter", () => {

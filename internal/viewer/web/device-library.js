@@ -1,4 +1,4 @@
-import { normalizeMac } from "./aliases.js";
+import { displayDeviceName, getDeviceAlias, normalizeMac } from "./aliases.js";
 
 const key = "linzhuo.library.v1";
 const newProfileLimit = 512;
@@ -7,7 +7,7 @@ const labels = {windows:"Windows",linux:"Linux",darwin:"macOS",android:"Android"
 const records = new Map();
 const liveQuality = new Map();
 let toolbar, filter, groupAction, pending, notice, redrawList, showCount, saveError = "";
-let deviceList, wakeSection, wakeList, saved, savedHeading, scroller;
+let deviceList, wakeSection, wakeList, saved, savedHeading, scroller, editSaved;
 let tabs, statuses, clear, groupBox, groupStrip, expand, reset, summary;
 let selected = { tab: "", group: "", status: "" };
 let allRows = [], index = [];
@@ -294,12 +294,12 @@ function renderResults(userAction = false) {
   showCount(online, filtered || totals.hidden > 0 || shown.length > 0);
   clear.hidden = !filter.value;
   reset.hidden = !filtered;
-  summary.textContent = (filtered ? "匹配 " : "共 ") + shown.length + " 台 · 在线 " + online + " · 离线 " + (shown.length - online);
+  summary.textContent = (query || group || status) ? "匹配 " + shown.length + " 台" : "在线 " + online + " · 离线 " + (shown.length - online);
   const empty = !shown.length;
   let message = "";
   if (empty && (group || status || query)) message = "没有匹配的设备，可清除搜索或重置筛选。";
-  else if (empty && restore) message = "暂无隐藏设备。在设备的「管理」中可隐藏单台，也可选中分组后隐藏整组。";
-  else if (empty && tab === "fav") message = "暂无收藏。在设备的「管理」中点「收藏」，就能在这里快速找到它。";
+  else if (empty && restore) message = "暂无隐藏设备。打开设备的「更多」即可隐藏，也可以选中分组后隐藏整组。";
+  else if (empty && tab === "fav") message = "暂无收藏。打开设备的「更多」，勾选「收藏」并保存。";
   else if (empty && totals.hidden) message = "设备均已隐藏，请选择「已隐藏」查看。";
   else if (restore) message = "仅在本机列表隐藏，配对和连接权限不变。";
   notice.textContent = saveError || message;
@@ -326,9 +326,10 @@ export function applyLibraryFilter() {
   renderResults();
 }
 
-export function initLibrary(list, updateCount) {
+export function initLibrary(list, updateCount, edit) {
   if (toolbar) return;
   showCount = updateCount;
+  editSaved = edit;
   deviceList = list;
   wakeSection = document.querySelector("#offline-section");
   wakeList = document.querySelector("#offline-list");
@@ -357,7 +358,7 @@ export function initLibrary(list, updateCount) {
     </div>
     <div class="library-bottom">
       <div class="library-status" role="group" aria-label="连接状态">
-        <button type="button" data-status="">不限</button>
+        <button type="button" data-status="">全部状态</button>
         <button type="button" data-status="online">在线</button>
         <button type="button" data-status="offline">离线</button>
       </div>
@@ -412,17 +413,12 @@ export function initLibrary(list, updateCount) {
   });
 }
 
-function saveProfile(row, redraw) {
-  if (!canStoreProfile(records, row.id)) {
-    notice.textContent = "已达到 " + newProfileLimit + " 台设备的保存上限，请先移除不用的记录。";
-    notice.hidden = false;
-    return;
-  }
-  if (!row.favorite && !row.pin && !row.group && !row.hidden) records.delete(row.id);
-  else records.set(row.id,row);
+function removeSaved(id) {
+  records.delete(id);
   save();
-  redraw();
+  redrawList();
 }
+
 export function arrange(list, online, cards, redraw) {
   if (!toolbar) return;
   redrawList = redraw;
@@ -444,28 +440,31 @@ export function arrange(list, online, cards, redraw) {
     const item=document.createElement("li");item.className="offline-card";
     item.dataset.peerKey=row.id;
     item.dataset.mac = row.mac || "";
-    const label=document.createElement("span");
-    label.textContent=[row.name,row.group,row.address,"离线",row.last && new Date(row.last).toLocaleString()].filter(Boolean).join(" · ");
-    item.append(label, visibilityButton(row));
-    if (!row.hidden) item.append(button("移除",()=>saveProfile({id:row.id},redraw)));
+    const info = document.createElement("span");
+    info.className = "offline-info";
+    const name = document.createElement("span");
+    name.className = "device-name";
+    name.textContent = displayDeviceName(row);
+    name.title = name.textContent;
+    item.dataset.search = name.textContent;
+    const address = document.createElement("span");
+    address.className = "device-address";
+    address.textContent = [row.group, row.address || "离线"].filter(Boolean).join(" · ");
+    info.append(name, address);
+    const more = button("更多", () => {
+      // Older records cached the alias as the name. A true broadcast name
+      // cannot be recovered until the peer is seen again.
+      const known = row.name !== getDeviceAlias(row);
+      editSaved({ ...row, name:known ? row.name : "远程电脑" }, { offline:true, saved:true });
+    });
+    more.classList.add("device-more");
+    more.setAttribute("aria-label", name.textContent + " 的更多操作");
+    more.setAttribute("aria-haspopup", "dialog");
+    item.append(info, more);
     saved.append(item);
   }
   saved.hidden=!saved.children.length;
   applyLibraryFilter();
-}
-function visibilityButton(row) {
-  const toggle = button(row.hidden ? "取消隐藏" : "隐藏", () => {
-    const current = records.get(row.id) || row;
-    saveProfile({ ...current, hidden: !current.hidden, hiddenTogether: false }, redrawList);
-  });
-  toggle.title = row.hidden ? "在本机列表重新显示" : "从本机设备列表隐藏，可在「已隐藏」中找回";
-  toggle.setAttribute("aria-label", toggle.textContent + " " + row.name);
-  return toggle;
-}
-export function wakeVisibilityButton(device, mac) {
-  if (!toolbar || !/^[a-f0-9]{64}$/.test(device.id || "")) return null;
-  return visibilityButton({ id: device.id, mac, name: device.displayName,
-    address: device.address, last: device.lastSeen });
 }
 export function rememberSeen(list) {
   if (readOnly) return;
@@ -476,46 +475,137 @@ export function rememberSeen(list) {
   }
   if (changed) {clearTimeout(pending);pending=setTimeout(save,500);}
 }
-export function decorateDevice(item, label, d, options) {
-  const existing=records.get(d.id);
-  const row={group:"",...existing,id:d.id,name:d.displayName,mac:normalizeMac(d.mac) || existing?.mac,address:d.address,last:Date.now()};
-  if (existing) Object.assign(existing,row);
+function platformName(d) {
+  return Object.prototype.hasOwnProperty.call(labels, d.os) ? labels[d.os] : "";
+}
+
+function versionName(d) {
+  return typeof d.appVersion === "string" && d.appVersion ? "v" + d.appVersion.replace(/^v/i, "") : "";
+}
+
+export function decorateDevice(item, label, d) {
+  const row = records.get(d.id);
+  if (row) Object.assign(row, {name:d.name, mac:normalizeMac(d.mac) || row.mac, address:d.address, last:Date.now()});
   item.classList.add("library-item");
-  item.dataset.peerKey=d.id;
-  item.dataset.mac = row.mac || "";
-  const line=document.createElement("span");
-  line.className="library-meta";
-  const platform = Object.prototype.hasOwnProperty.call(labels, d.os) ? labels[d.os] : "";
-  const version = typeof d.appVersion === "string" ? d.appVersion.replace(/^v/i, "") : "";
-  item.dataset.search = [d.name, d.displayName, d.address, row.group, platform, version,
+  item.dataset.peerKey = d.id;
+  item.dataset.mac = normalizeMac(d.mac) || row?.mac || "";
+  const platform = platformName(d);
+  const pairing = d.paired ? "已存配对" : "已发现";
+  item.dataset.search = [d.name, d.displayName, d.address, row?.group, platform, versionName(d), pairing,
     d.link === "vpn" ? "组网" : d.link === "routed" ? "跨网段" : ""].join(" ");
-  line.textContent=[row.pin?"置顶":"",row.favorite?"★":"",row.group,platform,version?"v"+version:"",
-    d.paired?"已存配对":"已发现",d.proxyPort?"代理 "+d.proxyPort:""].filter(Boolean).join(" · ");
-  line.title="设备广播的信息仅供识别，管理权限以对方响应为准。";
-  const quality=document.createElement("span");
-  quality.className="library-meta";
-  quality.dataset.deviceQuality=d.id;
-  quality.textContent=options.connected ? liveQuality.get(d.id)||"已连接" : "";
-  label.append(line,quality);
-  const extra=document.createElement("details");
-  extra.className="library-actions";
-  const summary=document.createElement("summary");
-  summary.textContent="管理";
-  summary.setAttribute("aria-label", "管理 " + d.displayName);
-  const actions=document.createElement("div");
-  const field=document.createElement("input");
-  field.value=row.group; field.maxLength=18;field.placeholder="分组名称";field.setAttribute("aria-label","分组名称");
-  const saveAs=patch=>saveProfile({...row,...patch},options.redraw);
-  const pin = button(row.pin?"取消置顶":"置顶",()=>saveAs({pin:!row.pin}));
-  pin.title = "在附近设备列表中优先显示";
-  const favorite = button(row.favorite?"取消收藏":"收藏",()=>saveAs({favorite:!row.favorite}));
-  favorite.title = "加入「已收藏」筛选，离线时仍然保留";
-  actions.append(pin, favorite, visibilityButton(row));
-  if (options.admin) actions.append(
-    button("检查更新",()=>window.dispatchEvent(new CustomEvent("linzhuo:review-update",{detail:{id:d.id}}))),
-    button("诊断日志",()=>window.dispatchEvent(new CustomEvent("linzhuo:device-log",{detail:{id:d.id}}))));
-  if (options.exit && !["vpn","routed"].includes(d.link)) actions.append(button("选为出口",options.exit));
-  actions.append(field,button("保存分组",()=>saveAs({group:profileText(field.value,18), hiddenTogether: false})));
-  extra.append(summary,actions);
-  item.append(extra);
+  const meta = document.createElement("span");
+  meta.className = "library-meta";
+  meta.textContent = [row?.pin && "置顶", row?.favorite && "★ 收藏", row?.group, platform, pairing].filter(Boolean).join(" · ");
+  meta.title = meta.textContent;
+  label.append(meta);
+}
+
+// Store only display preferences, never the full discovery response.
+export function editedProfile(previous, device, choices, last) {
+  const group = profileText(choices.group, 18);
+  const {pin, favorite, hidden} = choices;
+  if (!group && !pin && !favorite && !hidden) return null;
+  const profile = {
+    id:device.id, name:profileText(device.name, 64) || "远程电脑",
+    mac:normalizeMac(device.mac) || previous?.mac || "", address:device.address || "",
+    last, group, pin, favorite, hidden,
+  };
+  if (hidden && previous?.hiddenTogether && group === previous.group) profile.hiddenTogether = true;
+  return profile;
+}
+
+// Keep drafts outside the list. Discovery can replace a card while its editor
+// is open. Always resolve management actions against the current device list.
+export function prepareDeviceEditor(device, options) {
+  const form = document.querySelector("#alias-form");
+  const fields = form.querySelector("#device-profile");
+  const actions = form.querySelector("#device-actions");
+  const details = form.querySelector("#device-details");
+  const hint = form.querySelector("#device-action-hint");
+  const error = form.querySelector("#profile-error");
+  const id = device.id;
+  const editable = toolbar && /^[a-f0-9]{64}$/.test(id || "");
+  const row = editable && records.get(id);
+  const group = form.querySelector("#profile-group");
+  const choices = ["pin", "favorite", "hidden"].map(name => [name, form.querySelector("#profile-" + name)]);
+  document.querySelector("#alias-title").textContent = editable || options.forget ? "管理设备" : "设备备注";
+  fields.hidden = !editable;
+  details.hidden = !editable && !options.forget;
+  details.open = false;
+  error.hidden = true;
+  actions.replaceChildren();
+  form.oninput = null;
+  if (details.hidden) return;
+  group.value = row?.group || "";
+  for (const [key, field] of choices) field.checked = Boolean(row?.[key]);
+  form.querySelector("#profile-hidden + span").textContent = row?.hidden ? "取消勾选恢复" : "移到已隐藏";
+  const groups = new Set([...records.values()].map(entry => entry.group).filter(Boolean));
+  form.querySelector("#profile-groups").replaceChildren(
+    ...[...groups].sort(groupNames.compare).map(name => new Option(name, name)));
+  const info = form.querySelector("#device-info");
+  const last = device.lastSeen || row?.last;
+  const state = options.offline ? "离线" : device.paired ? "已存配对" : "已发现";
+  info.textContent = [state, platformName(device), versionName(device),
+    device.proxyPort && "代理端口 " + device.proxyPort,
+    options.offline && last && "上次在线 " + new Date(last).toLocaleString()].filter(Boolean).join(" · ");
+  if (!options.offline) {
+    const quality = document.createElement("span");
+    quality.dataset.deviceQuality = id;
+    quality.textContent = options.connected ? liveQuality.get(id) || "已连接" : "";
+    info.append(quality);
+  }
+
+  const fail = message => {
+    error.textContent = message;
+    error.hidden = false;
+    error.scrollIntoView({block:"nearest"});
+    return false;
+  };
+  function action(label, run, localOnly = false) {
+    actions.append(button(label, () => {
+      const current = options.lookup();
+      if (!options.offline && !current) return fail("设备已离线，请在它上线后重试。");
+      if (options.offline && current) return fail("设备已上线，请从在线列表重新打开。");
+      if (localOnly && ["vpn","routed"].includes(current?.link)) return fail("网络范围已变更，请重新选择局域网出口。");
+      options.close();
+      run(current);
+    }));
+  }
+  if (options.offline) {
+    if (options.forget) action("移除唤醒记录", options.forget);
+    if (options.saved && !row?.hidden) action("移除本机记录", () => removeSaved(id));
+  } else {
+    const send = name => window.dispatchEvent(new CustomEvent("linzhuo:" + name, {detail:{id}}));
+    if (options.admin) {
+      action("检查更新", () => send("review-update"));
+      action("诊断日志", () => send("device-log"));
+    }
+    if (options.exit && !["vpn","routed"].includes(device.link)) action("选为出口", options.exit, true);
+  }
+  const description = options.offline ? "移除记录不会取消配对。" : "操作权限以对方设备的授权为准。";
+  hint.hidden = !actions.childElementCount;
+  hint.textContent = description;
+  details.querySelector("summary").textContent = hint.hidden ? "设备详情" : "设备详情与操作";
+  const draft = () => Object.fromEntries(choices.map(([key, field]) => [key, field.checked]));
+  const initial = form.querySelector("#alias-input").value;
+  const changed = () => group.value !== (row?.group || "") || choices.some(([key, field]) => field.checked !== Boolean(row?.[key]));
+  form.oninput = () => {
+    error.hidden = true;
+    const dirty = changed() || initial !== form.querySelector("#alias-input").value;
+    for (const control of actions.children) control.disabled = dirty;
+    hint.textContent = dirty ? "有未保存的修改。请先保存或取消，再执行操作。" : description;
+  };
+  return () => {
+    const clearedLegacyName = options.saved && row?.name === initial && initial !== form.querySelector("#alias-input").value;
+    if (!editable || (!changed() && !clearedLegacyName)) return true;
+    if (!canStoreProfile(records, id)) return fail("已达到 " + newProfileLimit + " 台设备的保存上限，请先清理离线记录。");
+    const current = options.lookup();
+    const updated = editedProfile(row, current || device, { ...draft(), group:group.value },
+      current ? Date.now() : last || (options.offline ? 0 : Date.now()));
+    if (updated) records.set(id, updated);
+    else records.delete(id);
+    save();
+    redrawList();
+    return true;
+  };
 }

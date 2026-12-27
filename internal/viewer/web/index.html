@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/device-library.css">
   <link rel="stylesheet" href="/curtain.css">
+  <link rel="stylesheet" href="/ui-interactions.css">
+  <link rel="stylesheet" href="/session-controls.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -21,8 +23,12 @@
         <span class="brand-en" lang="en">Linzhuo</span>
       </div>
     </div>
-    <nav id="session-tabs" class="session-tabs" aria-label="已连接的电脑" hidden></nav>
+    <nav id="session-tabs" class="session-tabs" data-viewer-ui aria-label="已连接的电脑" hidden></nav>
     <div id="title-drag" class="title-drag"></div>
+    <div class="session-quick" role="group" aria-label="远控声音" data-viewer-ui>
+      <button id="session-audio" type="button" aria-label="远端声音" aria-pressed="false" hidden>声音</button>
+      <button id="session-mic" type="button" aria-label="本机麦克风" aria-pressed="false" hidden>麦克风</button>
+    </div>
     <div class="topbar-actions">
       <button id="update-pill" class="update-pill" type="button" hidden>
         <span class="pill-dot" aria-hidden="true"></span>
@@ -207,7 +213,7 @@
               <progress id="ffmpeg-progress" max="100" value="0" aria-label="FFmpeg 下载进度"></progress>
               <span id="ffmpeg-progress-label" class="runtime-progress-label"></span>
             </div>
-            <button id="open-manual-empty" class="link-btn" type="button">搜不到设备？用配对链接连接</button>
+            <button id="open-manual-empty" class="link-btn" type="button">使用配对链接</button>
           </div>
         </section>
 
@@ -228,7 +234,7 @@
       <!-- 极简底栏：兜底入口 + 版本号 -->
       <footer id="workspace-footer" class="workspace-footer" hidden>
         <div class="footer-links">
-          <button id="open-manual" class="link-btn" type="button">配对链接连接</button>
+          <button id="open-manual" class="link-btn" type="button">手动连接</button>
           <span class="footer-dot" aria-hidden="true">·</span>
           <button id="host-copy-quick" class="link-btn" type="button" hidden>复制本机链接</button>
           <span id="host-quick-feedback" class="mini-feedback" role="status" hidden></span>
@@ -262,7 +268,10 @@
         </section>
 
         <!-- 左侧边缘悬浮控制侧边栏（鼠标移至左边缘自动滑出，避开顶部菜单栏与右侧滚动条） -->
-        <aside id="remote-hud" class="remote-hud" data-viewer-ui aria-label="远控控制侧边栏">
+        <button id="hud-hotzone" class="hud-hotzone" type="button" data-viewer-ui aria-label="展开远控工具" aria-controls="remote-hud" aria-expanded="false" title="展开远控工具，返回列表或断开" hidden>
+          <span class="hud-hotzone-pill" aria-hidden="true">›<span class="hud-hotzone-dot"></span></span>
+        </button>
+        <aside id="remote-hud" class="remote-hud" data-viewer-ui aria-label="远控工具">
           <div class="hud-header">
             <div id="session-bar" class="hud-head-main">
               <div class="hud-device-row">
@@ -279,6 +288,11 @@
             <button id="hud-pin-btn" class="hud-icon-btn" type="button" aria-pressed="false" title="固定侧边栏（默认移开鼠标后自动收起）" aria-label="固定侧边栏">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5h5l-.8 3.6 2.1 2.1v1.3H4.2V8.2l2.1-2.1L5.5 2.5Z"/><path d="M8 9.5V14"/></svg>
             </button>
+          </div>
+
+          <div class="hud-footer">
+            <button id="hud-home-btn" class="hud-foot-btn" type="button" title="返回设备列表，保持当前连接">设备列表</button>
+            <button id="hud-disconnect-btn" class="hud-foot-btn hud-foot-danger" type="button" title="断开当前远程连接">断开</button>
           </div>
 
           <div id="hud-switcher-section" class="hud-section" hidden>
@@ -418,17 +432,7 @@
             </div>
           </div>
 
-          <div class="hud-footer">
-            <button id="hud-home-btn" class="hud-foot-btn" type="button" title="返回设备列表（保持当前远控在后台不断开）">设备列表</button>
-            <button id="hud-disconnect-btn" class="hud-foot-btn hud-foot-danger" type="button" title="断开当前远程连接">断开</button>
-          </div>
         </aside>
-
-        <div id="hud-hotzone" class="hud-hotzone" data-viewer-ui title="移至左边缘展开控制侧边栏" aria-hidden="true" hidden>
-          <span class="hud-hotzone-pill" aria-hidden="true">
-            <span class="hud-hotzone-dot" aria-hidden="true"></span>
-          </span>
-        </div>
 
         <div id="clipboard-feedback" class="toast-feedback" role="status" hidden></div>
         <div id="clipboard-file-feedback" class="clipboard-transfers" data-viewer-ui hidden></div>
@@ -494,7 +498,7 @@
   <div id="manual-backdrop" class="modal-backdrop" hidden>
     <section id="manual-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="manual-title">
       <div class="modal-header">
-        <h2 id="manual-title">配对链接连接</h2>
+        <h2 id="manual-title">手动连接</h2>
         <button id="close-manual" class="icon-btn" type="button" aria-label="关闭">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -540,7 +544,7 @@
             </label>
             <label class="sr-only" for="host-invite">本机配对链接</label>
             <div class="link-row">
-              <input id="host-invite" type="text" readonly spellcheck="false"
+              <input id="host-invite" type="password" readonly spellcheck="false"
                      autocomplete="off" aria-describedby="copy-feedback">
               <button id="host-copy" class="btn-subtle" type="button">复制</button>
             </div>
@@ -557,7 +561,7 @@
   <div id="alias-backdrop" class="modal-backdrop" hidden>
     <section id="alias-modal" class="modal modal-compact" role="dialog" aria-modal="true" aria-labelledby="alias-title">
       <div class="modal-header">
-        <h2 id="alias-title">编辑设备备注名</h2>
+        <h2 id="alias-title">设备备注</h2>
         <button id="close-alias" class="icon-btn" type="button" aria-label="关闭">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -565,15 +569,39 @@
           </svg>
         </button>
       </div>
-      <div class="modal-body">
-        <p id="alias-origin" class="section-desc"></p>
-        <form id="alias-form" class="link-row">
-          <label class="sr-only" for="alias-input">设备备注名</label>
-          <input id="alias-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="输入自定义名称（留空恢复对方原名）…">
-          <button id="alias-save" class="btn-primary btn-sm" type="submit">保存</button>
-          <button id="alias-reset" class="btn-subtle btn-sm" type="button" hidden>恢复原名</button>
-        </form>
-      </div>
+      <form id="alias-form">
+        <div class="modal-body">
+          <p id="alias-origin" class="section-desc"></p>
+          <div class="alias-field">
+            <label for="alias-input">备注名<span>仅在本机显示</span></label>
+            <div class="link-row">
+              <input id="alias-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="留空使用设备原名">
+              <button id="alias-reset" class="btn-subtle btn-sm" type="button" hidden>恢复原名</button>
+            </div>
+          </div>
+          <div id="device-profile" hidden>
+            <label for="profile-group">分组</label>
+            <input id="profile-group" list="profile-groups" maxlength="18" autocomplete="off" placeholder="选择或输入分组，留空移出分组">
+            <datalist id="profile-groups"></datalist>
+            <div class="profile-options">
+              <label><input type="checkbox" id="profile-pin">置顶<span>优先显示</span></label>
+              <label><input type="checkbox" id="profile-favorite">收藏<span>加入已收藏</span></label>
+              <label><input type="checkbox" id="profile-hidden">隐藏<span>移到已隐藏</span></label>
+            </div>
+          </div>
+          <details id="device-details" hidden>
+            <summary>设备详情与操作</summary>
+            <p id="device-info" class="section-desc"></p>
+            <div id="device-actions"></div>
+            <p id="device-action-hint" class="section-desc"></p>
+          </details>
+          <p id="profile-error" class="alert-banner alert-error" role="alert" hidden></p>
+        </div>
+        <div class="alias-footer">
+          <button id="alias-cancel" class="btn-subtle" type="button">取消</button>
+          <button id="alias-save" class="btn-primary" type="submit">保存</button>
+        </div>
+      </form>
     </section>
   </div>
 

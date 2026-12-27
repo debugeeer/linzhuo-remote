@@ -273,6 +273,7 @@ export function initializeUpdates(desktopKey, onOpenSettings) {
     return;
   }
   let statusPending = false;
+  let timer, suspended = false;
   let sequence = 0;
 
   async function request(action) {
@@ -314,9 +315,8 @@ export function initializeUpdates(desktopKey, onOpenSettings) {
       } else {
         pendingAction = "";
       }
-      if (requestSequence === sequence) {
-        render();
-      }
+      if (requestSequence === sequence) render();
+      scheduleRefresh();
     }
   }
 
@@ -475,12 +475,21 @@ export function initializeUpdates(desktopKey, onOpenSettings) {
   updatePill?.addEventListener("click", () => onOpenSettings?.());
   sidebarVersionBtn?.addEventListener("click", () => onOpenSettings?.());
 
-  function refresh() {
-    if (!document.hidden) {
-      void request("status");
-    }
+  function scheduleRefresh() {
+    clearTimeout(timer);
+    if (suspended || document.hidden || statusPending || pendingAction) return;
+    const busy = syncInProgress || busyStates.has(state?.state);
+    timer = setTimeout(refresh, busy ? 900 : 12000);
   }
-  const timer = setInterval(refresh, 900);
-  window.addEventListener("pagehide", () => clearInterval(timer), { once: true });
-  void request("status");
+  function refresh() {
+    clearTimeout(timer);
+    if (!suspended && !document.hidden) void request("status");
+  }
+  document.addEventListener("visibilitychange", refresh);
+  window.addEventListener("pagehide", () => { suspended = true; clearTimeout(timer); });
+  window.addEventListener("pageshow", event => {
+    suspended = false;
+    if (event.persisted) refresh();
+  });
+  refresh();
 }
