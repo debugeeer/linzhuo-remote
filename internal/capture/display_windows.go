@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -24,7 +25,6 @@ var captureDisplayDevice = captureUser32.NewProc("EnumDisplayDevicesW")
 var captureOpenInputDesktop = captureUser32.NewProc("OpenInputDesktop")
 var captureGetUserObjectInfo = captureUser32.NewProc("GetUserObjectInformationW")
 var captureCloseDesktop = captureUser32.NewProc("CloseDesktop")
-var captureSendInput = captureUser32.NewProc("SendInput")
 var captureRedrawWindow = captureUser32.NewProc("RedrawWindow")
 var captureSetExecState = captureKernel32.NewProc("SetThreadExecutionState")
 var captureProcToSession = captureKernel32.NewProc("ProcessIdToSessionId")
@@ -36,36 +36,15 @@ var captureWTSFreeMemory = captureWtsapi32.NewProc("WTSFreeMemory")
 
 const maxDisplayDeviceEnum = 128
 
-type wakeMouseInput struct {
-	x, y      int32
-	mouseData uint32
-	flags     uint32
-	timestamp uint32
-	extraInfo uintptr
-}
-
-type wakeInput struct {
-	kind uint32
-	data wakeMouseInput
-}
-
-// WakeDisplay nudges Windows' display power manager so an unlocked monitor
-// that timed out into power-saving sleep turns back on before DXGI/GDI capture.
+// Reset the display idle timer without generating any pointer activity.
+// Synthetic movement at capture startup could interrupt a local privacy
+// preview or an independent controller during an automatic reconnect.
 func WakeDisplay() {
-	withActiveInputDesktop(func() {
-		const (
-			esSystemRequired  = 0x00000001
-			esDisplayRequired = 0x00000002
-			inputMouse        = 0
-			mouseEventMove    = 0x0001
-		)
-		_, _, _ = captureSetExecState.Call(esSystemRequired | esDisplayRequired)
-		wiggle := [2]wakeInput{
-			{kind: inputMouse, data: wakeMouseInput{x: 1, y: 0, flags: mouseEventMove}},
-			{kind: inputMouse, data: wakeMouseInput{x: -1, y: 0, flags: mouseEventMove}},
-		}
-		_, _, _ = captureSendInput.Call(2, uintptr(unsafe.Pointer(&wiggle[0])), unsafe.Sizeof(wiggle[0]))
-	})
+	const (
+		esSystemRequired  = 0x00000001
+		esDisplayRequired = 0x00000002
+	)
+	_, _, _ = captureSetExecState.Call(esSystemRequired | esDisplayRequired)
 }
 
 // NudgeDesktopFrame invalidates a tiny 2x2 corner of the active desktop so DWM
@@ -95,9 +74,16 @@ func keepDisplayAwake() func() {
 		esSystemRequired  = 0x00000001
 		esDisplayRequired = 0x00000002
 	)
-	_, _, _ = captureSetExecState.Call(esContinuous | esSystemRequired | esDisplayRequired)
+	// Execution state belongs to the calling OS thread, not the goroutine.
+	runtime.LockOSThread()
+	previous, _, _ := captureSetExecState.Call(esContinuous | esSystemRequired | esDisplayRequired)
+	if previous == 0 {
+		runtime.UnlockOSThread()
+		return func() {}
+	}
 	return func() {
-		_, _, _ = captureSetExecState.Call(esContinuous)
+		_, _, _ = captureSetExecState.Call(esContinuous | previous)
+		runtime.UnlockOSThread()
 	}
 }
 
