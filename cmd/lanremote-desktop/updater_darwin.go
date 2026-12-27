@@ -381,6 +381,11 @@ func (u *desktopUpdater) restart(grace time.Duration) {
 		return
 	}
 	if err := u.stage.Start(); err != nil {
+		result := "preflight-failed"
+		if errors.Is(err, update.ErrMacAppReadOnly) {
+			result = "read-only"
+		}
+		log.Printf("[update] macOS install v%s result=%s", ver, result)
 		u.autoInstall = false
 		u.status.AutoInstall = false
 		u.status.State, u.status.Message = "ready", strings.TrimSpace(err.Error())+"。你也可以打开安装包位置手动替换。"

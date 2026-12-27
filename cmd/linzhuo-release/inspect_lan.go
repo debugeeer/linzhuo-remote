@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,37 @@ import (
 	"lanremote/internal/host"
 	"lanremote/internal/pairing"
 )
+
+// Include the launch before an update. Its detached helper can fail after
+// the previous process exits. Only report fixed event labels and versions.
+var macUpdateEvent = regexp.MustCompile(`=== Linzhuo ([0-9]+\.[0-9]+\.[0-9]+) macOS 启动|=== Linzhuo macOS 退出|\[update\] (?:macOS 新版 v([0-9]+\.[0-9]+\.[0-9]+) 已下载校验完成|已启动 macOS v([0-9]+\.[0-9]+\.[0-9]+) 自动更新|macOS install v([0-9]+\.[0-9]+\.[0-9]+) result=(pending|replacing|authorizing|exit-timeout|replace-failed|authorization-failed|opening|open-failed|confirmed|version-mismatch|read-only|preflight-failed)\b)`)
+
+func macUpdateHistory(lines []string) []string {
+	var history []string
+	for _, line := range lines {
+		parts := macUpdateEvent.FindStringSubmatch(line)
+		if len(parts) == 0 {
+			continue
+		}
+		label := "quit"
+		switch {
+		case parts[1] != "":
+			label = "started " + parts[1]
+		case parts[2] != "":
+			label = "verified " + parts[2]
+		case parts[3] != "":
+			label = "installer-started " + parts[3]
+		case parts[4] != "":
+			label = parts[5] + " " + parts[4]
+		}
+		stamp, _, _ := strings.Cut(strings.TrimPrefix(line, "time="), " ")
+		if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
+			label = at.Format(time.RFC3339) + " " + label
+		}
+		history = append(history, label)
+	}
+	return history[max(0, len(history)-8):]
+}
 
 // Read only. Never print tokens or raw log lines. Use pinned identities from
 // fresh local discovery and the existing owner capability only for this PC.
@@ -73,6 +105,9 @@ func inspectLAN(args []string) error {
 				row["relayState"], row["relayCheck"], row["relayRead"] = logs.Console.RelayState, logs.Console.RelayVerification, logs.Console.RelayStatusRead
 			}
 			row["build"] = logs.BuildID
+			if logs.OS == "darwin" {
+				row["appHistory"] = macUpdateHistory(logs.Lines)
+			}
 			if *witness != "" {
 				row["seenByPeer"] = false
 				for _, p := range logs.Peers {

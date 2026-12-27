@@ -5,15 +5,26 @@ package update
 import (
 	"archive/zip"
 	"context"
+	_ "embed"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+//go:embed mac_apply.sh
+var macApplyScript string
+
+var ErrMacAppReadOnly = errors.New("邻桌正在临时位置或只读磁盘运行，请先将 Linzhuo.app 复制到「应用程序」并从那里打开")
 
 const (
 	stagePrefix       = ".linzhuo-update-"
@@ -123,6 +134,9 @@ func (s *Stage) Start() error {
 	if err != nil {
 		return err
 	}
+	if err := preflightMacBundle(appBundle); err != nil {
+		return err
+	}
 	extractDir := filepath.Join(s.dir, "extracted")
 	_ = os.RemoveAll(extractDir)
 	if err := os.MkdirAll(extractDir, 0o700); err != nil {
@@ -136,49 +150,20 @@ func (s *Stage) Start() error {
 		return errors.New("更新包内未找到有效的 Linzhuo.app")
 	}
 
-	// Detached helper waits for current PID to exit, swaps the .app bundle
-	// (escalating via osascript only if /Applications isn't writable), clears
-	// quarantine, and relaunches Linzhuo.app. Privacy resets belong only in the
-	// user-initiated repair flow, since they revoke existing macOS grants.
-	pid := os.Getpid()
-	script := `#!/bin/sh
-set -e
-PID="$1"
-OLD_APP="$2"
-NEW_APP="$3"
-i=0
-while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 80 ]; do
-  sleep 0.2
-  i=$((i + 1))
-done
-PARENT="$(dirname "$OLD_APP")"
-if [ -w "$PARENT" ] && [ -w "$OLD_APP" ]; then
-  rm -rf "${OLD_APP}.old"
-  mv "$OLD_APP" "${OLD_APP}.old"
-  if mv "$NEW_APP" "$OLD_APP"; then
-    rm -rf "${OLD_APP}.old"
-  else
-    mv "${OLD_APP}.old" "$OLD_APP"
-    exit 1
-  fi
-  xattr -dr com.apple.quarantine "$OLD_APP" 2>/dev/null || true
-else
-  /usr/bin/osascript - "$OLD_APP" "$NEW_APP" <<'EOF'
-on run argv
-  set oldApp to quoted form of (item 1 of argv)
-  set newApp to quoted form of (item 2 of argv)
-  do shell script "rm -rf " & oldApp & ".old && mv " & oldApp & " " & oldApp & ".old && mv " & newApp & " " & oldApp & " && rm -rf " & oldApp & ".old && (xattr -dr com.apple.quarantine " & oldApp & " || true)" with administrator privileges
-end run
-EOF
-fi
-open -n "$OLD_APP"
-`
-	scriptPath := filepath.Join(s.dir, "apply-update.sh")
-	if err := os.WriteFile(scriptPath, []byte(script), 0o700); err != nil {
-		return fmt.Errorf("无法写入更新脚本：%w", err)
+	// Keep the helper independent of the GUI process. An OS authorization
+	// prompt (if required) still belongs to the active local user.
+	if err := verifyExtractedApp(newApp, release.Version()); err != nil {
+		return err
 	}
-	cmd := exec.Command("/bin/sh", scriptPath, fmt.Sprintf("%d", pid), appBundle, newApp)
+	receipt := filepath.Join(s.dir, "apply-state")
+	if err := os.WriteFile(receipt, []byte(release.Version()+" pending\n"), 0o600); err != nil {
+		return fmt.Errorf("无法保存安装进度：%w", err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", macApplyScript, "linzhuo-update",
+		fmt.Sprint(os.Getpid()), appBundle, newApp, receipt, release.Version())
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
+		_ = os.Remove(receipt)
 		return fmt.Errorf("无法启动自动更新脚本：%w", err)
 	}
 	_ = cmd.Process.Release()
@@ -213,9 +198,80 @@ func CleanupOldStages() {
 	}
 	for _, entry := range entries {
 		if entry.IsDir() && strings.HasPrefix(entry.Name(), stagePrefix) {
-			_ = os.RemoveAll(filepath.Join(root, entry.Name()))
+			dir := filepath.Join(root, entry.Name())
+			if reportMacInstall(dir) {
+				_ = os.RemoveAll(dir)
+			}
 		}
 	}
+}
+
+func preflightMacBundle(app string) error {
+	if strings.Contains(filepath.Clean(app), "/AppTranslocation/") {
+		return ErrMacAppReadOnly
+	}
+	for _, path := range []string{app, filepath.Dir(app)} {
+		var info unix.Statfs_t
+		if err := unix.Statfs(path, &info); err != nil {
+			return fmt.Errorf("无法检查应用安装位置：%w", err)
+		}
+		if info.Flags&unix.MNT_RDONLY != 0 {
+			return ErrMacAppReadOnly
+		}
+	}
+	return nil
+}
+
+func verifyExtractedApp(app, version string) error {
+	plist := filepath.Join(app, "Contents", "Info.plist")
+	for key, expected := range map[string]string{
+		"CFBundleIdentifier":         "cn.zj-ai.linzhuo",
+		"CFBundleShortVersionString": version,
+	} {
+		value, err := exec.Command("/usr/bin/plutil", "-extract", key, "raw", "-o", "-", plist).Output()
+		if err != nil || strings.TrimSpace(string(value)) != expected {
+			return errors.New("安装包的应用标识或版本与更新清单不符")
+		}
+	}
+	if err := exec.Command("/usr/bin/codesign", "--verify", "--strict", app).Run(); err != nil {
+		return errors.New("新版应用未通过 macOS 代码签名校验")
+	}
+	return nil
+}
+
+// Return false when an owner reopened the old app while the helper is still
+// working. Do not delete its files underneath it, e.g. during authorization.
+func reportMacInstall(dir string) bool {
+	path := filepath.Join(dir, "apply-state")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 96 {
+		return true
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return true
+	}
+	target, phase, ok := strings.Cut(strings.TrimSpace(string(raw)), " ")
+	v, err := parseVersion(target)
+	if !ok || err != nil || target != v.String() {
+		return true
+	}
+	switch phase {
+	case "pending", "replacing", "authorizing":
+		if target != BuildVersion && time.Since(info.ModTime()) < 15*time.Minute {
+			return false
+		}
+	case "exit-timeout", "replace-failed", "authorization-failed", "opening", "open-failed":
+	default:
+		return true
+	}
+	if target == BuildVersion {
+		phase = "confirmed"
+	} else if phase == "opening" {
+		phase = "version-mismatch"
+	}
+	log.Printf("[update] macOS install v%s result=%s", target, phase)
+	return true
 }
 
 func currentAppBundlePath() (string, error) {
