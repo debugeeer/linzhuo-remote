@@ -6,9 +6,9 @@ const platformTabs = platformList ? Array.from(platformList.querySelectorAll("a"
 const platformPanels = platformTabs.map(tab => document.getElementById(tab.hash.slice(1)));
 
 const DOWNLOAD_BASE = "https://yl.zj-ai.cn/linzhuo/downloads/";
-const DESKTOP_VERSION = "1.0.32";
-const WINDOWS_VERSION = "1.0.76";
-const MACOS_VERSION = "1.0.32";
+const DESKTOP_VERSION = "1.0.77";
+const WINDOWS_VERSION = "1.0.77";
+const MACOS_VERSION = "1.0.77";
 const ANDROID_VERSION = "0.3.0";
 const IOS_VERSION = "0.1.1";
 const ANDROID_APK_URL = DOWNLOAD_BASE + "Linzhuo-android-0.3.0.apk?build=5525507758fd";
