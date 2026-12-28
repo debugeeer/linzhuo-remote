@@ -25,6 +25,23 @@ func (s *session) armDisconnectLock(bind func(bool) (func() error, error)) {
 	s.lockOnEnd = lock
 }
 
+// syncDisconnectLock reconciles an active session's disconnect-lock binding
+// after a live policy edit. Must not be called while holding s.host.mu.
+func (s *session) syncDisconnectLock(bind func(bool) (func() error, error)) {
+	if s == nil || s.host == nil || s.ctx == nil {
+		return
+	}
+	if !s.host.options.policy.read().LockOnDisconnect {
+		s.endLockMu.Lock()
+		s.lockOnEnd = nil
+		s.endLockMu.Unlock()
+		return
+	}
+	if s.controlArmed.Load() {
+		s.armDisconnectLock(bind)
+	}
+}
+
 // The host reserves active until close returns from this call. Do not defer
 // this work to a goroutine that could lock a later controller's desktop.
 func (s *session) lockAfterDisconnect() {
@@ -36,6 +53,9 @@ func (s *session) lockAfterDisconnect() {
 		return
 	}
 	h := s.host
+	if !h.options.policy.read().LockOnDisconnect {
+		return
+	}
 	h.mu.Lock()
 	active := h.active == s
 	h.mu.Unlock()

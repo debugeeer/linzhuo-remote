@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +35,8 @@ type AccessReport struct {
 	Networks              []string           `json:"networks,omitempty"`
 	Available             []netrelay.Network `json:"available,omitempty"`
 	Invalid               bool               `json:"invalid,omitempty"`
+	ActiveSession         bool               `json:"activeSession,omitempty"`
+	ActivePeer            string             `json:"activePeer,omitempty"`
 	CanRequireLANApproval bool               `json:"canRequireLANApproval,omitempty"`
 	RequireLANApproval    bool               `json:"requireLANApproval,omitempty"`
 	CanCurtain            bool               `json:"canCurtain,omitempty"`
@@ -149,20 +153,25 @@ func newPolicyStore(service bool) *policyStore {
 	}
 	path, err := desktopPreferencePath(file)
 	p := &policyStore{path: path, report: AccessReport{Service: service, AccessPolicy: AccessPolicy{Mode: "lan"}}, networks: netrelay.Networks}
-	if err == nil {
-		f, err := os.Open(path)
-		if errors.Is(err, os.ErrNotExist) {
+	if err != nil {
+		log.Printf("[access] 无法定位权限配置文件 (%s): %v", file, err)
+	} else {
+		f, openErr := os.Open(path)
+		if errors.Is(openErr, os.ErrNotExist) {
 			return p
 		}
-		if err == nil {
+		if openErr != nil {
+			log.Printf("[access] 无法打开权限配置文件 (%s): %v", file, openErr)
+		} else {
 			defer f.Close()
-			b, err := io.ReadAll(io.LimitReader(f, 16384))
+			b, readErr := io.ReadAll(io.LimitReader(f, 16384))
 			var v AccessReport
-			if err == nil && len(b) < 16384 && accessFields(b, true) == nil && json.Unmarshal(b, &v) == nil && v.valid() && v.Service == service && validCurtainTarget(v.CurtainFor) &&
+			if readErr == nil && len(b) < 16384 && accessFields(b, true) == nil && json.Unmarshal(b, &v) == nil && v.valid() && v.Service == service && validCurtainTarget(v.CurtainFor) &&
 				((v.ProxyPort == 0 && len(v.Networks) == 0) || (v.ProxyPort > 0 && len(v.Networks) == 1 && validDeviceFingerprint(v.Networks[0]))) {
 				p.report = v
 				return p
 			}
+			log.Printf("[access] 权限配置文件校验失败，已启用严格默认限制 (%s readErr=%v bytes=%d)", file, readErr, len(b))
 		}
 	}
 	p.report = AccessReport{Invalid: true, RequireLANApproval: true, Service: service, AccessPolicy: AccessPolicy{Mode: "strict", DenyLogs: true, DenyUpdates: true, DenyFiles: true}}
@@ -200,7 +209,12 @@ func (h *host) allowFiles() bool { return !h.options.policy.read().DenyFiles }
 func (p *policyStore) save(next AccessReport) error {
 	data, err := json.Marshal(next)
 	wantPath, pathErr := desktopPreferencePath(filepath.Base(p.path))
-	if p.path == "" || pathErr != nil || p.path != wantPath || err != nil || len(data) >= 16384 || saveDesktopPreference(filepath.Base(p.path), string(data)) != nil {
+	if p.path == "" || pathErr != nil || p.path != wantPath || err != nil || len(data) >= 16384 {
+		log.Printf("[access] 保存权限配置前置校验失败: path=%q want=%q pathErr=%v marshalErr=%v bytes=%d", p.path, wantPath, pathErr, err, len(data))
+		return errors.New("保存权限失败，已保留原设置")
+	}
+	if saveErr := saveDesktopPreference(filepath.Base(p.path), string(data)); saveErr != nil {
+		log.Printf("[access] 写入权限配置文件失败 (%s): %v", filepath.Base(p.path), saveErr)
 		return errors.New("保存权限失败，已保留原设置")
 	}
 	p.report = next
@@ -293,21 +307,69 @@ func (p *policyStore) manage(change *AccessChange, remembered rememberedDevices)
 	return result, nil
 }
 
-// Serialize the policy commit with connection grants. Reject an in-flight
-// connection instead of silently changing the meaning of a live session.
+func (h *host) logAccess(format string, args ...any) {
+	if h != nil && h.logger != nil {
+		h.logger.Printf("[access] "+format, args...)
+	}
+}
+
+// Serialize the policy commit with connection grants while allowing live
+// updates during an active controlled session.
 func (h *host) managePolicy(change *AccessChange) (AccessReport, error) {
-	if change != nil {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		if (h.ctx != nil && h.ctx.Err() != nil) || h.active != nil || h.interactive != nil || (h.pending != nil && h.pending.valid()) {
-			return AccessReport{}, errors.New("请等待连接结束后修改被控权限")
+	h.mu.Lock()
+	stopping := h.ctx != nil && h.ctx.Err() != nil
+	pending := h.pending != nil && h.pending.valid()
+	activeSession := h.active
+	hasActive := activeSession != nil || h.interactive != nil
+	activePeer := ""
+	if activeSession != nil && activeSession.source.IsValid() {
+		activePeer = activeSession.source.String()
+	}
+	if change == nil {
+		h.mu.Unlock()
+		result, err := h.options.policy.manage(nil, h.options.remembered)
+		if err == nil {
+			result.ActiveSession = hasActive
+			result.ActivePeer = activePeer
 		}
+		return result, err
+	}
+	if stopping {
+		h.mu.Unlock()
+		h.logAccess("拒绝修改被控权限 (service=%v active=%v peer=%s): 被控服务正在停止", h.options.serviceMode, hasActive, activePeer)
+		return AccessReport{}, errors.New("被控服务正在停止，请稍后重试")
+	}
+	if pending {
+		h.mu.Unlock()
+		h.logAccess("拒绝修改被控权限 (service=%v active=%v peer=%s): 存在待确认的连接申请", h.options.serviceMode, hasActive, activePeer)
+		return AccessReport{}, errors.New("当前正有待确认的连接申请，请先处理后再修改权限")
 	}
 	result, err := h.options.policy.manage(change, h.options.remembered)
-	if change != nil && err == nil {
+	if err == nil {
 		h.grant = nil
 	}
-	return result, err
+	activeSession = h.active
+	hasActive = activeSession != nil || h.interactive != nil
+	if activeSession != nil && activeSession.source.IsValid() {
+		activePeer = activeSession.source.String()
+	}
+	h.mu.Unlock()
+	if err != nil {
+		h.logAccess("修改被控权限失败 (service=%v active=%v peer=%s revoke=%v): %v", h.options.serviceMode, hasActive, activePeer, change.Revoke != "", err)
+		return AccessReport{}, err
+	}
+	if activeSession != nil {
+		activeSession.syncDisconnectLock(bindDisconnectLock)
+	}
+	result.ActiveSession = hasActive
+	result.ActivePeer = activePeer
+	if change.Revoke != "" {
+		h.logAccess("已撤销记住的主控授权 (service=%v active=%v peer=%s target=%s)", result.Service, hasActive, activePeer, change.Revoke[:min(12, len(change.Revoke))])
+	} else {
+		h.logAccess("已保存被控权限 (service=%v active=%v peer=%s mode=%s requireLANApproval=%v denyLogs=%v denyUpdates=%v denyFiles=%v proxyPort=%d lockOnDisconnect=%v curtain=%v)",
+			result.Service, hasActive, activePeer, result.Mode, result.RequireLANApproval, result.DenyLogs, result.DenyUpdates, result.DenyFiles, result.ProxyPort, result.LockOnDisconnect, result.CurtainFor != "")
+	}
+	return result, nil
 }
 
 func (h *host) localServicePolicy(w http.ResponseWriter, r *http.Request) {
@@ -319,6 +381,7 @@ func (h *host) localServicePolicy(w http.ResponseWriter, r *http.Request) {
 	local := requestLocalAddress(r).Addr().Unmap()
 	if !h.options.serviceMode || !local.IsValid() || source.Unmap() != local || !tokenEqual(bearer(r), h.invite.Token) ||
 		r.Header.Get("Forwarded") != "" || r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "" {
+		h.logAccess("拒绝本机权限接口请求 (method=%s status=403 source=%s local=%s serviceMode=%v)", r.Method, source, local, h.options.serviceMode)
 		signaling.Error(w, 403, "仅限本机登记机主管理权限")
 		return
 	}
@@ -330,6 +393,7 @@ func (h *host) localServicePolicy(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(w, r.Body, 2048)
 		if signaling.ReadJSON(w, r, &change) != nil || change == nil {
+			h.logAccess("拒绝本机权限修改请求 (method=POST status=400): 参数格式无效")
 			signaling.Error(w, 400, "请检查权限设置")
 			return
 		}
@@ -342,17 +406,49 @@ func (h *host) localServicePolicy(w http.ResponseWriter, r *http.Request) {
 	signaling.JSON(w, 200, result)
 }
 
+func serviceAccessError(body io.Reader) string {
+	var payload struct {
+		Error string `json:"error"`
+	}
+	if json.NewDecoder(io.LimitReader(body, 4096)).Decode(&payload) == nil {
+		msg := strings.TrimSpace(payload.Error)
+		switch msg {
+		case "请等待连接结束后修改被控权限",
+			"被控服务正在停止，请稍后重试",
+			"当前正有待确认的连接申请，请先处理后再修改权限",
+			"保存权限失败，已保留原设置",
+			"被控服务已切换，请重新读取权限",
+			"未找到这台已授权设备",
+			"未能撤销该设备授权",
+			"所选物理局域网已变化，请重新读取后确认公布范围",
+			errInvalidAccess.Error():
+			return msg
+		}
+	}
+	return "服务无法保存权限设置，请检查日志后重试"
+}
+
+func localServiceStateSummary() (state, peer string) {
+	if snap, ok := readServiceStatusSnapshot(); ok {
+		return snap.State, snap.ActivePeer
+	}
+	return "unknown", ""
+}
+
 func (d *Desktop) ManageAccess(ctx context.Context, change *AccessChange) (AccessReport, error) {
 	_, running := d.serviceState()
 	if running && !d.isServiceMode() {
+		svcState, svcPeer := localServiceStateSummary()
 		_, _, inv, ok := LocalServiceInvite()
 		if !ok {
+			log.Printf("[access] 无法访问本机无人值守服务权限 (state=%s peer=%s): 未就绪或缺少机主权限", svcState, svcPeer)
 			return AccessReport{}, errors.New("本机服务尚未就绪或当前账户没有机主权限")
 		}
 		method := http.MethodGet
 		var body []byte
 		if change != nil {
 			if !change.Service {
+				log.Printf("[access] 拒绝保存权限 (state=%s peer=%s): 表单服务标识与当前状态不一致", svcState, svcPeer)
 				return AccessReport{}, errors.New("服务状态已变化，请重新读取权限")
 			}
 			method = http.MethodPost
@@ -360,6 +456,7 @@ func (d *Desktop) ManageAccess(ctx context.Context, change *AccessChange) (Acces
 		}
 		req, err := http.NewRequestWithContext(ctx, method, "https://"+inv.Authority()+"/local-access", bytes.NewReader(body))
 		if err != nil {
+			log.Printf("[access] 构造本机服务权限请求失败 (method=%s state=%s peer=%s): %v", method, svcState, svcPeer, err)
 			return AccessReport{}, errors.New("无法读取本机服务地址")
 		}
 		req.Header.Set("Authorization", "Bearer "+inv.Token)
@@ -367,18 +464,27 @@ func (d *Desktop) ManageAccess(ctx context.Context, change *AccessChange) (Acces
 		client := http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{DialContext: inv.DialContext, TLSClientConfig: inv.TLSConfig(), DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		resp, err := client.Do(req)
 		if err != nil {
+			log.Printf("[access] 请求本机服务权限接口失败 (method=%s state=%s peer=%s): %v", method, svcState, svcPeer, err)
 			return AccessReport{}, errors.New("未能核实本机服务结果，请重新读取权限")
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode == 404 {
+			log.Printf("[access] 本机无人值守服务不支持权限管理接口 (method=%s status=404 state=%s peer=%s)", method, svcState, svcPeer)
 			return AccessReport{}, errors.New("请先将本机无人值守服务更新至支持权限管理的版本")
 		}
 		if resp.StatusCode == 409 {
-			return AccessReport{}, errors.New("服务正在处理连接或无法保存设置，请检查后重试")
+			msg := serviceAccessError(resp.Body)
+			log.Printf("[access] 本机无人值守服务拒绝权限操作 (method=%s status=409 state=%s peer=%s reason=%q)", method, svcState, svcPeer, msg)
+			return AccessReport{}, errors.New(msg)
 		}
 		var result AccessReport
 		if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 32768)).Decode(&result) != nil || !result.Service || !result.valid() {
+			log.Printf("[access] 本机服务权限响应异常 (method=%s status=%d state=%s peer=%s)", method, resp.StatusCode, svcState, svcPeer)
 			return AccessReport{}, errors.New("无法核实服务权限，请检查机主身份与版本")
+		}
+		if change != nil {
+			log.Printf("[access] 已通过本机无人值守服务更新被控权限 (active=%v peer=%s mode=%s requireLANApproval=%v denyLogs=%v denyUpdates=%v denyFiles=%v proxyPort=%d lockOnDisconnect=%v curtain=%v revoke=%v)",
+				result.ActiveSession, result.ActivePeer, result.Mode, result.RequireLANApproval, result.DenyLogs, result.DenyUpdates, result.DenyFiles, result.ProxyPort, result.LockOnDisconnect, result.CurtainFor != "", change.Revoke != "")
 		}
 		return result, nil
 	}
@@ -387,10 +493,20 @@ func (d *Desktop) ManageAccess(ctx context.Context, change *AccessChange) (Acces
 		h := d.run.host
 		d.mu.Unlock()
 		if h == nil {
+			log.Printf("[access] 被控正在启动，暂无法读取或保存权限")
 			return AccessReport{}, errors.New("被控正在启动，请稍后重试")
 		}
 		return h.managePolicy(change)
 	}
 	defer d.mu.Unlock()
-	return d.policy.manage(change, d.remembered)
+	result, err := d.policy.manage(change, d.remembered)
+	if change != nil {
+		if err != nil {
+			log.Printf("[access] 修改普通桌面被控权限失败 (revoke=%v): %v", change.Revoke != "", err)
+		} else {
+			log.Printf("[access] 已保存普通桌面被控权限 (mode=%s requireLANApproval=%v denyLogs=%v denyUpdates=%v denyFiles=%v proxyPort=%d lockOnDisconnect=%v curtain=%v revoke=%v)",
+				result.Mode, result.RequireLANApproval, result.DenyLogs, result.DenyUpdates, result.DenyFiles, result.ProxyPort, result.LockOnDisconnect, result.CurtainFor != "", change.Revoke != "")
+		}
+	}
+	return result, err
 }

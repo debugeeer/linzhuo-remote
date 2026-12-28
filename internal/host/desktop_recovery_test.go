@@ -33,6 +33,22 @@ func TestLocalServiceConfirmationEvents(t *testing.T) {
 	}
 }
 
+func TestLocalServiceAccessEvents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "linzhuo.log")
+	if got := serviceAccessEvents(path); len(got) != 0 {
+		t.Fatal(got)
+	}
+	raw := "unrelated event\n" + strings.Repeat("time=2026-12-28T20:00:00+08:00 level=INFO msg=\"[access] 已保存被控权限 (active=true) lanremote://secret\"\n", 10)
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := serviceAccessEvents(path)
+	text := strings.Join(got, "\n")
+	if len(got) != 8 || strings.Contains(text, "secret") || strings.Contains(text, "unrelated") || !strings.Contains(text, "[access] 已保存被控权限") {
+		t.Fatal(got)
+	}
+}
+
 func TestDesktopDiscoveryFollowsDelayedIPv4(t *testing.T) {
 	ipv6 := netip.MustParseAddrPort("[fe80::1%eth0]:48731")
 	ipv4 := netip.MustParseAddrPort("192.168.7.10:48731")

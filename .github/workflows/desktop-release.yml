@@ -8,7 +8,13 @@ on:
         required: true
         type: string
       notes:
-        description: 更新说明（可选）
+        description: 更新说明（官网、Release 汇总及默认回退）
+        type: string
+      windows_notes:
+        description: Windows 更新清单专用说明（可选，留空沿用 notes）
+        type: string
+      macos_notes:
+        description: macOS 更新清单专用说明（可选，留空沿用 notes）
         type: string
       publish:
         description: 正式发布并同步官网、镜像和自动更新（不勾选仅演练）
@@ -113,6 +119,8 @@ jobs:
         env:
           DESKTOP_UPDATE_KEY: ${{ secrets.DESKTOP_UPDATE_KEY }}
           NOTES: ${{ inputs.notes }}
+          WINDOWS_NOTES: ${{ inputs.windows_notes }}
+          MACOS_NOTES: ${{ inputs.macos_notes }}
         run: /usr/bin/python3 scripts/release/release.py sign
       - name: Upload and verify draft before publishing
         if: inputs.publish

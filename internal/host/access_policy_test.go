@@ -1,8 +1,10 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -105,29 +107,65 @@ func TestAccessPolicyGrantAndRevocation(t *testing.T) {
 	if err := remembered.add(id); err != nil {
 		t.Fatal(err)
 	}
-	h := &host{ctx: t.Context(), options: Options{policy: p, remembered: remembered}, grant: &approvalGrant{requestID: "old"}}
+	var logBuf bytes.Buffer
+	h := &host{
+		ctx:     t.Context(),
+		logger:  log.New(&logBuf, "", 0),
+		options: Options{policy: p, remembered: remembered},
+		grant:   &approvalGrant{requestID: "old"},
+	}
 	c := &AccessChange{Revoke: id}
 	h.pending = &pendingApproval{deadline: time.Now().Add(time.Minute)}
 	if _, err := h.managePolicy(c); err == nil {
 		t.Fatal("changed policy during an approval")
 	}
 	h.pending = nil
-	h.active = &session{}
-	if _, err := h.managePolicy(c); err == nil {
-		t.Fatal("changed policy during an active session")
-	}
-	h.active = nil
-	h.interactive = &interactiveRequest{}
-	if _, err := h.managePolicy(c); err == nil {
-		t.Fatal("changed policy during a worker session")
-	}
-	h.interactive = nil
 	if _, err := h.managePolicy(&AccessChange{Revoke: "../bad"}); err == nil || h.grant == nil || !remembered.contains(id) {
 		t.Fatal("failed change mutated grants")
 	}
-	report, err := h.managePolicy(c)
-	if err != nil || h.grant != nil || remembered.contains(id) || len(report.Trusted) != 0 {
-		t.Fatalf("revocation failed %v", err)
+
+	// Live sessions may edit policy without disconnecting.
+	h.active = &session{source: netip.MustParseAddr("192.168.1.9")}
+	save := &AccessChange{AccessPolicy: AccessPolicy{Mode: "known", DenyFiles: true}}
+	report, err := h.managePolicy(save)
+	if err != nil || !report.ActiveSession || report.ActivePeer != "192.168.1.9" || !report.DenyFiles || h.allowFiles() || h.grant != nil {
+		t.Fatalf("active session save failed: report=%+v err=%v grant=%v", report, err, h.grant)
+	}
+	h.active = nil
+
+	// Interactive worker sessions may also edit policy and revoke remembered peers.
+	h.interactive = &interactiveRequest{}
+	h.grant = &approvalGrant{requestID: "old2"}
+	report, err = h.managePolicy(c)
+	if err != nil || !report.ActiveSession || h.grant != nil || remembered.contains(id) || len(report.Trusted) != 0 {
+		t.Fatalf("revocation during interactive session failed: report=%+v err=%v", report, err)
+	}
+	h.interactive = nil
+
+	logged := logBuf.String()
+	if !strings.Contains(logged, "[access] 拒绝修改被控权限") || !strings.Contains(logged, "[access] 已保存被控权限") || !strings.Contains(logged, "[access] 已撤销记住的主控授权") {
+		t.Fatalf("expected structured access logs, got:\n%s", logged)
+	}
+}
+
+func TestServiceAccessErrorWhitelist(t *testing.T) {
+	for _, want := range []string{
+		"请等待连接结束后修改被控权限",
+		"当前正有待确认的连接申请，请先处理后再修改权限",
+		"保存权限失败，已保留原设置",
+		"所选物理局域网已变化，请重新读取后确认公布范围",
+		errInvalidAccess.Error(),
+	} {
+		body := `{"error":` + func() string { b, _ := json.Marshal(want); return string(b) }() + `}`
+		if got := serviceAccessError(strings.NewReader(body)); got != want {
+			t.Fatalf("serviceAccessError(%q) = %q, want %q", want, got, want)
+		}
+	}
+	if got := serviceAccessError(strings.NewReader(`{"error":"raw internal path C:\\secret"}`)); got != "服务无法保存权限设置，请检查日志后重试" {
+		t.Fatalf("unexpected fallback for unknown error: %q", got)
+	}
+	if got := serviceAccessError(strings.NewReader("not-json")); got != "服务无法保存权限设置，请检查日志后重试" {
+		t.Fatalf("unexpected fallback for invalid json: %q", got)
 	}
 }
 

@@ -117,3 +117,52 @@ func TestDisconnectLockPolicy(t *testing.T) {
 		t.Fatal("explicit opt-out lost", err)
 	}
 }
+
+func TestDisconnectLockLivePolicyChange(t *testing.T) {
+	t.Run("disable during active session skips lock", func(t *testing.T) {
+		s, _ := newRecoverySession()
+		s.done = make(chan struct{})
+		s.host.active = s
+		s.host.options.policy = &policyStore{report: AccessReport{LockOnDisconnect: true}}
+		calls := 0
+		s.controlArmed.Store(true)
+		s.armDisconnectLock(func(bool) (func() error, error) {
+			return func() error { calls++; return nil }, nil
+		})
+		s.host.options.policy.report.LockOnDisconnect = false
+		s.syncDisconnectLock(func(bool) (func() error, error) {
+			t.Fatal("unexpected bind when lock disabled")
+			return nil, nil
+		})
+		s.cancel()
+		s.close()
+		if calls != 0 {
+			t.Fatalf("lock called %d times after disabling mid-session", calls)
+		}
+	})
+
+	t.Run("enable during active session arms lock after control channel open", func(t *testing.T) {
+		s, _ := newRecoverySession()
+		s.done = make(chan struct{})
+		s.host.active = s
+		s.host.options.policy = &policyStore{report: AccessReport{LockOnDisconnect: false}}
+		calls := 0
+		bind := func(bool) (func() error, error) {
+			return func() error { calls++; return nil }, nil
+		}
+		// Before control channel opens, enabling lock must not arm prematurely.
+		s.host.options.policy.report.LockOnDisconnect = true
+		s.syncDisconnectLock(bind)
+		if s.lockOnEnd != nil {
+			t.Fatal("armed before control channel opened")
+		}
+		// Once control channel is open, syncing policy arms disconnect lock.
+		s.controlArmed.Store(true)
+		s.syncDisconnectLock(bind)
+		s.cancel()
+		s.close()
+		if calls != 1 {
+			t.Fatalf("lock called %d times, want 1", calls)
+		}
+	})
+}

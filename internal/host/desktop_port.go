@@ -8,7 +8,7 @@ import (
 )
 
 func desktopPreferencePath(name string) (string, error) {
-	dir, err := os.UserConfigDir()
+	dir, err := userConfigDir()
 	if err != nil {
 		return "", err
 	}
@@ -57,7 +57,7 @@ func saveDesktopPreference(name, value string) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(tmp.Name(), path)
+	return renamePreferenceFile(tmp.Name(), path)
 }
 
 func loadShareOnLaunch() bool {

@@ -61,6 +61,18 @@ def render(v):
         path.write_text(data, encoding="utf8")
 
 
+def channel_notes(channel, default_notes):
+    if channel.startswith("windows-"):
+        specific = os.environ.get("WINDOWS_NOTES", "").strip()
+    elif channel.startswith("darwin-"):
+        specific = os.environ.get("MACOS_NOTES", "").strip()
+    else:
+        specific = ""
+    text = specific or default_notes
+    require(len(text.encode()) <= 4096, f"Notes too long for {channel}")
+    return text
+
+
 def sign(v):
     from cryptography.hazmat.primitives.serialization import load_pem_private_key
     require(sorted(p.name for p in out.iterdir()) == names(v), "Unexpected artifact set")
@@ -82,9 +94,10 @@ def sign(v):
         private.write_bytes(pem)
         for c, s in CHANNELS.items():
             target = Path(tmp)/(c+".json")
+            c_notes = channel_notes(c, notes)
             subprocess.run(["dist/sign", "sign", "-key", private, "-version", v,
                             "-artifact", out/f"Linzhuo-{v}-{s}", "-url", address(v, s),
-                            "-notes", notes, "-out", target], check=True)
+                            "-notes", c_notes, "-out", target], check=True)
             updates[c] = target.read_text(encoding="utf8")
     data = json.dumps(dict(version=v, files=files, site=site, updates=updates), sort_keys=True).encode()
     catalog = json.dumps(dict(catalog=base64.b64encode(data).decode(), signature=base64.b64encode(

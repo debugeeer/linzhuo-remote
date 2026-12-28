@@ -58,6 +58,7 @@ type session struct {
 	composited         atomic.Bool
 	endLockMu          sync.Mutex
 	lockOnEnd          func() error // protected by endLockMu, armed by the control channel
+	controlArmed       atomic.Bool
 	uploadMu           sync.Mutex
 	shared             fileShare
 	clipFiles          clipboardFileStore
@@ -283,6 +284,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 	switch channel.Label() {
 	case "control":
 		channel.OnOpen(func() {
+			s.controlArmed.Store(true)
 			s.armDisconnectLock(bindDisconnectLock)
 			s.prepareAudioRouting()
 			micAvailable, micDevice, micProblem := s.host.micInfo()

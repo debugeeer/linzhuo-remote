@@ -136,3 +136,101 @@ class SettingsAndOverlayUITest(unittest.TestCase):
                 expect(page.locator("#diagnostics-settings")).to_be_visible()
             finally:
                 browser.close()
+
+    def test_access_settings_active_session_save_and_error_recovery(self):
+        attempts = 0
+        access = {
+            "mode": "lan",
+            "denyLogs": False,
+            "denyUpdates": False,
+            "denyFiles": False,
+            "proxyPort": 0,
+            "service": True,
+            "activeSession": True,
+            "activePeer": "192.168.1.5",
+            "canRequireLANApproval": True,
+            "requireLANApproval": False,
+            "canCurtain": True,
+            "curtainFor": "",
+            "canLock": True,
+            "lockOnDisconnect": False,
+            "available": [],
+        }
+        status = {
+            "available": True,
+            "name": "Studio-PC",
+            "defaultName": "Studio-PC",
+            "state": "connected",
+            "serviceInstalled": True,
+            "serviceRunning": True,
+            "serviceManaged": True,
+            "platform": "windows",
+            "devices": [],
+        }
+
+        def respond(route):
+            nonlocal attempts
+            req = route.request
+            path = urlsplit(req.url).path
+            if path == "/api/host/status":
+                route.fulfill(json=status)
+                return
+            if path == "/api/host/access":
+                if req.method == "GET":
+                    route.fulfill(json=access)
+                    return
+                attempts += 1
+                if attempts == 1:
+                    route.fulfill(status=409, json={"error": "当前正有待确认的连接申请，请先处理后再修改权限"})
+                    return
+                payload = req.post_data_json
+                access.update({
+                    "mode": payload["mode"],
+                    "denyLogs": payload["denyLogs"],
+                    "denyUpdates": payload["denyUpdates"],
+                    "denyFiles": payload["denyFiles"],
+                    "proxyPort": payload["proxyPort"],
+                    "requireLANApproval": payload.get("requireLANApproval", False),
+                    "lockOnDisconnect": payload.get("lockOnDisconnect", False),
+                })
+                route.fulfill(json=access)
+                return
+            if path == "/api/logs/client":
+                route.fulfill(status=204)
+                return
+            asset = WEB / (path.lstrip("/") or "index.html")
+            if asset.parent == WEB and asset.is_file():
+                mime = {".js": "text/javascript", ".css": "text/css", ".html": "text/html"}
+                route.fulfill(path=asset, content_type=mime.get(asset.suffix))
+            else:
+                route.fulfill(status=404)
+
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel=os.getenv("LINZHUO_TEST_BROWSER"))
+            try:
+                page = browser.new_page(viewport={"width": 960, "height": 720})
+                page.route("**/*", respond)
+                page.goto(ORIGIN + "/#desktop=test-desktop-key")
+
+                page.locator("#open-settings").click()
+                page.locator('.settings-nav-item[data-settings-tab="host"]').click()
+
+                pane = page.locator(".access-controls")
+                expect(pane.locator("[data-source]")).to_contain_text("192.168.1.5")
+                expect(pane.locator("[data-save]")).to_be_enabled()
+
+                pane.locator("details summary").click()
+                pane.locator('input[name="denyFiles"]').check()
+                pane.locator("[data-save]").click()
+
+                # First save returns 409; message is surfaced and form stays editable for direct retry.
+                expect(pane.locator("[data-message]")).to_have_text("当前正有待确认的连接申请，请先处理后再修改权限")
+                expect(pane.locator("[data-save]")).to_be_enabled()
+
+                # Retry succeeds while active session is connected.
+                pane.locator("[data-save]").click()
+                expect(pane.locator("[data-message]")).to_contain_text("已保存权限设置")
+                expect(pane.locator('input[name="denyFiles"]')).to_be_checked()
+                self.assertEqual(attempts, 2)
+            finally:
+                browser.close()

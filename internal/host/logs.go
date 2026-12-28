@@ -241,9 +241,13 @@ func (d *Desktop) syncPeersSnapshot(ctx context.Context, run *desktopRun, self d
 			}
 			var addresses []string
 			var interactive bool
+			var activePeer string
 			if listener != nil {
 				listener.mu.Lock()
 				interactive = listener.interactive != nil && listener.interactive.reserved
+				if listener.active != nil && listener.active.source.IsValid() {
+					activePeer = listener.active.source.String()
+				}
 				listener.mu.Unlock()
 				invites := listener.pairingInvites()
 				addresses = pairingAddresses(invites)
@@ -260,6 +264,7 @@ func (d *Desktop) syncPeersSnapshot(ctx context.Context, run *desktopRun, self d
 				Version:          update.BuildVersion,
 				UpdatedAt:        time.Now(),
 				State:            st.State,
+				ActivePeer:       activePeer,
 				Interactive:      interactive,
 				Address:          st.Address,
 				PairingAddresses: addresses,
@@ -326,13 +331,14 @@ func (d *Desktop) CollectLogs(ctx context.Context, target, mode string, linesLim
 	if listener != nil {
 		localReport = listener.nodeReport(mode, linesLimit)
 	} else {
-		address, state := status.Address, status.State
+		address, state, activePeer := status.Address, status.State, ""
 		svcManaged := false
 		if !svcMode {
 			if _, running := d.serviceState(); running {
 				svcManaged = true
 				if snap, ok := readServiceStatusSnapshot(); ok {
 					address = snap.Address
+					activePeer = snap.ActivePeer
 					if snap.State != "" {
 						state = snap.State
 					} else {
@@ -365,6 +371,7 @@ func (d *Desktop) CollectLogs(ctx context.Context, target, mode string, linesLim
 			Address:     address,
 			Network:     netinfo.ProbeNetworkDiagnostics(ctx),
 			State:       state,
+			ActivePeer:  activePeer,
 			ServiceMode: svcManaged,
 			Display:     capture.DesktopDiagnostics().Format(),
 			VDD:         vddDetail,
@@ -386,6 +393,10 @@ func (d *Desktop) CollectLogs(ctx context.Context, target, mode string, linesLim
 			// recent confirmation failures in the local GUI report.
 			path := filepath.Join(diag.ServiceDataDir(), "logs", "linzhuo.log")
 			if events := serviceConfirmationEvents(path); len(events) > 0 {
+				localReport.Lines = append(localReport.Lines, events...)
+				localReport.TotalLines += len(events)
+			}
+			if events := serviceAccessEvents(path); len(events) > 0 {
 				localReport.Lines = append(localReport.Lines, events...)
 				localReport.TotalLines += len(events)
 			}
@@ -455,6 +466,20 @@ func serviceConfirmationEvents(path string) []string {
 		}
 	}
 	return events[max(0, len(events)-5):]
+}
+
+func serviceAccessEvents(path string) []string {
+	lines, ok := diag.ServiceLogTail(path)
+	if !ok {
+		return nil
+	}
+	var events []string
+	for _, line := range lines {
+		if strings.Contains(line, "[access] ") {
+			events = append(events, "[无人值守服务] "+diag.Sanitize(line))
+		}
+	}
+	return events[max(0, len(events)-8):]
 }
 
 func selfPeerInfo(name string, inviteAddress string, fingerprint [32]byte) diag.PeerInfo {

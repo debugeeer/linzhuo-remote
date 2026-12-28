@@ -45,10 +45,12 @@ func TestCurtainNoImplicitPermission(t *testing.T) {
 	h.active = s
 	clear := ""
 	change.CurtainFor = &clear
-	if _, err := h.managePolicy(change); err == nil {
-		t.Fatal("remote session edited permission")
+	report, err := h.managePolicy(change)
+	if err != nil || !report.ActiveSession || s.curtainAllowed() || newPolicyStore(false).read().CurtainFor != "" {
+		t.Fatalf("active session failed to clear curtain permission: report=%+v err=%v", report, err)
 	}
 	h.active = nil
+	p.report.CurtainFor = id
 	if _, err := h.managePolicy(&AccessChange{Revoke: id}); err != nil {
 		t.Fatal(err)
 	}

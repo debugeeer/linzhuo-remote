@@ -152,8 +152,13 @@ export function mountAccess(request, platform) {
     feedback.textContent = payload ? "正在保存…" : "正在读取…";
     try {
       report = await request("access",payload,timeoutSignal(8500));
-      find("[data-source]").textContent = (report.service ? "当前管理无人值守服务。" : "当前管理普通桌面。") +
-        "请在空闲时修改权限。";
+      const baseSource = report.service ? "当前管理无人值守服务。" : "当前管理普通桌面。";
+      const activeHint = report.activeSession
+        ? (report.activePeer
+          ? `当前正被 ${report.activePeer} 远程控制，修改后可直接保存；部分连接类规则将在下次重连后生效。`
+          : "当前正处于被控连接中，修改后可直接保存；部分连接类规则将在下次重连后生效。")
+        : "修改后点击保存立即生效。";
+      find("[data-source]").textContent = baseSource + activeHint;
       field("mode").value = report.mode;
       find("[data-lan]").hidden = report.canRequireLANApproval !== true;
       field("allowLAN").checked = !report.requireLANApproval;
@@ -188,10 +193,14 @@ export function mountAccess(request, platform) {
         list.append(btn);
       }
         feedback.textContent = report.invalid ? "原设置不可读，已限制访问，请重新保存。" :
-          payload ? (payload.revoke ? "已撤销记住的授权。其他接入规则保持不变。" : "已保存权限设置。") : "";
+          payload ? (payload.revoke ? "已撤销记住的授权。其他接入规则保持不变。" :
+            report.activeSession ? "已保存权限设置。部分连接类设置将在下次重连后生效。" : "已保存权限设置。") : "";
       find("fieldset").disabled = false;
     } catch (error) {
       feedback.textContent = error.message || "无法读取权限。请稍后重试。";
+      if (report) {
+        find("fieldset").disabled = false;
+      }
     } finally {
       busy = false;
     }

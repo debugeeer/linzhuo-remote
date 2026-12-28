@@ -46,6 +46,7 @@ type ServiceStatusSnapshot struct {
 	Version          string                  `json:"version,omitempty"`
 	UpdatedAt        time.Time               `json:"updatedAt"`
 	State            string                  `json:"state"`
+	ActivePeer       string                  `json:"activePeer,omitempty"`
 	Detail           string                  `json:"detail,omitempty"`
 	Interactive      bool                    `json:"interactive,omitempty"`
 	Address          string                  `json:"address,omitempty"`
@@ -135,6 +136,8 @@ type Desktop struct {
 	lastScreenOK     bool
 	lastScreenPend   bool
 	lastAccessOK     bool
+	lastSvcState     string
+	lastSvcPeer      string
 	headlessBusy     bool
 }
 
@@ -347,8 +350,10 @@ func (d *Desktop) Status() DesktopStatus {
 			if snap.Devices != nil {
 				status.Devices = snap.Devices
 			}
+			d.observeServiceState(status.State, snap.ActivePeer)
 		} else {
 			status.State = "starting"
+			d.observeServiceState(status.State, "")
 		}
 	} else if !svcMode && !svcRunning {
 		d.readPassiveDevices(&status)
@@ -391,6 +396,25 @@ func (d *Desktop) Status() DesktopStatus {
 	}
 	status.SyncUpdatePeerCount = d.countSyncUpdatePeers(status.Devices)
 	return status
+}
+
+func (d *Desktop) observeServiceState(state, peer string) {
+	d.mu.Lock()
+	prevState, prevPeer := d.lastSvcState, d.lastSvcPeer
+	if prevState == state && prevPeer == peer {
+		d.mu.Unlock()
+		return
+	}
+	d.lastSvcState, d.lastSvcPeer = state, peer
+	d.mu.Unlock()
+	if prevState == "" && state != "connected" {
+		return
+	}
+	if prevState == "" {
+		log.Printf("[service-status] 无人值守服务当前处于被控状态 (state=%s peer=%s)", state, peer)
+		return
+	}
+	log.Printf("[service-status] 无人值守服务状态变更: %s -> %s (peer=%s)", prevState, state, peer)
 }
 
 func (d *Desktop) discoveredDevices() []discovery.Device {
