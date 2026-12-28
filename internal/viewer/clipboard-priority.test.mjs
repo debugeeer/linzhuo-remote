@@ -57,7 +57,41 @@ test("a late peer response never claims the next local sequence", async () => {
   };
   assert.deepEqual(await writeWindowsCopy(bridge, "test", "10", "old"), { skipped:true });
   assert.deepEqual(await writeWindowsCopy(bridge, "test", "11", "new"), { skipped:false, seq:"12" });
-  assert.deepEqual(await writeWindowsCopy(null, "test", "0", "old"), { skipped:true });
+  assert.deepEqual(await writeWindowsCopy(null, "test", "", "old"), { skipped:true });
+  assert.deepEqual(await writeWindowsCopy(null, "test", null, "old"), { skipped:true });
   await assert.rejects(readWindowsPaste(async () => '{"seq":"12","kind":"unchanged"}', "test", "11"));
-  await assert.rejects(readWindowsPaste(async () => '{"seq":"0","kind":"text","text":"old"}', "test", null));
+  await assert.rejects(readWindowsPaste(async () => '{"seq":"","kind":"text","text":"old"}', "test", null));
+  await assert.rejects(readWindowsPaste(async () => '{"seq":"0","kind":"unchanged"}', "test", null));
+});
+
+// Regression: after a reboot Windows reports clipboard sequence 0 until the
+// first copy. 1.0.77 treated that as an error and blocked every Ctrl+V.
+test("a clipboard unchanged since boot (sequence 0) is a valid state", async () => {
+  let seq = "0";
+  const writes = [];
+  const bridge = async (action, payload) => {
+    if (action === "paste-snapshot") {
+      return JSON.stringify(payload === seq ? { seq, kind:"unchanged" } : { seq, kind:"other" });
+    }
+    const { expectedSeq, text } = JSON.parse(payload);
+    if (expectedSeq !== seq) return JSON.stringify({ skipped:true, seq });
+    writes.push(text);
+    seq = String(Number(seq) + 1);
+    return JSON.stringify({ skipped:false, seq });
+  };
+  assert.deepEqual(await readWindowsPaste(bridge, "test", null), { seq:"0", kind:"other" });
+  assert.deepEqual(await readWindowsPaste(bridge, "test", "0"), { seq:"0", kind:"unchanged" });
+  assert.deepEqual(await writeWindowsCopy(bridge, "test", "0", "from peer"), { skipped:false, seq:"1" });
+  assert.deepEqual(writes, ["from peer"]);
+
+  const ctx = { anchorSupported: true };
+  observeTarget(ctx, 0);
+  assert.equal(ctx.baselineSeq, 0);
+  assert.equal(ctx.pasteBaselineSeq, 0);
+  observeTarget(ctx, 1);
+  assert.equal(ctx.pasteBaselineSeq, 0, "a later probe must not move the paste baseline");
+  assert.equal(preferTarget(0, { seq: 0 }), false);
+  assert.equal(preferTarget(0, { seq: 1 }), true);
+  observeTarget(ctx, -1);
+  assert.equal(ctx.baselineSeq, 1);
 });

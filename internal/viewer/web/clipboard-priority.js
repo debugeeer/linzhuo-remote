@@ -2,9 +2,10 @@
 // was elsewhere. Only the first observation or an actual user copy/paste sets
 // the reference for an incoming clipboard write.
 export function observeTarget(ctx, seq, explicit = false) {
-  if (!Number.isSafeInteger(seq) || seq <= 0) return;
+  // Windows reports 0 until the first copy after boot. It is a real value.
+  if (!Number.isSafeInteger(seq) || seq < 0) return;
   ctx.baselineSeq = seq;
-  if (explicit || !ctx.pasteBaselineSeq) ctx.pasteBaselineSeq = seq;
+  if (explicit || ctx.pasteBaselineSeq === null || ctx.pasteBaselineSeq === undefined) ctx.pasteBaselineSeq = seq;
 }
 
 export function needsTargetCheck(ctx, localSeq, automatic, incoming) {
@@ -20,11 +21,13 @@ export function needsTargetCheck(ctx, localSeq, automatic, incoming) {
 
 export function preferTarget(expected, reply) {
   // Neither an unavailable snapshot nor a lost probe permits a stale write.
-  return !Number.isSafeInteger(expected) || expected <= 0 || !reply || !!reply.error || reply.seq !== expected;
+  return !Number.isSafeInteger(expected) || expected < 0 || !reply || !!reply.error || reply.seq !== expected;
 }
 
+// "0" is valid: Windows has not changed the clipboard since boot. Only an
+// empty or malformed value means the sequence is unknown.
 function validSequence(seq) {
-  return typeof seq === "string" && /^[1-9]\d{0,9}$/.test(seq) && Number(seq) <= 0xffffffff;
+  return typeof seq === "string" && /^(0|[1-9]\d{0,9})$/.test(seq) && Number(seq) <= 0xffffffff;
 }
 
 export async function readWindowsPaste(bridge, key, consumed) {
@@ -37,7 +40,7 @@ export async function readWindowsPaste(bridge, key, consumed) {
     throw new Error("未收到剪贴板状态");
   }
   if (!validSequence(result?.seq) ||
-      !(result.kind === "unchanged" && result.seq === previous ||
+      !(result.kind === "unchanged" && previous !== "" && result.seq === previous ||
         result.kind === "text" && typeof result.text === "string" ||
         result.kind === "other")) {
     throw new Error("无法确认本机剪贴板状态，请重试");

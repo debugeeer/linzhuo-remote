@@ -83,7 +83,7 @@ type formatSummaryClipboardDevice interface {
 type clipboardResult struct {
 	Type          string              `json:"type"`
 	ID            string              `json:"id"`
-	Seq           uint64              `json:"seq,omitempty"`
+	Seq           *uint64             `json:"seq,omitempty"`
 	Text          *string             `json:"text,omitempty"`
 	Files         []clipboardFileMeta `json:"files,omitempty"`
 	FileBatch     string              `json:"fileBatch,omitempty"`
@@ -117,7 +117,7 @@ func (s *session) recordClipboardSnapshot(id string, seq uint64) {
 	s.clipSnapshots[id] = seq
 }
 
-func (s *session) clipboardChangedSince(id string, current uint64) bool {
+func (s *session) clipboardChangedSince(id string, current uint64, zeroValid bool) bool {
 	if id == "" {
 		return false
 	}
@@ -126,7 +126,30 @@ func (s *session) clipboardChangedSince(id string, current uint64) bool {
 	s.clipMu.Unlock()
 	// An expired focus snapshot is not proof that this desktop still holds
 	// the old content. Prefer a native paste to replacing an unknown value.
-	return !ok || current == 0 || snapSeq == 0 || current != snapSeq
+	// On Windows 0 is a real sequence: nothing was copied since boot.
+	if !ok || (!zeroValid && (current == 0 || snapSeq == 0)) {
+		return true
+	}
+	return current != snapSeq
+}
+
+// Windows reports clipboard sequence 0 until the first change after boot.
+// Other platforms use 0 for "not tracked".
+type zeroSeqClipboardDevice interface {
+	ClipboardZeroSeqValid() bool
+}
+
+func clipboardZeroSeqValid(device any) bool {
+	z, ok := device.(zeroSeqClipboardDevice)
+	return ok && z.ClipboardZeroSeqValid()
+}
+
+// Omit an untracked sequence so viewers keep treating it as unknown.
+func clipboardSeqValue(device any, seq uint64) *uint64 {
+	if seq == 0 && !clipboardZeroSeqValid(device) {
+		return nil
+	}
+	return &seq
 }
 
 func (s *session) cancelClipboardCopy() {
@@ -146,7 +169,7 @@ type clipboardResultChunk struct {
 	Seq          int    `json:"seq"`
 	Total        int    `json:"total"`
 	Data         string `json:"data"`
-	ClipboardSeq uint64 `json:"clipboardSeq,omitempty"`
+	ClipboardSeq *uint64 `json:"clipboardSeq,omitempty"`
 }
 
 func (s *session) sendClipboardResult(channel *webrtc.DataChannel, result clipboardResult) {
@@ -462,7 +485,7 @@ func (s *session) startAsyncClipboardCopy(channel *webrtc.DataChannel, device as
 				if s.host != nil && s.host.logger != nil {
 					s.host.logger.Printf("[clipboard] 远端 clipboard-copy 未检测到剪贴板变化 (before=%d after=%d)", before, after)
 				}
-				result.Seq = after
+				result.Seq = clipboardSeqValue(device, after)
 				result.Unchanged = true
 				s.sendClipboardResult(channel, result)
 				return
@@ -474,8 +497,10 @@ func (s *session) startAsyncClipboardCopy(channel *webrtc.DataChannel, device as
 			s.sendClipboardResult(channel, result)
 			return
 		}
+		var copiedSeq uint64
 		if seqDev, ok := device.(seqClipboardDevice); ok {
-			result.Seq = seqDev.ClipboardSeq()
+			copiedSeq = seqDev.ClipboardSeq()
+			result.Seq = clipboardSeqValue(device, copiedSeq)
 		}
 		if len(files) > 0 {
 			if s.setCopiedFiles(copyCtx, &result, files, opts, generation) {
@@ -496,7 +521,7 @@ func (s *session) startAsyncClipboardCopy(channel *webrtc.DataChannel, device as
 				formats = fmtDev.ClipboardFormatSummary(fmtCtx)
 				fmtCancel()
 			}
-			s.host.logger.Printf("[clipboard] 远端 clipboard-copy 剪贴板已变化但无文件、图片或文本 (before=%d after=%d allowFiles=%v formats=%s)", before, result.Seq, allowFiles, formats)
+			s.host.logger.Printf("[clipboard] 远端 clipboard-copy 剪贴板已变化但无文件、图片或文本 (before=%d after=%d allowFiles=%v formats=%s)", before, copiedSeq, allowFiles, formats)
 		}
 		result.Text = &text
 		s.sendClipboardResult(channel, result)
@@ -533,6 +558,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 	seqDev, hasSeq := device.(seqClipboardDevice)
 	allowFiles := hasFiles && s.host != nil && s.host.options.approvals && s.host.allowFiles()
 	allowImages := hasImages && s.host != nil && s.host.options.approvals && s.host.allowFiles()
+	zeroValid := clipboardZeroSeqValid(device)
 
 	switch action {
 	case "clipboard-check-anchor":
@@ -541,7 +567,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			Anchor string `json:"anchor"`
 		}
 		_ = json.Unmarshal(raw, &request)
-		if hasSeq && request.Anchor != "" && s.clipboardChangedSince(request.Anchor, seqDev.ClipboardSeq()) {
+		if hasSeq && request.Anchor != "" && s.clipboardChangedSince(request.Anchor, seqDev.ClipboardSeq(), zeroValid) {
 			err = seqDev.ClipboardSendPaste(ctx)
 			if err == nil {
 				result.UsedRemote = true
@@ -568,7 +594,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 				return
 			}
 			current := seqDev.ClipboardSeq()
-			if s.clipboardChangedSince(request.Anchor, current) {
+			if s.clipboardChangedSince(request.Anchor, current, zeroValid) {
 				err = seqDev.ClipboardSendPaste(ctx)
 				result.UsedRemote = err == nil
 				break
@@ -578,14 +604,14 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 				// and acquiring the system clipboard for writing.
 				result.UsedRemote, err = guarded.ClipboardPasteIfUnchanged(ctx, *request.Text, current)
 				if err == nil && !result.UsedRemote {
-					result.Seq = seqDev.ClipboardSeq()
+					result.Seq = clipboardSeqValue(device, seqDev.ClipboardSeq())
 				}
 				break
 			}
 		}
 		err = device.ClipboardPaste(ctx, *request.Text)
 		if err == nil && hasSeq {
-			result.Seq = seqDev.ClipboardSeq()
+			result.Seq = clipboardSeqValue(device, seqDev.ClipboardSeq())
 		}
 	case "clipboard-paste-files":
 		s.cancelClipboardCopy()
@@ -609,7 +635,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			result.Error = "剪贴板文件批次无效。"
 			return
 		}
-		if hasSeq && request.Anchor != "" && s.clipboardChangedSince(request.Anchor, seqDev.ClipboardSeq()) {
+		if hasSeq && request.Anchor != "" && s.clipboardChangedSince(request.Anchor, seqDev.ClipboardSeq(), zeroValid) {
 			if request.FileBatch != "" {
 				s.clipFiles.discardPastedBatch(request.FileBatch)
 			}
@@ -650,7 +676,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			err = fileDev.ClipboardPasteFiles(ctx, paths)
 		}
 		if err == nil && hasSeq {
-			result.Seq = seqDev.ClipboardSeq()
+			result.Seq = clipboardSeqValue(device, seqDev.ClipboardSeq())
 		}
 	case "clipboard-paste-image":
 		s.cancelClipboardCopy()
@@ -667,7 +693,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			result.Error = "没有可粘贴的截图。"
 			return
 		}
-		if hasSeq && request.Anchor != "" && s.clipboardChangedSince(request.Anchor, seqDev.ClipboardSeq()) {
+		if hasSeq && request.Anchor != "" && s.clipboardChangedSince(request.Anchor, seqDev.ClipboardSeq(), zeroValid) {
 			s.clipImages.takePasted(request.ImageID)
 			if request.ClipboardOnly {
 				result.Error = "对方剪贴板已变化，本次截图未粘贴，请重新截图"
@@ -691,7 +717,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			err = imgDev.ClipboardPasteImage(ctx, pngBytes)
 		}
 		if err == nil && hasSeq {
-			result.Seq = seqDev.ClipboardSeq()
+			result.Seq = clipboardSeqValue(device, seqDev.ClipboardSeq())
 		}
 	case "clipboard-copy":
 		s.cancelClipboardCopy()
@@ -711,7 +737,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 		_ = json.Unmarshal(raw, &request)
 		if request.SeqOnly {
 			if hasSeq {
-				result.Seq = seqDev.ClipboardSeq()
+				result.Seq = clipboardSeqValue(device, seqDev.ClipboardSeq())
 			}
 			result.Unchanged = true
 			return
@@ -741,7 +767,7 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 			}
 			seq, pText, pFiles, changed, pErr = probeDev.ClipboardProbe(ctx, request.KnownSeq)
 		}
-		result.Seq = seq
+		result.Seq = clipboardSeqValue(device, seq)
 		if pErr != nil {
 			if s.host != nil && s.host.logger != nil {
 				s.host.logger.Printf("[clipboard] 远端 clipboard-probe 读取失败 (known=%d cur=%d): %v", request.KnownSeq, seq, pErr)

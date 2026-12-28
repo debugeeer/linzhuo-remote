@@ -16,8 +16,9 @@ func TestClipboardResultChunkRoundTrip(t *testing.T) {
 		"limit":   strings.Repeat("\n", input.MaxClipboardBytes),
 	} {
 		t.Run(name, func(t *testing.T) {
+			clipSeq := uint64(1234567890)
 			result := clipboardResult{
-				Type: "clipboard-result", ID: strings.Repeat("x", 64), Text: &text, Seq: 1234567890,
+				Type: "clipboard-result", ID: strings.Repeat("x", 64), Text: &text, Seq: &clipSeq,
 			}
 			var decoded strings.Builder
 			var next, total int
@@ -33,7 +34,7 @@ func TestClipboardResultChunkRoundTrip(t *testing.T) {
 					total = frame.Total
 				}
 				if frame.Type != "clipboard-result-chunk" || frame.ID != result.ID ||
-					frame.Seq != next || frame.Total != total || frame.ClipboardSeq != result.Seq {
+					frame.Seq != next || frame.Total != total || frame.ClipboardSeq == nil || *frame.ClipboardSeq != clipSeq {
 					t.Fatalf("invalid metadata on frame %d", next)
 				}
 				next++

@@ -9,15 +9,20 @@ type PasteReport struct {
 	Unchanged   uint64 `json:"unchanged,omitempty"`
 	Other       uint64 `json:"other,omitempty"`
 	ReadFailed  uint64 `json:"readFailed,omitempty"`
+	ZeroSeq     uint64 `json:"zeroSeq,omitempty"`
 	TextApplied uint64 `json:"textApplied,omitempty"`
 	KeptTarget  uint64 `json:"keptTarget,omitempty"`
 	PasteFailed uint64 `json:"pasteFailed,omitempty"`
 }
 
 var trialPaste struct {
-	read, unchanged, other, readFailed atomic.Uint64
-	applied, kept, failed              atomic.Uint64
+	read, unchanged, other, readFailed, zeroSeq atomic.Uint64
+	applied, kept, failed                       atomic.Uint64
 }
+
+// CountZeroSequence records a Windows clipboard that has not changed since
+// boot (or a desktop without clipboard access). It is not a failure.
+func CountZeroSequence() { trialPaste.zeroSeq.Add(1) }
 
 func CountPasteCheck(kind string, failed bool) {
 	switch {
@@ -47,6 +52,7 @@ func TrialPasteReport() *PasteReport {
 	report := PasteReport{
 		TextRead: trialPaste.read.Load(), Unchanged: trialPaste.unchanged.Load(),
 		Other: trialPaste.other.Load(), ReadFailed: trialPaste.readFailed.Load(),
+		ZeroSeq:     trialPaste.zeroSeq.Load(),
 		TextApplied: trialPaste.applied.Load(), KeptTarget: trialPaste.kept.Load(),
 		PasteFailed: trialPaste.failed.Load(),
 	}

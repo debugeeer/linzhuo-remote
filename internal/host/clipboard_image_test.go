@@ -106,7 +106,7 @@ func TestClipboardImageUploadDownloadAndPaste(t *testing.T) {
 	var res clipboardResult
 	pasteReq, _ := json.Marshal(map[string]any{"type": "clipboard-paste-image", "id": "p1", "imageId": uploaded.ImageID})
 	s.runClipboard(dev, "clipboard-paste-image", pasteReq, &res)
-	if res.Error != "" || !bytes.Equal(dev.pastedPNG, pngData) || res.Seq != 11 {
+	if res.Error != "" || !bytes.Equal(dev.pastedPNG, pngData) || res.Seq == nil || *res.Seq != 11 {
 		t.Fatalf("paste-image result=%+v pastedLen=%d", res, len(dev.pastedPNG))
 	}
 

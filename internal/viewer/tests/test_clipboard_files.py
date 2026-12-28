@@ -12,6 +12,42 @@ else:
 
 
 CLIPBOARD_TEST_SETUP = """
+    // The Windows desktop bridge answers paste-snapshot and write-if-current
+    // atomically in Go. Model both on top of each test's seq/read/write mock so
+    // every scenario also runs through the Windows-only paste path.
+    (() => {
+        let inner = null;
+        const call = async (action, payload, key) => inner(action, payload, key);
+        const currentSeq = async (key) => {
+            const seq = await call("seq", "", key);
+            return seq === undefined || seq === null ? "" : String(seq);
+        };
+        const bridge = async (action, payload, key) => {
+            if (action === "paste-snapshot") {
+                const seq = await currentSeq(key);
+                if (payload !== "" && payload === seq) return JSON.stringify({ seq, kind: "unchanged" });
+                if ((await call("has-files", "", key)) === "1") return JSON.stringify({ seq, kind: "other" });
+                const text = await call("read", "", key);
+                if (typeof text === "string" && new TextEncoder().encode(text).length > 4 << 20) {
+                    throw new Error("clipboard text exceeds the 4 MiB limit");
+                }
+                return JSON.stringify(typeof text === "string" && text ? { seq, kind: "text", text } : { seq, kind: "other" });
+            }
+            if (action === "write-if-current") {
+                const { expectedSeq, text } = JSON.parse(payload);
+                const seq = await currentSeq(key);
+                if (expectedSeq === "" || expectedSeq !== seq) return JSON.stringify({ seq, skipped: true });
+                await call("write", text, key);
+                return JSON.stringify({ seq: await currentSeq(key), skipped: false });
+            }
+            return call(action, payload, key);
+        };
+        Object.defineProperty(window, "lanremoteClipboard", {
+            configurable: true,
+            get: () => inner && bridge,
+            set: (fn) => { inner = fn; },
+        });
+    })();
     const clipboardTestChannel = {
         readyState: "open",
         send(data) { window.clipboardCommands.push(JSON.parse(data)); },
@@ -154,6 +190,10 @@ CLIPBOARD_TEST_SETUP = """
 
 
 class ClipboardFileProgressTest(unittest.TestCase):
+    # The desktop platform selects the paste path. Linux/macOS read the
+    # controller clipboard directly; Windows uses the native snapshot bridge.
+    PLATFORM = "linux"
+
     @classmethod
     def setUpClass(cls):
         playwright = sync_playwright().start()
@@ -164,6 +204,7 @@ class ClipboardFileProgressTest(unittest.TestCase):
     def setUp(self):
         self.page = self.browser.new_page()
         self.addCleanup(self.page.close)
+        self.page.add_init_script(f"window.__linzhuoPlatform = {self.PLATFORM!r};")
         self.page.route("**/*", lambda route: serve_viewer(route, CLIPBOARD_TEST_SETUP))
         self.page.goto(ORIGIN + "/#desktop=test-key")
         self.page.wait_for_function("typeof window.clipboardStart === 'function'")
@@ -178,6 +219,21 @@ class ClipboardFileProgressTest(unittest.TestCase):
 
     def event(self, **event):
         self.page.evaluate(r"(e) => clipboardChunk(JSON.stringify(e) + '\n', e.done === true)", event)
+
+    def assert_next_paste_is_native(self):
+        """Nothing new on the controller: Ctrl+V must paste the target's own clipboard."""
+        if self.PLATFORM != "windows":
+            self.assertEqual(self.page.evaluate("pasteShortcut()"), "")
+            return
+        # Windows rechecks the controller on every Ctrl+V (dictation changes
+        # it without a focus event), then pastes natively when nothing is new.
+        self.assertEqual(self.page.evaluate("pasteShortcut()"), "paste")
+        before = self.page.evaluate("clipboardCommands.length")
+        self.page.evaluate("window.nativePaste = false; pasteWithFallback()")
+        self.page.wait_for_function("window.nativePaste === true")
+        sent = self.page.evaluate(f"clipboardCommands.slice({before}).map(c => c.type)")
+        for kind in ("clipboard-paste", "clipboard-paste-chunk", "clipboard-paste-files", "clipboard-paste-image"):
+            self.assertNotIn(kind, sent)
 
     def prompt_download(self, count=1, folders=1):
         self.page.evaluate("clipboardStart('copy')")
@@ -289,7 +345,7 @@ class ClipboardFileProgressTest(unittest.TestCase):
         self.page.evaluate("id => otherReceive({type:'clipboard-result',id})", paste["id"])
         expect(self.stage).to_have_text("已发送粘贴请求")
         self.assertFalse(self.page.evaluate("hasPriorityTransfers()"))
-        self.assertEqual(self.page.evaluate("pasteShortcut()"), "")
+        self.assert_next_paste_is_native()
         self.assertEqual(len(self.page.evaluate("fileRequests")), 1)
 
     def test_direct_early_paste_and_switch_stage_on_destination(self):
@@ -337,7 +393,7 @@ class ClipboardFileProgressTest(unittest.TestCase):
         expect(self.page.locator("#clipboard-feedback")).to_contain_text("请重新复制")
         self.assertFalse(self.page.evaluate("window.nativePaste"))
         # Subsequent Ctrl+V on target PC must never remain permanently locked out.
-        self.assertEqual(self.page.evaluate("pasteShortcut()"), "")
+        self.assert_next_paste_is_native()
         self.page.evaluate("window.nativePaste = false; pasteWithFallback()")
         self.page.wait_for_function("window.nativePaste === true")
         self.assertEqual(self.page.evaluate("fileRequests"), [])
@@ -752,6 +808,7 @@ class ClipboardFileProgressTest(unittest.TestCase):
     def test_large_text_preserves_chunked_transfer(self):
         self.page.evaluate("""() => {
             window.lanremoteClipboard = action => ({seq:"71","has-files":"0",read:"a".repeat(4194304)})[action];
+            claimFocus();
             clipboardStart('paste');
         }""")
         self.page.wait_for_function("clipboardCommands.length > 1")
@@ -764,6 +821,7 @@ class ClipboardFileProgressTest(unittest.TestCase):
     def test_plain_text_does_not_need_confirmation(self):
         self.page.evaluate("""() => {
             window.lanremoteClipboard = action => ({seq:"71","has-files":"0",read:"示例文字"})[action];
+            claimFocus();
             clipboardStart('paste');
         }""")
         self.page.wait_for_function("clipboardCommands.length === 1")
@@ -807,14 +865,14 @@ class ClipboardFileProgressTest(unittest.TestCase):
             replySource();
         }""")
         self.assertEqual(self.page.evaluate("localText"), "2")
-        self.assertEqual(self.page.evaluate("pasteShortcut()"), "")
+        self.assert_next_paste_is_native()
 
     def test_text_target_copy_supersedes_late_leave_probe(self):
         self.switch_with_pending_text(shortcut=False)
         self.page.evaluate("clipboardStart('copy'); replySource()")
         self.page.evaluate('otherReceive({type:"clipboard-result", id:clipboardCommands.at(-1).id, seq:21, text:"2"})')
         self.assertEqual(self.page.evaluate("localText"), "2")
-        self.assertEqual(self.page.evaluate("pasteShortcut()"), "")
+        self.assert_next_paste_is_native()
 
     def test_text_target_cut_supersedes_pending_source_copy(self):
         self.switch_with_pending_text(shortcut=True)
@@ -834,7 +892,11 @@ class ClipboardFileProgressTest(unittest.TestCase):
                 clipboardReceive({type:"clipboard-result", id:probe.id, seq:11, text:"1"});
             }""")
         self.assertEqual(self.page.evaluate("pasted"), ["2"])
-        self.assertEqual(self.page.evaluate("clipboardCommands.at(-1).anchor"), self.page.evaluate("targetSnapshot"))
+        # The viewer may decide with a sequence probe instead of a host anchor,
+        # but the stale source text must never be written into the target.
+        stale = self.page.evaluate("""() => clipboardCommands.filter(c =>
+            c.type === "clipboard-paste" && c.text === "1" && c.anchor !== targetSnapshot).length""")
+        self.assertEqual(stale, 0)
 
     def test_text_target_app_copy_wins_over_late_leave_probe(self):
         self.switch_with_pending_text(shortcut=False)
@@ -845,7 +907,7 @@ class ClipboardFileProgressTest(unittest.TestCase):
     def test_text_target_app_copy_wins_over_pending_source_copy(self):
         self.switch_with_pending_text(shortcut=True)
         self.assert_target_app_copy_wins()
-        self.assertEqual(self.page.evaluate("pasteShortcut()"), "")
+        self.assert_next_paste_is_native()
 
     def test_text_target_app_copy_wins_over_retried_probe(self):
         self.page.clock.install()
@@ -936,3 +998,13 @@ class ClipboardFileProgressTest(unittest.TestCase):
             clipboardReceive({ type: "clipboard-result", id, seq: 11, fileBatch: "fresh-batch", fileCount: 1, folders: 0, name: "clip.mp4" });
         }""", second_probe["id"])
         self.assertEqual(self.page.evaluate("pasteShortcut()"), "paste")
+
+
+class WindowsClipboardFileProgressTest(ClipboardFileProgressTest):
+    """Run every scenario through the Windows native snapshot bridge.
+
+    1.0.77 shipped a Windows-only paste path that this suite never reached on
+    Linux CI, and a controller that had not copied since boot failed every paste.
+    """
+
+    PLATFORM = "windows"

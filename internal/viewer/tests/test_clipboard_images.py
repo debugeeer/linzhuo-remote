@@ -50,8 +50,13 @@ class ClipboardImageSyncTest(unittest.TestCase):
                   const clip = await import("/clipboard.js");
                   let localSeq = 20;
                   let localImage = true;
-                  window.lanremoteClipboard = async (action) => {
+                  window.lanremoteClipboard = async (action, payload) => {
                     if (action === "seq") return String(localSeq);
+                    // As the Windows Go bridge reports an image-only clipboard.
+                    if (action === "paste-snapshot") {
+                      const seq = String(localSeq);
+                      return JSON.stringify(payload === seq ? { seq, kind: "unchanged" } : { seq, kind: "other" });
+                    }
                     if (action === "has-image") return localImage ? "1" : "0";
                     if (action === "has-files") return "0";
                     if (action === "read") return "";

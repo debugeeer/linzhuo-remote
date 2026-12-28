@@ -432,7 +432,9 @@ async function readLocalSeq() {
   try {
     const raw = await window.lanremoteClipboard("seq", "", desktopKey);
     const seq = typeof raw === "string" || typeof raw === "number" ? String(raw).trim() : "";
-    return seq && seq !== "0" ? seq : null;
+    // Windows reports "0" until the first copy after boot. Keep it: treating
+    // it as unknown blocked every paste and copy until the user copied locally.
+    return /^\d{1,10}$/.test(seq) ? seq : null;
   } catch {
     return null;
   }
@@ -1235,12 +1237,21 @@ export function noteRemoteClipboardWrite() {
   releaseSource(ctx, "来源电脑剪贴板已更改");
   beginRemoteWrite(ctx);
   if (hasNativeBridge()) {
-    void readLocalSeq().then((seq) => {
+    const token = ctx.localCheckToken;
+    const promise = readLocalSeq().then((seq) => {
+      if (token !== ctx.localCheckToken) {
+        return;
+      }
       if (seq !== null && !ctx.needsLocalCheck && !ctx.hasPendingLocalPaste) {
         ctx.consumedLocalSeq = seq;
         ctx.anchoredLocalSeq = seq;
       }
+    }).finally(() => {
+      if (ctx.localCheckPromise === promise) {
+        ctx.localCheckPromise = null;
+      }
     });
+    ctx.localCheckPromise = promise;
   }
 }
 
@@ -1532,18 +1543,56 @@ async function performPaste(context, onRemotePasteFallback) {
     }
   }
 
+  if (context.localCheckPromise) {
+    await context.localCheckPromise;
+    if (!currentPasteJob(context, job)) return;
+  }
+  if (context.copyJob?.localSeqAtStartPromise) {
+    await context.copyJob.localSeqAtStartPromise;
+    if (!currentPasteJob(context, job)) return;
+  }
+
   let snapshot = null;
   if (windowsClipboard()) {
     try {
       snapshot = await readWindowsPaste(window.lanremoteClipboard, desktopKey, context.consumedLocalSeq);
     } catch (error) {
-      finishPaste(context, job, describeLocalClipboardError(error, "read") || "剪贴板暂不可用，请重试", true);
+      // Detection on the controller must never swallow Ctrl+V. Whatever went
+      // wrong, paste the target's own clipboard and keep a diagnostic record.
+      const detail = error instanceof Error ? error.message : String(error || "unknown");
+      const low = detail.toLowerCase();
+      logClient("clipboard", `readWindowsPaste failed: ${detail}`, context.session?.name || "", "warn");
+      const fallbackSeq = await readLocalSeq();
+      if (!currentPasteJob(context, job)) return;
+      const tooLarge = low.includes("60 kib") || low.includes("4 mib") || low.includes("exceeds");
+      const unreadable = tooLarge || low.includes("invalid unicode") || low.includes("get clipboard text") || low.includes("lock clipboard text");
+      // Decide before consuming: consuming clears the focus anchor.
+      const quiet = selectedRemote?.source === context ||
+        (fallbackSeq !== null && context.consumedLocalSeq !== null && fallbackSeq === context.consumedLocalSeq);
+      const anchor = context.anchorSupported ? (context.anchorId || context.focusAnchor) : "";
+      // Do not retry an entry that can never be read. Busy clipboards retry.
+      if (unreadable && fallbackSeq !== null) consumeLocalPaste(context, fallbackSeq);
+      if (!quiet && anchor) {
+        // The host pastes its own clipboard itself when it changed since focus.
+        const checkResult = await checkRemoteAnchor(context, job, anchor);
+        if (!currentPasteJob(context, job)) return;
+        if (checkResult?.usedRemote === true) {
+          if (fallbackSeq !== null) consumeLocalPaste(context, fallbackSeq);
+          finishPaste(context, job, "");
+          return;
+        }
+      }
+      job.reading = false;
+      const pasted = typeof onRemotePasteFallback === "function" && onRemotePasteFallback(context.channel);
+      if (!pasted) {
+        finishPaste(context, job, describeLocalClipboardError(error, "read") || "剪贴板暂不可用，请重试", true);
+      } else if (quiet) {
+        finishPaste(context, job, "");
+      } else {
+        finishPaste(context, job, tooLarge ? "主控剪贴板文本超过 4 MiB，已改用对方电脑剪贴板粘贴" : "未能读取主控剪贴板，已改用对方电脑剪贴板粘贴");
+      }
       return;
     }
-  }
-  if (context.localCheckPromise) {
-    await context.localCheckPromise;
-    if (!currentPasteJob(context, job)) return;
   }
   const localSeq = snapshot ? snapshot.seq : await readLocalSeq();
   if (!currentPasteJob(context, job)) {

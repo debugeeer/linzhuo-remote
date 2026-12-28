@@ -225,7 +225,11 @@ func bindClipboard(window webview.WebView, launchURL string) error {
 		defer cancel()
 		switch action {
 		case "paste-snapshot", "write-if-current":
-			return clipboardTextAction(ctx, device, action, text)
+			res, err := clipboardTextAction(ctx, device, action, text)
+			if err != nil {
+				log.Printf("[clipboard] 本机 %s 失败: %v", action, err)
+			}
+			return res, err
 		case "seq":
 			return strconv.FormatUint(device.ClipboardSeq(), 10), nil
 		case "has-files":
@@ -263,7 +267,7 @@ func bindClipboard(window webview.WebView, launchURL string) error {
 }
 
 type clipboardTextDevice interface {
-	ClipboardPasteSnapshot(context.Context, uint32) (uint32, string, string, error)
+	ClipboardPasteSnapshot(context.Context, uint32, bool) (uint32, string, string, error)
 	ClipboardWriteIfCurrent(context.Context, string, uint32) (bool, uint32, error)
 }
 
@@ -288,8 +292,11 @@ func clipboardTextAction(ctx context.Context, device clipboardTextDevice, action
 	default:
 		return "", invalid
 	}
+	// "" means no sequence is known yet. "0" is a real Windows value: the
+	// clipboard has not changed since boot.
 	var expected uint32
-	if rawSeq != "" {
+	known := rawSeq != ""
+	if known {
 		n, err := strconv.ParseUint(rawSeq, 10, 32)
 		if err != nil {
 			return "", invalid
@@ -304,22 +311,28 @@ func clipboardTextAction(ctx context.Context, device clipboardTextDevice, action
 	}
 	var seq uint32
 	var err error
+	reported := false
 	if action == "paste-snapshot" {
-		seq, reply.Kind, reply.Text, err = device.ClipboardPasteSnapshot(ctx, expected)
+		seq, reply.Kind, reply.Text, err = device.ClipboardPasteSnapshot(ctx, expected, known)
+		reported = true
 		if strings.HasPrefix(update.BuildID, "trial-") {
-			diag.CountPasteCheck(reply.Kind, err != nil || seq == 0)
+			diag.CountPasteCheck(reply.Kind, err != nil)
+			if err == nil && seq == 0 {
+				diag.CountZeroSequence()
+			}
 		}
 	} else {
 		skipped := true
-		if expected != 0 {
+		if known {
 			skipped, seq, err = device.ClipboardWriteIfCurrent(ctx, *request.Text, expected)
+			reported = true
 		}
 		reply.Skipped = &skipped
 	}
 	if err != nil {
 		return "", err
 	}
-	if seq != 0 {
+	if reported {
 		reply.Seq = strconv.FormatUint(uint64(seq), 10)
 	}
 	data, err := json.Marshal(reply)
