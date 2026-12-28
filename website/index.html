@@ -13,7 +13,7 @@
   <link rel="canonical" href="https://lz.zj-ai.cn/">
   <link rel="icon" type="image/png" href="./assets/linzhuo-app-icon.png?v=offline1">
   <link rel="stylesheet" href="./styles.css?v=1.0.77-r1">
-  <script src="./platforms.js?v=1.0.77-android-0.3.0" defer></script>
+  <script src="./platforms.js?v=1.0.78" defer></script>
 </head>
 <body id="top">
   <a class="skip-link" href="#main">跳到正文</a>
@@ -46,7 +46,7 @@
           <p class="hero-subtitle">开源、免账号、局域网与私有组网直连，覆盖 <span class="phrase">Windows、macOS、Linux</span> 与 <span class="phrase">Android、iOS、鸿蒙。</span></p>
           <div class="hero-cta-group">
             <a class="btn-primary" id="hero-primary-cta" href="#download">选择平台下载 <span aria-hidden="true">↓</span></a>
-            <p class="hero-release-note" id="hero-meta-release">Windows v1.0.77 · macOS / Linux v1.0.77 · Android v0.3.0 · iOS / 鸿蒙测试中</p>
+            <p class="hero-release-note" id="hero-meta-release">Windows v1.0.78 · macOS / Linux v1.0.77 · Android v0.3.0 · iOS / 鸿蒙测试中</p>
             <div class="hero-quick-links" aria-label="快捷入口">
               <a href="#download">全部 6 个平台</a>
               <a href="/offline/">离线完整安装包</a>
@@ -321,13 +321,13 @@
           <section class="platform-panel" id="windows" aria-labelledby="tab-windows">
             <div class="platform-summary">
               <h3>Windows 桌面客户端</h3>
-              <p class="platform-release">Windows 10 / 11（64 位与 Win10 32 位）正式版 v1.0.77 · Windows 7 SP1 兼容预览版</p>
+              <p class="platform-release">Windows 10 / 11（64 位与 Win10 32 位）正式版 v1.0.78 · Windows 7 SP1 兼容预览版</p>
               <p>在目标电脑运行联网安装器，自动识别系统版本与位数（含 Windows 10 32 位与 Windows 7 SP1 32 / 64 位）并下载对应正式包。</p>
               <div class="platform-actions">
-                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.77-windows-online-setup.exe">下载 Windows 联网安装器 <span aria-hidden="true">↓</span></a>
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.78-windows-online-setup.exe">下载 Windows 联网安装器 <span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.77-windows-x64.exe">Win10 / 11 x64 绿色版</a>
-                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.77-windows-x86.exe">Win10 32 位绿色版</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.78-windows-x64.exe">Win10 / 11 x64 绿色版</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.78-windows-x86.exe">Win10 32 位绿色版</a>
                   <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验</a>
                 </div>
               </div>
@@ -577,7 +577,7 @@
               <tbody>
                 <tr>
                   <th scope="row">Windows 10 / 11</th>
-                  <td><span class="status-cell status-ready">v1.0.77</span></td>
+                  <td><span class="status-cell status-ready">v1.0.78</span></td>
                   <td>原生客户端 · 4K60 多机快切、硬件光标同步、自定义快捷键</td>
                   <td>DXGI 零拷贝 · 默认系统级无人值守服务与 Parsec VDD</td>
                   <td>双向语音、远程麦、流式不限大小文件与文件夹互传（Win7 SP1 另有兼容预览版）</td>
@@ -776,6 +776,7 @@
           </div>
           <div class="update-summary">
             <ul class="release-highlights" aria-label="近期桌面版重点更新">
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.78</span><strong>Windows 剪贴板修复</strong></div><p>修复 Windows 开机后尚未在本机复制过内容时，远控内按 Ctrl+V 提示「无法读取本机剪贴板」及被控机复制无法同步到主控的问题；修复主控剪贴板被短暂占用或含异常格式时拦截远控粘贴的问题，读取失败时改为直接粘贴被控电脑剪贴板。更新需重启邻桌，当前远控连接会短暂中断并自动重连。</p></li>
               <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.77</span><strong>邻桌桌面版</strong></div><p>界面焕新为极简中性风格，支持浅色、深色与跟随系统切换，优化设备筛选、本地持久分组、展开式管理弹窗与右键菜单，远控侧栏隐藏时不再显示左侧箭头。支持批量传文件与按设备更新，改进 Tailscale 发现，新增远控权限设置、断开自动锁屏与保密屏试用，Mac 及部分 Linux 桌面支持网络出口。修复升级重连失败、声音或麦克风失效、跨设备粘贴旧内容等问题。</p></li>
               <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.76</span><strong>Windows 局域网网络出口</strong></div><p>Windows 新增局域网网络出口：选定已开启局域网代理的主机即可一键切换系统代理，同步用户环境变量和 WinHTTP，支持登录后自动重连与机器级联动（需管理员授权），并改善浅色界面文字可读性。</p></li>
               <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.61</span><strong>Windows 多机切换剪贴板修复</strong></div><p>修复切换远程电脑后粘贴仍沿用上一台内容的问题；在新电脑通过快捷键、右键或应用内按钮复制后即刻生效，未重新复制时保留上一台内容方便跨机粘贴。</p></li>

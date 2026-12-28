@@ -7,7 +7,7 @@ const platformPanels = platformTabs.map(tab => document.getElementById(tab.hash.
 
 const DOWNLOAD_BASE = "https://yl.zj-ai.cn/linzhuo/downloads/";
 const DESKTOP_VERSION = "1.0.77";
-const WINDOWS_VERSION = "1.0.77";
+const WINDOWS_VERSION = "1.0.78";
 const MACOS_VERSION = "1.0.77";
 const ANDROID_VERSION = "0.3.0";
 const IOS_VERSION = "0.1.1";
