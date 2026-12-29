@@ -64,7 +64,7 @@ Name: "refreshservice\vdd"; Description: "{cm:InstallVDD}"; Check: IsX64OS and H
 
 [Files]
 Source: "{#PackageDir}\Linzhuo.exe"; DestDir: "{app}"; Flags: replacesameversion
-Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "MIT.txt"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "MITNC-1.1.txt"; Flags: ignoreversion
 Source: "..\assets\brand\OFL-Yongle.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 

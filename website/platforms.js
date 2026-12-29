@@ -101,7 +101,7 @@ function configureDownloadsForEnv(env) {
     macos: {
       label: "下载 macOS 通用版",
       href: `${DOWNLOAD_BASE}Linzhuo-${MACOS_VERSION}-macos-universal.dmg`,
-      meta: `已识别 macOS · Apple 芯片与 Intel 通用（v${MACOS_VERSION}）· MIT 开源`
+      meta: `已识别 macOS · Apple 芯片与 Intel 通用（v${MACOS_VERSION}）· MITNC-1.1 协议`
     },
     linux,
     android: {

@@ -44,6 +44,7 @@ foreach ($file in 'index.html', 'offline.css', 'sources.html') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "offline/$file") -Destination $offlinePath
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'platforms.js') -Destination $outputPath
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'robots.txt') -Destination $outputPath
 Copy-Item -LiteralPath (Join-Path $brand 'OFL-Yongle.txt') -Destination $siteAssets
 foreach ($oldAsset in 'Yongle-SCCommon.woff2', 'linzhuo-logo.png', 'connected-devices.webp') {
     [IO.File]::Delete((Join-Path $siteAssets $oldAsset))
