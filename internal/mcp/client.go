@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +17,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +36,7 @@ import (
 	"lanremote/internal/input"
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
+	"lanremote/internal/transfer"
 )
 
 const (
@@ -49,6 +53,10 @@ const (
 
 	maxGOPFrames = 60
 	maxGOPBytes  = 6 << 20
+
+	maxMCPSendFileBytes  = 64 << 20
+	maxMCPFetchFileBytes = 32 << 20
+	maxMCPFetchChunks    = 1024
 )
 
 // Capabilities mirrors the remote Linzhuo host's capabilities message sent
@@ -59,6 +67,25 @@ type Capabilities struct {
 	HostOS          string `json:"hostOS,omitempty"`
 	HostLink        string `json:"hostLink,omitempty"`
 	MultiDisplay    bool   `json:"multiDisplay,omitempty"`
+	ForegroundGuard bool   `json:"foregroundGuard,omitempty"`
+	MCPFiles        bool   `json:"mcpFiles,omitempty"`
+}
+
+// SendFileResult describes a completed file upload to a remote Linzhuo host.
+type SendFileResult struct {
+	Filename  string
+	Size      int64
+	SHA256    string
+	RemoteDir string
+}
+
+// FetchedFile holds a bounded file fetched from a remote Linzhuo host.
+type FetchedFile struct {
+	Filename string
+	Data     []byte
+	Size     int64
+	SHA256   string
+	MimeType string
 }
 
 // CapturedFrame holds a decoded screen image ready for MCP image transport
@@ -82,6 +109,8 @@ type SessionBackend interface {
 	ReleaseAll(ctx context.Context) error
 	ClipboardRead(ctx context.Context) (string, error)
 	ClipboardWrite(ctx context.Context, text string) error
+	SendFile(ctx context.Context, filename, localPath string, size int64) (SendFileResult, error)
+	FetchFile(ctx context.Context, remotePath string) (FetchedFile, error)
 	Close(ctx context.Context) error
 }
 
@@ -182,6 +211,22 @@ type WebRTCSession struct {
 
 	clipMu      sync.Mutex
 	clipPending map[string]*clipboardWaiter
+
+	fetchMu      sync.Mutex
+	fetchPending map[string]*fetchFileWaiter
+}
+
+type fetchFileWaiter struct {
+	ch       chan fetchFileReply
+	buf      bytes.Buffer
+	expected int
+	total    int
+	activity chan struct{}
+}
+
+type fetchFileReply struct {
+	file FetchedFile
+	err  error
 }
 
 type clipboardWaiter struct {
@@ -245,8 +290,9 @@ func DialWebRTCSession(ctx context.Context, target ResolvedTarget, preset string
 		pc:          pc,
 		ctx:         sessCtx,
 		cancel:      sessCancel,
-		video:       newH264GOPBuffer(),
-		clipPending: make(map[string]*clipboardWaiter),
+		video:        newH264GOPBuffer(),
+		clipPending:  make(map[string]*clipboardWaiter),
+		fetchPending: make(map[string]*fetchFileWaiter),
 	}
 
 	cleanupOnError := func() {
@@ -276,6 +322,7 @@ func DialWebRTCSession(ctx context.Context, target ResolvedTarget, preset string
 	control.OnClose(func() {
 		s.cancel()
 		s.failAllClipboards(errors.New("remote control channel closed"))
+		s.failAllFetches(errors.New("remote control channel closed"))
 	})
 	control.OnMessage(s.onControlMessage)
 
@@ -294,6 +341,7 @@ func DialWebRTCSession(ctx context.Context, target ResolvedTarget, preset string
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			s.cancel()
 			s.failAllClipboards(fmt.Errorf("WebRTC connection %s", state.String()))
+			s.failAllFetches(fmt.Errorf("WebRTC connection %s", state.String()))
 		}
 	})
 
@@ -670,6 +718,146 @@ func (s *WebRTCSession) ClipboardWrite(ctx context.Context, text string) error {
 	return err
 }
 
+// SendFile uploads localPath directly to the remote host's Downloads/Linzhuo
+// folder over Linzhuo's existing TLS 1.3 pinned /files/upload endpoint.
+func (s *WebRTCSession) SendFile(ctx context.Context, filename, localPath string, size int64) (SendFileResult, error) {
+	if s.ctx.Err() != nil {
+		return SendFileResult{}, errors.New("remote session is closed")
+	}
+	if s.sessionID == "" {
+		return SendFileResult{}, errors.New("remote session missing session ID for file upload")
+	}
+	if size < 0 || size > maxMCPSendFileBytes {
+		return SendFileResult{}, fmt.Errorf("file size exceeds maximum allowed %d MiB", maxMCPSendFileBytes>>20)
+	}
+	f, err := os.Open(localPath)
+	if err != nil {
+		return SendFileResult{}, fmt.Errorf("open local file: %w", err)
+	}
+	defer f.Close()
+
+	hasher := sha256.New()
+	var body io.Reader = io.TeeReader(io.LimitReader(f, size), hasher)
+	if size == 0 {
+		body = http.NoBody
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+s.target.Invite.Authority()+transfer.UploadPath, body)
+	if err != nil {
+		return SendFileResult{}, errors.New("invalid remote host upload URL")
+	}
+	req.ContentLength = size
+	req.Header.Set("Authorization", "Bearer "+s.target.Invite.Token)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set(transfer.SessionHeader, s.sessionID)
+	req.Header.Set(transfer.NameHeader, url.PathEscape(filename))
+	req.Header.Set(transfer.StreamHeader, "1")
+
+	resp, err := newPinnedHTTPClient(s.target.Invite, 120*time.Second).Do(req)
+	if err != nil {
+		if errors.Is(err, pairing.ErrFingerprint) {
+			return SendFileResult{}, errors.New("remote TLS certificate fingerprint mismatch during file upload")
+		}
+		return SendFileResult{}, fmt.Errorf("file upload failed: %s", redactError(s.redactor, err))
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return SendFileResult{}, fmt.Errorf("read upload response: %s", redactError(s.redactor, err))
+	}
+	if resp.StatusCode != http.StatusOK {
+		var errBody struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &errBody)
+		if msg := strings.TrimSpace(s.redactText(errBody.Error)); msg != "" {
+			return SendFileResult{}, fmt.Errorf("remote host rejected file upload (HTTP %d): %s", resp.StatusCode, msg)
+		}
+		return SendFileResult{}, fmt.Errorf("remote host rejected file upload (HTTP %d)", resp.StatusCode)
+	}
+	var res transfer.Result
+	if err := json.Unmarshal(raw, &res); err != nil || strings.TrimSpace(res.Name) == "" {
+		return SendFileResult{}, errors.New("remote host returned invalid file upload response")
+	}
+	return SendFileResult{
+		Filename:  res.Name,
+		Size:      res.Size,
+		SHA256:    hex.EncodeToString(hasher.Sum(nil)),
+		RemoteDir: "Downloads/Linzhuo",
+	}, nil
+}
+
+// FetchFile retrieves a bounded, security-checked file from the remote host
+// over the encrypted WebRTC control DataChannel.
+func (s *WebRTCSession) FetchFile(ctx context.Context, remotePath string) (FetchedFile, error) {
+	if s.ctx.Err() != nil || s.control == nil || s.control.ReadyState() != webrtc.DataChannelStateOpen {
+		return FetchedFile{}, errors.New("remote control channel is not open")
+	}
+	id := randomClipboardID()
+	w := &fetchFileWaiter{
+		ch:       make(chan fetchFileReply, 1),
+		activity: make(chan struct{}, 1),
+	}
+	s.fetchMu.Lock()
+	if s.fetchPending == nil {
+		s.fetchPending = make(map[string]*fetchFileWaiter)
+	}
+	s.fetchPending[id] = w
+	s.fetchMu.Unlock()
+	defer func() {
+		s.fetchMu.Lock()
+		delete(s.fetchPending, id)
+		s.fetchMu.Unlock()
+	}()
+
+	reqPayload, err := json.Marshal(map[string]string{
+		"type": "mcp-fetch-file",
+		"id":   id,
+		"path": remotePath,
+	})
+	if err != nil {
+		return FetchedFile{}, err
+	}
+	if err := s.control.SendText(string(reqPayload)); err != nil {
+		return FetchedFile{}, err
+	}
+
+	idleTimer := time.NewTimer(20 * time.Second)
+	defer idleTimer.Stop()
+	for {
+		select {
+		case reply := <-w.ch:
+			return reply.file, reply.err
+		case <-w.activity:
+			if !idleTimer.Stop() {
+				select {
+				case <-idleTimer.C:
+				default:
+				}
+			}
+			idleTimer.Reset(15 * time.Second)
+		case <-idleTimer.C:
+			return FetchedFile{}, errors.New("timed out waiting for remote file response")
+		case <-ctx.Done():
+			return FetchedFile{}, ctx.Err()
+		case <-s.ctx.Done():
+			return FetchedFile{}, errors.New("remote session closed during file fetch")
+		}
+	}
+}
+
+func (s *WebRTCSession) failAllFetches(err error) {
+	s.fetchMu.Lock()
+	defer s.fetchMu.Unlock()
+	for id, w := range s.fetchPending {
+		select {
+		case w.ch <- fetchFileReply{err: err}:
+		default:
+		}
+		delete(s.fetchPending, id)
+	}
+}
+
 func sendChunkedClipboardPaste(send func(string) error, id, text string) error {
 	type chunkFrame struct {
 		Type  string `json:"type"`
@@ -861,6 +1049,95 @@ func (s *WebRTCSession) onControlMessage(msg webrtc.DataChannelMessage) {
 		if done {
 			w.ch <- clipboardReply{text: full}
 		}
+	case "mcp-fetch-file-chunk":
+		var chunk struct {
+			ID    string `json:"id"`
+			Seq   int    `json:"seq"`
+			Total int    `json:"total"`
+			Data  string `json:"data"`
+		}
+		if json.Unmarshal(msg.Data, &chunk) != nil || chunk.ID == "" {
+			return
+		}
+		s.fetchMu.Lock()
+		w := s.fetchPending[chunk.ID]
+		if w == nil {
+			s.fetchMu.Unlock()
+			return
+		}
+		if chunk.Total <= 0 || chunk.Total > maxMCPFetchChunks || chunk.Seq != w.expected || (w.total != 0 && w.total != chunk.Total) {
+			delete(s.fetchPending, chunk.ID)
+			s.fetchMu.Unlock()
+			w.ch <- fetchFileReply{err: errors.New("invalid remote file chunk sequence")}
+			return
+		}
+		raw, decErr := base64.StdEncoding.DecodeString(chunk.Data)
+		if decErr != nil {
+			delete(s.fetchPending, chunk.ID)
+			s.fetchMu.Unlock()
+			w.ch <- fetchFileReply{err: errors.New("invalid base64 in remote file chunk")}
+			return
+		}
+		if w.buf.Len()+len(raw) > maxMCPFetchFileBytes {
+			delete(s.fetchPending, chunk.ID)
+			s.fetchMu.Unlock()
+			w.ch <- fetchFileReply{err: fmt.Errorf("remote file exceeded maximum %d MiB limit", maxMCPFetchFileBytes>>20)}
+			return
+		}
+		w.total = chunk.Total
+		w.expected = chunk.Seq + 1
+		_, _ = w.buf.Write(raw)
+		select {
+		case w.activity <- struct{}{}:
+		default:
+		}
+		s.fetchMu.Unlock()
+	case "mcp-fetch-file-done":
+		var done struct {
+			ID       string `json:"id"`
+			OK       bool   `json:"ok"`
+			Filename string `json:"filename"`
+			Size     int64  `json:"size"`
+			SHA256   string `json:"sha256"`
+			MimeType string `json:"mimeType"`
+			Error    string `json:"error"`
+		}
+		if json.Unmarshal(msg.Data, &done) != nil || done.ID == "" {
+			return
+		}
+		s.fetchMu.Lock()
+		w := s.fetchPending[done.ID]
+		delete(s.fetchPending, done.ID)
+		s.fetchMu.Unlock()
+		if w == nil {
+			return
+		}
+		if !done.OK {
+			errMsg := strings.TrimSpace(s.redactText(done.Error))
+			if errMsg == "" {
+				errMsg = "remote host failed to fetch file"
+			}
+			w.ch <- fetchFileReply{err: errors.New(errMsg)}
+			return
+		}
+		if w.total > 0 && w.expected != w.total {
+			w.ch <- fetchFileReply{err: errors.New("remote file transfer incomplete")}
+			return
+		}
+		data := append([]byte(nil), w.buf.Bytes()...)
+		sum := sha256.Sum256(data)
+		gotSHA := hex.EncodeToString(sum[:])
+		if wantSHA := strings.ToLower(strings.TrimSpace(done.SHA256)); wantSHA != "" && wantSHA != gotSHA {
+			w.ch <- fetchFileReply{err: errors.New("remote file SHA-256 verification failed")}
+			return
+		}
+		w.ch <- fetchFileReply{file: FetchedFile{
+			Filename: done.Filename,
+			Data:     data,
+			Size:     int64(len(data)),
+			SHA256:   gotSHA,
+			MimeType: done.MimeType,
+		}}
 	}
 }
 
@@ -887,6 +1164,7 @@ func (s *WebRTCSession) Close(ctx context.Context) error {
 	}
 	s.cancel()
 	s.failAllClipboards(errors.New("remote session disconnected"))
+	s.failAllFetches(errors.New("remote session disconnected"))
 
 	var closeErr error
 	if s.pc != nil {

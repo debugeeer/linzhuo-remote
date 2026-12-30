@@ -34,11 +34,13 @@ import (
 )
 
 const (
-	hubScheme           = "linzhuo-hub"
-	minHubTokenHexChars = 32
-	maxHubResponseBytes = 24 << 20 // 24 MiB to safely accommodate base64 PNG screenshots
-	hubHTTPTimeout      = 25 * time.Second
-	noSavedHubConfigMsg = "no saved Linzhuo Hub credentials found; open Linzhuo -> Settings -> AI Hub on your controller PC, enable AI Hub, and click Authorize for this device"
+	hubScheme               = "linzhuo-hub"
+	minHubTokenHexChars     = 32
+	maxHubResponseBytes     = 24 << 20 // 24 MiB to safely accommodate base64 PNG screenshots
+	maxHubFileResponseBytes = 48 << 20 // 48 MiB to safely accommodate 32 MiB fetched files (binary or base64 JSON)
+	hubHTTPTimeout          = 25 * time.Second
+	hubFileHTTPTimeout      = 120 * time.Second
+	noSavedHubConfigMsg     = "no saved Linzhuo Hub credentials found; open Linzhuo -> Settings -> AI Hub on your controller PC, enable AI Hub, and click Authorize for this device"
 )
 
 // ErrHubFingerprint indicates that the Hub's TLS peer certificate SHA-256
@@ -515,16 +517,19 @@ type HubStatusSession struct {
 
 // HubStatusResponse is returned by GET /hub/v1/status.
 type HubStatusResponse struct {
-	HubName   string             `json:"hubName"`
-	ReadOnly  bool               `json:"readOnly"`
-	AutoPause bool               `json:"autoPause"`
-	Sessions  []HubStatusSession `json:"sessions"`
+	HubName        string             `json:"hubName"`
+	ReadOnly       bool               `json:"readOnly"`
+	AutoPause      bool               `json:"autoPause"`
+	SensitiveGuard bool               `json:"sensitiveGuard,omitempty"`
+	Sessions       []HubStatusSession `json:"sessions"`
 }
 
 // HubCapabilities mirrors the capabilities object returned by POST /hub/v1/connect.
 type HubCapabilities struct {
-	Clipboard bool `json:"clipboard"`
-	Input     bool `json:"input"`
+	Clipboard       bool `json:"clipboard"`
+	Input           bool `json:"input"`
+	ForegroundGuard bool `json:"foregroundGuard,omitempty"`
+	MCPFiles        bool `json:"mcpFiles,omitempty"`
 }
 
 type hubConnectRequest struct {
@@ -635,12 +640,14 @@ func (e *HubCommandError) Error() string {
 // HubClient communicates with a Linzhuo Host Hub over TLS 1.3 with strict
 // SHA-256 certificate fingerprint pinning and Bearer token authentication.
 type HubClient struct {
-	cfg       HubConfig
-	fpBytes   [sha256.Size]byte
-	caller    string
-	baseURL   string
-	transport *http.Transport
-	http      *http.Client
+	cfg           HubConfig
+	fpBytes       [sha256.Size]byte
+	caller        string
+	baseURL       string
+	transport     *http.Transport
+	http          *http.Client
+	fileTransport *http.Transport
+	fileHTTP      *http.Client
 
 	mu       sync.RWMutex
 	redactor *SecretRedactor
@@ -695,6 +702,14 @@ func NewHubClient(cfg HubConfig, caller string) (*HubClient, error) {
 		MaxIdleConns:          4,
 		IdleConnTimeout:       30 * time.Second,
 	}
+	fileTransport := &http.Transport{
+		DialContext:           newHubDialContext(cfg.Address),
+		TLSClientConfig:       tlsCfg.Clone(),
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 95 * time.Second,
+		MaxIdleConns:          2,
+		IdleConnTimeout:       30 * time.Second,
+	}
 
 	return &HubClient{
 		cfg:       cfg,
@@ -705,6 +720,12 @@ func NewHubClient(cfg HubConfig, caller string) (*HubClient, error) {
 		http: &http.Client{
 			Transport:     transport,
 			Timeout:       hubHTTPTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		fileTransport: fileTransport,
+		fileHTTP: &http.Client{
+			Transport:     fileTransport,
+			Timeout:       hubFileHTTPTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		redactor: redactor,
@@ -815,10 +836,15 @@ func (c *HubClient) Caller() string {
 
 // Close releases idle HTTP connections to the Hub.
 func (c *HubClient) Close() {
-	if c == nil || c.transport == nil {
+	if c == nil {
 		return
 	}
-	c.transport.CloseIdleConnections()
+	if c.transport != nil {
+		c.transport.CloseIdleConnections()
+	}
+	if c.fileTransport != nil {
+		c.fileTransport.CloseIdleConnections()
+	}
 }
 
 func (c *HubClient) redact(s string) string {
@@ -993,8 +1019,10 @@ func (c *HubClient) Connect(ctx context.Context, device string, readOnly bool) (
 		State:   "connected",
 	}
 	caps := Capabilities{
-		Clipboard: resp.Capabilities.Clipboard,
-		HostOS:    pub.OS,
+		Clipboard:       resp.Capabilities.Clipboard,
+		HostOS:          pub.OS,
+		ForegroundGuard: resp.Capabilities.ForegroundGuard,
+		MCPFiles:        resp.Capabilities.MCPFiles,
 	}
 	return &HubSession{
 		client:        c,
@@ -1066,6 +1094,224 @@ func (c *HubClient) Command(ctx context.Context, device, action string, params a
 		return nil, &HubCommandError{StatusCode: status, Message: detail}
 	}
 	return resp.Data, nil
+}
+
+// SendFile streams localPath to POST /hub/v1/send-file over TLS 1.3 pinned HTTPS.
+func (c *HubClient) SendFile(ctx context.Context, device, filename, localPath string, size int64) (SendFileResult, error) {
+	if size < 0 || size > maxMCPSendFileBytes {
+		return SendFileResult{}, fmt.Errorf("file size exceeds maximum allowed %d MiB", maxMCPSendFileBytes>>20)
+	}
+	f, err := os.Open(localPath)
+	if err != nil {
+		return SendFileResult{}, fmt.Errorf("open local file: %w", err)
+	}
+	defer f.Close()
+
+	hasher := sha256.New()
+	var body io.Reader = io.TeeReader(io.LimitReader(f, size), hasher)
+	if size == 0 {
+		body = http.NoBody
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/hub/v1/send-file", body)
+	if err != nil {
+		return SendFileResult{}, errors.New("invalid hub send-file URL")
+	}
+	req.ContentLength = size
+	req.Header.Set("Authorization", "Bearer "+c.cfg.Token)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Linzhuo-Device", device)
+	req.Header.Set("X-Linzhuo-Caller", c.caller)
+	req.Header.Set("X-Linzhuo-Filename", url.PathEscape(filename))
+
+	resp, err := c.fileHTTP.Do(req)
+	if err != nil {
+		if errors.Is(err, ErrHubFingerprint) {
+			return SendFileResult{}, ErrHubFingerprint
+		}
+		return SendFileResult{}, fmt.Errorf("hub send-file failed: %s", c.redact(err.Error()))
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHubResponseBytes+1))
+	if err != nil {
+		return SendFileResult{}, fmt.Errorf("read hub send-file response: %s", c.redact(err.Error()))
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return SendFileResult{}, c.statusError(resp.StatusCode, raw, "Hub send-file failed")
+	}
+	var cmdResp hubCommandResponse
+	if err := json.Unmarshal(raw, &cmdResp); err != nil {
+		if resp.StatusCode != http.StatusOK {
+			return SendFileResult{}, c.statusError(resp.StatusCode, raw, "Hub send-file failed")
+		}
+		return SendFileResult{}, errors.New("Hub returned invalid JSON for /hub/v1/send-file")
+	}
+	detail := strings.TrimSpace(c.redact(cmdResp.Error))
+	if cmdResp.Terminated {
+		return SendFileResult{}, &HubCommandError{Terminated: true, StatusCode: resp.StatusCode, Message: detail}
+	}
+	if cmdResp.Paused {
+		return SendFileResult{}, &HubCommandError{Paused: true, StatusCode: resp.StatusCode, Message: detail}
+	}
+	if !cmdResp.OK || resp.StatusCode != http.StatusOK {
+		if cmdResp.ReadOnly {
+			return SendFileResult{}, &HubCommandError{ReadOnly: true, StatusCode: resp.StatusCode, Message: detail}
+		}
+		return SendFileResult{}, &HubCommandError{StatusCode: resp.StatusCode, Message: detail}
+	}
+	var out struct {
+		Filename  string `json:"filename"`
+		Size      int64  `json:"size"`
+		SHA256    string `json:"sha256"`
+		RemoteDir string `json:"remoteDir"`
+	}
+	_ = json.Unmarshal(cmdResp.Data, &out)
+	if out.Filename == "" {
+		out.Filename = filename
+	}
+	if out.Size <= 0 {
+		out.Size = size
+	}
+	if out.SHA256 == "" {
+		out.SHA256 = hex.EncodeToString(hasher.Sum(nil))
+	}
+	if out.RemoteDir == "" {
+		out.RemoteDir = "Downloads/Linzhuo"
+	}
+	return SendFileResult{
+		Filename:  c.redact(out.Filename),
+		Size:      out.Size,
+		SHA256:    out.SHA256,
+		RemoteDir: c.redact(out.RemoteDir),
+	}, nil
+}
+
+// FetchFile requests a file from a delegated remote device via POST /hub/v1/fetch-file.
+// Handles both streaming application/octet-stream replies and base64 JSON replies.
+func (c *HubClient) FetchFile(ctx context.Context, device, remotePath string) (FetchedFile, error) {
+	encoded, err := json.Marshal(map[string]any{
+		"device": device,
+		"caller": c.caller,
+		"path":   remotePath,
+	})
+	if err != nil {
+		return FetchedFile{}, fmt.Errorf("encode hub fetch-file request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/hub/v1/fetch-file", bytes.NewReader(encoded))
+	if err != nil {
+		return FetchedFile{}, errors.New("invalid hub fetch-file URL")
+	}
+	req.Header.Set("Authorization", "Bearer "+c.cfg.Token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/octet-stream, application/json")
+
+	resp, err := c.fileHTTP.Do(req)
+	if err != nil {
+		if errors.Is(err, ErrHubFingerprint) {
+			return FetchedFile{}, ErrHubFingerprint
+		}
+		return FetchedFile{}, fmt.Errorf("hub fetch-file failed: %s", c.redact(err.Error()))
+	}
+	defer resp.Body.Close()
+
+	ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+	if resp.StatusCode == http.StatusOK && strings.HasPrefix(ct, "application/octet-stream") {
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxMCPFetchFileBytes+1))
+		if readErr != nil {
+			return FetchedFile{}, fmt.Errorf("read fetched file bytes: %s", c.redact(readErr.Error()))
+		}
+		if len(data) > maxMCPFetchFileBytes {
+			return FetchedFile{}, fmt.Errorf("fetched file exceeded maximum %d MiB limit", maxMCPFetchFileBytes>>20)
+		}
+		rawName := strings.TrimSpace(resp.Header.Get("X-Linzhuo-Filename"))
+		filename, _ := url.PathUnescape(rawName)
+		if strings.TrimSpace(filename) == "" {
+			filename = "fetched-file"
+		}
+		mimeType := strings.TrimSpace(resp.Header.Get("X-Linzhuo-Mime-Type"))
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+		sum := sha256.Sum256(data)
+		gotSHA := hex.EncodeToString(sum[:])
+		if wantSHA := strings.ToLower(strings.TrimSpace(resp.Header.Get("X-Linzhuo-Sha256"))); wantSHA != "" && wantSHA != gotSHA {
+			return FetchedFile{}, errors.New("fetched file SHA-256 checksum mismatch")
+		}
+		return FetchedFile{
+			Filename: filename,
+			Data:     data,
+			Size:     int64(len(data)),
+			SHA256:   gotSHA,
+			MimeType: mimeType,
+		}, nil
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHubFileResponseBytes+1))
+	if err != nil {
+		return FetchedFile{}, fmt.Errorf("read hub fetch-file response: %s", c.redact(err.Error()))
+	}
+	if len(raw) > maxHubFileResponseBytes {
+		return FetchedFile{}, errors.New("hub fetch-file response exceeded maximum size limit")
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return FetchedFile{}, c.statusError(resp.StatusCode, raw, "Hub fetch-file failed")
+	}
+	var cmdResp hubCommandResponse
+	if err := json.Unmarshal(raw, &cmdResp); err != nil {
+		if resp.StatusCode != http.StatusOK {
+			return FetchedFile{}, c.statusError(resp.StatusCode, raw, "Hub fetch-file failed")
+		}
+		return FetchedFile{}, errors.New("Hub returned invalid JSON for /hub/v1/fetch-file")
+	}
+	detail := strings.TrimSpace(c.redact(cmdResp.Error))
+	if cmdResp.Terminated {
+		return FetchedFile{}, &HubCommandError{Terminated: true, StatusCode: resp.StatusCode, Message: detail}
+	}
+	if cmdResp.Paused {
+		return FetchedFile{}, &HubCommandError{Paused: true, StatusCode: resp.StatusCode, Message: detail}
+	}
+	if !cmdResp.OK || resp.StatusCode != http.StatusOK {
+		if cmdResp.ReadOnly {
+			return FetchedFile{}, &HubCommandError{ReadOnly: true, StatusCode: resp.StatusCode, Message: detail}
+		}
+		return FetchedFile{}, &HubCommandError{StatusCode: resp.StatusCode, Message: detail}
+	}
+	var payload struct {
+		Filename      string `json:"filename"`
+		Size          int64  `json:"size"`
+		SHA256        string `json:"sha256"`
+		MimeType      string `json:"mimeType"`
+		ContentBase64 string `json:"contentBase64"`
+	}
+	if err := json.Unmarshal(cmdResp.Data, &payload); err != nil {
+		return FetchedFile{}, errors.New("Hub returned invalid fetch_file data payload")
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(payload.ContentBase64))
+	if err != nil {
+		return FetchedFile{}, errors.New("Hub returned invalid base64 content for fetch_file")
+	}
+	if len(data) > maxMCPFetchFileBytes {
+		return FetchedFile{}, fmt.Errorf("fetched file exceeded maximum %d MiB limit", maxMCPFetchFileBytes>>20)
+	}
+	sum := sha256.Sum256(data)
+	gotSHA := hex.EncodeToString(sum[:])
+	if wantSHA := strings.ToLower(strings.TrimSpace(payload.SHA256)); wantSHA != "" && wantSHA != gotSHA {
+		return FetchedFile{}, errors.New("fetched file SHA-256 checksum mismatch")
+	}
+	if strings.TrimSpace(payload.Filename) == "" {
+		payload.Filename = "fetched-file"
+	}
+	if strings.TrimSpace(payload.MimeType) == "" {
+		payload.MimeType = "application/octet-stream"
+	}
+	return FetchedFile{
+		Filename: payload.Filename,
+		Data:     data,
+		Size:     int64(len(data)),
+		SHA256:   gotSHA,
+		MimeType: payload.MimeType,
+	}, nil
 }
 
 func safeHubDeviceID(raw string) string {
@@ -1289,6 +1535,24 @@ func (s *HubSession) ClipboardWrite(ctx context.Context, text string) error {
 		"text": text,
 	})
 	return s.checkCommandErr(err)
+}
+
+// SendFile uploads localPath to the delegated remote device via POST /hub/v1/send-file.
+func (s *HubSession) SendFile(ctx context.Context, filename, localPath string, size int64) (SendFileResult, error) {
+	res, err := s.client.SendFile(ctx, s.deviceKey, filename, localPath, size)
+	if err != nil {
+		return SendFileResult{}, s.checkCommandErr(err)
+	}
+	return res, nil
+}
+
+// FetchFile retrieves remotePath from the delegated remote device via POST /hub/v1/fetch-file.
+func (s *HubSession) FetchFile(ctx context.Context, remotePath string) (FetchedFile, error) {
+	res, err := s.client.FetchFile(ctx, s.deviceKey, remotePath)
+	if err != nil {
+		return FetchedFile{}, s.checkCommandErr(err)
+	}
+	return res, nil
 }
 
 // Close terminates the delegated session via POST /hub/v1/disconnect unless

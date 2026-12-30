@@ -3,18 +3,26 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"lanremote/internal/input"
+	"lanremote/internal/transfer"
 	"lanremote/internal/update"
 )
 
@@ -288,7 +296,7 @@ func (s *Server) activeDeviceID() string {
 // isReadOnlyAllowedTool defines the strict tool allowlist when --read-only is enabled.
 func isReadOnlyAllowedTool(name string) bool {
 	switch name {
-	case "list_devices", "connect_device", "disconnect_device", "agent_status", "capture_screen", "clipboard_read":
+	case "list_devices", "connect_device", "disconnect_device", "agent_status", "capture_screen", "clipboard_read", "fetch_file":
 		return true
 	default:
 		return false
@@ -299,14 +307,14 @@ func isReadOnlyAllowedTool(name string) bool {
 // local human operator pauses or takes over control.
 func isPauseBlockedTool(name string) bool {
 	switch name {
-	case "connect_device", "mouse_action", "keyboard_action", "clipboard_write":
+	case "connect_device", "mouse_action", "keyboard_action", "clipboard_write", "send_file":
 		return true
 	default:
 		return false
 	}
 }
 
-// ListTools returns the 9 MCP tool definitions exposed by linzhuo-mcp.
+// ListTools returns the 11 MCP tool definitions exposed by linzhuo-mcp.
 func (s *Server) ListTools() []ToolDefinition {
 	ro := s.supervisor.IsReadOnly()
 	roNote := func(desc string, allowedInRO bool) string {
@@ -501,6 +509,44 @@ func (s *Server) ListTools() []ToolDefinition {
 				"additionalProperties": false,
 			},
 		},
+		{
+			Name:        "send_file",
+			Description: roNote("Send a local regular file to the connected remote desktop's Downloads/Linzhuo folder (max 64 MiB).", false),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"local_path": map[string]any{
+						"type":        "string",
+						"description": "Path to an existing regular file on this machine to send (max 64 MiB).",
+					},
+					"filename": map[string]any{
+						"type":        "string",
+						"description": "Optional remote filename (plain basename without path separators; defaults to local_path's basename).",
+					},
+				},
+				"required":             []string{"local_path"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "fetch_file",
+			Description: "Fetch a file from the connected remote desktop and save it locally (max 32 MiB; sensitive credential and system paths are blocked). Pass an absolute remote path or \"latest-download\" for the newest file in the remote Downloads folder.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"remote_path": map[string]any{
+						"type":        "string",
+						"description": "Absolute path on the remote device, or \"latest-download\" for the newest non-blocked file in the remote user's Downloads folder.",
+					},
+					"local_dir": map[string]any{
+						"type":        "string",
+						"description": "Optional local directory to save the fetched file into (defaults to <UserDownloads>/Linzhuo-MCP; never silently overwrites existing files).",
+					},
+				},
+				"required":             []string{"remote_path"},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
@@ -515,9 +561,9 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 		}
 	}
 
-	// Enforce --read-only before any remote input injection or clipboard mutation.
+	// Enforce --read-only before any remote input injection, clipboard mutation, or file upload.
 	if s.supervisor.IsReadOnly() && !isReadOnlyAllowedTool(name) {
-		msg := fmt.Sprintf("blocked: server is running in --read-only mode; tool %q is disabled (only list_devices, connect_device, disconnect_device, agent_status, capture_screen, and clipboard_read are permitted)", name)
+		msg := fmt.Sprintf("blocked: server is running in --read-only mode; tool %q is disabled (only list_devices, connect_device, disconnect_device, agent_status, capture_screen, clipboard_read, and fetch_file are permitted)", name)
 		s.supervisor.RecordAudit(AuditEntry{
 			Actor:     "agent",
 			Action:    name,
@@ -568,6 +614,10 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 		res, summary = s.toolClipboardRead(ctx, rawArgs)
 	case "clipboard_write":
 		res, summary = s.toolClipboardWrite(ctx, rawArgs)
+	case "send_file":
+		res, summary = s.toolSendFile(ctx, rawArgs)
+	case "fetch_file":
+		res, summary = s.toolFetchFile(ctx, rawArgs)
 	}
 
 	outcome := "ok"
@@ -587,7 +637,8 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 func (s *Server) isKnownTool(name string) bool {
 	switch name {
 	case "list_devices", "connect_device", "disconnect_device", "agent_status",
-		"capture_screen", "mouse_action", "keyboard_action", "clipboard_read", "clipboard_write":
+		"capture_screen", "mouse_action", "keyboard_action", "clipboard_read", "clipboard_write",
+		"send_file", "fetch_file":
 		return true
 	default:
 		return false
@@ -875,7 +926,7 @@ func (s *Server) toolAgentStatus(ctx context.Context) (ToolResult, string) {
 		"monitor_url":      snap.MonitorURL,
 	}
 	if snap.ReadOnly {
-		payload["allowed_tools"] = []string{"list_devices", "connect_device", "disconnect_device", "agent_status", "capture_screen", "clipboard_read"}
+		payload["allowed_tools"] = []string{"list_devices", "connect_device", "disconnect_device", "agent_status", "capture_screen", "clipboard_read", "fetch_file"}
 	}
 	if s.hub != nil {
 		payload["mode"] = "hub"
@@ -887,6 +938,7 @@ func (s *Server) toolAgentStatus(ctx context.Context) (ToolResult, string) {
 			payload["hub_name"] = hubStatus.HubName
 			payload["hub_read_only"] = hubStatus.ReadOnly
 			payload["hub_auto_pause"] = hubStatus.AutoPause
+			payload["hub_sensitive_guard"] = hubStatus.SensitiveGuard
 			payload["hub_sessions"] = hubStatus.Sessions
 		}
 		cancel()
@@ -1471,6 +1523,246 @@ func (s *Server) toolClipboardWrite(ctx context.Context, raw json.RawMessage) (T
 		"bytes":  len(text),
 		"note":   "text written to remote clipboard and pasted via Linzhuo clipboard-paste",
 	}), fmt.Sprintf("wrote bytes=%d", len(text))
+}
+
+func (s *Server) toolSendFile(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
+	var args struct {
+		LocalPath string `json:"local_path"`
+		Filename  string `json:"filename"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return ToolErrorResult(err.Error()), "invalid arguments"
+	}
+	localPath := strings.TrimSpace(args.LocalPath)
+	if localPath == "" {
+		return ToolErrorResult("send_file requires local_path"), "missing local_path"
+	}
+	if strings.ContainsRune(localPath, 0) {
+		return ToolErrorResult("local_path contains invalid NUL byte"), "invalid local_path"
+	}
+	if localPath == "~" || strings.HasPrefix(localPath, "~/") || strings.HasPrefix(localPath, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			localPath = filepath.Join(home, strings.TrimLeft(localPath[1:], `/\`))
+		}
+	}
+	info, err := os.Stat(localPath)
+	if err != nil {
+		return ToolErrorResult(fmt.Sprintf("cannot access local_path: %s", s.redactor.Redact(err.Error()))), "local file inaccessible"
+	}
+	if !info.Mode().IsRegular() {
+		return ToolErrorResult("local_path must point to a regular file (directories and special files are not supported)"), "non-regular file"
+	}
+	if info.Size() > maxMCPSendFileBytes {
+		return ToolErrorResult(fmt.Sprintf("file size (%d bytes) exceeds maximum allowed %d MiB", info.Size(), maxMCPSendFileBytes>>20)), "file too large"
+	}
+
+	rawName := strings.TrimSpace(args.Filename)
+	if rawName == "" {
+		rawName = filepath.Base(localPath)
+	}
+	filename, nameErr := transfer.ParseName(url.PathEscape(rawName))
+	if nameErr != nil {
+		return ToolErrorResult(fmt.Sprintf("invalid target filename: %s", nameErr.Error())), "invalid filename"
+	}
+
+	sess, _, _ := s.activeSession()
+	if sess == nil {
+		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	}
+	if paused, reason := s.supervisor.IsPaused(); paused {
+		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s)", reason)), "paused before send_file"
+	}
+
+	res, err := sess.SendFile(ctx, filename, localPath, info.Size())
+	if err != nil {
+		s.handleSessionError(sess, err)
+		return ToolErrorResult(s.redactor.Redact(err.Error())), fmt.Sprintf("send_file failed (%s)", filename)
+	}
+	savedName := s.redactor.Redact(res.Filename)
+	if savedName == "" {
+		savedName = filename
+	}
+	remoteDir := s.redactor.Redact(res.RemoteDir)
+	if remoteDir == "" {
+		remoteDir = "Downloads/Linzhuo"
+	}
+	return ToolJSONResult(map[string]any{
+		"status":     "ok",
+		"filename":   savedName,
+		"size":       res.Size,
+		"sha256":     res.SHA256,
+		"remote_dir": remoteDir,
+	}), fmt.Sprintf("sent %s (%d bytes)", savedName, res.Size)
+}
+
+func (s *Server) toolFetchFile(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
+	var args struct {
+		RemotePath string `json:"remote_path"`
+		LocalDir   string `json:"local_dir"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return ToolErrorResult(err.Error()), "invalid arguments"
+	}
+	remotePath := strings.TrimSpace(args.RemotePath)
+	if remotePath == "" {
+		return ToolErrorResult("fetch_file requires remote_path (absolute path or \"latest-download\")"), "missing remote_path"
+	}
+	if strings.ContainsRune(remotePath, 0) {
+		return ToolErrorResult("remote_path contains invalid NUL byte"), "invalid remote_path"
+	}
+
+	sess, _, _ := s.activeSession()
+	if sess == nil {
+		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	}
+
+	localDir, err := resolveLocalFetchDir(args.LocalDir)
+	if err != nil {
+		return ToolErrorResult(s.redactor.Redact(err.Error())), "invalid local_dir"
+	}
+
+	fetched, err := sess.FetchFile(ctx, remotePath)
+	if err != nil {
+		s.handleSessionError(sess, err)
+		return ToolErrorResult(s.redactor.Redact(err.Error())), "fetch_file failed"
+	}
+
+	safeFilename := sanitizeFetchedFilename(fetched.Filename)
+	savedPath, finalName, err := saveFetchedFileAtomically(localDir, safeFilename, fetched.Data)
+	if err != nil {
+		return ToolErrorResult(fmt.Sprintf("failed to save fetched file locally: %s", s.redactor.Redact(err.Error()))), "local save failed"
+	}
+
+	shaHex := strings.ToLower(strings.TrimSpace(fetched.SHA256))
+	if shaHex == "" {
+		sum := sha256.Sum256(fetched.Data)
+		shaHex = hex.EncodeToString(sum[:])
+	}
+	mimeType := strings.TrimSpace(fetched.MimeType)
+	if mimeType == "" {
+		mimeType = mime.TypeByExtension(strings.ToLower(filepath.Ext(finalName)))
+	}
+	if mimeType == "" && len(fetched.Data) > 0 {
+		sniff := fetched.Data
+		if len(sniff) > 512 {
+			sniff = sniff[:512]
+		}
+		mimeType = http.DetectContentType(sniff)
+	}
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+
+	return ToolJSONResult(map[string]any{
+		"saved_path": s.redactor.Redact(savedPath),
+		"filename":   s.redactor.Redact(finalName),
+		"size":       len(fetched.Data),
+		"sha256":     shaHex,
+		"mime_type":  s.redactor.Redact(mimeType),
+	}), fmt.Sprintf("fetched %s (%d bytes)", finalName, len(fetched.Data))
+}
+
+func resolveLocalFetchDir(raw string) (string, error) {
+	dir := strings.TrimSpace(raw)
+	if dir != "" {
+		if strings.ContainsRune(dir, 0) {
+			return "", errors.New("local_dir contains invalid NUL byte")
+		}
+		if dir == "~" || strings.HasPrefix(dir, "~/") || strings.HasPrefix(dir, `~\`) {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				dir = filepath.Join(home, strings.TrimLeft(dir[1:], `/\`))
+			}
+		}
+		dir = filepath.Clean(dir)
+	} else {
+		if dl, err := transfer.Downloads(); err == nil && strings.TrimSpace(dl) != "" {
+			dir = filepath.Join(dl, "Linzhuo-MCP")
+		} else {
+			dir = filepath.Join(os.TempDir(), "linzhuo-mcp")
+		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("cannot create local_dir: %w", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("local_dir must be a directory")
+	}
+	return dir, nil
+}
+
+func sanitizeFetchedFilename(raw string) string {
+	base := strings.TrimSpace(filepath.Base(strings.ReplaceAll(raw, "\\", "/")))
+	if valid, err := transfer.ParseName(url.PathEscape(base)); err == nil && valid != "" {
+		return valid
+	}
+	return "fetched-file"
+}
+
+func saveFetchedFileAtomically(dir, filename string, data []byte) (string, string, error) {
+	tmp, err := os.CreateTemp(dir, ".linzhuo-mcp-fetch-*.part")
+	if err != nil {
+		return "", "", err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	_ = tmp.Chmod(0o600)
+	if len(data) > 0 {
+		if _, err := tmp.Write(data); err != nil {
+			_ = tmp.Close()
+			return "", "", err
+		}
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return "", "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", "", err
+	}
+
+	ext := filepath.Ext(filename)
+	if ext == filename {
+		ext = ""
+	}
+	stem := strings.TrimSuffix(filename, ext)
+	for attempt := 1; attempt <= 10000; attempt++ {
+		candidate := filename
+		if attempt > 1 {
+			candidate = fmt.Sprintf("%s (%d)%s", stem, attempt, ext)
+		}
+		dst := filepath.Join(dir, candidate)
+		// Hard link fails atomically with os.ErrExist if dst already exists,
+		// preventing silent overwrites even under concurrent fetches.
+		if err := os.Link(tmpPath, dst); err == nil {
+			_ = os.Remove(tmpPath)
+			cleanup = false
+			return dst, candidate, nil
+		} else if !errors.Is(err, os.ErrExist) {
+			// Fallback on filesystems where hard links are unsupported: check O_EXCL creation.
+			f, openErr := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if openErr == nil {
+				_, wErr := f.Write(data)
+				cErr := f.Close()
+				if wErr == nil && cErr == nil {
+					_ = os.Remove(tmpPath)
+					cleanup = false
+					return dst, candidate, nil
+				}
+				_ = os.Remove(dst)
+				return "", "", errors.Join(wErr, cErr)
+			}
+			if !errors.Is(openErr, os.ErrExist) {
+				return "", "", openErr
+			}
+		}
+	}
+	return "", "", errors.New("too many colliding files with the same name in local_dir")
 }
 
 func parseMouseButton(raw string) (int, error) {

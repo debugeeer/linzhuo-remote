@@ -3,19 +3,24 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +32,7 @@ import (
 	"lanremote/internal/input"
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
+	"lanremote/internal/transfer"
 )
 
 type fakeSession struct {
@@ -39,15 +45,25 @@ type fakeSession struct {
 	releases      int
 	clipboardText string
 	writtenClip   []string
+	sentFiles     []SendFileResult
+	fetchFile     FetchedFile
+	fetchErr      error
+	sendFileErr   error
 	closed        bool
 }
 
 func newFakeSession(dev PublicDevice) *fakeSession {
 	return &fakeSession{
 		device: dev,
-		caps:   Capabilities{Clipboard: true, PositionedWheel: true, HostOS: "windows"},
+		caps:   Capabilities{Clipboard: true, PositionedWheel: true, HostOS: "windows", ForegroundGuard: true, MCPFiles: true},
 		frameW: 1280,
 		frameH: 720,
+		fetchFile: FetchedFile{
+			Filename: "remote-note.txt",
+			Data:     []byte("fetched remote content"),
+			Size:     int64(len("fetched remote content")),
+			MimeType: "text/plain",
+		},
 	}
 }
 
@@ -128,6 +144,43 @@ func (f *fakeSession) ClipboardWrite(_ context.Context, text string) error {
 	f.writtenClip = append(f.writtenClip, text)
 	f.mu.Unlock()
 	return nil
+}
+
+func (f *fakeSession) SendFile(_ context.Context, filename, localPath string, size int64) (SendFileResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sendFileErr != nil {
+		return SendFileResult{}, f.sendFileErr
+	}
+	raw, err := os.ReadFile(localPath)
+	if err != nil {
+		return SendFileResult{}, err
+	}
+	sum := sha256.Sum256(raw)
+	res := SendFileResult{
+		Filename:  filename,
+		Size:      size,
+		SHA256:    hex.EncodeToString(sum[:]),
+		RemoteDir: "Downloads/Linzhuo",
+	}
+	f.sentFiles = append(f.sentFiles, res)
+	return res, nil
+}
+
+func (f *fakeSession) FetchFile(_ context.Context, _ string) (FetchedFile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fetchErr != nil {
+		return FetchedFile{}, f.fetchErr
+	}
+	out := f.fetchFile
+	out.Data = append([]byte(nil), f.fetchFile.Data...)
+	if out.SHA256 == "" {
+		sum := sha256.Sum256(out.Data)
+		out.SHA256 = hex.EncodeToString(sum[:])
+	}
+	out.Size = int64(len(out.Data))
+	return out, nil
 }
 
 func (f *fakeSession) Close(_ context.Context) error {
@@ -285,6 +338,39 @@ func TestCaptureMouseKeyboardClipboardTools(t *testing.T) {
 	}
 	if fake.clipboardText != "你好，邻桌" {
 		t.Errorf("expected remote clipboard text to match Unicode input, got %q", fake.clipboardText)
+	}
+
+	// 5. send_file & fetch_file with atomic non-overwriting local saves.
+	srcDir := t.TempDir()
+	srcFile := filepath.Join(srcDir, "upload.txt")
+	if err := os.WriteFile(srcFile, []byte("hello remote"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sendArgs, _ := json.Marshal(map[string]any{"local_path": srcFile})
+	res, _ = srv.CallTool(context.Background(), "send_file", sendArgs)
+	if res.IsError || !strings.Contains(res.Content[0].Text, `"filename": "upload.txt"`) {
+		t.Fatalf("send_file failed: %+v", res)
+	}
+
+	outDir := t.TempDir()
+	fetchArgs, _ := json.Marshal(map[string]any{"remote_path": "latest-download", "local_dir": outDir})
+	res1, _ := srv.CallTool(context.Background(), "fetch_file", fetchArgs)
+	if res1.IsError {
+		t.Fatalf("first fetch_file failed: %s", res1.Content[0].Text)
+	}
+	res2, _ := srv.CallTool(context.Background(), "fetch_file", fetchArgs)
+	if res2.IsError {
+		t.Fatalf("second fetch_file failed: %s", res2.Content[0].Text)
+	}
+	var m1, m2 map[string]any
+	_ = json.Unmarshal([]byte(res1.Content[0].Text), &m1)
+	_ = json.Unmarshal([]byte(res2.Content[0].Text), &m2)
+	if m1["filename"] != "remote-note.txt" || m2["filename"] != "remote-note (2).txt" {
+		t.Fatalf("expected unique non-overwriting filenames, got %v and %v", m1["filename"], m2["filename"])
+	}
+	gotBody, err := os.ReadFile(m2["saved_path"].(string))
+	if err != nil || string(gotBody) != "fetched remote content" {
+		t.Fatalf("fetched file content mismatch: %q err=%v", string(gotBody), err)
 	}
 }
 
@@ -515,6 +601,19 @@ func TestWebRTCLoopbackSignalingAndControlChannel(t *testing.T) {
 					reply, _ := json.Marshal(map[string]any{"type": "clipboard-result", "id": hdr.ID})
 					_ = dc.SendText(string(reply))
 					gotEvents <- raw
+				case "mcp-fetch-file":
+					data := []byte("loopback-fetched-file-bytes")
+					sum := sha256.Sum256(data)
+					chunk, _ := json.Marshal(map[string]any{
+						"type": "mcp-fetch-file-chunk", "id": hdr.ID, "seq": 0, "total": 1,
+						"data": base64.StdEncoding.EncodeToString(data),
+					})
+					done, _ := json.Marshal(map[string]any{
+						"type": "mcp-fetch-file-done", "id": hdr.ID, "ok": true,
+						"filename": "loop.txt", "size": len(data), "sha256": hex.EncodeToString(sum[:]), "mimeType": "text/plain",
+					})
+					_ = dc.SendText(string(chunk))
+					_ = dc.SendText(string(done))
 				default:
 					gotEvents <- raw
 				}
@@ -537,6 +636,20 @@ func TestWebRTCLoopbackSignalingAndControlChannel(t *testing.T) {
 		}
 		<-gathered
 		signaling.JSON(w, http.StatusOK, signaling.Answer{Session: "sess-loopback-1", Answer: *pc.LocalDescription()})
+	})
+	mux.HandleFunc("POST /files/upload", func(w http.ResponseWriter, r *http.Request) {
+		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(invite.Token)) != 1 {
+			signaling.Error(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		name, err := transfer.ParseName(r.Header.Get(transfer.NameHeader))
+		if err != nil {
+			signaling.Error(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		signaling.JSON(w, http.StatusOK, transfer.Result{Name: name, Size: int64(len(body))})
 	})
 	mux.HandleFunc("POST /disconnect", func(w http.ResponseWriter, r *http.Request) {
 		var req signaling.Disconnect
@@ -615,6 +728,20 @@ func TestWebRTCLoopbackSignalingAndControlChannel(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for clipboard-paste event")
+	}
+
+	// Verify direct SendFile and FetchFile over loopback TLS /files/upload + WebRTC DataChannel.
+	directSrc := filepath.Join(t.TempDir(), "direct.txt")
+	if err := os.WriteFile(directSrc, []byte("direct-upload-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sendRes, err := sess.SendFile(ctx, "direct.txt", directSrc, int64(len("direct-upload-bytes")))
+	if err != nil || sendRes.Filename != "direct.txt" || sendRes.Size != int64(len("direct-upload-bytes")) {
+		t.Fatalf("direct SendFile failed: res=%+v err=%v", sendRes, err)
+	}
+	fetched, err := sess.FetchFile(ctx, "latest-download")
+	if err != nil || fetched.Filename != "loop.txt" || string(fetched.Data) != "loopback-fetched-file-bytes" {
+		t.Fatalf("direct FetchFile failed: res=%+v err=%v", fetched, err)
 	}
 
 	// Verify Close sends release and calls /disconnect with the negotiated session ID.

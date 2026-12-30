@@ -1954,6 +1954,8 @@ function monitorSession(session) {
           session.capabilitiesReceived = true;
           session.hubTrustSupported = message.hubTrust === true;
           session.wallModeSupported = message.wallMode === true;
+          session.foregroundGuardSupported = message.foregroundGuard === true;
+          session.mcpFilesSupported = message.mcpFiles === true;
           session.clipboardSupported = message.clipboard === true;
           session.clipboardFilesSupported = message.clipboardFiles === true;
           session.micSupported = message.mic === true;

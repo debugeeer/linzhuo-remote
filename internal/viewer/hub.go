@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,6 +34,7 @@ import (
 	"lanremote/internal/netinfo"
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
+	"lanremote/internal/transfer"
 	"lanremote/internal/update"
 )
 
@@ -43,14 +46,19 @@ const (
 	mcpHubFileName              = "mcp-hub.json"
 	ownerInvitesFileName        = "owner-invites.json"
 
-	maxHubSmallBody   = 256 << 10
-	maxHubCommandBody = 2 << 20
-	maxHubReplyBody   = 16 << 20
+	maxHubSmallBody      = 256 << 10
+	maxHubCommandBody    = 2 << 20
+	maxHubReplyBody      = 48 << 20
+	maxHubSendFileBytes  = 64 << 20
+	maxHubFetchFileBytes = 32 << 20
+	maxHubSendJSONBody   = 90 << 20
 
-	hubConnectTimeout    = 30 * time.Second
-	hubCommandTimeout    = 15 * time.Second
-	hubDisconnectTimeout = 5 * time.Second
-	hubTrustSyncTimeout  = 8 * time.Second
+	hubConnectTimeout         = 30 * time.Second
+	hubCommandTimeout         = 15 * time.Second
+	hubForegroundCheckTimeout = 2 * time.Second
+	hubFileTransferTimeout    = 90 * time.Second
+	hubDisconnectTimeout      = 5 * time.Second
+	hubTrustSyncTimeout       = 8 * time.Second
 )
 
 // HubSyncedPeer records one LAN peer that received encrypted Hub credentials.
@@ -85,7 +93,27 @@ type HubConfig struct {
 	Token           string                   `json:"token"`
 	ReadOnly        bool                     `json:"readOnly"`
 	AutoPause       bool                     `json:"autoPause"`
+	SensitiveGuard  bool                     `json:"sensitiveGuard"`
 	AuthorizedPeers map[string]HubSyncedPeer `json:"authorizedPeers,omitempty"`
+}
+
+// UnmarshalJSON defaults SensitiveGuard to true when absent in legacy saved
+// hub-delegation.json files while preserving explicit false values.
+func (c *HubConfig) UnmarshalJSON(data []byte) error {
+	type alias HubConfig
+	aux := struct {
+		*alias
+		SensitiveGuard *bool `json:"sensitiveGuard"`
+	}{alias: (*alias)(c)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	if aux.SensitiveGuard == nil {
+		c.SensitiveGuard = true
+	} else {
+		c.SensitiveGuard = *aux.SensitiveGuard
+	}
+	return nil
 }
 
 // HubDevice describes a device known to or currently opened on the Host desktop.
@@ -121,6 +149,7 @@ type HubConfigSnapshot struct {
 	Port              uint16                   `json:"port"`
 	ReadOnly          bool                     `json:"readOnly"`
 	AutoPause         bool                     `json:"autoPause"`
+	SensitiveGuard    bool                     `json:"sensitiveGuard"`
 	HubLink           string                   `json:"hubLink"`
 	Fingerprint       string                   `json:"fingerprint"`
 	Running           bool                     `json:"running"`
@@ -137,18 +166,20 @@ type HubConfigSnapshot struct {
 }
 
 type hubViewerSession struct {
-	Key                string `json:"key"`
-	DeviceID           string `json:"deviceId"`
-	Fingerprint        string `json:"fingerprint"`
-	Name               string `json:"name"`
-	RawName            string `json:"rawName"`
-	OS                 string `json:"os"`
-	Address            string `json:"address"`
-	Connected          bool   `json:"connected"`
-	HasFrame           bool   `json:"hasFrame"`
-	ActiveTab          bool   `json:"activeTab"`
-	InputSupported     *bool  `json:"inputSupported,omitempty"`
-	ClipboardSupported bool   `json:"clipboardSupported"`
+	Key                      string `json:"key"`
+	DeviceID                 string `json:"deviceId"`
+	Fingerprint              string `json:"fingerprint"`
+	Name                     string `json:"name"`
+	RawName                  string `json:"rawName"`
+	OS                       string `json:"os"`
+	Address                  string `json:"address"`
+	Connected                bool   `json:"connected"`
+	HasFrame                 bool   `json:"hasFrame"`
+	ActiveTab                bool   `json:"activeTab"`
+	InputSupported           *bool  `json:"inputSupported,omitempty"`
+	ClipboardSupported       bool   `json:"clipboardSupported"`
+	ForegroundGuardSupported bool   `json:"foregroundGuardSupported,omitempty"`
+	MCPFilesSupported        bool   `json:"mcpFilesSupported,omitempty"`
 }
 
 type hubViewerDevice struct {
@@ -161,16 +192,19 @@ type hubViewerDevice struct {
 }
 
 type hubDelegation struct {
-	DeviceID     string
-	RawID        string
-	ViewerKey    string
-	DeviceName   string
-	Caller       string
-	ReadOnly     bool
-	Paused       bool
-	PausedReason string
-	LastAction   string
-	UpdatedAt    time.Time
+	DeviceID                 string
+	RawID                    string
+	ViewerKey                string
+	DeviceName               string
+	Caller                   string
+	ReadOnly                 bool
+	Paused                   bool
+	PausedReason             string
+	PausedApp                string
+	ApprovedApps             map[string]bool
+	ForegroundGuardSupported bool
+	LastAction               string
+	UpdatedAt                time.Time
 }
 
 type hubTerminated struct {
@@ -179,18 +213,20 @@ type hubTerminated struct {
 }
 
 type hubResolvedDevice struct {
-	ShortID            string
-	FullID             string
-	ViewerKey          string
-	Name               string
-	RawName            string
-	OS                 string
-	Address            string
-	Paired             bool
-	Connected          bool
-	ActiveTab          bool
-	InputSupported     bool
-	ClipboardSupported bool
+	ShortID                  string
+	FullID                   string
+	ViewerKey                string
+	Name                     string
+	RawName                  string
+	OS                       string
+	Address                  string
+	Paired                   bool
+	Connected                bool
+	ActiveTab                bool
+	InputSupported           bool
+	ClipboardSupported       bool
+	ForegroundGuardSupported bool
+	MCPFilesSupported        bool
 }
 
 type hubSSEEvent struct {
@@ -237,10 +273,22 @@ type hubCommandDevice struct {
 }
 
 type hubReplyPayload struct {
-	ReqID string          `json:"reqId"`
-	OK    bool            `json:"ok"`
-	Data  json.RawMessage `json:"data,omitempty"`
-	Error string          `json:"error,omitempty"`
+	ReqID    string          `json:"reqId"`
+	OK       bool            `json:"ok"`
+	Data     json.RawMessage `json:"data,omitempty"`
+	Error    string          `json:"error,omitempty"`
+	FilePath string          `json:"-"`
+	Filename string          `json:"-"`
+	MimeType string          `json:"-"`
+	SHA256   string          `json:"-"`
+	FileSize int64           `json:"-"`
+}
+
+type hubStagedFile struct {
+	path     string
+	filename string
+	size     int64
+	sha256   string
 }
 
 type hubManagerOptions struct {
@@ -291,6 +339,9 @@ type hubManager struct {
 	replyMu sync.Mutex
 	pending map[string]chan hubReplyPayload
 
+	stageMu     sync.Mutex
+	stagedFiles map[string]*hubStagedFile
+
 	reqSeq atomic.Uint64
 }
 
@@ -323,12 +374,14 @@ func newHubManagerWithOptions(ctx context.Context, desktopHost *host.Desktop, op
 			Token:           generateHubToken(),
 			ReadOnly:        false,
 			AutoPause:       false,
+			SensitiveGuard:  true,
 			AuthorizedPeers: make(map[string]HubSyncedPeer),
 		},
 		delegations: make(map[string]*hubDelegation),
 		terminated:  make(map[string]hubTerminated),
 		subscribers: make(map[uint64]chan hubSSEEvent),
 		pending:     make(map[string]chan hubReplyPayload),
+		stagedFiles: make(map[string]*hubStagedFile),
 	}
 	if !opts.disableLocalMCP {
 		mcpAddr := strings.TrimSpace(opts.localMCPAddr)
@@ -882,6 +935,15 @@ func (m *hubManager) Close() {
 		delete(m.pending, id)
 	}
 	m.replyMu.Unlock()
+
+	m.stageMu.Lock()
+	for id, st := range m.stagedFiles {
+		if st != nil && st.path != "" {
+			_ = os.Remove(st.path)
+		}
+		delete(m.stagedFiles, id)
+	}
+	m.stageMu.Unlock()
 }
 
 func (m *hubManager) hubName() string {
@@ -1214,6 +1276,7 @@ func (m *hubManager) configSnapshot() HubConfigSnapshot {
 		Port:              m.config.Port,
 		ReadOnly:          m.config.ReadOnly,
 		AutoPause:         m.config.AutoPause,
+		SensitiveGuard:    m.config.SensitiveGuard,
 		HubLink:           m.buildHubLinkLocked(),
 		Fingerprint:       m.fingerprint,
 		Running:           m.running,
@@ -1230,11 +1293,12 @@ func (m *hubManager) configSnapshot() HubConfigSnapshot {
 }
 
 type hubConfigUpdateRequest struct {
-	Enabled     *bool   `json:"enabled"`
-	Port        *uint16 `json:"port"`
-	ReadOnly    *bool   `json:"readOnly"`
-	AutoPause   *bool   `json:"autoPause"`
-	RotateToken bool    `json:"rotateToken"`
+	Enabled        *bool   `json:"enabled"`
+	Port           *uint16 `json:"port"`
+	ReadOnly       *bool   `json:"readOnly"`
+	AutoPause      *bool   `json:"autoPause"`
+	SensitiveGuard *bool   `json:"sensitiveGuard"`
+	RotateToken    bool    `json:"rotateToken"`
 }
 
 func isReservedLinzhuoPort(port uint16) bool {
@@ -1260,6 +1324,9 @@ func (m *hubManager) updateConfig(req hubConfigUpdateRequest) (HubConfigSnapshot
 	}
 	if req.AutoPause != nil {
 		next.AutoPause = *req.AutoPause
+	}
+	if req.SensitiveGuard != nil {
+		next.SensitiveGuard = *req.SensitiveGuard
 	}
 	if req.RotateToken || !isValidHex64(next.Token) {
 		next.Token = generateHubToken()
@@ -1775,6 +1842,8 @@ func (m *hubManager) collectDevices() []hubResolvedDevice {
 			entry.InputSupported = *t.InputSupported
 		}
 		entry.ClipboardSupported = t.ClipboardSupported
+		entry.ForegroundGuardSupported = t.ForegroundGuardSupported
+		entry.MCPFilesSupported = t.MCPFilesSupported
 		if t.Connected {
 			entry.Paired = true
 		}
@@ -1993,6 +2062,9 @@ func (m *hubManager) dispatchToViewer(ctx context.Context, ev hubSSEEvent, timeo
 
 func (m *hubManager) deliverReply(reply hubReplyPayload) {
 	if reply.ReqID == "" {
+		if reply.FilePath != "" {
+			_ = os.Remove(reply.FilePath)
+		}
 		return
 	}
 	m.replyMu.Lock()
@@ -2001,8 +2073,12 @@ func (m *hubManager) deliverReply(reply hubReplyPayload) {
 	if ch != nil {
 		select {
 		case ch <- reply:
+			return
 		default:
 		}
+	}
+	if reply.FilePath != "" {
+		_ = os.Remove(reply.FilePath)
 	}
 }
 
@@ -2015,6 +2091,8 @@ func (m *hubManager) lanHandler() http.Handler {
 	mux.HandleFunc("POST /hub/v1/connect", m.handleLANConnect)
 	mux.HandleFunc("POST /hub/v1/disconnect", m.handleLANDisconnect)
 	mux.HandleFunc("POST /hub/v1/command", m.handleLANCommand)
+	mux.HandleFunc("POST /hub/v1/send-file", m.handleLANSendFile)
+	mux.HandleFunc("POST /hub/v1/fetch-file", m.handleLANFetchFile)
 	return m.requireLANAndAuth(mux)
 }
 
@@ -2075,13 +2153,15 @@ func (m *hubManager) handleLANStatus(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	readOnly := m.config.ReadOnly
 	autoPause := m.config.AutoPause
+	sensitiveGuard := m.config.SensitiveGuard
 	sessions := m.snapshotDelegationsLocked()
 	m.mu.Unlock()
 	signaling.JSON(w, http.StatusOK, map[string]any{
-		"hubName":   m.hubName(),
-		"readOnly":  readOnly,
-		"autoPause": autoPause,
-		"sessions":  sessions,
+		"hubName":        m.hubName(),
+		"readOnly":       readOnly,
+		"autoPause":      autoPause,
+		"sensitiveGuard": sensitiveGuard,
+		"sessions":       sessions,
 	})
 }
 
@@ -2162,12 +2242,16 @@ func (m *hubManager) handleLANConnect(w http.ResponseWriter, r *http.Request) {
 		Address      string `json:"address"`
 		ActiveTab    bool   `json:"activeTab"`
 		Capabilities struct {
-			Clipboard bool `json:"clipboard"`
-			Input     bool `json:"input"`
+			Clipboard       bool `json:"clipboard"`
+			Input           bool `json:"input"`
+			ForegroundGuard bool `json:"foregroundGuard"`
+			MCPFiles        bool `json:"mcpFiles"`
 		} `json:"capabilities"`
 	}
 	connectData.Capabilities.Input = target.InputSupported
 	connectData.Capabilities.Clipboard = target.ClipboardSupported
+	connectData.Capabilities.ForegroundGuard = target.ForegroundGuardSupported
+	connectData.Capabilities.MCPFiles = target.MCPFilesSupported
 	if len(reply.Data) > 0 {
 		_ = json.Unmarshal(reply.Data, &connectData)
 	}
@@ -2185,6 +2269,8 @@ func (m *hubManager) handleLANConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	target.Connected = true
 	target.ActiveTab = connectData.ActiveTab
+	target.ForegroundGuardSupported = target.ForegroundGuardSupported || connectData.Capabilities.ForegroundGuard
+	target.MCPFilesSupported = target.MCPFilesSupported || connectData.Capabilities.MCPFiles
 
 	m.mu.Lock()
 	delete(m.terminated, target.ShortID)
@@ -2194,16 +2280,17 @@ func (m *hubManager) handleLANConnect(w http.ResponseWriter, r *http.Request) {
 		pausedReason = "新委派已默认暂停"
 	}
 	deleg := &hubDelegation{
-		DeviceID:     target.ShortID,
-		RawID:        target.FullID,
-		ViewerKey:    target.ViewerKey,
-		DeviceName:   target.Name,
-		Caller:       caller,
-		ReadOnly:     req.ReadOnly,
-		Paused:       paused,
-		PausedReason: pausedReason,
-		LastAction:   "connected",
-		UpdatedAt:    time.Now().UTC(),
+		DeviceID:                 target.ShortID,
+		RawID:                    target.FullID,
+		ViewerKey:                target.ViewerKey,
+		DeviceName:               target.Name,
+		Caller:                   caller,
+		ReadOnly:                 req.ReadOnly,
+		Paused:                   paused,
+		PausedReason:             pausedReason,
+		ForegroundGuardSupported: target.ForegroundGuardSupported,
+		LastAction:               "connected",
+		UpdatedAt:                time.Now().UTC(),
 	}
 	m.delegations[target.ShortID] = deleg
 	pubDev := m.toPublicDeviceLocked(target)
@@ -2226,8 +2313,10 @@ func (m *hubManager) handleLANConnect(w http.ResponseWriter, r *http.Request) {
 		"paused":       paused,
 		"pausedReason": pausedReason,
 		"capabilities": map[string]bool{
-			"clipboard": connectData.Capabilities.Clipboard,
-			"input":     inputCap,
+			"clipboard":       connectData.Capabilities.Clipboard,
+			"input":           inputCap,
+			"foregroundGuard": target.ForegroundGuardSupported,
+			"mcpFiles":        target.MCPFilesSupported,
 		},
 	})
 }
@@ -2442,6 +2531,7 @@ func (m *hubManager) handleLANCommand(w http.ResponseWriter, r *http.Request) {
 	deleg := m.delegations[target.ShortID]
 	hubReadOnly := m.config.ReadOnly
 	autoPause := m.config.AutoPause
+	sensitiveGuard := m.config.SensitiveGuard
 	if mutating && (hubReadOnly || (deleg != nil && deleg.ReadOnly)) {
 		m.mu.Unlock()
 		signaling.JSON(w, http.StatusForbidden, map[string]any{
@@ -2466,24 +2556,29 @@ func (m *hubManager) handleLANCommand(w http.ResponseWriter, r *http.Request) {
 			pausedReason = "新委派已默认暂停"
 		}
 		deleg = &hubDelegation{
-			DeviceID:     target.ShortID,
-			RawID:        target.FullID,
-			ViewerKey:    target.ViewerKey,
-			DeviceName:   target.Name,
-			Caller:       sanitizeCaller(req.Caller),
-			Paused:       autoPause,
-			PausedReason: pausedReason,
-			LastAction:   "attached",
-			UpdatedAt:    time.Now().UTC(),
+			DeviceID:                 target.ShortID,
+			RawID:                    target.FullID,
+			ViewerKey:                target.ViewerKey,
+			DeviceName:               target.Name,
+			Caller:                   sanitizeCaller(req.Caller),
+			Paused:                   autoPause,
+			PausedReason:             pausedReason,
+			ForegroundGuardSupported: target.ForegroundGuardSupported,
+			LastAction:               "attached",
+			UpdatedAt:                time.Now().UTC(),
 		}
 		m.delegations[target.ShortID] = deleg
 	}
 	if mutating && deleg.Paused {
+		pausedErr := strings.TrimSpace(deleg.PausedReason)
+		if pausedErr == "" {
+			pausedErr = "Host operator paused AI control"
+		}
 		m.mu.Unlock()
 		signaling.JSON(w, http.StatusConflict, map[string]any{
 			"ok":     false,
 			"paused": true,
-			"error":  "Host operator paused AI control",
+			"error":  pausedErr,
 		})
 		return
 	}
@@ -2491,7 +2586,15 @@ func (m *hubManager) handleLANCommand(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Caller) != "" {
 		caller = sanitizeCaller(req.Caller)
 	}
+	fgSupported := target.ForegroundGuardSupported || deleg.ForegroundGuardSupported
 	m.mu.Unlock()
+
+	if mutating && sensitiveGuard && fgSupported {
+		if pausedResp := m.checkSensitiveForeground(r.Context(), target); pausedResp != nil {
+			signaling.JSON(w, http.StatusConflict, pausedResp)
+			return
+		}
+	}
 
 	params := req.Params
 	if len(params) == 0 {
@@ -2552,6 +2655,586 @@ func (m *hubManager) handleLANCommand(w http.ResponseWriter, r *http.Request) {
 	signaling.JSON(w, http.StatusOK, map[string]any{
 		"ok":   true,
 		"data": data,
+	})
+}
+
+// checkSensitiveForeground queries the connected target's foreground app guard
+// before mutating AI input. It fails open if the target does not support
+// foregroundGuard or times out, and auto-pauses the delegation if an
+// unapproved sensitive application is in the foreground.
+func (m *hubManager) checkSensitiveForeground(ctx context.Context, target hubResolvedDevice) map[string]any {
+	reply, err := m.dispatchToViewer(ctx, hubSSEEvent{
+		Type: "foreground-check",
+		Device: &hubCommandDevice{
+			ID:        target.ShortID,
+			RawID:     target.FullID,
+			ViewerKey: target.ViewerKey,
+			Name:      target.Name,
+			Address:   target.Address,
+		},
+	}, hubForegroundCheckTimeout)
+	if err != nil || !reply.OK || len(reply.Data) == 0 {
+		return nil
+	}
+	var fg struct {
+		Supported *bool  `json:"supported,omitempty"`
+		Sensitive bool   `json:"sensitive"`
+		App       string `json:"app"`
+		Category  string `json:"category"`
+	}
+	if json.Unmarshal(reply.Data, &fg) != nil {
+		return nil
+	}
+	if fg.Supported != nil && !*fg.Supported {
+		return nil
+	}
+	if !fg.Sensitive {
+		return nil
+	}
+
+	app := strings.TrimSpace(fg.App)
+	if app == "" {
+		app = "敏感应用"
+	}
+	if len(app) > 64 {
+		app = app[:64]
+	}
+	appKey := strings.ToLower(app)
+	reason := fmt.Sprintf("检测到敏感应用（%s），已自动暂停 AI 保护账号安全，请机主接管确认", app)
+
+	m.mu.Lock()
+	cur := m.delegations[target.ShortID]
+	if cur != nil && cur.ApprovedApps[appKey] {
+		m.mu.Unlock()
+		return nil
+	}
+	var cmdDev hubCommandDevice
+	if cur != nil {
+		cur.Paused = true
+		cur.PausedApp = app
+		cur.PausedReason = reason
+		cur.UpdatedAt = time.Now().UTC()
+		cmdDev = hubCommandDevice{
+			ID:        cur.DeviceID,
+			RawID:     cur.RawID,
+			ViewerKey: cur.ViewerKey,
+			Name:      cur.DeviceName,
+		}
+	} else {
+		cmdDev = hubCommandDevice{
+			ID:        target.ShortID,
+			RawID:     target.FullID,
+			ViewerKey: target.ViewerKey,
+			Name:      target.Name,
+		}
+	}
+	sessions := m.snapshotDelegationsLocked()
+	readOnly := m.config.ReadOnly
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+
+	m.broadcastEvent(hubSSEEvent{
+		Type:   "release",
+		Device: &cmdDev,
+		Reason: reason,
+	})
+	m.broadcastEvent(hubSSEEvent{
+		Type:     "delegations",
+		Sessions: sessions,
+		ReadOnly: readOnly,
+		Enabled:  &enabled,
+	})
+	return map[string]any{
+		"ok":           false,
+		"paused":       true,
+		"sensitiveApp": app,
+		"category":     strings.TrimSpace(fg.Category),
+		"error":        reason,
+	}
+}
+
+func sanitizeHubFilenameForLog(name string) string {
+	base := strings.TrimSpace(filepath.Base(strings.ReplaceAll(name, "\\", "/")))
+	if base == "" || base == "." || base == "/" {
+		return "file"
+	}
+	if len(base) > 64 {
+		base = base[:64]
+	}
+	return base
+}
+
+func (m *hubManager) resolveDelegationForFileOp(deviceQuery, callerRaw string, mutating bool) (hubResolvedDevice, string, int, map[string]any) {
+	target, err := m.resolveDevice(deviceQuery)
+	if err != nil {
+		m.mu.Lock()
+		_, termHit := m.terminated[strings.ToLower(strings.TrimSpace(deviceQuery))]
+		m.mu.Unlock()
+		if termHit {
+			return hubResolvedDevice{}, "", http.StatusConflict, map[string]any{
+				"ok":         false,
+				"terminated": true,
+				"error":      "Host operator terminated AI delegation",
+			}
+		}
+		return hubResolvedDevice{}, "", http.StatusNotFound, map[string]any{"ok": false, "error": err.Error()}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, terminated := m.terminated[target.ShortID]; terminated {
+		return hubResolvedDevice{}, "", http.StatusConflict, map[string]any{
+			"ok":         false,
+			"terminated": true,
+			"error":      "Host operator terminated AI delegation",
+		}
+	}
+	deleg := m.delegations[target.ShortID]
+	if mutating && (m.config.ReadOnly || (deleg != nil && deleg.ReadOnly)) {
+		return hubResolvedDevice{}, "", http.StatusForbidden, map[string]any{
+			"ok":       false,
+			"readOnly": true,
+			"error":    "Hub is in read-only mode",
+		}
+	}
+	if deleg == nil {
+		if !target.Connected {
+			return hubResolvedDevice{}, "", http.StatusConflict, map[string]any{
+				"ok":    false,
+				"error": "Device is not connected; call /hub/v1/connect first",
+			}
+		}
+		pausedReason := ""
+		if m.config.AutoPause {
+			pausedReason = "新委派已默认暂停"
+		}
+		deleg = &hubDelegation{
+			DeviceID:                 target.ShortID,
+			RawID:                    target.FullID,
+			ViewerKey:                target.ViewerKey,
+			DeviceName:               target.Name,
+			Caller:                   sanitizeCaller(callerRaw),
+			Paused:                   m.config.AutoPause,
+			PausedReason:             pausedReason,
+			ForegroundGuardSupported: target.ForegroundGuardSupported,
+			LastAction:               "attached",
+			UpdatedAt:                time.Now().UTC(),
+		}
+		m.delegations[target.ShortID] = deleg
+	}
+	if mutating && deleg.Paused {
+		pausedErr := strings.TrimSpace(deleg.PausedReason)
+		if pausedErr == "" {
+			pausedErr = "Host operator paused AI control"
+		}
+		return hubResolvedDevice{}, "", http.StatusConflict, map[string]any{
+			"ok":     false,
+			"paused": true,
+			"error":  pausedErr,
+		}
+	}
+	caller := deleg.Caller
+	if strings.TrimSpace(callerRaw) != "" {
+		caller = sanitizeCaller(callerRaw)
+	}
+	return target, caller, 0, nil
+}
+
+func (m *hubManager) handleLANSendFile(w http.ResponseWriter, r *http.Request) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(2 * time.Minute))
+	_ = rc.SetWriteDeadline(time.Now().Add(2 * time.Minute))
+
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		signaling.JSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Invalid Content-Type"})
+		return
+	}
+
+	var (
+		deviceQuery string
+		callerRaw   string
+		filename    string
+		tmpPath     string
+		size        int64
+		sha256Hex   string
+	)
+	defer func() {
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	switch mediaType {
+	case "application/octet-stream":
+		deviceQuery = strings.TrimSpace(r.Header.Get("X-Linzhuo-Device"))
+		callerRaw = strings.TrimSpace(r.Header.Get("X-Linzhuo-Caller"))
+		rawName := strings.TrimSpace(r.Header.Get("X-Linzhuo-Filename"))
+		parsedName, nameErr := transfer.ParseName(rawName)
+		if nameErr != nil {
+			signaling.JSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": nameErr.Error()})
+			return
+		}
+		filename = parsedName
+		target, caller, errStatus, errBody := m.resolveDelegationForFileOp(deviceQuery, callerRaw, true)
+		if errStatus != 0 {
+			signaling.JSON(w, errStatus, errBody)
+			return
+		}
+		tmpFile, createErr := os.CreateTemp("", "linzhuo-hub-send-*.part")
+		if createErr != nil {
+			signaling.JSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "Failed to stage file"})
+			return
+		}
+		tmpPath = tmpFile.Name()
+		_ = tmpFile.Chmod(0o600)
+		hasher := sha256.New()
+		written, copyErr := io.Copy(io.MultiWriter(tmpFile, hasher), io.LimitReader(r.Body, maxHubSendFileBytes+1))
+		closeErr := tmpFile.Close()
+		if copyErr != nil || closeErr != nil {
+			signaling.JSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Failed to read uploaded file"})
+			return
+		}
+		if written > maxHubSendFileBytes {
+			signaling.JSON(w, http.StatusRequestEntityTooLarge, map[string]any{"ok": false, "error": fmt.Sprintf("File exceeds maximum %d MiB limit", maxHubSendFileBytes>>20)})
+			return
+		}
+		size = written
+		sha256Hex = hex.EncodeToString(hasher.Sum(nil))
+		m.dispatchStagedSendFile(w, r, target, caller, filename, tmpPath, size, sha256Hex)
+		return
+
+	case "application/json":
+		var req struct {
+			Device        string `json:"device"`
+			Caller        string `json:"caller"`
+			Filename      string `json:"filename"`
+			ContentBase64 string `json:"contentBase64"`
+		}
+		if err := readHubJSON(w, r, maxHubSendJSONBody, &req); err != nil {
+			signaling.JSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		parsedName, nameErr := transfer.ParseName(url.PathEscape(strings.TrimSpace(req.Filename)))
+		if nameErr != nil {
+			signaling.JSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": nameErr.Error()})
+			return
+		}
+		filename = parsedName
+		target, caller, errStatus, errBody := m.resolveDelegationForFileOp(req.Device, req.Caller, true)
+		if errStatus != 0 {
+			signaling.JSON(w, errStatus, errBody)
+			return
+		}
+		rawBytes, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(req.ContentBase64))
+		if decErr != nil {
+			signaling.JSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Invalid base64 contentBase64"})
+			return
+		}
+		if len(rawBytes) > maxHubSendFileBytes {
+			signaling.JSON(w, http.StatusRequestEntityTooLarge, map[string]any{"ok": false, "error": fmt.Sprintf("File exceeds maximum %d MiB limit", maxHubSendFileBytes>>20)})
+			return
+		}
+		tmpFile, createErr := os.CreateTemp("", "linzhuo-hub-send-*.part")
+		if createErr != nil {
+			signaling.JSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "Failed to stage file"})
+			return
+		}
+		tmpPath = tmpFile.Name()
+		_ = tmpFile.Chmod(0o600)
+		if _, wErr := tmpFile.Write(rawBytes); wErr != nil {
+			_ = tmpFile.Close()
+			signaling.JSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "Failed to stage file"})
+			return
+		}
+		if cErr := tmpFile.Close(); cErr != nil {
+			signaling.JSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "Failed to stage file"})
+			return
+		}
+		sum := sha256.Sum256(rawBytes)
+		size = int64(len(rawBytes))
+		sha256Hex = hex.EncodeToString(sum[:])
+		m.dispatchStagedSendFile(w, r, target, caller, filename, tmpPath, size, sha256Hex)
+		return
+
+	default:
+		signaling.JSON(w, http.StatusUnsupportedMediaType, map[string]any{"ok": false, "error": "Expected application/octet-stream or application/json"})
+	}
+}
+
+func (m *hubManager) dispatchStagedSendFile(w http.ResponseWriter, r *http.Request, target hubResolvedDevice, caller, filename, tmpPath string, size int64, sha256Hex string) {
+	transferID := "sf-" + rand.Text()
+	m.stageMu.Lock()
+	if m.stagedFiles == nil {
+		m.stagedFiles = make(map[string]*hubStagedFile)
+	}
+	m.stagedFiles[transferID] = &hubStagedFile{
+		path:     tmpPath,
+		filename: filename,
+		size:     size,
+		sha256:   sha256Hex,
+	}
+	m.stageMu.Unlock()
+	defer func() {
+		m.stageMu.Lock()
+		delete(m.stagedFiles, transferID)
+		m.stageMu.Unlock()
+	}()
+
+	paramsRaw, _ := json.Marshal(map[string]any{
+		"transferId": transferID,
+		"filename":   filename,
+		"size":       size,
+		"sha256":     sha256Hex,
+	})
+	reply, err := m.dispatchToViewer(r.Context(), hubSSEEvent{
+		Type: "send-file",
+		Device: &hubCommandDevice{
+			ID:        target.ShortID,
+			RawID:     target.FullID,
+			ViewerKey: target.ViewerKey,
+			Name:      target.Name,
+			Address:   target.Address,
+		},
+		Caller: caller,
+		Action: "send_file",
+		Params: paramsRaw,
+	}, hubFileTransferTimeout)
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "Timed out") {
+			status = http.StatusGatewayTimeout
+		}
+		signaling.JSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if !reply.OK {
+		msg := strings.TrimSpace(reply.Error)
+		if msg == "" {
+			msg = "Failed to send file to remote device"
+		}
+		signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": msg})
+		return
+	}
+
+	var viewerRes struct {
+		SavedName string `json:"savedName"`
+		Filename  string `json:"filename"`
+		Size      int64  `json:"size"`
+		RemoteDir string `json:"remoteDir"`
+	}
+	if len(reply.Data) > 0 {
+		_ = json.Unmarshal(reply.Data, &viewerRes)
+	}
+	savedName := strings.TrimSpace(viewerRes.SavedName)
+	if savedName == "" {
+		savedName = strings.TrimSpace(viewerRes.Filename)
+	}
+	if savedName == "" {
+		savedName = filename
+	}
+	remoteDir := strings.TrimSpace(viewerRes.RemoteDir)
+	if remoteDir == "" {
+		remoteDir = "Downloads/Linzhuo"
+	}
+	finalSize := size
+	if viewerRes.Size > 0 {
+		finalSize = viewerRes.Size
+	}
+
+	summary := fmt.Sprintf("send_file %s (%d bytes)", sanitizeHubFilenameForLog(savedName), finalSize)
+	m.mu.Lock()
+	if cur := m.delegations[target.ShortID]; cur != nil {
+		cur.LastAction = summary
+		cur.UpdatedAt = time.Now().UTC()
+	}
+	sessions := m.snapshotDelegationsLocked()
+	readOnly := m.config.ReadOnly
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+
+	m.broadcastEvent(hubSSEEvent{
+		Type:     "delegations",
+		Sessions: sessions,
+		ReadOnly: readOnly,
+		Enabled:  &enabled,
+	})
+	signaling.JSON(w, http.StatusOK, map[string]any{
+		"ok": true,
+		"data": map[string]any{
+			"filename":  savedName,
+			"size":      finalSize,
+			"sha256":    sha256Hex,
+			"remoteDir": remoteDir,
+		},
+	})
+}
+
+func (m *hubManager) handleLANFetchFile(w http.ResponseWriter, r *http.Request) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(2 * time.Minute))
+	_ = rc.SetWriteDeadline(time.Now().Add(2 * time.Minute))
+
+	var req struct {
+		Device string `json:"device"`
+		Caller string `json:"caller"`
+		Path   string `json:"path"`
+	}
+	if err := readHubJSON(w, r, maxHubSmallBody, &req); err != nil {
+		signaling.JSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	remotePath := strings.TrimSpace(req.Path)
+	if remotePath == "" {
+		signaling.JSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "path is required"})
+		return
+	}
+
+	target, caller, errStatus, errBody := m.resolveDelegationForFileOp(req.Device, req.Caller, false)
+	if errStatus != 0 {
+		signaling.JSON(w, errStatus, errBody)
+		return
+	}
+
+	paramsRaw, _ := json.Marshal(map[string]any{"path": remotePath})
+	reply, err := m.dispatchToViewer(r.Context(), hubSSEEvent{
+		Type: "fetch-file",
+		Device: &hubCommandDevice{
+			ID:        target.ShortID,
+			RawID:     target.FullID,
+			ViewerKey: target.ViewerKey,
+			Name:      target.Name,
+			Address:   target.Address,
+		},
+		Caller: caller,
+		Action: "fetch_file",
+		Params: paramsRaw,
+	}, hubFileTransferTimeout)
+	if reply.FilePath != "" {
+		defer os.Remove(reply.FilePath)
+	}
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "Timed out") {
+			status = http.StatusGatewayTimeout
+		}
+		signaling.JSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if !reply.OK {
+		msg := strings.TrimSpace(reply.Error)
+		if msg == "" {
+			msg = "Failed to fetch file from remote device"
+		}
+		signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": msg})
+		return
+	}
+
+	var (
+		filename  string
+		mimeType  string
+		sha256Hex string
+		size      int64
+		rawBytes  []byte
+	)
+	if reply.FilePath != "" {
+		filename = reply.Filename
+		mimeType = reply.MimeType
+		sha256Hex = reply.SHA256
+		size = reply.FileSize
+	} else {
+		var payload struct {
+			Filename      string `json:"filename"`
+			MimeType      string `json:"mimeType"`
+			SHA256        string `json:"sha256"`
+			Size          int64  `json:"size"`
+			ContentBase64 string `json:"contentBase64"`
+		}
+		if err := json.Unmarshal(reply.Data, &payload); err != nil {
+			signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "Viewer returned invalid fetch_file payload"})
+			return
+		}
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(payload.ContentBase64))
+		if err != nil {
+			signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "Viewer returned invalid base64 file content"})
+			return
+		}
+		if len(decoded) > maxHubFetchFileBytes {
+			signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "Fetched file exceeded size limit"})
+			return
+		}
+		rawBytes = decoded
+		filename = payload.Filename
+		mimeType = payload.MimeType
+		sha256Hex = payload.SHA256
+		size = int64(len(decoded))
+		if sha256Hex == "" {
+			sum := sha256.Sum256(decoded)
+			sha256Hex = hex.EncodeToString(sum[:])
+		}
+	}
+	if filename == "" {
+		filename = "fetched-file"
+	}
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+
+	summary := fmt.Sprintf("fetch_file %s (%d bytes)", sanitizeHubFilenameForLog(filename), size)
+	m.mu.Lock()
+	if cur := m.delegations[target.ShortID]; cur != nil {
+		cur.LastAction = summary
+		cur.UpdatedAt = time.Now().UTC()
+	}
+	sessions := m.snapshotDelegationsLocked()
+	readOnly := m.config.ReadOnly
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+
+	m.broadcastEvent(hubSSEEvent{
+		Type:     "delegations",
+		Sessions: sessions,
+		ReadOnly: readOnly,
+		Enabled:  &enabled,
+	})
+
+	if strings.Contains(r.Header.Get("Accept"), "application/octet-stream") {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Linzhuo-Filename", url.PathEscape(filename))
+		w.Header().Set("X-Linzhuo-Mime-Type", mimeType)
+		w.Header().Set("X-Linzhuo-Sha256", sha256Hex)
+		w.Header().Set("X-Linzhuo-Size", strconv.FormatInt(size, 10))
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		w.WriteHeader(http.StatusOK)
+		if reply.FilePath != "" {
+			if f, err := os.Open(reply.FilePath); err == nil {
+				_, _ = io.CopyN(w, f, size)
+				_ = f.Close()
+			}
+		} else {
+			_, _ = w.Write(rawBytes)
+		}
+		return
+	}
+
+	if reply.FilePath != "" {
+		data, err := os.ReadFile(reply.FilePath)
+		if err != nil {
+			signaling.JSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "Failed to read staged fetch reply"})
+			return
+		}
+		rawBytes = data
+		size = int64(len(data))
+	}
+	signaling.JSON(w, http.StatusOK, map[string]any{
+		"ok": true,
+		"data": map[string]any{
+			"filename":      filename,
+			"size":          size,
+			"sha256":        sha256Hex,
+			"mimeType":      mimeType,
+			"contentBase64": base64.StdEncoding.EncodeToString(rawBytes),
+		},
 	})
 }
 
@@ -2814,6 +3497,7 @@ func (m *hubManager) handleLocalState(w http.ResponseWriter, r *http.Request) {
 			d.DeviceName = sess.Name
 			changed = true
 		}
+		d.ForegroundGuardSupported = sess.ForegroundGuardSupported
 	}
 	sessions := m.snapshotDelegationsLocked()
 	readOnly := m.config.ReadOnly
@@ -2832,12 +3516,100 @@ func (m *hubManager) handleLocalState(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *hubManager) handleLocalReply(w http.ResponseWriter, r *http.Request) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(90 * time.Second))
 	var reply hubReplyPayload
 	if err := readHubJSON(w, r, maxHubReplyBody, &reply); err != nil {
 		signaling.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	m.deliverReply(reply)
+	signaling.JSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (m *hubManager) handleLocalStagedFile(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if id == "" {
+		signaling.Error(w, http.StatusBadRequest, "缺少暂存文件标识")
+		return
+	}
+	m.stageMu.Lock()
+	staged := m.stagedFiles[id]
+	m.stageMu.Unlock()
+	if staged == nil || staged.path == "" {
+		signaling.Error(w, http.StatusNotFound, "暂存文件已过期或不存在")
+		return
+	}
+	f, err := os.Open(staged.path)
+	if err != nil {
+		signaling.Error(w, http.StatusNotFound, "无法读取暂存文件")
+		return
+	}
+	defer f.Close()
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(staged.size, 10))
+	w.Header().Set("X-Linzhuo-Filename", url.PathEscape(staged.filename))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.CopyN(w, f, staged.size)
+}
+
+func (m *hubManager) handleLocalReplyFile(w http.ResponseWriter, r *http.Request) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(2 * time.Minute))
+	_ = rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
+
+	reqID := strings.TrimSpace(r.Header.Get("X-Hub-Req-Id"))
+	if reqID == "" {
+		signaling.Error(w, http.StatusBadRequest, "缺少请求 ID")
+		return
+	}
+	rawName := strings.TrimSpace(r.Header.Get("X-Hub-Filename"))
+	filename, err := url.PathUnescape(rawName)
+	if err != nil || strings.TrimSpace(filename) == "" {
+		filename = "fetched-file"
+	}
+	mimeType := strings.TrimSpace(r.Header.Get("X-Hub-Mime-Type"))
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	declaredSHA := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Hub-Sha256")))
+
+	tmpFile, err := os.CreateTemp("", "linzhuo-hub-fetch-*.part")
+	if err != nil {
+		signaling.Error(w, http.StatusInternalServerError, "无法暂存远端文件")
+		return
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Chmod(0o600)
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(tmpFile, hasher), io.LimitReader(r.Body, maxHubFetchFileBytes+1))
+	closeErr := tmpFile.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(tmpPath)
+		signaling.Error(w, http.StatusBadRequest, "读取远端文件内容失败")
+		return
+	}
+	if written > maxHubFetchFileBytes {
+		_ = os.Remove(tmpPath)
+		signaling.Error(w, http.StatusRequestEntityTooLarge, "远端文件超过大小上限")
+		return
+	}
+	computedSHA := hex.EncodeToString(hasher.Sum(nil))
+	if declaredSHA != "" && declaredSHA != computedSHA {
+		_ = os.Remove(tmpPath)
+		signaling.Error(w, http.StatusBadRequest, "远端文件 SHA-256 校验不一致")
+		return
+	}
+	m.deliverReply(hubReplyPayload{
+		ReqID:    reqID,
+		OK:       true,
+		FilePath: tmpPath,
+		Filename: filename,
+		MimeType: mimeType,
+		SHA256:   computedSHA,
+		FileSize: written,
+	})
 	signaling.JSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -2888,10 +3660,18 @@ func (m *hubManager) handleLocalIntervene(w http.ResponseWriter, r *http.Request
 			reason = "机主已暂停 AI 控制"
 		}
 		deleg.Paused = true
+		deleg.PausedApp = ""
 		deleg.PausedReason = reason
 		deleg.UpdatedAt = time.Now().UTC()
 		sendRelease = true
 	case "resume":
+		if deleg.PausedApp != "" {
+			if deleg.ApprovedApps == nil {
+				deleg.ApprovedApps = make(map[string]bool)
+			}
+			deleg.ApprovedApps[strings.ToLower(deleg.PausedApp)] = true
+			deleg.PausedApp = ""
+		}
 		deleg.Paused = false
 		deleg.PausedReason = ""
 		deleg.UpdatedAt = time.Now().UTC()

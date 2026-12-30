@@ -49,7 +49,7 @@ func RunCLIContext(ctx context.Context, args []string, version string, stdin io.
 	monitorAddr := flags.String("monitor-addr", "127.0.0.1:0", "Loopback address for the local human supervision & takeover monitor (must be 127.0.0.1 or ::1)")
 	allowDevice := flags.String("allow-device", "", "Optional comma-separated allowlist of device names, 12-char IDs, or LAN addresses")
 	startPaused := flags.Bool("start-paused", false, "Start paused until the local human operator clicks Resume in the monitor")
-	readOnly := flags.Bool("read-only", false, "Read-only mode: permit only list_devices, connect_device, disconnect_device, agent_status, capture_screen, and clipboard_read (blocks mouse, keyboard, and clipboard write)")
+	readOnly := flags.Bool("read-only", false, "Read-only mode: permit only list_devices, connect_device, disconnect_device, agent_status, capture_screen, clipboard_read, and fetch_file (blocks mouse, keyboard, clipboard write, and send_file)")
 	ffmpegPath := flags.String("ffmpeg", "", "Optional path to ffmpeg executable for H.264 screen frame decoding")
 	saveHub := flags.String("save-hub", "", "Parse and securely save a linzhuo-hub:// pairing URI to local mcp-hub.json (mode 0600) and exit")
 	hubFlag := flags.String("hub", "", "Delegate remote control through a Linzhuo Host Hub (auto, default, <host:port>, or <path-to-hub.json>)")

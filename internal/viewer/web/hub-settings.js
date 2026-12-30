@@ -132,6 +132,7 @@ export function mountHubSettings() {
   const enabledInput = pane.querySelector("#aihub-enabled");
   const readOnlyInput = pane.querySelector("#aihub-readonly");
   const autoPauseInput = pane.querySelector("#aihub-autopause");
+  const sensitiveGuardInput = pane.querySelector("#aihub-sensitive-guard");
   const msgEl = pane.querySelector("#aihub-msg");
   const warningsEl = pane.querySelector("#aihub-warnings");
 
@@ -692,6 +693,7 @@ export function mountHubSettings() {
     if (enabledInput) enabledInput.checked = Boolean(snap.enabled);
     if (readOnlyInput) readOnlyInput.checked = Boolean(snap.readOnly);
     if (autoPauseInput) autoPauseInput.checked = Boolean(snap.autoPause);
+    if (sensitiveGuardInput) sensitiveGuardInput.checked = snap.sensitiveGuard !== false;
     if (portInput && document.activeElement !== portInput && snap.port) {
       portInput.value = String(snap.port);
     }
@@ -814,6 +816,13 @@ export function mountHubSettings() {
     void syncHub(
       { autoPause: autoPauseInput.checked },
       autoPauseInput.checked ? "已开启新委派默认暂停。" : "已关闭新委派默认暂停。",
+    );
+  });
+
+  sensitiveGuardInput?.addEventListener("change", () => {
+    void syncHub(
+      { sensitiveGuard: sensitiveGuardInput.checked },
+      sensitiveGuardInput.checked ? "已开启敏感应用自动暂停保护。" : "已关闭敏感应用自动暂停保护。",
     );
   });
 
