@@ -1,0 +1,776 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7fc">
+  <meta name="description" content="Linzhuo is a zero-account peer-to-peer LAN & private mesh remote desktop app for Windows, macOS, Linux (5 CPU architectures), Android, iOS / iPadOS, and HarmonyOS.">
+  <meta property="og:title" content="Linzhuo · Peer-to-Peer LAN Remote Desktop">
+  <meta property="og:description" content="Zero accounts, zero cloud relays. Direct LAN and private-mesh remote desktop across Windows, macOS, Linux, Android, iOS / iPadOS, and HarmonyOS.">
+  <meta property="og:image" content="https://lz.zj-ai.cn/assets/linzhuo-app-icon.png?v=offline1">
+  <meta property="og:url" content="https://lz.zj-ai.cn/en/">
+  <title>Linzhuo · Peer-to-Peer LAN Remote Desktop</title>
+  <link rel="canonical" href="https://lz.zj-ai.cn/en/">
+  <link rel="alternate" hreflang="en" href="https://lz.zj-ai.cn/en/">
+  <link rel="alternate" hreflang="zh-CN" href="https://lz.zj-ai.cn/">
+  <link rel="alternate" hreflang="x-default" href="https://lz.zj-ai.cn/">
+  <link rel="icon" type="image/png" href="../assets/linzhuo-app-icon.png?v=offline1">
+  <link rel="stylesheet" href="../styles.css?v=1.0.79-r1">
+  <script src="../platforms.js?v=1.0.79" defer></script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./" aria-label="Linzhuo Home">
+        <img src="../assets/linzhuo-app-icon.png?v=offline1" width="36" height="36" alt="">
+        <span class="brand-wordmark">
+          <span class="brand-cn" lang="zh-CN">邻桌</span>
+          <span class="brand-en">Linzhuo</span>
+        </span>
+      </a>
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="#download">Download</a>
+        <a class="nav-link" href="#features">Features</a>
+        <a class="nav-link" href="#guide">Guide</a>
+        <a class="nav-link" href="#updates">Updates &amp; FAQ</a>
+        <a class="nav-link" href="../" lang="zh-CN" hreflang="zh-CN">中文</a>
+        <a class="nav-github" href="https://github.com/manibookmark/linzhuo-remote">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero + Interactive Cross-Device Workbench -->
+    <section class="hero-band" aria-labelledby="hero-title">
+      <div class="wrap hero-inner">
+        <div class="hero-copy">
+          <h1 id="hero-title"><span class="phrase">Same LAN,</span> <span class="phrase">every screen right beside you.</span></h1>
+          <p class="hero-subtitle">Zero accounts, zero cloud relays. Peer-to-peer LAN &amp; private-mesh remote desktop across <span class="phrase">Windows, macOS, Linux</span> and <span class="phrase">Android, iOS, HarmonyOS.</span></p>
+          <div class="hero-cta-group">
+            <a class="btn-primary" id="hero-primary-cta" href="#download">Choose your platform <span aria-hidden="true">↓</span></a>
+            <p class="hero-release-note" id="hero-meta-release">Windows v1.0.79 · macOS / Linux v1.0.79 · Android v0.3.0 · iOS / HarmonyOS preview</p>
+            <div class="hero-quick-links" aria-label="Quick links">
+              <a href="#download">All 6 platforms</a>
+              <a href="/offline/">Offline installers</a>
+              <a href="#ios">iOS install guide</a>
+              <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/PRIVACY.md">Privacy Policy</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-shell" id="showcase" aria-label="Linzhuo cross-device interactive preview">
+          <div class="stage-switcher" role="tablist" aria-label="Switch device scenarios">
+            <button type="button" class="stage-tab" role="tab" id="scene-tab-desktop" aria-controls="scene-desktop" aria-selected="true" data-scene="desktop">Multi-Desktop</button>
+            <button type="button" class="stage-tab" role="tab" id="scene-tab-linux" aria-controls="scene-linux" aria-selected="false" data-scene="linux" tabindex="-1">Linux &amp; Wayland</button>
+            <button type="button" class="stage-tab" role="tab" id="scene-tab-android" aria-controls="scene-android" aria-selected="false" data-scene="android" tabindex="-1">Android Two-Way</button>
+            <button type="button" class="stage-tab" role="tab" id="scene-tab-mobile" aria-controls="scene-mobile" aria-selected="false" data-scene="mobile" tabindex="-1">iOS &amp; HarmonyOS</button>
+          </div>
+
+          <div class="stage-frame">
+            <!-- Scene 1: Windows / macOS Multi-Machine -->
+            <div class="stage-panel" id="scene-desktop" role="tabpanel" aria-labelledby="scene-tab-desktop">
+              <div class="mock-desktop">
+                <div class="mock-topbar">
+                  <div class="mock-brand">
+                    <img src="../assets/linzhuo-app-icon.png?v=offline1" width="18" height="18" alt="">
+                    <span>Linzhuo</span>
+                  </div>
+                  <div class="mock-tabs" aria-hidden="true">
+                    <span class="mock-tab is-active">Studio PC · Win11</span>
+                    <span class="mock-tab">Work MacBook · macOS</span>
+                    <span class="mock-tab">Dev Box · Ubuntu</span>
+                  </div>
+                  <div class="mock-win-actions" aria-hidden="true">
+                    <span>4K60 · Auto</span>
+                    <span>Left Edge Rail</span>
+                  </div>
+                </div>
+                <div class="mock-canvas">
+                  <div class="mock-hud" aria-hidden="true">
+                    <strong>Studio PC</strong>
+                    <span>DXGI + NVENC zero-copy</span>
+                    <span>Hover left edge · Auto-hides</span>
+                    <span>6 customizable shortcuts</span>
+                  </div>
+                  <div class="mock-desk-layout">
+                    <div class="mock-sidebar">
+                      <p class="mock-sidebar-title">Nearby Devices · Direct LAN</p>
+                      <div class="mock-peer is-connected">
+                        <span class="mock-peer-icon" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+                        </span>
+                        <div>
+                          <strong>Studio PC</strong>
+                          <small>Windows 11 · Wired 4K60</small>
+                        </div>
+                        <span class="peer-state state-ok">Connected</span>
+                      </div>
+                      <div class="mock-peer">
+                        <span class="mock-peer-icon" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/></svg>
+                        </span>
+                        <div>
+                          <strong>Work MacBook</strong>
+                          <small>macOS · Warm standby</small>
+                        </div>
+                        <span class="peer-state">Standby</span>
+                      </div>
+                      <div class="mock-peer">
+                        <span class="mock-peer-icon" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18h2"/></svg>
+                        </span>
+                        <div>
+                          <strong>Redmi Note 12R</strong>
+                          <small>Android 15 · Touch enabled</small>
+                        </div>
+                        <span class="peer-state">Ready</span>
+                      </div>
+                    </div>
+                    <div class="mock-viewport">
+                      <div class="mock-remote-app" aria-hidden="true">
+                        <div class="mock-remote-head">
+                          <span>Remote Desktop · WebRTC P2P</span>
+                          <span>Audio active</span>
+                        </div>
+                        <div class="mock-remote-grid">
+                          <div class="mock-block">
+                            <span class="mock-line w-60"></span>
+                            <span class="mock-line w-85"></span>
+                            <span class="mock-line w-45"></span>
+                            <span class="mock-line w-75"></span>
+                          </div>
+                          <div class="mock-block">
+                            <span class="mock-line w-70"></span>
+                            <span class="mock-line w-50"></span>
+                            <span class="mock-line w-85"></span>
+                          </div>
+                        </div>
+                        <div class="mock-toast">
+                          <span>Direct clipboard copy for files &amp; nested folders (no size cap)</span>
+                          <span>Native OS shortcuts · Fully customizable</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-statusbar">
+                  <span>LAN &amp; Private Mesh Discovery</span>
+                  <span>TLS 1.3 Fingerprint Pinning</span>
+                  <span>ScreenCaptureKit / DXGI Zero-Copy</span>
+                  <span>Local Hardware Cursor</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Scene 2: Linux & Wayland -->
+            <div class="stage-panel" id="scene-linux" role="tabpanel" aria-labelledby="scene-tab-linux" hidden>
+              <div class="mock-split">
+                <div class="mock-pane">
+                  <div class="mock-pane-head">
+                    <strong>Linux Host · Portal Consent</strong>
+                    <span>Wayland / X11</span>
+                  </div>
+                  <div class="mock-approval-card">
+                    <p class="mock-approval-title">Work MacBook wants to connect</p>
+                    <p class="mock-approval-desc">Desktop portal authorizes display &amp; input with accurate 100% / 150% / 200% HiDPI scaling on Ubuntu 26.04 GNOME Wayland.</p>
+                    <div class="mock-approval-actions" aria-hidden="true">
+                      <span class="mock-btn-allow">Allow &amp; Remember</span>
+                      <span class="mock-btn-deny">Decline</span>
+                    </div>
+                  </div>
+                  <dl class="mock-kv">
+                    <div><dt>Verified OS</dt><dd>Ubuntu 26.04.1 GNOME Wayland, Ubuntu 24.04, Kylin V10 SP1, UnionTech UOS V20</dd></div>
+                    <div><dt>Packages &amp; CPUs</dt><dd>DEB / RPM / tar.gz · amd64, arm64, loong64, mips64le, riscv64</dd></div>
+                    <div><dt>Collaboration</dt><dd>Remembered controllers, two-way plain-text clipboard, launch-on-start &amp; signed APT updates</dd></div>
+                  </dl>
+                </div>
+                <div class="mock-pane">
+                  <div class="mock-pane-head">
+                    <strong>Linux Viewer · Local Browser</strong>
+                    <span>127.0.0.1</span>
+                  </div>
+                  <div class="mock-terminal">
+                    <p class="mock-term-line"><span class="prompt">$</span> sudo bash ./linzhuo-linux-install.sh</p>
+                    <p class="mock-term-line"><span class="prompt">$</span> linzhuo</p>
+                    <p class="mock-term-out">Local service started, opening browser viewer…</p>
+                    <p class="mock-term-out">Nearby discovery ready (UDP 48732) · Port 48731</p>
+                  </div>
+                  <div class="mock-compat-notes">
+                    <p><strong>Portable option:</strong> On distributions with strict package signatures (e.g., UOS V20), extract the <code>.tar.gz</code> archive and run <code>./linzhuo</code> as a regular user.</p>
+                    <p><strong>Scope:</strong> Video, keyboard/mouse, two-way text clipboard, and optional system audio loopback.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Scene 3: Android Two-Way -->
+            <div class="stage-panel" id="scene-android" role="tabpanel" aria-labelledby="scene-tab-android" hidden>
+              <div class="mock-split">
+                <div class="mock-pane">
+                  <div class="mock-pane-head">
+                    <strong>Control Desktops from Android</strong>
+                    <span>v0.3.0 Stable</span>
+                  </div>
+                  <div class="mock-phone-row">
+                    <div class="mock-phone-frame" aria-hidden="true">
+                      <div class="mock-phone-notch"></div>
+                      <div class="mock-phone-screen">
+                        <div class="mock-phone-top">
+                          <span>Studio PC</span>
+                          <span>Disconnect</span>
+                        </div>
+                        <div class="mock-phone-desktop-view">
+                          <span class="mock-line w-70"></span>
+                          <span class="mock-line w-85"></span>
+                          <span class="mock-line w-50"></span>
+                        </div>
+                        <div class="mock-phone-toolbar">
+                          <span class="is-on">Trackpad</span>
+                          <span>Right Click</span>
+                          <span>Scroll</span>
+                          <span>Keys</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="mock-android-points">
+                      <p>Start sharing on your PC, join the same Wi-Fi, and tap the computer under <strong>Nearby Devices</strong> or paste a pairing link.</p>
+                      <ul>
+                        <li>Switch between direct touch and virtual trackpad, with right-click, scroll, pinch zoom, and orientation toggle.</li>
+                        <li>Extended shortcut keyboard and text input bar for fast desktop typing.</li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-pane">
+                  <div class="mock-pane-head">
+                    <strong>Phone-to-Phone Control</strong>
+                    <span>View-Only by Default</span>
+                  </div>
+                  <div class="mock-android-points">
+                    <p>Install v0.3.0 on both Android phones on the same Wi-Fi.</p>
+                    <ul>
+                      <li>Enable <strong>Allow remote control</strong> and Accessibility service on the host phone, then tap <strong>Start Sharing</strong>.</li>
+                      <li>Connect from Nearby Devices; the host owner verifies and approves control.</li>
+                      <li>Tap, long-press, swipe, use Back/Home/Recents, or toggle two-finger remote pinch zoom.</li>
+                    </ul>
+                    <p class="mock-verified-line">The phone owner can switch back to <strong>View Only</strong> at any moment without dropping video.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Scene 4: iOS / iPadOS & HarmonyOS -->
+            <div class="stage-panel" id="scene-mobile" role="tabpanel" aria-labelledby="scene-tab-mobile" hidden>
+              <div class="mock-split">
+                <div class="mock-pane is-highlight">
+                  <div class="mock-pane-head">
+                    <strong>iOS / iPadOS Controller · v0.1.1</strong>
+                    <span>Preview · iOS 15+</span>
+                  </div>
+                  <div class="mock-android-points">
+                    <p>Native Swift client using <code>TLS 1.3 + SHA-256</code> certificate fingerprint pinning and WebRTC P2P to control Windows, macOS, and Linux.</p>
+                    <ul>
+                      <li><strong>Two install options:</strong> Permanent TrollStore install (with LAN auto-discovery) or Sideloadly / AltStore signing for iOS 17/18+.</li>
+                      <li><strong>Full mobile ergonomics:</strong> Direct touch &amp; trackpad cursor, pinch zoom, extended keyboard, clipboard input, audio (bypasses mute switch), and redacted logs.</li>
+                      <li><strong>Private mesh ready:</strong> Tailscale <code>100.64.0.0/10</code>, IPv6 ULA, and MagicDNS hostname overrides built in.</li>
+                    </ul>
+                    <p class="mock-verified-line"><a class="mock-inline-link" href="#ios">View iOS install &amp; setup steps ↓</a></p>
+                  </div>
+                </div>
+                <div class="mock-pane">
+                  <div class="mock-pane-head">
+                    <strong>HarmonyOS · v0.1.1 Invite Test</strong>
+                    <span>Verified on Pura X</span>
+                  </div>
+                  <div class="mock-android-points">
+                    <p>Universal project targeting HarmonyOS phones, tablets, and <code>2in1</code> PCs via ArkWeb + WebRTC; AppGallery invite test is open for phones.</p>
+                    <ul>
+                      <li><strong>HarmonyOS Phone (verified):</strong> HUAWEI Pura X auto-discovered Windows over Wi-Fi, decoded 2560 × 1440 H.264, and sent touch input; reverse view-only share verified.</li>
+                      <li><strong>Tablet &amp; 2in1 PC (in verification):</strong> Tablets share the touch rail; <code>2in1</code> PCs keep desktop keyboard/mouse controls.</li>
+                    </ul>
+                    <p class="mock-verified-line"><a class="mock-inline-link" href="#harmony">View HarmonyOS invite test steps ↓</a></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Compatibility Center -->
+    <section class="download-band" id="download" aria-labelledby="download-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2 id="download-title">Downloads &amp; Installation</h2>
+            <p class="section-desc">Choose your platform below. For air-gapped networks without internet access, download the <a href="/offline/">complete offline packages</a>.</p>
+          </div>
+          <a class="inline-link" href="https://yl.zj-ai.cn/linzhuo/">Full Download Mirror <span aria-hidden="true">↗</span></a>
+        </div>
+
+        <nav class="platform-tabs" aria-label="Choose operating system">
+          <a id="tab-windows" href="#windows">Windows</a>
+          <a id="tab-macos" href="#macos">macOS</a>
+          <a id="tab-linux" href="#linux">Linux</a>
+          <a id="tab-android" href="#android">Android</a>
+          <a id="tab-ios" href="#ios">iOS / iPadOS</a>
+          <a id="tab-harmony" href="#harmony">HarmonyOS</a>
+        </nav>
+
+        <div class="platform-panels">
+          <!-- Windows -->
+          <section class="platform-panel" id="windows" aria-labelledby="tab-windows">
+            <div class="platform-summary">
+              <h3>Windows Desktop Client</h3>
+              <p class="platform-release">Windows 10 / 11 (x64 &amp; x86) v1.0.79 · Windows 7 SP1 preview available</p>
+              <p>Run the online installer to automatically detect your Windows version and CPU architecture (including Win10 32-bit and Win7 SP1 x86/x64) and install the matching release.</p>
+              <div class="platform-actions">
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-windows-online-setup.exe">Download Windows Online Installer <span aria-hidden="true">↓</span></a>
+                <div class="secondary-links">
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-windows-x64.exe">Win10 / 11 x64 Portable</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-windows-x86.exe">Win10 x86 Portable</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 Checksums</a>
+                </div>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>Two-Way Control</dt><dd>Control Windows, macOS, Linux, and authorized Android phones; share your desktop with any desktop or mobile Linzhuo client.</dd></div>
+              <div><dt>Runtime</dt><dd>Uses built-in Microsoft Edge WebView2 on Win10/11. If FFmpeg is absent on first launch, a verified ~39 MB runtime downloads automatically; afterwards it runs completely offline.</dd></div>
+              <div><dt>Service &amp; Exit</dt><dd>Installs <code>LinzhuoService</code> by default for lock-screen login, UAC prompts, and <code>Ctrl+Alt+Del</code>, with optional Parsec VDD for headless PCs and built-in LAN Network Exit.</dd></div>
+            </dl>
+          </section>
+
+          <!-- macOS -->
+          <section class="platform-panel" id="macos" aria-labelledby="tab-macos">
+            <div class="platform-summary">
+              <h3>macOS Universal Client</h3>
+              <p class="platform-release">v1.0.79 · macOS 12.0+ (Apple Silicon &amp; Intel Universal)</p>
+              <p>Zero-copy <code>ScreenCaptureKit</code> + <code>VideoToolbox</code> H.264 streaming on macOS 12.3+ with hardware-tiered quality presets and separate native/borderless fullscreen modes.</p>
+              <div class="platform-actions">
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-macos-universal.dmg">Download Universal DMG <span aria-hidden="true">↓</span></a>
+                <div class="secondary-links">
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/v1.0.79/Linzhuo-1.0.79-macos-universal.zip">ZIP Archive</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 Checksums</a>
+                </div>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>Two-Way Control</dt><dd>Full controller and host parity. System audio sharing requires macOS 13.0+; one-click BlackHole 2ch setup in Settings enables remote microphone input.</dd></div>
+              <div><dt>First Launch</dt><dd>Drag <code>Linzhuo.app</code> to Applications. If Gatekeeper prompts for an unnotarized app, choose <strong>Open Anyway</strong> in Privacy &amp; Security or run <code>xattr -cr /Applications/Linzhuo.app</code>.</dd></div>
+              <div><dt>Permissions</dt><dd>Allow Local Network access. Controller-only mode needs no extra permissions; official releases reuse one persistent project signing certificate so in-app updates preserve grants.</dd></div>
+            </dl>
+          </section>
+
+          <!-- Linux -->
+          <section class="platform-panel platform-panel-wide" id="linux" aria-labelledby="tab-linux">
+            <div class="platform-summary">
+              <h3>Linux Desktop (5 CPU Architectures)</h3>
+              <p class="platform-release">v1.0.79 · DEB / RPM / Portable tar.gz · amd64, arm64, loong64, mips64le, riscv64</p>
+              <p>Viewer runs in your local browser (WebRTC H.264); host supports both X11 and Wayland desktops exposing RemoteDesktop / ScreenCast portals.</p>
+              <div class="platform-actions">
+                <a class="btn-primary" id="linux-primary-cta" href="https://yl.zj-ai.cn/linzhuo/downloads/linzhuo-linux-install.sh">Download Ubuntu / Debian Installer Script <span aria-hidden="true">↓</span></a>
+                <div class="secondary-links">
+                  <a href="#linux-packages">Browse all 5 architectures</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-amd64.tar.gz">Portable amd64 tar.gz</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 Checksums</a>
+                </div>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>Signed APT Repo</dt><dd>On Ubuntu 24.04 / 26.04 or Debian 13 (amd64 / arm64), run <code>sudo bash ./linzhuo-linux-install.sh</code> to install and subscribe to signed automatic APT updates.</dd></div>
+              <div><dt>Package Formats</dt><dd>Use <strong>DEB</strong> for Ubuntu/Debian/Mint/Kylin, <strong>RPM</strong> for Fedora/RHEL/openEuler, or <strong>tar.gz</strong> for Arch/Alpine/UOS V20 and portable use.</dd></div>
+              <div><dt>Verified Scope</dt><dd>Verified on Ubuntu 26.04.1 GNOME Wayland (100%/150%/200% scaling), Kylin V10 SP1, and UOS V20 with Allow &amp; Remember, text clipboard, and optional system audio.</dd></div>
+            </dl>
+
+            <div class="panel-extra" id="linux-packages">
+              <div class="table-scroll">
+                <table class="data-table">
+                  <caption>All 5 CPU architectures &amp; 3 package formats (v1.0.79) · Check with <code>uname -m</code></caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Arch</th>
+                      <th scope="col">CPUs &amp; Verification</th>
+                      <th scope="col">DEB</th>
+                      <th scope="col">RPM</th>
+                      <th scope="col">Portable</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <th scope="row"><code>amd64</code></th>
+                      <td>x86_64 (Intel, AMD, Hygon, Zhaoxin) · Verified on Ubuntu / Kylin / UOS</td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-amd64.deb" aria-label="Download amd64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-amd64.rpm" aria-label="Download amd64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-amd64.tar.gz" aria-label="Download amd64 tar.gz">tar.gz</a></td>
+                    </tr>
+                    <tr>
+                      <th scope="row"><code>arm64</code></th>
+                      <td>aarch64 (64-bit ARM) · Built &amp; packaged</td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-arm64.deb" aria-label="Download arm64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-arm64.rpm" aria-label="Download arm64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-arm64.tar.gz" aria-label="Download arm64 tar.gz">tar.gz</a></td>
+                    </tr>
+                    <tr>
+                      <th scope="row"><code>loong64</code></th>
+                      <td>LoongArch64 (new-world ABI) · Built &amp; packaged</td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-loong64.deb" aria-label="Download loong64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-loong64.rpm" aria-label="Download loong64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-loong64.tar.gz" aria-label="Download loong64 tar.gz">tar.gz</a></td>
+                    </tr>
+                    <tr>
+                      <th scope="row"><code>mips64le</code></th>
+                      <td>Little-endian MIPS64 (Debian mips64el) · Built &amp; packaged</td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-mips64le.deb" aria-label="Download mips64le DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-mips64le.rpm" aria-label="Download mips64le RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-mips64le.tar.gz" aria-label="Download mips64le tar.gz">tar.gz</a></td>
+                    </tr>
+                    <tr>
+                      <th scope="row"><code>riscv64</code></th>
+                      <td>64-bit RISC-V · Built &amp; packaged</td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-riscv64.deb" aria-label="Download riscv64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-riscv64.rpm" aria-label="Download riscv64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-linux-riscv64.tar.gz" aria-label="Download riscv64 tar.gz">tar.gz</a></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- Android -->
+          <section class="platform-panel" id="android" aria-labelledby="tab-android">
+            <div class="platform-summary">
+              <h3>Android Mobile Client</h3>
+              <p class="platform-release">v0.3.0 · Android 10 (API 29)+ · Universal APK</p>
+              <p>Two-way phone-to-phone and phone-to-desktop remote control over LAN without user accounts or USB debugging.</p>
+              <div class="platform-actions">
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.3.0.apk?build=5525507758fd">Download Android APK (v0.3.0) <span aria-hidden="true">↓</span></a>
+                <div class="secondary-links">
+                  <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.3.0/Linzhuo-android-0.3.0.apk">GitHub Mirror</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.3.0.apk.sha256">APK SHA-256</a>
+                </div>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>Phone to Phone</dt><dd>Approve incoming requests to tap, long-press, swipe, navigate (Back/Home/Recents), or toggle remote two-finger pinch zoom.</dd></div>
+              <div><dt>Safe Permissions</dt><dd>Phone sharing is view-only by default. Enable Accessibility control only when desired, and revoke back to View Only at any time.</dd></div>
+              <div><dt>Phone to PC</dt><dd>Switch between direct touch and virtual trackpad, send shortcuts and text, and auto-retry up to 3 times on accidental drops.</dd></div>
+            </dl>
+          </section>
+
+          <!-- iOS / iPadOS -->
+          <section class="platform-panel platform-panel-wide" id="ios" aria-labelledby="tab-ios">
+            <div class="platform-summary">
+              <h3>iOS / iPadOS Controller</h3>
+              <p class="platform-release is-amber">Preview v0.1.1 · iOS / iPadOS 15.0+ · Not yet on App Store</p>
+              <p>Control Windows, macOS, and Linux computers from iPhone or iPad over LAN or Tailscale / WireGuard. Download prebuilt <code>.ipa</code> artifacts from GitHub Actions for TrollStore or Sideloadly / AltStore.</p>
+              <div class="platform-actions">
+                <a class="btn-primary" href="https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml">Get IPA from GitHub Actions <span aria-hidden="true">↗</span></a>
+                <div class="secondary-links">
+                  <a href="https://github.com/manibookmark/linzhuo-remote/blob/ios/v0.1.0-ipa/ios/README.md">Build &amp; Setup Docs ↗</a>
+                  <a href="https://github.com/manibookmark/linzhuo-remote/tree/ios/v0.1.0-ipa/ios">iOS Source ↗</a>
+                </div>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>Touch &amp; Audio</dt><dd>Direct touch &amp; trackpad cursor, pinch zoom &amp; scroll, extended keyboard drawer, text clipboard, and desktop audio bypassing the hardware mute switch.</dd></div>
+              <div><dt>Networking</dt><dd>Native Swift <code>Network.framework</code> with <strong>TLS 1.3 + SHA-256 fingerprint pinning</strong>, Tailscale <code>100.64.0.0/10</code>, IPv6 ULA, and MagicDNS support.</dd></div>
+              <div><dt>Scope</dt><dd>Controller-only. Standard sideloaded builds without multicast entitlement automatically guide you to paste a pairing link.</dd></div>
+            </dl>
+          </section>
+
+          <!-- HarmonyOS -->
+          <section class="platform-panel" id="harmony" aria-labelledby="tab-harmony">
+            <div class="platform-summary">
+              <h3>HarmonyOS Phone Client</h3>
+              <p class="platform-release is-amber">v0.1.1 · Huawei AppGallery Invite Test · API 26+</p>
+              <p>Updated Dec 30, 2026 to v0.1.1 with Windows unattended service local approval, Tailscale / EasyTier &amp; private IPv6 pairing (limited to 30 testers; uninstall v0.1.0 first).</p>
+              <div class="platform-actions">
+                <a class="btn-primary" href="https://appgallery.huawei.com/link/invite-test-wap?taskId=672c46d69556def2c4db4da954d51b5d&amp;invitationCode=AU3a8yBwWJz">Join AppGallery Invite Test <span aria-hidden="true">↗</span></a>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>Test Window</dt><dd>Join before Jan 7, 2027 10:54 (UTC+8); test period runs through Jan 28, 2027.</dd></div>
+              <div><dt>Capabilities</dt><dd>LAN discovery and pairing links over Tailscale/EasyTier/IPv6, trackpad cursor, pinch zoom, extended keyboard, and view-only reverse screen share.</dd></div>
+              <div><dt>Device Matrix</dt><dd>Verified on HUAWEI Pura X (2560 × 1440 H.264). Tablet and <code>2in1</code> PC targets are pending physical device verification.</dd></div>
+            </dl>
+          </section>
+        </div>
+
+        <!-- 6-Platform Capability Matrix -->
+        <div class="matrix-block" id="matrix">
+          <h3>Platform Capability Overview</h3>
+          <div class="table-scroll">
+            <table class="data-table matrix-table">
+              <thead>
+                <tr>
+                  <th scope="col">Platform</th>
+                  <th scope="col">Version</th>
+                  <th scope="col">As Controller</th>
+                  <th scope="col">As Controlled Host</th>
+                  <th scope="col">Audio, Clipboard &amp; Files</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Windows 10 / 11</th>
+                  <td><span class="status-cell status-ready">v1.0.79</span></td>
+                  <td>Native app · 4K60 multi-host switch, local hardware cursor, custom shortcuts</td>
+                  <td>DXGI zero-copy · Default <code>LinzhuoService</code> &amp; Parsec VDD</td>
+                  <td>Two-way audio, remote mic, unlimited streaming file/folder copy (Win7 SP1 preview separate)</td>
+                </tr>
+                <tr>
+                  <th scope="row">macOS 12+</th>
+                  <td><span class="status-cell status-ready">v1.0.79</span></td>
+                  <td>Native Universal app · Separate native &amp; borderless fullscreen</td>
+                  <td>ScreenCaptureKit + VideoToolbox · Hardware-tiered presets</td>
+                  <td>System audio (13+), BlackHole 2ch mic, unlimited streaming file/folder copy</td>
+                </tr>
+                <tr>
+                  <th scope="row">Linux (5 Arch)</th>
+                  <td><span class="status-cell status-ready">v1.0.79</span></td>
+                  <td>Local browser viewer (WebRTC H.264) · Custom shortcuts</td>
+                  <td>X11 &amp; Wayland portal · Allow &amp; Remember</td>
+                  <td>Two-way plain-text clipboard, optional system audio</td>
+                </tr>
+                <tr>
+                  <th scope="row">Android 10+</th>
+                  <td><span class="status-cell status-ready">v0.3.0</span></td>
+                  <td>Control Android phones or desktops, nearby discovery &amp; auto-retry</td>
+                  <td>View-only by default; owner can grant accessibility touch</td>
+                  <td>Text input &amp; desktop audio; phone sharing streams video</td>
+                </tr>
+                <tr>
+                  <th scope="row">iOS / iPadOS 15+</th>
+                  <td><a class="status-cell status-wip" href="#ios">v0.1.1 Preview</a></td>
+                  <td>TrollStore / Sideload IPA · Touch/trackpad, pinch zoom, Tailscale</td>
+                  <td>Not supported (controller only)</td>
+                  <td>Desktop audio (bypasses mute switch), text input &amp; copy clipboard</td>
+                </tr>
+                <tr>
+                  <th scope="row">HarmonyOS API 26</th>
+                  <td><a class="status-cell status-wip" href="#harmony">v0.1.1 Invite</a></td>
+                  <td>Phone touch, trackpad &amp; keyboard control (verified on Pura X)</td>
+                  <td>Owner-approved view-only phone screen sharing</td>
+                  <td>Phone sharing streams video</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Engineering Capabilities -->
+    <section class="features-band" id="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2 id="features-title">Use multiple machines like one desk</h2>
+            <p class="section-desc">Engineered for ultra-low-latency direct LAN and private-mesh workflows—zero accounts, zero third-party relays, zero telemetry.</p>
+          </div>
+        </div>
+
+        <div class="capability-list">
+          <article class="capability-item">
+            <h3>Direct Peer-to-Peer Over LAN &amp; Private Mesh</h3>
+            <p>Choose between <strong>All private networks</strong> (LAN, Tailscale, ZeroTier, EasyTier, VPN), <strong>Direct LAN only</strong>, or custom CIDRs. Dual-stack IPv4/IPv6 with 10-year persistent device identities, TLS 1.3 fingerprint pinning, and per-host Allow &amp; Remember.</p>
+          </article>
+          <article class="capability-item">
+            <h3>Up to 4K60 Zero-Copy Hardware Encode &amp; Local Cursor</h3>
+            <p>Windows DXGI + NVENC / QSV / AMF and macOS ScreenCaptureKit + VideoToolbox zero-copy H.264 pipelines, paired with zero-latency local hardware cursor rendering, 2.5K60 preset, and adaptive bitrate/framerate feedback.</p>
+          </article>
+          <article class="capability-item">
+            <h3>Left-Edge Frosted Control Rail &amp; Custom Shortcuts</h3>
+            <p>Controls dock cleanly along the left screen edge so they never collide with macOS menu bars, browser tabs, or scrollbars. Rebind all 6 shortcuts per OS while keeping <code>Esc</code> reserved for the remote desktop in borderless fullscreen.</p>
+          </article>
+          <article class="capability-item">
+            <h3>Instant Multi-Host Switch, Two-Way Audio &amp; Folder Copy</h3>
+            <p>Keep multiple desktops connected in one window with 3-minute warm standby (pausing background capture to save GPU/bandwidth). Persistent audio handoff, remote microphone forwarding, and native Ctrl/Cmd+C/V copying of files and nested folders with no size cap.</p>
+          </article>
+          <article class="capability-item">
+            <h3>Lock-Screen Login, Screen Curtain &amp; Headless VDD</h3>
+            <p><code>LinzhuoService</code> handles Windows lock screens, <code>Ctrl+Alt+Del</code>, UAC prompts, and post-RDP console sessions, plus opt-in Screen Curtain, Lock on Disconnect, WHQL-signed Parsec VDD for headless PCs, and Wake-on-LAN.</p>
+          </article>
+          <article class="capability-item">
+            <h3>LAN Network Exit, Signed Sync Updates &amp; Diagnostics</h3>
+            <p>Point Windows/macOS/Linux machines to an existing LAN proxy host in one click with automatic rollback on disconnect. Push Ed25519-signed updates across nearby LAN machines and inspect sanitized diagnostics locally.</p>
+          </article>
+        </div>
+
+        <!-- Compact Reference Switcher: Presets & Shortcuts -->
+        <div class="reference-box">
+          <div class="reference-head">
+            <h3>Quality Presets &amp; Default Shortcuts</h3>
+            <div class="segmented-mini" role="tablist" aria-label="Switch reference table">
+              <button type="button" role="tab" id="ref-tab-presets" aria-controls="ref-presets" aria-selected="true" data-ref="presets">Quality Presets (Live Switch)</button>
+              <button type="button" role="tab" id="ref-tab-shortcuts" aria-controls="ref-shortcuts" aria-selected="false" data-ref="shortcuts" tabindex="-1">Default Shortcuts (6 Editable)</button>
+            </div>
+          </div>
+          <div id="ref-presets" role="tabpanel" aria-labelledby="ref-tab-presets" class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr><th scope="col">Preset</th><th scope="col">Best For</th><th scope="col">Max Resolution</th><th scope="col">Max FPS</th><th scope="col">Max Bitrate</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">Auto (Recommended)</th><td>Adapts dynamically to display, GPU &amp; wired/Wi-Fi link</td><td>Adaptive</td><td>60 fps</td><td>Adaptive</td></tr>
+                <tr><th scope="row">Original Quality</th><td>4K monitors, code editors &amp; crisp fine detail</td><td>3840 × 2160</td><td>60 fps</td><td>14 Mbps</td></tr>
+                <tr><th scope="row">Ultra 2.5K</th><td>Retina / 2K sharpness at smooth 60 fps</td><td>2560 × 1600</td><td>60 fps</td><td>12 Mbps</td></tr>
+                <tr><th scope="row">HD Smooth</th><td>Daily productivity &amp; fast multi-host switching</td><td>1920 × 1080</td><td>60 fps</td><td>10 Mbps</td></tr>
+                <tr><th scope="row">Balanced</th><td>Sharp desktop with lower LAN bandwidth usage</td><td>1920 × 1080</td><td>30 fps</td><td>5 Mbps</td></tr>
+                <tr><th scope="row">Saver</th><td>Weak Wi-Fi or older hardware</td><td>1280 × 720</td><td>30 fps</td><td>2.5 Mbps</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="ref-shortcuts" role="tabpanel" aria-labelledby="ref-tab-shortcuts" hidden>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Action</th>
+                    <th scope="col">Windows Default</th>
+                    <th scope="col">macOS Default</th>
+                    <th scope="col">Linux Default</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">Toggle borderless fullscreen</th><td><kbd>F11</kbd></td><td><kbd>Ctrl+Cmd+F</kbd></td><td><kbd>F11</kbd> / <kbd>Ctrl+Alt+F</kbd></td></tr>
+                  <tr><th scope="row">Release keyboard &amp; mouse focus</th><td><kbd>F8</kbd></td><td><kbd>Ctrl+Cmd+Esc</kbd></td><td><kbd>F8</kbd> / <kbd>Ctrl+Alt+G</kbd></td></tr>
+                  <tr><th scope="row">Toggle remote microphone</th><td><kbd>Ctrl+Alt+M</kbd></td><td><kbd>Ctrl+Option+M</kbd></td><td><kbd>Ctrl+Alt+M</kbd></td></tr>
+                  <tr><th scope="row">Send Ctrl+Alt+Del (Windows)</th><td><kbd>Ctrl+Alt+End</kbd></td><td><kbd>Ctrl+Option+Delete</kbd></td><td><kbd>Ctrl+Alt+End</kbd></td></tr>
+                  <tr><th scope="row">Switch to previous host</th><td><kbd>Ctrl+Alt+←</kbd></td><td><kbd>Ctrl+Cmd+←</kbd></td><td><kbd>Ctrl+Alt+[</kbd></td></tr>
+                  <tr><th scope="row">Switch to next host</th><td><kbd>Ctrl+Alt+→</kbd></td><td><kbd>Ctrl+Cmd+→</kbd></td><td><kbd>Ctrl+Alt+]</kbd></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="ref-note"><strong>Rebind any of the 6 shortcuts under Settings → Input &amp; Shortcuts</strong> (with conflict detection; <code>Esc</code> always goes to the remote desktop in fullscreen).</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3-Step Getting Started Guide -->
+    <section class="guide-band" id="guide" aria-labelledby="guide-title">
+      <div class="wrap guide-layout">
+        <div class="guide-intro">
+          <h2 id="guide-title">Connect in three steps</h2>
+          <p>Put both devices on the same LAN or private mesh (wired and Wi-Fi work seamlessly together)—no sign-up needed.</p>
+        </div>
+        <ol class="guide-steps">
+          <li>
+            <h3>Enable sharing on the host</h3>
+            <p>Click <strong>Start Sharing</strong> on the host desktop (or Android/HarmonyOS phone) and grant Screen Recording &amp; input permissions when prompted on macOS, Wayland, or mobile.</p>
+          </li>
+          <li>
+            <h3>Select the device on the controller</h3>
+            <p>Pick it from <strong>Nearby Devices</strong>, or paste the host's <code>lanremote://</code> pairing link across subnets, guest Wi-Fi, sideloaded iOS, or Tailscale.</p>
+          </li>
+          <li>
+            <h3>Control at full speed</h3>
+            <p>Move the pointer to the left screen edge on desktop (or use the bottom rail on mobile) to switch quality, audio, mic, screen curtain, or files. Stop sharing anytime to revoke temporary links immediately.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Updates & FAQ -->
+    <section class="help-band" id="updates" aria-labelledby="updates-title">
+      <div class="wrap help-layout">
+        <aside class="help-aside" aria-label="Recent updates">
+          <div class="help-aside-head">
+            <h2 id="updates-title">Recent Updates</h2>
+            <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/releases">All Releases ↗</a>
+          </div>
+          <div class="update-summary">
+            <ul class="release-highlights" aria-label="Recent desktop releases">
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.79</span><strong>Linzhuo Desktop</strong></div><p>Edit and save host access permissions during active sessions, hardened Windows unattended service policy storage, improved diagnostics, and cross-platform clipboard sync fixes for freshly booted Windows hosts.</p></li>
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.78</span><strong>Windows Clipboard Fix</strong></div><p>Fixed clipboard read errors after a fresh Windows boot prior to any local copy, and prevented transient local clipboard locks from blocking remote Ctrl+V.</p></li>
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.77</span><strong>UI Redesign &amp; Privacy Controls</strong></div><p>Minimalist light/dark/system UI, persistent local device groups, opt-in Screen Curtain (preview), Lock on Disconnect, Tailscale discovery improvements, and macOS/Linux LAN Network Exit.</p></li>
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.76</span><strong>Windows LAN Network Exit</strong></div><p>Share an existing LAN proxy host across Windows desktops with user env &amp; WinHTTP sync, auto-reconnect, and automatic restoration on disconnect.</p></li>
+            </ul>
+          </div>
+        </aside>
+
+        <div class="faq-pane" id="faq">
+          <div class="faq-head">
+            <h2>FAQ</h2>
+          </div>
+          <div class="faq-list">
+            <details>
+              <summary>Why are there no cloud relays? Can I connect over the internet?</summary>
+              <p>Linzhuo keeps all screen frames, audio, clipboard data, and files strictly between your own machines with zero accounts and zero central servers. For remote access over the internet, pair Linzhuo with your own private mesh such as Tailscale, ZeroTier, EasyTier, or WireGuard—nearby discovery and <code>lanremote://</code> pairing links work directly over private mesh interfaces.</p>
+            </details>
+            <details>
+              <summary>Can Linzhuo control locked or headless Windows PCs?</summary>
+              <p>Yes. The Windows 10/11 installer enables <code>LinzhuoService</code> by default for lock-screen login, <code>Ctrl+Alt+Del</code>, UAC prompts, and post-RDP console sessions. Headless 64-bit Windows 10 (1903+) / 11 PCs can optionally install WHQL-signed Parsec VDD virtual displays, and sleeping PCs can be woken via Wake-on-LAN.</p>
+            </details>
+            <details>
+              <summary>What if two devices cannot discover each other?</summary>
+              <p>Confirm sharing is enabled on the host and check <strong>Settings → Host → Allowed Networks</strong> (defaults to all private networks). Local discovery uses UDP <code>48732</code>; if guest Wi-Fi isolation, cross-subnet routing, or a firewall blocks broadcast, paste the host's <code>lanremote://</code> pairing link and ensure TCP/UDP port <code>48731</code> is reachable.</p>
+            </details>
+            <details>
+              <summary>How do I switch the app interface to English?</summary>
+              <p>Linzhuo automatically follows your system language (English on non-Chinese systems) and also lets you switch freely between <strong>System</strong>, <strong>简体中文</strong>, and <strong>English</strong> inside <strong>Settings → General → Language</strong> without dropping active sessions.</p>
+            </details>
+            <details>
+              <summary>How do I install on air-gapped networks without internet?</summary>
+              <p>Download the <a href="/offline/">complete offline installer package</a> (which includes the verified FFmpeg runtime) on a connected computer and transfer it to your isolated LAN.</p>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="./" aria-label="Linzhuo Home">
+          <img src="../assets/linzhuo-app-icon.png?v=offline1" width="32" height="32" alt="" loading="lazy">
+          <span class="brand-wordmark">
+            <span class="brand-cn" lang="zh-CN">邻桌</span>
+            <span class="brand-en">Linzhuo</span>
+          </span>
+        </a>
+        <p>MIT License · Zero-account peer-to-peer LAN &amp; private-mesh remote desktop</p>
+      </div>
+      <nav class="footer-nav" aria-label="Project links">
+        <a href="https://github.com/manibookmark/linzhuo-remote">GitHub Source</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/releases">Releases</a>
+        <a href="https://yl.zj-ai.cn/linzhuo/">Mirror</a>
+        <a href="/offline/">Offline Bundles</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/PRIVACY.md">Privacy Policy</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/LICENSE">License</a>
+        <a href="../" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+      </nav>
+    </div>
+  </footer>
+
+  <!-- M3 Compact (< 600px) Equivalent Bottom Navigation Bar -->
+  <nav class="bottom-nav" aria-label="Mobile navigation">
+    <a href="#top" data-nav-target="top" aria-current="location">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/></svg>
+      <span>Home</span>
+    </a>
+    <a href="#download" data-nav-target="download">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+      <span>Download</span>
+    </a>
+    <a href="#features" data-nav-target="features">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+      <span>Features</span>
+    </a>
+    <a href="#guide" data-nav-target="guide">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      <span>Guide</span>
+    </a>
+    <a href="#faq" data-nav-target="faq">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.9.8c0 1.7-2.4 2-2.4 3.4"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg>
+      <span>FAQ</span>
+    </a>
+  </nav>
+</body>
+</html>

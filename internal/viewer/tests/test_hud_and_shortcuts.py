@@ -93,7 +93,7 @@ class HudAndPlatformShortcutsTest(unittest.TestCase):
         cls.addClassCleanup(cls.browser.close)
 
     def open_page(self, platform_name):
-        page = self.browser.new_page(viewport={"width": 1100, "height": 720})
+        page = self.browser.new_page(locale="zh-CN", viewport={"width": 1100, "height": 720})
         self.addCleanup(page.close)
         page.add_init_script(f"window.__linzhuoPlatform = {platform_name!r};")
         page.route("**/*", lambda route: serve_viewer(route, TEST_HOOK))

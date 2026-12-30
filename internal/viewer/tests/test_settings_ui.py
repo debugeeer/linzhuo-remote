@@ -74,7 +74,7 @@ class SettingsAndOverlayUITest(unittest.TestCase):
         with sync_playwright() as driver:
             browser = driver.chromium.launch(channel=os.getenv("LINZHUO_TEST_BROWSER"))
             try:
-                page = browser.new_page(viewport={"width": 960, "height": 720})
+                page = browser.new_page(locale="zh-CN", viewport={"width": 960, "height": 720})
                 page.add_init_script(
                     'window.linzhuoUpdate = async () => ({ state: "available", currentVersion: "1.0.0", version: "1.0.1" });'
                 )
@@ -208,7 +208,7 @@ class SettingsAndOverlayUITest(unittest.TestCase):
         with sync_playwright() as driver:
             browser = driver.chromium.launch(channel=os.getenv("LINZHUO_TEST_BROWSER"))
             try:
-                page = browser.new_page(viewport={"width": 960, "height": 720})
+                page = browser.new_page(locale="zh-CN", viewport={"width": 960, "height": 720})
                 page.route("**/*", respond)
                 page.goto(ORIGIN + "/#desktop=test-desktop-key")
 
@@ -232,5 +232,65 @@ class SettingsAndOverlayUITest(unittest.TestCase):
                 expect(pane.locator("[data-message]")).to_contain_text("已保存权限设置")
                 expect(pane.locator('input[name="denyFiles"]')).to_be_checked()
                 self.assertEqual(attempts, 2)
+            finally:
+                browser.close()
+
+    def test_english_auto_and_live_language_switching(self):
+        status = {
+            "available": True,
+            "name": "Studio-PC",
+            "defaultName": "Studio-PC",
+            "state": "waiting",
+            "platform": "windows",
+            "rememberedControllers": 2,
+            "devices": [
+                {"id": "vpn-1", "name": "Home-NAS", "address": "100.88.1.9:48731", "link": "vpn"},
+            ],
+            "request": {
+                "id": "req-vpn",
+                "name": "Home-NAS",
+                "address": "100.88.1.9",
+                "link": "vpn",
+                "canRemember": True,
+            },
+        }
+
+        def respond(route):
+            path = urlsplit(route.request.url).path
+            if path.startswith("/api/host/"):
+                route.fulfill(json=status)
+                return
+            if path == "/api/logs/client":
+                route.fulfill(status=204)
+                return
+            asset = WEB / (path.lstrip("/") or "index.html")
+            if asset.parent == WEB and asset.is_file():
+                mime = {".js": "text/javascript", ".css": "text/css", ".html": "text/html"}
+                route.fulfill(path=asset, content_type=mime.get(asset.suffix))
+            else:
+                route.fulfill(status=404)
+
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel=os.getenv("LINZHUO_TEST_BROWSER"))
+            try:
+                page = browser.new_page(locale="en-US", viewport={"width": 960, "height": 720})
+                page.route("**/*", respond)
+                page.goto(ORIGIN + "/#desktop=test-desktop-key")
+
+                # Auto-detects English on en-US browser locale.
+                expect(page.locator("#nearby-heading")).to_have_text("Nearby Devices")
+                expect(page.locator(".device-link-tag")).to_have_text("Mesh")
+                expect(page.locator("#requester-address")).to_have_text("100.88.1.9 · Private Mesh (Approval Required)")
+                expect(page.locator("#allow-request")).to_have_text("Allow & Remember")
+
+                # Switch live to Simplified Chinese and back to English inside Settings -> General.
+                page.locator("#open-settings").click()
+                expect(page.locator("#settings-title")).to_have_text("Settings")
+                page.locator('[data-lang-value="zh-CN"]').click()
+                expect(page.locator("#settings-title")).to_have_text("设置")
+                expect(page.locator("#nearby-heading")).to_have_text("附近设备")
+                page.locator('[data-lang-value="en"]').click()
+                expect(page.locator("#settings-title")).to_have_text("Settings")
+                expect(page.locator("#nearby-heading")).to_have_text("Nearby Devices")
             finally:
                 browser.close()

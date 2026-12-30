@@ -45,7 +45,7 @@ class LinuxLogsTest(unittest.TestCase):
         with sync_playwright() as driver:
             browser = driver.chromium.launch(channel=os.getenv("LINZHUO_TEST_BROWSER"))
             try:
-                page = browser.new_page(accept_downloads=True, viewport={"width": 390, "height": 844})
+                page = browser.new_page(locale="zh-CN", accept_downloads=True, viewport={"width": 390, "height": 844})
                 page.route("**/*", respond)
                 launch_url = ORIGIN + "/#share=test-share-key"
                 page.goto(launch_url)

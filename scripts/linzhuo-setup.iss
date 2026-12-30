@@ -39,16 +39,44 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 DisableWelcomePage=no
+ShowLanguageDialog=no
+LanguageDetectionMethod=uilanguage
 
 [Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "zhcn"; MessagesFile: "{#ChineseMessages}"
 
 [CustomMessages]
+english.LaunchLinzhuo=Launch Linzhuo
+english.AutoStartLinzhuo=Start Linzhuo automatically at sign-in (minimized to system tray)
+english.InstallService=Enable unattended system service (supports UAC prompts, admin dialogs, and lock screen; recommended)
+english.RefreshService=Upgrade existing unattended service while keeping owner pairing (requires administrator approval)
+english.InstallVDD=Headless display support (downloads, verifies, and installs Parsec Virtual Display Driver; auto-recovery confirmed separately)
+english.HeadlessRecoveryShortcut=Linzhuo Headless Auto-Recovery Settings
+english.HashMismatchMsg=The installed desktop binary does not match this installer. Skipping system service configuration.
+english.ServiceInstallStatus=Enabling system remote control service (supports UAC prompts and lock screen)...
+english.ServiceInstallFailMsg=Linzhuo is installed, but administrator service setup was not completed. Standard remote control still works; you can enable the service anytime under Settings -> Host.
+english.ServiceRefreshStatus=Upgrading unattended system service...
+english.ServiceRefreshFailMsg=Linzhuo is installed, but the unattended service could not be upgraded. Check service status in Linzhuo Host settings.
+english.VddKeepFailMsg=Virtual display setup did not complete; the existing unattended service was left unchanged.
+english.ServiceVddStatus=Configuring unattended service and headless display support (existing virtual display driver will be kept)...
+english.NvidiaDriverWarnMsg=Virtual display driver detected. NVIDIA driver 616.56 may prevent virtual display activation after reboot and lower framerate; NVIDIA fixed this in 616.86. No driver reinstall is needed.
+english.VddUnavailableMsg=The unattended service was preserved, but the virtual display driver is not yet ready. Check network and service status under Settings -> Host.
 zhcn.LaunchLinzhuo=打开邻桌 Linzhuo
 zhcn.AutoStartLinzhuo=开机自动启动邻桌（后台驻留系统托盘）
 zhcn.InstallService=启用系统级远控服务（支持控制管理员弹窗、安装向导、UAC 与锁屏，推荐）
 zhcn.RefreshService=同步升级已启用的无人值守服务，保留原机主和配对（需要管理员授权）
 zhcn.InstallVDD=无屏支持（联网下载、校验并安装 Parsec 虚拟显示驱动，无需 Parsec 应用。自动恢复另行确认）
+zhcn.HeadlessRecoveryShortcut=邻桌无屏自动恢复设置
+zhcn.HashMismatchMsg=桌面程序与本次安装包不一致，已跳过系统服务配置。
+zhcn.ServiceInstallStatus=正在启用系统级远控服务（支持控制管理员弹窗与锁屏）…
+zhcn.ServiceInstallFailMsg=桌面端已安装，但未完成管理员服务授权。当前仍可使用普通远控，如需控制管理员弹窗或锁屏，可随时在「设置 → 被控」开启服务。
+zhcn.ServiceRefreshStatus=正在同步升级无人值守服务…
+zhcn.ServiceRefreshFailMsg=桌面端已安装，无人值守服务未能同步升级。请在邻桌的无人值守设置中查看服务状态。
+zhcn.VddKeepFailMsg=未完成虚拟屏配置，已有无人值守服务保持不变。
+zhcn.ServiceVddStatus=正在配置无人值守与无屏支持，已有虚拟显示驱动将保留…
+zhcn.NvidiaDriverWarnMsg=已检测到虚拟显示驱动。当前 NVIDIA 616.56 可能导致重启后虚拟屏无法启用、远控帧率降低。NVIDIA 在 616.86 中修复了这个问题。无需重装虚拟屏驱动。
+zhcn.VddUnavailableMsg=无人值守服务已保留，但虚拟显示驱动尚不可用。请检查网络和服务运行状态，在「设置 → 被控」查看虚拟屏状态或重试安装。
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
@@ -64,14 +92,14 @@ Name: "refreshservice\vdd"; Description: "{cm:InstallVDD}"; Check: IsX64OS and H
 
 [Files]
 Source: "{#PackageDir}\Linzhuo.exe"; DestDir: "{app}"; Flags: replacesameversion
-Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "MITNC-1.1.txt"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "MIT.txt"; Flags: ignoreversion
 Source: "..\assets\brand\OFL-Yongle.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\Linzhuo.exe"; WorkingDir: "{app}"
 #if AppArch == "x64"
-Name: "{group}\邻桌无屏自动恢复设置"; Filename: "{app}\Linzhuo.exe"; Parameters: "--headless-recovery-settings"; WorkingDir: "{app}"; Check: IsX64OS
+Name: "{group}\{cm:HeadlessRecoveryShortcut}"; Filename: "{app}\Linzhuo.exe"; Parameters: "--headless-recovery-settings"; WorkingDir: "{app}"; Check: IsX64OS
 #endif
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Linzhuo.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
@@ -159,46 +187,46 @@ begin
   if CompareText(GetSHA256OfFile(App), '{#AppHash}') <> 0 then
   begin
     if not WizardSilent then
-      MsgBox('桌面程序与本次安装包不一致，已跳过系统服务配置。', mbInformation, MB_OK);
+      MsgBox(CustomMessage('HashMismatchMsg'), mbInformation, MB_OK);
     Exit;
   end;
 
   if WantNewService then
   begin
     Action := '--install-default-service';
-    Failure := '桌面端已安装，但未完成管理员服务授权。当前仍可使用普通远控，如需控制管理员弹窗或锁屏，可随时在「设置 → 被控」开启服务。';
+    Failure := CustomMessage('ServiceInstallFailMsg');
     if not WizardSilent then
-      WizardForm.StatusLabel.Caption := '正在启用系统级远控服务（支持控制管理员弹窗与锁屏）…';
+      WizardForm.StatusLabel.Caption := CustomMessage('ServiceInstallStatus');
   end else begin
     Service := ExpandConstant('{commonpf}\LinzhuoService\Linzhuo.exe');
     if not GetVersionNumbers(App, NewMS, NewLS) then Exit;
     Action := '--refresh-installed-service';
-    Failure := '桌面端已安装，无人值守服务未能同步升级。请在邻桌的无人值守设置中查看服务状态。';
+    Failure := CustomMessage('ServiceRefreshFailMsg');
     if GetVersionNumbers(Service, OldMS, OldLS) and
        ((OldMS > NewMS) or ((OldMS = NewMS) and (OldLS >= NewLS))) then
     begin
       if not WantVDD then Exit;
       Action := '--keep-installed-service';
-      Failure := '未完成虚拟屏配置，已有无人值守服务保持不变。';
+      Failure := CustomMessage('VddKeepFailMsg');
     end;
     if not WizardSilent then
-      WizardForm.StatusLabel.Caption := '正在同步升级无人值守服务…';
+      WizardForm.StatusLabel.Caption := CustomMessage('ServiceRefreshStatus');
   end;
   if WantVDD then
   begin
     Action := '--with-vdd ' + Action;
-    WizardForm.StatusLabel.Caption := '正在配置无人值守与无屏支持，已有虚拟显示驱动将保留…';
+    WizardForm.StatusLabel.Caption := CustomMessage('ServiceVddStatus');
   end;
   if ShellExec('runas', App, Action, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then
   begin
     if Code = 0 then Exit;
     if WantVDD and (Code = 3) then
     begin
-      MsgBox('已检测到虚拟显示驱动。当前 NVIDIA 616.56 可能导致重启后虚拟屏无法启用、远控帧率降低。NVIDIA 在 616.86 中修复了这个问题。无需重装虚拟屏驱动。', mbInformation, MB_OK);
+      MsgBox(CustomMessage('NvidiaDriverWarnMsg'), mbInformation, MB_OK);
       Exit;
     end;
     if WantVDD and (Code = 2) then
-      Failure := '无人值守服务已保留，但虚拟显示驱动尚不可用。请检查网络和服务运行状态，在「设置 → 被控」查看虚拟屏状态或重试安装。';
+      Failure := CustomMessage('VddUnavailableMsg');
   end;
   if not WizardSilent then MsgBox(Failure, mbInformation, MB_OK);
 end;

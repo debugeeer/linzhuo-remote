@@ -7,7 +7,7 @@ priority: optional
 maintainer: Linzhuo contributors
 description: Linzhuo local network remote desktop
 homepage: https://github.com/manibookmark/linzhuo-remote
-license: LicenseRef-MITNC-1.1
+license: MIT
 overrides:
   deb:
     recommends:

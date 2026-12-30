@@ -19,7 +19,7 @@ class LinuxApprovalTest(unittest.TestCase):
             try:
                 for action in ("allow", "reject", "withdraw", "expired", "remember", "once"):
                     with self.subTest(action=action):
-                        page = browser.new_page()
+                        page = browser.new_page(locale="zh-CN")
                         try:
                             self.check_request(page, action)
                         finally:

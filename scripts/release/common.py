@@ -15,7 +15,7 @@ CHANNELS = {
     "windows-386-service": "windows-x86.exe",
     "darwin-universal": "macos-universal.zip",
 }
-SITE = ("index.html", "platforms.js", "styles.css", "assets/OFL-Yongle.txt",
+SITE = ("index.html", "en/index.html", "platforms.js", "styles.css", "assets/OFL-Yongle.txt",
         "assets/linzhuo-app-icon.png", "offline/index.html", "offline/offline.css",
         "offline/sources.html", "mirror/index.html")
 INDEX = "desktop-release.json"

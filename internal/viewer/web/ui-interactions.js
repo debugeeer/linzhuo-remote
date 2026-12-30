@@ -1,4 +1,6 @@
 // Shared by the desktop viewer, browser and embedded mobile viewers.
+import { initializeI18n } from "./i18n.js";
+
 export function initializeInteractions() {
   const maskLinks = [];
   for (const id of ["invite", "host-invite"]) {
@@ -182,6 +184,9 @@ export function initializeInteractions() {
       btn.addEventListener("click", () => applyTheme(btn.dataset.themeValue, true));
     }
   }
+
+  // Language switcher (system / zh-CN / en)
+  initializeI18n();
 }
 
 // Small viewers do not have the full library. Filter mounted cards without

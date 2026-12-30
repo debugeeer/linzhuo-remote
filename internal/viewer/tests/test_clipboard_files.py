@@ -202,7 +202,7 @@ class ClipboardFileProgressTest(unittest.TestCase):
         cls.addClassCleanup(cls.browser.close)
 
     def setUp(self):
-        self.page = self.browser.new_page()
+        self.page = self.browser.new_page(locale="zh-CN")
         self.addCleanup(self.page.close)
         self.page.add_init_script(f"window.__linzhuoPlatform = {self.PLATFORM!r};")
         self.page.route("**/*", lambda route: serve_viewer(route, CLIPBOARD_TEST_SETUP))

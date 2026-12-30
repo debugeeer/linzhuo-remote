@@ -12,6 +12,7 @@ const MACOS_VERSION = "1.0.79";
 const ANDROID_VERSION = "0.3.0";
 const IOS_VERSION = "0.1.1";
 const ANDROID_APK_URL = DOWNLOAD_BASE + "Linzhuo-android-0.3.0.apk?build=5525507758fd";
+const IS_EN = (document.documentElement.lang || "").toLowerCase().startsWith("en");
 
 function syncHeaderScroll() {
   if (!header) return;
@@ -74,52 +75,100 @@ function detectEnvironment() {
 
 function configureDownloadsForEnv(env) {
   if (!heroCta) return;
-  let linux = {
-    label: "选择 Linux 安装方式",
-    href: "#linux",
-    meta: "Ubuntu 24.04 / 26.04、Debian 13 可联网安装 · 其他发行版按架构选包"
-  };
+  let linux = IS_EN
+    ? {
+        label: "Choose Linux Package",
+        href: "#linux",
+        meta: "Signed APT script for Ubuntu 24.04 / 26.04 & Debian 13 · 5 CPU architectures"
+      }
+    : {
+        label: "选择 Linux 安装方式",
+        href: "#linux",
+        meta: "Ubuntu 24.04 / 26.04、Debian 13 可联网安装 · 其他发行版按架构选包"
+      };
   if (env.linuxOnline && ["amd64", "arm64"].includes(env.linuxArch)) {
-    linux = {
-      label: "下载 Linux 联网安装脚本",
-      href: DOWNLOAD_BASE + "linzhuo-linux-install.sh",
-      meta: `Ubuntu 24.04 / 26.04、Debian 13 · ${env.linuxArch} · 签名 APT 自动更新`
-    };
+    linux = IS_EN
+      ? {
+          label: "Download Linux Installer Script",
+          href: DOWNLOAD_BASE + "linzhuo-linux-install.sh",
+          meta: `Ubuntu 24.04 / 26.04, Debian 13 · ${env.linuxArch} · Signed APT auto-updates`
+        }
+      : {
+          label: "下载 Linux 联网安装脚本",
+          href: DOWNLOAD_BASE + "linzhuo-linux-install.sh",
+          meta: `Ubuntu 24.04 / 26.04、Debian 13 · ${env.linuxArch} · 签名 APT 自动更新`
+        };
   } else if (env.linuxPkg && env.linuxArch) {
-    linux = {
-      label: `下载 Linux 版（${env.linuxArch} ${env.linuxPkg.label}）`,
-      href: `${DOWNLOAD_BASE}Linzhuo-${DESKTOP_VERSION}-linux-${env.linuxArch}.${env.linuxPkg.ext}`,
-      meta: `已识别 Linux（${env.linuxArch}）· 桌面版 v${DESKTOP_VERSION}`
-    };
+    const pkgLabel = IS_EN && env.linuxPkg.ext === "tar.gz" ? "Portable tar.gz" : env.linuxPkg.label;
+    linux = IS_EN
+      ? {
+          label: `Download Linux (${env.linuxArch} ${pkgLabel})`,
+          href: `${DOWNLOAD_BASE}Linzhuo-${DESKTOP_VERSION}-linux-${env.linuxArch}.${env.linuxPkg.ext}`,
+          meta: `Detected Linux (${env.linuxArch}) · Desktop v${DESKTOP_VERSION}`
+        }
+      : {
+          label: `下载 Linux 版（${env.linuxArch} ${env.linuxPkg.label}）`,
+          href: `${DOWNLOAD_BASE}Linzhuo-${DESKTOP_VERSION}-linux-${env.linuxArch}.${env.linuxPkg.ext}`,
+          meta: `已识别 Linux（${env.linuxArch}）· 桌面版 v${DESKTOP_VERSION}`
+        };
   }
-  const presets = {
-    windows: {
-      label: "下载 Windows 联网安装器",
-      href: `${DOWNLOAD_BASE}Linzhuo-${WINDOWS_VERSION}-windows-online-setup.exe`,
-      meta: `Windows 10 / 11（x64 / x86）正式版 v${WINDOWS_VERSION} · Windows 7 SP1 兼容预览版`
-    },
-    macos: {
-      label: "下载 macOS 通用版",
-      href: `${DOWNLOAD_BASE}Linzhuo-${MACOS_VERSION}-macos-universal.dmg`,
-      meta: `已识别 macOS · Apple 芯片与 Intel 通用（v${MACOS_VERSION}）· MITNC-1.1 协议`
-    },
-    linux,
-    android: {
-      label: "下载 Android APK",
-      href: ANDROID_APK_URL,
-      meta: `已识别 Android · 通用 APK（v${ANDROID_VERSION}）· 免账号免 USB 调试`
-    },
-    ios: {
-      label: "查看 iOS / iPadOS 安装方法",
-      href: "#ios",
-      meta: `已识别 iOS / iPadOS · 主控端预览测试 v${IOS_VERSION}（巨魔永久安装 / 自签安装）`
-    },
-    harmony: {
-      label: "查看鸿蒙手机版试用方式",
-      href: "#harmony",
-      meta: "已识别 HarmonyOS · 手机版 v0.1.1 华为应用市场邀请测试"
-    }
-  };
+  const presets = IS_EN
+    ? {
+        windows: {
+          label: "Download Windows Online Installer",
+          href: `${DOWNLOAD_BASE}Linzhuo-${WINDOWS_VERSION}-windows-online-setup.exe`,
+          meta: `Windows 10 / 11 (x64 / x86) v${WINDOWS_VERSION} · Windows 7 SP1 preview`
+        },
+        macos: {
+          label: "Download macOS Universal",
+          href: `${DOWNLOAD_BASE}Linzhuo-${MACOS_VERSION}-macos-universal.dmg`,
+          meta: `Detected macOS · Apple Silicon & Intel Universal (v${MACOS_VERSION})`
+        },
+        linux,
+        android: {
+          label: "Download Android APK",
+          href: ANDROID_APK_URL,
+          meta: `Detected Android · Universal APK (v${ANDROID_VERSION}) · No account or USB debugging`
+        },
+        ios: {
+          label: "View iOS / iPadOS Install Guide",
+          href: "#ios",
+          meta: `Detected iOS / iPadOS · Preview v${IOS_VERSION} (TrollStore / Sideload)`
+        },
+        harmony: {
+          label: "View HarmonyOS Invite Test",
+          href: "#harmony",
+          meta: "Detected HarmonyOS · Phone v0.1.1 AppGallery Invite Test"
+        }
+      }
+    : {
+        windows: {
+          label: "下载 Windows 联网安装器",
+          href: `${DOWNLOAD_BASE}Linzhuo-${WINDOWS_VERSION}-windows-online-setup.exe`,
+          meta: `Windows 10 / 11（x64 / x86）正式版 v${WINDOWS_VERSION} · Windows 7 SP1 兼容预览版`
+        },
+        macos: {
+          label: "下载 macOS 通用版",
+          href: `${DOWNLOAD_BASE}Linzhuo-${MACOS_VERSION}-macos-universal.dmg`,
+          meta: `已识别 macOS · Apple 芯片与 Intel 通用（v${MACOS_VERSION}）· MIT 开源协议`
+        },
+        linux,
+        android: {
+          label: "下载 Android APK",
+          href: ANDROID_APK_URL,
+          meta: `已识别 Android · 通用 APK（v${ANDROID_VERSION}）· 免账号免 USB 调试`
+        },
+        ios: {
+          label: "查看 iOS / iPadOS 安装方法",
+          href: "#ios",
+          meta: `已识别 iOS / iPadOS · 主控端预览测试 v${IOS_VERSION}（巨魔永久安装 / 自签安装）`
+        },
+        harmony: {
+          label: "查看鸿蒙手机版试用方式",
+          href: "#harmony",
+          meta: "已识别 HarmonyOS · 手机版 v0.1.1 华为应用市场邀请测试"
+        }
+      };
   const chosen = presets[env.os] || presets.windows;
   heroCta.href = chosen.href;
   heroCta.innerHTML = `${chosen.label} <span aria-hidden="true">↓</span>`;

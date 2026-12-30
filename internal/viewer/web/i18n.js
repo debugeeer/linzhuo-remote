@@ -1,0 +1,690 @@
+export const LANG_STORAGE_KEY = "linzhuo.lang.v1";
+
+const DEFAULT_TITLE_ZH = "邻桌 Linzhuo · 局域网远控";
+const DEFAULT_TITLE_EN = "Linzhuo · LAN Remote Desktop";
+
+export const ZH_TO_EN = Object.freeze({
+  // Title & topbar
+  "邻桌 Linzhuo · 局域网远控": "Linzhuo · LAN Remote Desktop",
+  "已连接的电脑": "Connected computers",
+  "远控声音": "Remote audio",
+  "远端声音": "Remote Audio",
+  "声音": "Audio",
+  "本机麦克风": "Local Mic",
+  "麦克风": "Mic",
+  "发现新版本": "Update available",
+  "有新版本": "Update available",
+  "新版本": "New version",
+  "发送文件给主控": "Send files to controller",
+  "选择发送给主控的文件": "Choose files to send to controller",
+  "本机日志": "Local Logs",
+  "设置与更新": "Settings & Updates",
+  "窗口控制": "Window controls",
+  "最小化": "Minimize",
+  "最大化或还原": "Maximize or restore",
+  "最小化到托盘": "Minimize to tray",
+
+  // Local status bar & quality picker
+  "本机": "This PC",
+  "编辑本机设备名称": "Edit device name",
+  "本机设备名称": "Device Name",
+  "留空恢复默认电脑名": "Leave blank to restore default name",
+  "保存": "Save",
+  "保存中…": "Saving…",
+  "取消": "Cancel",
+  "正在启动": "Starting",
+  "开启中…": "Starting…",
+  "开启被控": "Start Sharing",
+  "暂停被控": "Stop Sharing",
+  "取消开启": "Cancel",
+  "可接收连接": "Ready for connections",
+  "已运行 · 需机主确认": "Sharing · Approval required",
+  "已暂停": "Paused",
+  "画质": "Quality",
+  "自动": "Auto",
+  "自动（推荐）": "Auto (Recommended)",
+  "按网络与性能动态适配": "Adapts to network & hardware",
+  "原画优先 · 4K60": "Original · 4K60",
+  "原画优先": "Original Quality",
+  "原画": "4K",
+  "超清流畅 · 2.5K60": "Ultra HD · 2.5K60",
+  "超清 2.5K": "Ultra 2.5K",
+  "高清流畅 · 1080p60": "HD Smooth · 1080p60",
+  "高清流畅": "HD Smooth",
+  "均衡 · 1080p30": "Balanced · 1080p30",
+  "均衡": "Balanced",
+  "流畅省资源 · 720p30": "Saver · 720p30",
+  "流畅省资源": "Saver",
+  "省流": "Saver",
+
+  // macOS permissions banner & settings
+  "macOS 权限引导": "macOS permission guide",
+  "仅被控时需要 macOS 权限": "macOS permissions are only needed when sharing this Mac",
+  "仅当主控，暂不授权": "Controller only, skip for now",
+  "主控其他电脑无需授权；点击按钮弹出系统提示，在弹窗中点「打开系统偏好设置」勾选即可。": "Controlling other computers needs no permissions. Click a button below to open System Settings and enable Linzhuo.",
+  "授权「屏幕录制」": "Grant Screen Recording",
+  "授权「辅助功能」": "Grant Accessibility",
+  "立即重启邻桌生效": "Restart Linzhuo Now",
+  "已勾选仍未生效？重置并重启": "Enabled but not working? Reset & Restart",
+  "macOS 被控权限": "macOS Host Permissions",
+  "检测中…": "Checking…",
+  "检测中": "Checking",
+  "仅被控时需要勾选「屏幕录制」与「辅助功能」，主控其他电脑无需授权。": "Screen Recording and Accessibility are only needed when other devices control this Mac.",
+  "屏幕录制": "Screen Recording",
+  "共享画面与系统声音": "Share screen and system audio",
+  "辅助功能": "Accessibility",
+  "接收远端键鼠控制": "Receive remote keyboard & mouse input",
+  "弹出系统授权": "Request Permission",
+  "已全部授权": "All granted",
+  "已授权": "Granted",
+  "已勾选 · 待重启": "Enabled · Restart needed",
+  "未授权": "Not granted",
+  "屏幕录制已勾选，重启邻桌后生效": "Screen Recording enabled — restart Linzhuo to apply",
+  "屏幕录制待重启生效，另需授予「辅助功能」": "Restart for Screen Recording and also grant Accessibility",
+
+  // Nearby & offline devices & library
+  "附近设备": "Nearby Devices",
+  "可连接的电脑": "Available computers",
+  "正在查找附近设备…": "Searching for nearby devices…",
+  "在同一局域网的另一台电脑打开邻桌 Linzhuo 即可自动发现。": "Open Linzhuo on another device on the same LAN to discover it automatically.",
+  "FFmpeg 下载进度": "FFmpeg download progress",
+  "使用配对链接": "Use Pairing Link",
+  "离线设备": "Offline Devices",
+  "曾发现过的电脑，可一键远程开机": "Previously seen computers — wake over LAN in one click",
+  "可唤醒的离线电脑": "Wakeable offline computers",
+  "手动连接": "Manual Connect",
+  "复制本机链接": "Copy Local Link",
+  "已复制本机链接": "Local pairing link copied",
+  "检查更新": "Check Updates",
+  "连接": "Connect",
+  "切换": "Switch",
+  "切换到此设备": "Switch to this device",
+  "已连接": "Connected",
+  "在线": "Online",
+  "离线": "Offline",
+  "待命": "Standby",
+  "已发现": "Discovered",
+  "已存配对": "Saved pairing",
+  "组网": "Mesh",
+  "私有组网": "Private Mesh",
+  "有线": "Wired",
+  "唤醒开机": "Wake",
+  "收藏": "Favorite",
+  "已收藏": "Favorited",
+  "取消收藏": "Unfavorite",
+  "置顶": "Pin",
+  "已置顶": "Pinned",
+  "取消置顶": "Unpin",
+  "隐藏": "Hide",
+  "取消隐藏": "Unhide",
+  "恢复整组": "Restore Group",
+  "全部分组": "All Groups",
+  "无分组": "Ungrouped",
+  "展开分组 ▾": "Expand group ▾",
+  "收起分组 ▴": "Collapse group ▴",
+  "搜索设备": "Search devices",
+  "搜索设备、备注或 IP": "Search name, alias, or IP",
+  "搜索名称、备注或 IP": "Search name, alias, or IP",
+  "搜索附近设备": "Search nearby devices",
+  "清除": "Clear",
+  "没有匹配": "No matches",
+  "更多操作": "More actions",
+  "管理": "Manage",
+  "管理设备": "Manage Device",
+  "暂无收藏。右键设备即可快速收藏。": "No favorites yet. Right-click a device to favorite it.",
+  "暂无隐藏设备。右键设备或点「···」即可隐藏。": "No hidden devices. Right-click a device or click “···” to hide it.",
+  "仅显示已收藏设备": "Show favorited devices only",
+  "按在线状态筛选": "Filter by online status",
+  "按集合筛选": "Filter by collection",
+  "可唤醒的离线设备": "Wakeable offline devices",
+  "已保存的离线设备": "Saved offline devices",
+
+  // Remote HUD & controls
+  "远程桌面": "Remote Desktop",
+  "远程画面": "Remote screen",
+  "正在等待远程画面…": "Waiting for remote video…",
+  "展开远控工具": "Show remote tools",
+  "展开远控工具，返回列表或断开": "Show remote tools, return to list, or disconnect",
+  "远控工具": "Remote tools",
+  "远程设备": "Remote Device",
+  "未连接": "Disconnected",
+  "正在连接": "Connecting",
+  "正在等待连接就绪": "Waiting for connection",
+  "WebRTC 已连通，等待远程画面": "WebRTC connected, waiting for video",
+  "已连接 · 语音已通": "Connected · Audio active",
+  "仅观看": "View Only",
+  "串流统计": "Stream stats",
+  "点击显示或隐藏右下角详细状态": "Click to show or hide stream telemetry",
+  "固定侧边栏": "Pin sidebar",
+  "固定侧边栏（默认移开鼠标后自动收起）": "Pin sidebar (auto-hides on pointer leave by default)",
+  "设备列表": "Devices",
+  "返回设备列表，保持当前连接": "Return to device list while staying connected",
+  "断开": "Disconnect",
+  "断开当前远程连接": "Disconnect current remote session",
+  "切换设备": "Switch Device",
+  "远端显示器": "Remote Displays",
+  "独立窗口": "Pop Out",
+  "收回窗口": "Dock Back",
+  "刷新": "Refresh",
+  "分辨率": "Resolution",
+  "原始": "Native",
+  "匹配主控屏幕": "Match Local Screen",
+  "恢复原分辨率": "Restore Original Resolution",
+  "断开后自动恢复原分辨率": "Restores original resolution on disconnect",
+  "重连自动适配": "Auto-apply on reconnect",
+  "在独立窗口查看当前远程屏幕": "View current remote screen in a pop-out window",
+  "重新检测被控端显示器": "Refresh host displays",
+  "临时切换被控端物理分辨率（断开后自动恢复）": "Temporarily switch host resolution (auto-restores on disconnect)",
+  "切换被控端分辨率": "Switch host resolution",
+  "进入全屏": "Fullscreen",
+  "退出全屏": "Exit Fullscreen",
+  "切换无边框远控全屏": "Toggle borderless remote fullscreen",
+  "在线切换画质（不断开连接）": "Switch video quality live without disconnecting",
+  "切换远程画质": "Switch remote quality",
+  "开关对方电脑的系统声音": "Toggle remote computer system audio",
+  "点击或按快捷键开关麦克风语音输入": "Click or press shortcut to toggle microphone input",
+  "已开": "On",
+  "已关": "Off",
+  "开启": "On",
+  "关闭": "Close",
+  "保密屏（试用）": "Screen Curtain (Preview)",
+  "未开启": "Off",
+  "已开启": "Active",
+  "正在准备": "Preparing",
+  "等待响应": "Waiting",
+  "等待确认": "Confirm",
+  "正在结束": "Ending",
+  "请求开启": "Enable Curtain",
+  "画面正常，继续": "Screen OK, Continue",
+  "结束并请求锁屏": "End & Lock Screen",
+  "知道了": "OK",
+  "保密屏未开启。": "Screen Curtain is off.",
+  "发送 Ctrl+Alt+Del": "Send Ctrl+Alt+Del",
+  "向 Windows 发送 Ctrl+Alt+Del": "Send Ctrl+Alt+Del to Windows",
+  "发送文件": "Send Files",
+  "发送到对方的下载文件夹": "Send to the remote Downloads folder",
+  "选择发送给被控端的文件": "Choose files to send to host",
+  "下载": "Download",
+  "快捷键速查": "Shortcuts",
+  "释放键鼠": "Release Focus",
+  "剪贴板与文件": "Clipboard & Files",
+  "文本剪贴板": "Text Clipboard",
+  "开关麦克风": "Toggle Mic",
+  "安全注意键": "Ctrl+Alt+Del",
+  "自定义快捷键…": "Customize shortcuts…",
+  "切到当前设备": "Switch Audio Here",
+  "点击将远程声音输出切换到当前正在控制的设备": "Switch remote audio playback to the active device",
+  "实时串流状态": "Live stream telemetry",
+
+  // Clipboard & file transfer cards
+  "已选择远端文件": "Remote files selected",
+  "复制到主控": "Copy to Local",
+  "跨设备复制": "Cross-device copy",
+  "文件传输进度": "File transfer progress",
+  "全速复制可能占满带宽，导致远控画面暂停": "Full speed may saturate bandwidth and briefly pause remote video",
+  "优先远控": "Remote Priority",
+  "全速复制": "Full Speed",
+  "选择传输速度": "Choose Transfer Speed",
+  "正在直传": "Direct transferring",
+  "正在上传": "Uploading",
+  "正在下载": "Downloading",
+  "正在请求粘贴": "Requesting paste",
+  "已发送粘贴请求": "Paste sent",
+  "已复制到对方剪贴板": "Copied to remote clipboard",
+  "已复制到本机剪贴板": "Copied to local clipboard",
+  "复制失败": "Copy failed",
+  "已取消传输": "Transfer cancelled",
+
+  // Manual pairing modal
+  "连接到对方电脑": "Connect to a Remote Computer",
+  "跨网段或无法自动发现时，粘贴对方配对链接即可加密直连。": "Paste a host's pairing link for encrypted direct connections across subnets or private mesh networks.",
+  "对方的配对链接": "Remote pairing link",
+  "粘贴 lanremote:// 配对链接…": "Paste lanremote:// pairing link…",
+  "使用其他地址": "Use another address",
+  "被控端 IP 或主机名与端口": "Host IP or hostname and port",
+  "mac.tailnet.ts.net:48731 或 [fd00::2]:48731": "mac.tailnet.ts.net:48731 or [fd00::2]:48731",
+  "本机配对链接": "Local Pairing Link",
+  "网络范围设置 →": "Network scope →",
+  "复制给信任的设备即可连接，重启后证书指纹不变。": "Share with trusted devices to connect directly; certificate fingerprint stays stable across restarts.",
+  "配对链接地址": "Pairing address",
+  "复制": "Copy",
+  "开启本机被控后将自动生成配对链接。": "Start sharing to generate a local pairing link.",
+
+  // Device alias & profile modal
+  "设备备注": "Device Details",
+  "备注名": "Alias",
+  "仅在本机显示": "Shown locally only",
+  "留空使用设备原名": "Leave blank to use original name",
+  "恢复原名": "Reset Name",
+  "分组": "Group",
+  "本机保存，所有设备可选": "Saved locally across all devices",
+  "选择设备分组": "Choose device group",
+  "输入新分组名…": "New group name…",
+  "添加": "Add",
+  "置顶显示": "Pin to Top",
+  "优先排在列表最前": "Always sort near the top of the list",
+  "加入收藏": "Add to Favorites",
+  "可在「收藏」快速筛选": "Quickly filter in Favorites",
+  "隐藏设备": "Hide Device",
+  "仅在本机列表隐藏，不影响连接权限": "Hidden from this device list only; connection permissions unchanged",
+  "快捷操作": "Quick Actions",
+
+  // Settings modal tabs & general tab
+  "设置": "Settings",
+  "关闭设置": "Close settings",
+  "设置分类": "Settings categories",
+  "通用": "General",
+  "被控": "Host",
+  "键鼠与快捷": "Input & Shortcuts",
+  "网络出口": "Network Exit",
+  "更新与诊断": "Updates & Diagnostics",
+  "外观": "Appearance",
+  "跟随系统": "System",
+  "浅色": "Light",
+  "深色": "Dark",
+  "语言": "Language",
+  "语言 / Language": "Language",
+  "广播给局域网和组网设备显示的名称，留空恢复系统默认。": "Display name broadcast on LAN and private mesh. Leave blank for system default.",
+  "输入便于辨认的设备名称…": "Enter a recognizable device name…",
+  "恢复默认": "Reset",
+  "启动与运行": "Startup & Tray",
+  "开机自动启动": "Launch at Login",
+  "登录 Windows 时自动运行并最小化到托盘": "Start minimized to the system tray on Windows sign-in",
+  "关闭窗口时将最小化到系统托盘继续待命。": "Closing the window minimizes Linzhuo to the system tray.",
+  "完全退出邻桌": "Quit Linzhuo",
+
+  // Settings: Host tab
+  "允许接入的网络": "Allowed Networks",
+  "允许接入的网络范围": "Allowed network scope",
+  "局域网与组网": "LAN & Mesh",
+  "局域网与私有组网": "LAN & Private Mesh",
+  "仅直连局域网": "Direct LAN Only",
+  "仅本机直连局域网": "Direct LAN Only",
+  "自定义网段": "Custom Subnets",
+  "自定义允许网段": "Custom Allowed Subnets",
+  "选择允许接入的网络范围。连接时还会检查本机设置的被控权限。": "Choose which networks can reach this host. Per-device host permissions still apply.",
+  "允许的私有/组网 CIDR 网段（逗号隔开，最多 32 个）": "Allowed private/mesh CIDR ranges (comma-separated, up to 32)",
+  "保存并生效": "Save & Apply",
+  "清除已记住设备": "Forget All Devices",
+  "被控端口（TCP / UDP）": "Host Port (TCP / UDP)",
+  "启动邻桌时开启被控": "Start Sharing on Launch",
+  "从下次启动生效": "Takes effect on next launch",
+  "Windows 系统级远控与无人值守": "Windows Unattended Service",
+  "正在检查本机系统级远控服务与虚拟显示器驱动…": "Checking unattended service and virtual display driver…",
+  "开启系统级远控服务（推荐）": "Enable Unattended Service (Recommended)",
+  "同时开启服务并安装虚拟屏": "Enable Service & Install Virtual Display",
+  "修复并重启服务": "Repair & Restart Service",
+  "启动并修复服务": "Start & Repair Service",
+  "安装虚拟显示器": "Install Virtual Display",
+  "关闭服务": "Disable Service",
+  "远程语音接收": "Remote Microphone Input",
+  "主控无需驱动；被控端接收语音时需安装免费虚拟声卡驱动。": "Controllers need no driver. Hosts need a free virtual audio driver to receive remote mic audio.",
+  "一键安装虚拟麦克风": "Install Virtual Mic",
+  "一键安装 BlackHole 2ch": "Install BlackHole 2ch",
+  "官网手动下载": "Manual Download",
+
+  // Settings: Input & Shortcuts tab
+  "跨系统键鼠映射": "Cross-OS Key Mapping",
+  "物理键位": "Physical Keys",
+  "物理键位（默认）": "Physical Position (Default)",
+  "Command ↔ Win / Super，Control ↔ Ctrl，Option ↔ Alt。": "Command ↔ Win / Super, Control ↔ Ctrl, Option ↔ Alt.",
+  "快捷键习惯": "Shortcut Habit",
+  "与 Mac 互控时 Command ↔ Ctrl，Alt+Tab → Cmd+Tab。": "Maps Command ↔ Ctrl and Alt+Tab → Cmd+Tab between Mac and PC.",
+  "反转跨系统滚轮方向": "Invert Cross-OS Scroll Direction",
+  "Mac 与 Windows / Ubuntu 互控时反转滚轮": "Invert scroll wheel between macOS and Windows / Linux",
+  "远控快捷键": "Remote Shortcuts",
+  "当前系统": "Current OS",
+  "已按当前系统提供顺手的默认方案；点击任意快捷键即可按下新组合键自定义，按 Esc 取消录入。": "Defaults match your OS. Click any shortcut to record a new key combo; press Esc to cancel.",
+  "全屏 / 退出全屏": "Toggle Fullscreen",
+  "释放远程键鼠": "Release Keyboard & Mouse",
+  "开关远程麦克风": "Toggle Remote Microphone",
+  "发送 Ctrl+Alt+Del（Win）": "Send Ctrl+Alt+Del (Windows)",
+  "切换到上一个设备": "Previous Connected Device",
+  "切换到下一个设备": "Next Connected Device",
+
+  // Settings: Network Exit tab
+  "正在读取…": "Loading…",
+  "验证会核对系统代理，并通过它连接 www.example.com。自行直连的应用和 UDP 不在验证范围内。": "Verification checks the system proxy and connects to www.example.com through it. Direct apps and UDP are not covered.",
+  "出口名称": "Exit name",
+  "出口名称（可选）": "Exit name (optional)",
+  "收藏当前出口": "Save Exit",
+  "常用出口": "Saved Exits",
+  "按优先级排列。手动切换时沿用当前同步和重连选项，只有同一局域网内的出口可用。离线时不会自动切换到其他主机。": "Ordered by priority. Only hosts on the current LAN are selectable; offline exits will not fail over automatically.",
+  "连接局域网代理": "Connect to LAN proxy",
+  "先在主机的 VPN 软件中开启「允许局域网连接」。选择信任的主机，或直接填写它的 IP 和代理端口。": "Enable Allow LAN on the host's VPN app first, then pick a trusted host or enter its IP and proxy port.",
+  "尚未识别到可用的局域网，请检查有线或 Wi-Fi 连接。": "No active LAN detected. Check your wired or Wi-Fi connection.",
+  "局域网主机": "LAN Host",
+  "主机 IPv4 地址": "Host IPv4 Address",
+  "例如 192.168.1.6": "e.g. 192.168.1.6",
+  "HTTP / 混合端口": "HTTP / Mixed Port",
+  "常用端口": "Common ports",
+  "切换后，系统代理直接指向这台主机。UDP、独立 DNS 和忽略系统代理的应用仍可能直连。": "System proxy will point directly to this host. UDP, custom DNS, and apps ignoring system proxy may still connect directly.",
+  "登录后自动重连": "Auto-reconnect on sign-in",
+  "本次切换成功后授权。邻桌下次启动时只在原局域网重连这个出口，手动断开会取消授权。登录时启动邻桌需另行设置。": "Authorized after a successful switch. Reconnects only on the same LAN at next launch; disconnecting manually revokes it.",
+  "高级设置": "Advanced",
+  "同步代理环境变量": "Sync proxy environment variables",
+  "同步当前用户 WinHTTP": "Sync current-user WinHTTP",
+  "主机离线时保留代理，等待重连": "Keep proxy while host is offline and wait to reconnect",
+  "检查和切换都会通过所选代理连接 www.example.com 验证 HTTPS。检查不会更改设置。": "Both Check and Switch test HTTPS to www.example.com via the proxy. Check makes no system changes.",
+  "检查连接": "Check Connection",
+  "切换出口": "Switch Exit",
+  "取消切换": "Cancel Switch",
+  "在终端中临时使用此代理": "Use temporarily in terminal",
+  "仅在信任此主机并通过 HTTPS 检查后使用。复制以下命令启动临时子 shell，输入 exit 退出。邻桌断开时不会修改已运行的终端。": "Copy the command below to start a temporary sub-shell (type exit to leave). Existing terminals are untouched on disconnect.",
+  "临时终端代理命令": "Temporary terminal proxy command",
+  "复制命令": "Copy Command",
+  "仅临时使用": "Temporary Only",
+  "临时替换并切换": "Replace Temporarily & Switch",
+  "验证出口": "Verify Exit",
+  "更换出口": "Change Exit",
+  "重新接管": "Reclaim Proxy",
+  "刷新状态": "Refresh",
+  "机器级 WinHTTP": "Machine-Wide WinHTTP",
+  "联动机器级 WinHTTP": "Link Machine WinHTTP",
+  "解除联动并恢复备份": "Unlink & Restore Backup",
+  "恢复接管前的配置": "Restore Previous Config",
+
+  // Settings: Updates & Diagnostics tab
+  "软件更新": "Software Updates",
+  "正在准备更新检查…": "Preparing update check…",
+  "更新下载进度": "Update download progress",
+  "切换到新版": "Switch to New Version",
+  "选择更新设备": "Update Devices",
+  "打开安装包位置": "Show Installer",
+  "接收测试版更新（Beta 通道）": "Receive Beta Updates",
+  "仅用于局域网测试机预先试装新版本，不影响正式版用户；无人值守服务会同步切换。": "For LAN test machines only; the unattended service follows this channel.",
+  "同时更新本机": "Also update this device",
+  "更新选中设备": "Update Selected",
+  "已是最新": "Up to date",
+  "当前已是最新版本。": "You are on the latest version.",
+  "检查中…": "Checking…",
+  "检查失败": "Check failed",
+  "检查更新失败，可重试或前往官网手动下载。": "Update check failed. Retry or download manually from the website.",
+  "下载并安装": "Download & Install",
+  "更新并重启邻桌": "Update & Restart",
+  "正在下载…": "Downloading…",
+  "正在校验…": "Verifying…",
+  "正在校验安装包…": "Verifying package…",
+  "正在安装并重启邻桌…": "Installing & restarting…",
+  "诊断与日志": "Diagnostics & Logs",
+  "排查连接、画质或延迟问题时，可一键查看本机与已配对设备日志。": "Inspect local and paired-device logs when troubleshooting connection, quality, or latency issues.",
+  "全网诊断日志": "LAN Diagnostic Logs",
+  "打开本机日志": "Open Local Logs",
+
+  // Logs modal & incoming request
+  "本机与已配对设备的诊断日志": "Local & Paired Device Diagnostics",
+  "关闭日志": "Close logs",
+  "局域网设备列表": "LAN device list",
+  "日志模式": "Log mode",
+  "关键事件摘要": "Event Summary",
+  "完整原始日志": "Full Raw Logs",
+  "刷新全部": "Refresh All",
+  "复制全部": "Copy All",
+  "导出报告": "Export Report",
+  "收到远程控制请求": "Incoming Remote Control Request",
+  "拒绝": "Decline",
+  "仅允许本次": "Allow Once",
+  "允许控制": "Allow Control",
+  "允许并记住": "Allow & Remember",
+  "允许本次连接": "Allow Once",
+});
+
+const TEMPLATE_RULES = [
+  [/^已记住\s*(\d+)\s*台已信任设备$/, (_, n) => `${n} trusted ${Number(n) === 1 ? "device" : "devices"} remembered`],
+  [/^选择更新设备（(\d+)\s*台候选）$/, (_, n) => `Update Devices (${n} eligible)`],
+  [/^发现新版\s*(v[\w.-]+)$/, (_, v) => `Update ${v} available`],
+  [/^发现新版本\s*(v[\w.-]+)$/, (_, v) => `Update ${v} available`],
+  [/^本机已安装\s*(v[\w.-]+)$/, (_, v) => `Installed ${v}`],
+  [/^安装\s*(v[\w.-]+)$/, (_, v) => `Install ${v}`],
+  [/^正在下载\s*(v[\w.-]+)…?$/, (_, v) => `Downloading ${v}…`],
+  [/^发送进度\s*(\d+)%$/, (_, p) => `Sending ${p}%`],
+  [/^正在发送\s+(.+?)…$/, (_, name) => `Sending ${name}…`],
+  [/^(\d+)\s*台$/, (_, n) => `${n} ${Number(n) === 1 ? "device" : "devices"}`],
+  [/^匹配\s*(\d+)\s*台$/, (_, n) => `${n} matched`],
+  [/^(\d+)\/(\d+)\s*个文件$/, (_, a, b) => `${a}/${b} files`],
+  [/^(\d+)\s*个文件$/, (_, n) => `${n} ${Number(n) === 1 ? "file" : "files"}`],
+  [/^(\d+)\s*个文件夹\s*·\s*(\d+)\/(\d+)\s*个文件(?:\s*·\s*(.+))?$/, (_, d, a, b, extra) =>
+    `${d} ${Number(d) === 1 ? "folder" : "folders"} · ${a}/${b} files${extra ? ` · ${extra}` : ""}`],
+  [/^(\d+)\s*个文件夹\s*·\s*(\d+)\s*个文件$/, (_, d, f) =>
+    `${d} ${Number(d) === 1 ? "folder" : "folders"} · ${f} ${Number(f) === 1 ? "file" : "files"}`],
+  [/^(.+?)\s*→\s*(.+?)\s*局域网直传$/, (_, from, to) => `${from} → ${to} · Direct LAN`],
+  [/^本机\s*→\s*(.+)$/, (_, to) => `This PC → ${to}`],
+  [/^(.+?)\s*→\s*本机$/, (_, from) => `${from} → This PC`],
+  [/^(.+?)\s*·\s*私有组网（需确认）$/, (_, addr) => `${addr} · Private Mesh (Approval Required)`],
+  [/^画面正常，继续（(\d+)\s*秒）$/, (_, s) => `Screen OK, continue (${s}s)`],
+  [/^分组：(.+)$/, (_, g) => `Group: ${g}`],
+  [/^代理端口\s*(\d+)$/, (_, p) => `Proxy port ${p}`],
+  [/^本机麦克风\s*·\s*(.+)$/, (_, rest) => `Local Mic · ${translateText(rest, "en")}`],
+  [/^(.+?)\s*·\s*离线$/, (_, head) => `${head} · Offline`],
+];
+
+const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "PRE", "CODE", "KBD", "TEXTAREA"]);
+const ATTRS = ["title", "placeholder", "aria-label"];
+
+const originalTextMap = new WeakMap();
+const originalAttrMap = new WeakMap();
+
+let currentPref = "system";
+let currentLocale = "zh-CN";
+let observer = null;
+let applying = false;
+
+export function normalizeLangPreference(value) {
+  if (value === "en" || value === "zh-CN") return value;
+  return "system";
+}
+
+export function resolveLocale(pref, navigatorLanguages) {
+  const normalized = normalizeLangPreference(pref);
+  if (normalized === "en" || normalized === "zh-CN") return normalized;
+  const list = Array.isArray(navigatorLanguages)
+    ? navigatorLanguages
+    : typeof navigator !== "undefined"
+      ? (Array.isArray(navigator.languages) && navigator.languages.length
+          ? navigator.languages
+          : navigator.language
+            ? [navigator.language]
+            : [])
+      : [];
+  const primary = String(list[0] || "").trim().toLowerCase();
+  if (!primary) return "zh-CN";
+  return primary.startsWith("zh") ? "zh-CN" : "en";
+}
+
+export function translateText(text, locale = currentLocale) {
+  if (locale !== "en" || typeof text !== "string" || !text) return text;
+  const trimmed = text.trim();
+  if (!trimmed) return text;
+  let translated = Object.prototype.hasOwnProperty.call(ZH_TO_EN, trimmed) ? ZH_TO_EN[trimmed] : null;
+  if (translated === null) {
+    for (const [pattern, formatter] of TEMPLATE_RULES) {
+      const match = trimmed.match(pattern);
+      if (match) {
+        translated = formatter(...match);
+        break;
+      }
+    }
+  }
+  if (translated === null || translated === trimmed) return text;
+  const leading = text.slice(0, text.indexOf(trimmed));
+  const trailing = text.slice(text.indexOf(trimmed) + trimmed.length);
+  return leading + translated + trailing;
+}
+
+export function t(zhText) {
+  return translateText(zhText, currentLocale);
+}
+
+export function getLocale() {
+  return currentLocale;
+}
+
+export function getLangPreference() {
+  return currentPref;
+}
+
+function shouldSkipElement(el) {
+  if (!el || el.nodeType !== 1) return false;
+  if (SKIP_TAGS.has(el.tagName)) return true;
+  if (el.hasAttribute("data-i18n-ignore")) return true;
+  return false;
+}
+
+function syncTextNode(node, locale) {
+  const parent = node.parentElement;
+  if (parent && shouldSkipElement(parent)) return;
+  if (parent && parent.closest && parent.closest("pre, code, kbd, [data-i18n-ignore]")) return;
+
+  const current = node.nodeValue || "";
+  if (locale === "en") {
+    const saved = originalTextMap.get(node);
+    const source = saved !== undefined && translateText(saved, "en") === current ? saved : current;
+    const next = translateText(source, "en");
+    if (next !== source) {
+      originalTextMap.set(node, source);
+      if (current !== next) node.nodeValue = next;
+    }
+  } else {
+    const saved = originalTextMap.get(node);
+    if (saved !== undefined && current !== saved) {
+      node.nodeValue = saved;
+    }
+  }
+}
+
+function syncElementAttrs(el, locale) {
+  if (!el || el.nodeType !== 1 || shouldSkipElement(el)) return;
+  let store = originalAttrMap.get(el);
+  for (const attr of ATTRS) {
+    if (!el.hasAttribute(attr)) continue;
+    const current = el.getAttribute(attr) || "";
+    if (locale === "en") {
+      const saved = store?.[attr];
+      const source = saved !== undefined && translateText(saved, "en") === current ? saved : current;
+      const next = translateText(source, "en");
+      if (next !== source) {
+        if (!store) {
+          store = {};
+          originalAttrMap.set(el, store);
+        }
+        store[attr] = source;
+        if (current !== next) el.setAttribute(attr, next);
+      }
+    } else if (store && Object.prototype.hasOwnProperty.call(store, attr)) {
+      if (current !== store[attr]) el.setAttribute(attr, store[attr]);
+    }
+  }
+}
+
+export function translateSubtree(root, locale = currentLocale) {
+  if (!root || typeof document === "undefined") return;
+  const wasApplying = applying;
+  applying = true;
+  try {
+    if (root.nodeType === 3) {
+      syncTextNode(root, locale);
+      return;
+    }
+    if (root.nodeType === 1) {
+      if (shouldSkipElement(root)) return;
+      syncElementAttrs(root, locale);
+    }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      if (node.nodeType === 3) {
+        syncTextNode(node, locale);
+      } else if (node.nodeType === 1) {
+        syncElementAttrs(node, locale);
+      }
+      node = walker.nextNode();
+    }
+  } finally {
+    applying = wasApplying;
+  }
+}
+
+function ensureObserver() {
+  if (typeof MutationObserver === "undefined" || typeof document === "undefined" || !document.body) return;
+  if (currentLocale !== "en") {
+    if (observer) {
+      observer.disconnect();
+      observer = null;
+    }
+    return;
+  }
+  if (observer) return;
+  observer = new MutationObserver((mutations) => {
+    if (applying || currentLocale !== "en") return;
+    for (const m of mutations) {
+      if (m.type === "characterData") {
+        translateSubtree(m.target, "en");
+      } else if (m.type === "attributes" && m.target.nodeType === 1) {
+        syncElementAttrs(m.target, "en");
+      } else if (m.type === "childList") {
+        for (const added of m.addedNodes) {
+          translateSubtree(added, "en");
+        }
+      }
+    }
+  });
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ATTRS,
+  });
+}
+
+function syncLangButtons() {
+  if (typeof document === "undefined") return;
+  const buttons = document.querySelectorAll("[data-lang-value]");
+  for (const btn of buttons) {
+    btn.setAttribute("aria-checked", String(btn.dataset.langValue === currentPref));
+  }
+}
+
+export function applyLocalePreference(pref, persist = false) {
+  currentPref = normalizeLangPreference(pref);
+  currentLocale = resolveLocale(currentPref);
+  if (persist && typeof localStorage !== "undefined") {
+    try {
+      if (currentPref === "system") localStorage.removeItem(LANG_STORAGE_KEY);
+      else localStorage.setItem(LANG_STORAGE_KEY, currentPref);
+    } catch {
+      // Ignore storage write errors.
+    }
+  }
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = currentLocale;
+    document.documentElement.dataset.lang = currentLocale;
+    if (document.title === DEFAULT_TITLE_ZH || document.title === DEFAULT_TITLE_EN) {
+      document.title = currentLocale === "en" ? DEFAULT_TITLE_EN : DEFAULT_TITLE_ZH;
+    }
+    if (document.body) {
+      translateSubtree(document.body, currentLocale);
+      ensureObserver();
+    }
+    syncLangButtons();
+  }
+  return currentLocale;
+}
+
+export function readStoredLangPreference() {
+  if (typeof localStorage === "undefined") return "system";
+  try {
+    return normalizeLangPreference(localStorage.getItem(LANG_STORAGE_KEY));
+  } catch {
+    return "system";
+  }
+}
+
+export function initializeI18n() {
+  applyLocalePreference(readStoredLangPreference(), false);
+  if (typeof document !== "undefined") {
+    for (const btn of document.querySelectorAll("[data-lang-value]")) {
+      btn.addEventListener("click", () => applyLocalePreference(btn.dataset.langValue, true));
+    }
+  }
+}

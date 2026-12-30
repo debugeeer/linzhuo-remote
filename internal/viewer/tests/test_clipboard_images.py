@@ -43,7 +43,7 @@ class ClipboardImageSyncTest(unittest.TestCase):
         with sync_playwright() as driver:
             browser = driver.chromium.launch(channel=os.getenv("LINZHUO_TEST_BROWSER"))
             try:
-                page = browser.new_page()
+                page = browser.new_page(locale="zh-CN")
                 page.route("**/*", respond)
                 page.goto(ORIGIN + "/#desktop=test-key")
                 result = page.evaluate("""async () => {

@@ -38,6 +38,9 @@ with Image.open(source / name) as image:
 if ($LASTEXITCODE -ne 0) { throw 'Could not resize the site artwork. Install the Python package Pillow.' }
 
 Copy-Item -LiteralPath $html -Destination $outputPath
+$enPath = Join-Path $outputPath 'en'
+New-Item -ItemType Directory -Path $enPath -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'en/index.html') -Destination $enPath
 $offlinePath = Join-Path $outputPath 'offline'
 New-Item -ItemType Directory -Path $offlinePath -Force | Out-Null
 foreach ($file in 'index.html', 'offline.css', 'sources.html') {

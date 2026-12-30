@@ -1,6 +1,8 @@
 # 邻桌 Linzhuo
 
-**邻桌 Linzhuo** 是一款采用 [MITNC-1.1](LICENSE) 协议的跨设备局域网与私有网络直连远控软件。全程免注册账号、不经过云端中转、无时长限制，覆盖 **Windows（10 / 11 正式版与 Win7 SP1 兼容预览版）**、**macOS（Apple 芯片 & Intel 通用）**、**Linux（5 种 CPU 架构，含 Ubuntu、Debian、银河麒麟与统信 UOS）**、**Android 手机双向远控**，并提供 **HarmonyOS 鸿蒙手机版邀请测试**。
+**简体中文** | [English](README_EN.md) · [隐私说明 / Privacy](PRIVACY.md)
+
+**邻桌 Linzhuo** 是一款采用 [MIT](LICENSE) 协议开源的跨设备局域网与私有网络直连远控软件。全程免注册账号、不经过云端中转、无时长限制，覆盖 **Windows（10 / 11 正式版与 Win7 SP1 兼容预览版）**、**macOS（Apple 芯片 & Intel 通用）**、**Linux（5 种 CPU 架构，含 Ubuntu、Debian、银河麒麟与统信 UOS）**、**Android 手机双向远控**，并提供 **HarmonyOS 鸿蒙手机版邀请测试**。
 
 - **官网与自动识别下载**：https://lz.zj-ai.cn/
 - **国内高速镜像与校验**：https://yl.zj-ai.cn/linzhuo/
@@ -275,6 +277,15 @@ go build ./cmd/lanremote
 
 ## 许可证与第三方致谢
 
-- 项目源码采用 **[MIT + No Capture License (MITNC-1.1)](LICENSE)** 许可（源码可用，SPDX: `LicenseRef-MITNC-1.1`）。
+- 项目源码采用 **[MIT License](LICENSE)** 开源（SPDX: `MIT`）。
+- 隐私与联网说明见 **[PRIVACY.md](PRIVACY.md)**。
 - 应用界面与官网品牌字标内嵌开源中文字体 **[永乐简体常用版](https://yl.zj-ai.cn/)**，按 **[SIL OFL 1.1](assets/brand/OFL-Yongle.txt)** 协议分发。
 - 第三方组件与依赖说明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。
+
+### 代码签名声明 / Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org) (application / onboarding for official Windows releases built from this repository via GitHub Actions).
+
+- **Committers and reviewers（代码提交与审核）：** [manibookmark](https://github.com/manibookmark)
+- **Approvers（签名审批）：** [manibookmark](https://github.com/manibookmark)
+- **Privacy policy（隐私政策）：** [PRIVACY.md](PRIVACY.md) — This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
