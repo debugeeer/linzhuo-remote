@@ -36,6 +36,21 @@ type uipiAccepted interface {
 	uipiInputAccepted() bool
 }
 
+// DisplayBounds defines the target display rectangle in desktop coordinates
+// when remote capture targets a specific monitor. Zero Width/Height reverts to
+// the default primary display mapping.
+type DisplayBounds struct {
+	Left          int
+	Top           int
+	Width         int
+	Height        int
+	VirtualLeft   int
+	VirtualTop    int
+	VirtualWidth  int
+	VirtualHeight int
+	DisplayID     uint32
+}
+
 // Event describes a browser input event. Move and button coordinates range
 // from 0 to 1 across the primary display. Wheel deltas are in CSS pixels.
 type Event struct {
@@ -141,6 +156,16 @@ func (c *Controller) Apply(event Event) error {
 		return fmt.Errorf("unknown input type %q", event.Type)
 	}
 	return nil
+}
+
+// SetDisplayBounds updates the target monitor rectangle used to map normalized
+// pointer events onto the currently captured display.
+func (c *Controller) SetDisplayBounds(bounds DisplayBounds) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed {
+		c.native.setDisplayBounds(bounds)
+	}
 }
 
 // ReleaseAll releases keys and buttons held by the remote session.

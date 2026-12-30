@@ -199,6 +199,9 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if !options.restrictedHost {
+		capture.RecoverPendingDisplayRestore(logger)
+	}
 	h := &host{
 		ctx: ctx,
 		api: webrtc.NewAPI(

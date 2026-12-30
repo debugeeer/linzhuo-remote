@@ -91,6 +91,10 @@ type session struct {
 	h264Profile        string
 	qualityMu          sync.Mutex
 	qualityReq         string
+	displayID          string
+	displayReq         string
+	displayGuard       *capture.DisplayModeGuard
+	displayOps         *displayOps
 	bgPaused           bool
 	bgCanceled         bool
 	bgWake             chan struct{}
@@ -320,6 +324,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				BackgroundPause      bool   `json:"backgroundPause,omitempty"`
 				BackgroundMode       string `json:"backgroundMode,omitempty"`
 				LocalCursor          bool   `json:"localCursor,omitempty"`
+				MultiDisplay         bool   `json:"multiDisplay,omitempty"`
+				ResolutionSwitch     bool   `json:"resolutionSwitch,omitempty"`
 			}{
 				CurtainSupport: canCurtain, CurtainAllowed: canCurtain && s.curtainAllowed(),
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
@@ -331,6 +337,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				Audio: s.audioTrack != nil, Mic: micAvailable, MicDevice: micDevice, MicProblem: micProblem,
 				HostLink: string(s.effectiveLink()), HostOS: runtime.GOOS, LiveQuality: true, ServiceMode: capture.IsRunningAsSystem(), BackgroundPause: true,
 				BackgroundMode: backgroundMode(runtime.GOOS), LocalCursor: s.localCursor,
+				MultiDisplay: s.multiDisplaySupported(), ResolutionSwitch: s.resolutionSwitchSupported(),
 			}
 			payload, _ := json.Marshal(capabilities)
 			_ = channel.SendText(string(payload))
@@ -357,6 +364,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				s.handleClipboard(channel, clipboard, header, message.Data) ||
 				s.handleAudio(channel, header.Type, len(message.Data)) ||
 				s.handleMic(channel, header.Type, len(message.Data)) ||
+				s.handleDisplays(channel, header.Type, message.Data) ||
 				s.handleQuality(header.Type, message.Data) ||
 				s.handleVisibility(header.Type, message.Data) ||
 				s.handleTelemetry(header.Type, message.Data) {
@@ -627,6 +635,7 @@ func (s *session) usesPacedLink() bool {
 func (s *session) profile(preset string) (capture.Config, error) {
 	cfg, err := s.host.profileForLink(preset, s.effectiveLink())
 	cfg.HideCursor = s.localCursor
+	cfg.Display = s.currentDisplayID()
 	return cfg, err
 }
 
@@ -926,6 +935,7 @@ const initialConnectionTimeout = 30 * time.Second
 
 func (s *session) run(config capture.Config) {
 	defer s.close()
+	defer s.restoreDisplays()
 	timer := time.NewTimer(initialConnectionTimeout)
 	select {
 	case <-s.connected:
@@ -1025,9 +1035,11 @@ func (s *session) run(config capture.Config) {
 	}
 
 	baseConfig := config
+	baseConfig.Display = s.currentDisplayID()
 	baseConfig.VirtualTarget = virtualTarget
 	baseConfig.VDDAttached = vddAttached
 	baseConfig.VDDManaged = vddManaged
+	s.applyInputDisplayBounds(baseConfig.Display)
 	// Start at the full preset. The controller steps down on network loss or
 	// sustained host/viewer overload. Some changes require a capture restart.
 	controller := newBitrateController(0, time.Now())
@@ -1098,21 +1110,31 @@ func (s *session) run(config capture.Config) {
 			continue
 		}
 		pendingEarly := s.qualityReq
+		pendingDisplayEarly := s.displayReq
 		if pendingEarly != "" {
 			s.qualityReq = ""
-		} else {
+		}
+		if pendingDisplayEarly != "" {
+			s.displayReq = ""
+		}
+		if pendingEarly == "" && pendingDisplayEarly == "" {
 			s.captureCancel = cancelCapture
 			s.bgCanceled = false
 		}
 		s.qualityMu.Unlock()
-		if pendingEarly != "" {
+		if pendingEarly != "" || pendingDisplayEarly != "" {
 			cancelCapture()
-			if nextBase, pErr := s.profile(pendingEarly); pErr == nil {
+			nextPreset := currentPreset
+			if pendingEarly != "" {
+				nextPreset = pendingEarly
+			}
+			if nextBase, pErr := s.profile(nextPreset); pErr == nil {
 				nextBase.H264Profile = s.h264Profile
+				nextBase.Display = s.currentDisplayID()
 				nextBase.VirtualTarget = virtualTarget
 				nextBase.VDDAttached = vddAttached
 				nextBase.VDDManaged = vddManaged
-				currentPreset = pendingEarly
+				currentPreset = nextPreset
 				autoMode = isAutoPreset(currentPreset)
 				baseConfig = nextBase
 				s.host.rtx.reset()
@@ -1120,9 +1142,13 @@ func (s *session) run(config capture.Config) {
 				controller = newBitrateController(0, time.Now())
 				config = applyAdaptiveConfig(baseConfig, 0, 0)
 				restartAdaptReason = ""
-				s.host.logger.Printf("[quality] 实时切换画质 preset=%s -> %d×%d@%dfps %dkbps",
-					currentPreset, config.Width, config.Height, config.FPS, config.BitrateKbps)
-				s.notifyStream(config, baseConfig.BitrateKbps, currentPreset, autoMode, 0, 0, "手动切换画质")
+				reason := "切换显示器或分辨率"
+				if pendingEarly != "" {
+					reason = "手动切换画质"
+					s.host.logger.Printf("[quality] 实时切换画质 preset=%s -> %d×%d@%dfps %dkbps",
+						currentPreset, config.Width, config.Height, config.FPS, config.BitrateKbps)
+				}
+				s.notifyStream(config, baseConfig.BitrateKbps, currentPreset, autoMode, 0, 0, reason)
 			}
 			continue
 		}
@@ -1350,6 +1376,8 @@ func (s *session) run(config capture.Config) {
 		s.bgFrameGate = nil
 		pendingPreset := s.qualityReq
 		s.qualityReq = ""
+		pendingDisplay := s.displayReq
+		s.displayReq = ""
 		pausedNow := s.bgPaused
 		canceledForBg := s.bgCanceled
 		s.bgCanceled = false
@@ -1358,13 +1386,18 @@ func (s *session) run(config capture.Config) {
 		if s.ctx.Err() != nil {
 			break
 		}
-		if pendingPreset != "" {
-			if nextBase, pErr := s.profile(pendingPreset); pErr == nil {
+		if pendingPreset != "" || pendingDisplay != "" {
+			nextPreset := currentPreset
+			if pendingPreset != "" {
+				nextPreset = pendingPreset
+			}
+			if nextBase, pErr := s.profile(nextPreset); pErr == nil {
 				nextBase.H264Profile = s.h264Profile
+				nextBase.Display = s.currentDisplayID()
 				nextBase.VirtualTarget = virtualTarget
 				nextBase.VDDAttached = vddAttached
 				nextBase.VDDManaged = vddManaged
-				currentPreset = pendingPreset
+				currentPreset = nextPreset
 				autoMode = isAutoPreset(currentPreset)
 				baseConfig = nextBase
 				s.host.rtx.reset()
@@ -1373,9 +1406,13 @@ func (s *session) run(config capture.Config) {
 				config = applyAdaptiveConfig(baseConfig, 0, 0)
 				lastLog = time.Now()
 				winPkts, winBytes, winFrames, winGaps = 0, 0, 0, 0
-				s.host.logger.Printf("[quality] 实时切换画质 preset=%s -> %d×%d@%dfps %dkbps",
-					currentPreset, config.Width, config.Height, config.FPS, config.BitrateKbps)
-				s.notifyStream(config, baseConfig.BitrateKbps, currentPreset, autoMode, 0, 0, "手动切换画质")
+				reason := "切换显示器或分辨率"
+				if pendingPreset != "" {
+					reason = "手动切换画质"
+					s.host.logger.Printf("[quality] 实时切换画质 preset=%s -> %d×%d@%dfps %dkbps",
+						currentPreset, config.Width, config.Height, config.FPS, config.BitrateKbps)
+				}
+				s.notifyStream(config, baseConfig.BitrateKbps, currentPreset, autoMode, 0, 0, reason)
 				continue
 			}
 		}

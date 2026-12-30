@@ -82,6 +82,7 @@ type nativeInput struct {
 	modifiers         map[uint16]uint64
 	capsLock          bool
 	postTrusted       bool
+	targetDisplayID   uint32
 	boundsCache       macRect
 	boundsAt          time.Time
 	lastPoint         macPoint
@@ -420,6 +421,14 @@ func (n *nativeInput) button(event Event, position bool) error {
 	return nil
 }
 
+func (n *nativeInput) setDisplayBounds(bounds DisplayBounds) {
+	if n.targetDisplayID != bounds.DisplayID {
+		n.targetDisplayID = bounds.DisplayID
+		n.boundsCache = macRect{}
+		n.boundsAt = time.Time{}
+	}
+}
+
 func (n *nativeInput) point(event Event) (macPoint, error) {
 	// Quartz uses global display coordinates, which differ from native video
 	// pixel dimensions on Retina displays. Cache bounds briefly to avoid a
@@ -427,9 +436,18 @@ func (n *nativeInput) point(event Event) (macPoint, error) {
 	now := time.Now()
 	bounds := n.boundsCache
 	if bounds.Size.Width < 1 || bounds.Size.Height < 1 || now.Sub(n.boundsAt) >= 2*time.Second {
-		bounds = n.api.displayBounds(n.api.mainDisplay())
+		displayID := n.targetDisplayID
+		if displayID == 0 {
+			displayID = n.api.mainDisplay()
+		}
+		bounds = n.api.displayBounds(displayID)
 		if bounds.Size.Width < 1 || bounds.Size.Height < 1 {
-			return macPoint{}, errors.New("macOS primary display is unavailable")
+			if n.targetDisplayID != 0 {
+				bounds = n.api.displayBounds(n.api.mainDisplay())
+			}
+			if bounds.Size.Width < 1 || bounds.Size.Height < 1 {
+				return macPoint{}, errors.New("macOS primary display is unavailable")
+			}
 		}
 		n.boundsCache = bounds
 		n.boundsAt = now

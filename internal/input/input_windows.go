@@ -15,6 +15,7 @@ const (
 	winMouse          = 0
 	winKeyboard       = 1
 	winMove           = 0x0001
+	winVirtualDesk    = 0x4000
 	winAbsolute       = 0x8000
 	winMoveNoCoalesce = 0x2000
 	winVerticalWheel  = 0x0800
@@ -61,6 +62,7 @@ type nativeInput struct {
 	getCurrentThread  *syscall.LazyProc
 	setLastError      *syscall.LazyProc
 	sendSAS           *syscall.LazyProc
+	displayBounds     DisplayBounds
 	wheelX, wheelY    float64
 }
 
@@ -84,12 +86,16 @@ func openNativeInput() (nativeInput, error) {
 	}, nil
 }
 
+func (n *nativeInput) setDisplayBounds(bounds DisplayBounds) {
+	n.displayBounds = bounds
+}
+
 func (n *nativeInput) move(event Event, _ int) error {
-	return n.send(winInput{kind: winMouse, data: winPointer(event)})
+	return n.send(winInput{kind: winMouse, data: winPointerForBounds(event, n.displayBounds)})
 }
 
 func (n *nativeInput) button(event Event, position bool) error {
-	packets := winButtonPackets(event, position)
+	packets := winButtonPacketsForBounds(event, position, n.displayBounds)
 	if err := n.send(packets...); err != nil {
 		return err
 	}
@@ -102,6 +108,10 @@ func (n *nativeInput) button(event Event, position bool) error {
 }
 
 func winButtonPackets(event Event, position bool) []winInput {
+	return winButtonPacketsForBounds(event, position, DisplayBounds{})
+}
+
+func winButtonPacketsForBounds(event Event, position bool, bounds DisplayBounds) []winInput {
 	flags := winButtons[event.Button]
 	button := winInput{kind: winMouse, data: winMouseInput{flags: flags[1]}}
 	if event.Down {
@@ -112,12 +122,29 @@ func winButtonPackets(event Event, position bool) []winInput {
 	}
 	// Deliver the final move before changing button state, even when an
 	// earlier drag motion has not been delivered yet.
-	move := winPointer(event)
+	move := winPointerForBounds(event, bounds)
 	move.flags |= winMoveNoCoalesce
 	return []winInput{{kind: winMouse, data: move}, button}
 }
 
 func winPointer(event Event) winMouseInput {
+	return winPointerForBounds(event, DisplayBounds{})
+}
+
+func winPointerForBounds(event Event, bounds DisplayBounds) winMouseInput {
+	if bounds.Width > 1 && bounds.Height > 1 && bounds.VirtualWidth > 1 && bounds.VirtualHeight > 1 {
+		px := float64(bounds.Left) + event.X*float64(bounds.Width-1)
+		py := float64(bounds.Top) + event.Y*float64(bounds.Height-1)
+		nx := (px - float64(bounds.VirtualLeft)) / float64(bounds.VirtualWidth-1)
+		ny := (py - float64(bounds.VirtualTop)) / float64(bounds.VirtualHeight-1)
+		nx = math.Max(0, math.Min(1, nx))
+		ny = math.Max(0, math.Min(1, ny))
+		return winMouseInput{
+			x:     int32(math.Round(nx * 65535)),
+			y:     int32(math.Round(ny * 65535)),
+			flags: winMove | winAbsolute | winVirtualDesk,
+		}
+	}
 	return winMouseInput{
 		x:     int32(math.Round(event.X * 65535)),
 		y:     int32(math.Round(event.Y * 65535)),

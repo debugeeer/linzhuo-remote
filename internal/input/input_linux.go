@@ -30,6 +30,8 @@ type nativeInput struct {
 // Xvfb exposes an optional verifier for this input connection only.
 func (c *Controller) Xvfb() *linuxdesktop.Xvfb { return c.native.xvfb }
 
+func (*nativeInput) setDisplayBounds(DisplayBounds) {}
+
 // NewPortal operates only on the desktop selected in the portal dialog.
 // The controller closes the shared capture/input session when the host exits.
 func NewPortal(ctx context.Context, session *linuxdesktop.PortalSession) *Controller {

@@ -32,10 +32,10 @@ type DXGIAdapterInfo struct {
 	Outputs  []DXGIOutputInfo
 }
 
-// selectDXGIOutput orders attached DXGI outputs (primary hardware display first,
-// then remaining hardware displays, then software displays) and picks the entry
-// matching displayIndex ("0" = primary).
-func selectDXGIOutput(outputs []DXGIOutputInfo, display string) (DXGIOutputInfo, bool) {
+// OrderDXGIOutputs returns attached DXGI outputs in Linzhuo's deterministic
+// display order (primary hardware first, then remaining hardware, then primary
+// software, then other software). Index 0 corresponds to display "0".
+func OrderDXGIOutputs(outputs []DXGIOutputInfo) []DXGIOutputInfo {
 	var attached []DXGIOutputInfo
 	for _, o := range outputs {
 		if o.Attached {
@@ -43,15 +43,8 @@ func selectDXGIOutput(outputs []DXGIOutputInfo, display string) (DXGIOutputInfo,
 		}
 	}
 	if len(attached) == 0 {
-		return DXGIOutputInfo{}, false
+		return nil
 	}
-
-	// Deterministic priority order:
-	// 1. Primary (0,0) hardware outputs
-	// 2. Other hardware outputs
-	// 3. Primary (0,0) software outputs
-	// 4. Other software outputs
-	// Ties preserve DXGI (AdapterIndex, OutputIndex) enumeration order.
 	ordered := make([]DXGIOutputInfo, 0, len(attached))
 	rank := func(o DXGIOutputInfo) int {
 		primary := o.Left == 0 && o.Top == 0
@@ -72,6 +65,17 @@ func selectDXGIOutput(outputs []DXGIOutputInfo, display string) (DXGIOutputInfo,
 				ordered = append(ordered, o)
 			}
 		}
+	}
+	return ordered
+}
+
+// selectDXGIOutput orders attached DXGI outputs (primary hardware display first,
+// then remaining hardware displays, then software displays) and picks the entry
+// matching displayIndex ("0" = primary).
+func selectDXGIOutput(outputs []DXGIOutputInfo, display string) (DXGIOutputInfo, bool) {
+	ordered := OrderDXGIOutputs(outputs)
+	if len(ordered) == 0 {
+		return DXGIOutputInfo{}, false
 	}
 
 	idx := 0

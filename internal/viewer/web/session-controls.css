@@ -156,7 +156,7 @@ body:not([data-platform="android"]) .hud-footer {
 @media (pointer: coarse) {
   body[data-remote="true"]:not([data-platform="android"]) { --header-height: 48px; }
   #hud-hotzone { width: 44px; }
-  #remote-hud :is(.hud-quality-opt, .hud-icon-btn, .hud-row-btn, .hud-foot-btn, .hud-disclosure-btn, .hud-switch-btn, .hud-text-link),
+  #remote-hud :is(.hud-quality-opt, .hud-icon-btn, .hud-row-btn, .hud-foot-btn, .hud-disclosure-btn, .hud-switch-btn, .hud-text-link, .hud-display-btn),
   .session-quick button { min-height: 44px; min-width: 44px; }
   .session-tabs .session-tab-open, .session-tabs .session-tab-close, .session-tabs > button {
     min-height: min(44px, calc(var(--header-height) - 4px));
@@ -176,4 +176,76 @@ body[data-platform="android"] #audio-toggle .hud-row-copy { display: none; }
 body[data-platform="android"] #audio-toggle-state { padding-inline: 4px; }
 @media (prefers-reduced-motion: reduce) {
   body:not([data-platform="android"]) #remote-hud[data-autohide] { transition: none; }
+}
+
+/* Multi-display switcher & resolution popover */
+.hud-display-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.hud-mini-btn {
+  padding: 2px 6px;
+  border: 1px solid var(--hud-line);
+  border-radius: 5px;
+  background: var(--hud-surface);
+  color: var(--hud-muted);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.hud-mini-btn:hover { background: var(--hud-surface-hover); color: #fff; }
+.hud-display-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hud-display-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--hud-line);
+  border-radius: 7px;
+  background: var(--hud-surface);
+  color: var(--hud-ink);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.hud-display-btn:hover { background: var(--hud-surface-hover); }
+.hud-display-btn[aria-pressed="true"] {
+  background: var(--hud-surface-hover);
+  border-color: var(--hud-accent, #4f8cff);
+  color: #fff;
+  font-weight: 600;
+}
+.hud-display-meta {
+  font-size: 11px;
+  color: var(--hud-muted);
+  white-space: nowrap;
+}
+.hud-resolution-popover {
+  max-height: 290px;
+  overflow-y: auto;
+}
+.hud-res-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 4px;
+  margin-top: 4px;
+  border-top: 1px solid var(--hud-line);
+  font-size: 11px;
+  color: var(--hud-muted);
+}
+.hud-res-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--hud-ink);
 }

@@ -7,9 +7,9 @@ import (
 
 // DisplayModeSpec describes one display resolution and refresh rate mode.
 type DisplayModeSpec struct {
-	Width  int
-	Height int
-	Hz     int
+	Width  int `json:"width"`
+	Height int `json:"height"`
+	Hz     int `json:"hz"`
 }
 
 // DefaultVirtualDisplayModes lists the 5 optimal custom modes seeded into the

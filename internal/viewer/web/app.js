@@ -22,6 +22,7 @@ import {
 } from "./audio.js";
 import { makeFullscreen } from "./fullscreen.js";
 import { makeCurtain } from "./curtain.js";
+import { makeDisplays } from "./displays.js";
 import {
   formatShortcutPair, isFullscreenToggleEvent, isMicToggleEvent, isReleaseInputEvent,
   isSendSasEvent, isShortcutRecording, loadShortcuts, matchesShortcut,
@@ -242,6 +243,16 @@ const curtain = makeCurtain({
   forget: suppressCurtainReconnect,
   disconnect: session => endSession(session, session.name + " 保密会话已结束，请核对被控端的锁屏状态。"),
   changed: renderSessionTabs,
+});
+
+const displays = makeDisplays({
+  current: () => active,
+  ready: session => session === active && session.setupStage === "ready" &&
+    !session.updating && !pageClosing && canView(),
+  send,
+  release: releaseInput,
+  toast: (message, failed = false) => showSwitchToast(message, failed, 4500),
+  getVideo: session => session?.video || null,
 });
 
 function loadSavedReconnects() {
@@ -948,6 +959,7 @@ function showHome(message = "") {
   }
   active = null;
   curtain.render();
+  displays.render();
   attachAudio(null);
   attachClipboard(null);
   attachFiles(null);
@@ -1071,6 +1083,7 @@ function activateSession(session) {
   }
   active = session;
   curtain.render();
+  displays.render();
   renderCapabilityHints(session);
   workspace.hidden = true;
   remote.hidden = false;
@@ -1128,6 +1141,7 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
   }
   sessions.delete(session.key);
   curtain.dispose(session);
+  displays.dispose(session);
   session.reconnect?.finish(message && notifyHost && !privateSession && !session.requiresApproval ? "retry" : "stop");
   if (message) window.linzhuoPhoneHost?.resume?.lost(session.deviceId);
   detachClipboard(session.control);
@@ -1218,6 +1232,7 @@ function enableInputWhenReady(session) {
   renderSessionTabs();
   if (active === session) {
     curtain.render();
+  displays.render();
     loading.hidden = true;
     showStatus(session.statusLabel, true);
     updateFiles(session, { supported: session.filesSupported, ready: true });
@@ -1574,6 +1589,8 @@ function monitorSession(session) {
       const message = JSON.parse(event.data);
       if (message.type === "curtain-state") {
         curtain.receive(session, message);
+      } else if (message.type === "displays" || message.type === "display-result") {
+        displays.receive(session, message);
       } else if (message.type === "host-updating") {
         queueHostUpdatingReconnect(
           session,
@@ -1669,7 +1686,10 @@ function monitorSession(session) {
           }
           session.liveQualitySupported = message.liveQuality === true;
           session.serviceMode = message.serviceMode === true;
-          if (!phoneViewer()) curtain.capabilities(session, message);
+          if (!phoneViewer()) {
+            curtain.capabilities(session, message);
+            displays.capabilities(session, message);
+          }
           session.backgroundPauseSupported = message.backgroundPause === true;
           session.backgroundMode = message.backgroundMode;
           session.localCursorSupported = message.localCursor === true && !phoneViewer();

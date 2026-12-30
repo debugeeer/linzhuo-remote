@@ -305,6 +305,17 @@
             <div id="hud-switcher" class="hud-switcher"></div>
           </div>
 
+          <div id="hud-display-section" class="hud-section" hidden>
+            <div class="hud-section-head">
+              <span>远端显示器</span>
+              <span class="hud-display-head-actions">
+                <button id="hud-display-popout" class="hud-mini-btn" type="button" title="在独立窗口查看当前远程屏幕" hidden>独立窗口</button>
+                <button id="hud-display-refresh" class="hud-mini-btn" type="button" title="重新检测被控端显示器">刷新</button>
+              </span>
+            </div>
+            <div id="hud-display-tabs" class="hud-display-tabs"></div>
+          </div>
+
           <div class="hud-section hud-actions">
             <button id="shortcut-fullscreen" class="hud-row-btn" type="button" title="切换无边框远控全屏">
               <span class="hud-row-icon" aria-hidden="true">
@@ -353,6 +364,20 @@
                   <span class="hud-quality-opt-sub">720p · 30fps · 2.5 Mbps</span>
                 </button>
               </div>
+            </div>
+
+            <div id="hud-resolution-slot" class="hud-quality-slot" data-viewer-ui hidden>
+              <button id="hud-resolution-btn" class="hud-row-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="临时切换被控端物理分辨率（断开后自动恢复）">
+                <span class="hud-row-icon" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+                </span>
+                <span class="hud-row-copy">
+                  <span class="hud-row-label">分辨率</span>
+                </span>
+                <span id="hud-resolution-label" class="hud-state-pill">原始</span>
+                <span class="hud-quality-caret" aria-hidden="true">▾</span>
+              </button>
+              <div id="hud-resolution-popover" class="hud-quality-popover hud-resolution-popover" role="menu" aria-label="切换被控端分辨率" hidden></div>
             </div>
 
             <button id="audio-toggle" class="hud-row-btn" type="button" aria-pressed="true" title="开关对方电脑的系统声音" hidden>
