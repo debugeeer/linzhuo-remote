@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/netip"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/pion/webrtc/v4"
 
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
@@ -160,6 +163,55 @@ func writeHubTrustFile(path string, cfg savedHubTrustFile) error {
 	return nil
 }
 
+func applyHubTrustPayload(serviceMode bool, payload HubTrustPayload, source string, logger *log.Logger) (revoked bool, fpPrefix string, status int, err error) {
+	writePath, cleanupPaths, pathErr := hubTrustPathsFunc(serviceMode)
+	if pathErr != nil {
+		if logger != nil {
+			logger.Printf("[host] /hub-trust 无法定位配置目录 (%s): %v", source, pathErr)
+		}
+		return false, "", http.StatusInternalServerError, errors.New("无法定位本机 AI 枢纽配置目录")
+	}
+
+	if payload.Revoke {
+		for _, p := range cleanupPaths {
+			if strings.TrimSpace(p) == "" {
+				continue
+			}
+			if rmErr := os.Remove(p); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				if logger != nil {
+					logger.Printf("[host] /hub-trust 删除凭据失败 (%s): %v", source, rmErr)
+				}
+				return false, "", http.StatusInternalServerError, errors.New("撤销本机 AI 枢纽凭据失败")
+			}
+		}
+		if logger != nil {
+			logger.Printf("[host] 机主 %s 已撤销本机 AI 枢纽凭据", source)
+		}
+		return true, "", http.StatusOK, nil
+	}
+
+	cfg, valErr := validateHubTrustPayload(payload)
+	if valErr != nil {
+		return false, "", http.StatusBadRequest, valErr
+	}
+	if writeErr := writeHubTrustFile(writePath, cfg); writeErr != nil {
+		if logger != nil {
+			logger.Printf("[host] /hub-trust 写入凭据失败 (%s): %v", source, writeErr)
+		}
+		return false, "", http.StatusInternalServerError, errors.New("写入本机 AI 枢纽凭据失败")
+	}
+	// Remove any stale fallback file at secondary locations so a single canonical credential exists.
+	for _, p := range cleanupPaths {
+		if p != "" && p != writePath {
+			_ = os.Remove(p)
+		}
+	}
+	if logger != nil {
+		logger.Printf("[host] 机主 %s 已同步 AI 枢纽凭据 (hub=%q addr=%s fp=%s)", source, cfg.Name, cfg.Address, cfg.Fingerprint[:12])
+	}
+	return false, cfg.Fingerprint[:12], http.StatusOK, nil
+}
+
 func (h *host) handleHubTrust(w http.ResponseWriter, r *http.Request) {
 	source, ok := h.ownerRequest(w, r)
 	if !ok {
@@ -172,64 +224,97 @@ func (h *host) handleHubTrust(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writePath, cleanupPaths, err := hubTrustPathsFunc(h.options.serviceMode)
+	revoked, fpPrefix, status, err := applyHubTrustPayload(h.options.serviceMode, payload, source.String(), h.logger)
 	if err != nil {
-		if h.logger != nil {
-			h.logger.Printf("[host] /hub-trust 无法定位配置目录 (%s): %v", source, err)
-		}
-		signaling.Error(w, http.StatusInternalServerError, "无法定位本机 AI 枢纽配置目录")
+		signaling.Error(w, status, err.Error())
 		return
 	}
-
-	if payload.Revoke {
-		for _, p := range cleanupPaths {
-			if strings.TrimSpace(p) == "" {
-				continue
-			}
-			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-				if h.logger != nil {
-					h.logger.Printf("[host] /hub-trust 删除凭据失败 (%s): %v", source, err)
-				}
-				signaling.Error(w, http.StatusInternalServerError, "撤销本机 AI 枢纽凭据失败")
-				return
-			}
-		}
-		if h.logger != nil {
-			h.logger.Printf("[host] 机主 %s 已撤销本机 AI 枢纽凭据", source)
-		}
+	if revoked {
 		signaling.JSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
 			"revoked": true,
 		})
 		return
 	}
-
-	cfg, err := validateHubTrustPayload(payload)
-	if err != nil {
-		signaling.Error(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := writeHubTrustFile(writePath, cfg); err != nil {
-		if h.logger != nil {
-			h.logger.Printf("[host] /hub-trust 写入凭据失败 (%s): %v", source, err)
-		}
-		signaling.Error(w, http.StatusInternalServerError, "写入本机 AI 枢纽凭据失败")
-		return
-	}
-	// Remove any stale fallback file at secondary locations so a single canonical credential exists.
-	for _, p := range cleanupPaths {
-		if p != "" && p != writePath {
-			_ = os.Remove(p)
-		}
-	}
-	if h.logger != nil {
-		h.logger.Printf("[host] 机主 %s 已同步 AI 枢纽凭据 (hub=%q addr=%s fp=%s)", source, cfg.Name, cfg.Address, cfg.Fingerprint[:12])
-	}
 	signaling.JSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"revoked":     false,
-		"fingerprint": cfg.Fingerprint[:12],
+		"fingerprint": fpPrefix,
 	})
+}
+
+type hubTrustControlMessage struct {
+	Type        string `json:"type"`
+	ID          string `json:"id"`
+	Address     string `json:"address,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Token       string `json:"token,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Revoke      bool   `json:"revoke,omitempty"`
+}
+
+type hubTrustControlResult struct {
+	Type        string `json:"type"`
+	ID          string `json:"id,omitempty"`
+	OK          bool   `json:"ok"`
+	Revoked     bool   `json:"revoked,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+func (s *session) handleHubTrust(channel *webrtc.DataChannel, msgType string, data []byte) bool {
+	if msgType != "hub-trust" {
+		return false
+	}
+	if channel == nil || channel != s.controlDC.Load() || s.ctx.Err() != nil {
+		return true
+	}
+	sendResult := func(res hubTrustControlResult) {
+		res.Type = "hub-trust-result"
+		if raw, err := json.Marshal(res); err == nil {
+			_ = channel.SendText(string(raw))
+		}
+	}
+	if len(data) > maxHubTrustRequestBytes {
+		sendResult(hubTrustControlResult{OK: false, Error: "AI 枢纽凭据请求过大"})
+		return true
+	}
+	var req hubTrustControlMessage
+	if err := json.Unmarshal(data, &req); err != nil {
+		sendResult(hubTrustControlResult{OK: false, Error: "AI 枢纽凭据参数无效"})
+		return true
+	}
+	if s.host == nil || s.host.options.restrictedHost {
+		sendResult(hubTrustControlResult{ID: req.ID, OK: false, Error: "当前设备模式不支持写入 AI 枢纽凭据"})
+		return true
+	}
+	if s.curtainPending() {
+		sendResult(hubTrustControlResult{ID: req.ID, OK: false, Error: "请先完成当前桌面连接后再授权 AI 枢纽"})
+		return true
+	}
+	payload := HubTrustPayload{
+		Address:     req.Address,
+		Fingerprint: req.Fingerprint,
+		Token:       req.Token,
+		Name:        req.Name,
+		Revoke:      req.Revoke,
+	}
+	source := "控制通道"
+	if s.source.IsValid() {
+		source = s.source.String() + " (控制通道)"
+	}
+	revoked, fpPrefix, _, err := applyHubTrustPayload(s.host.options.serviceMode, payload, source, s.host.logger)
+	if err != nil {
+		sendResult(hubTrustControlResult{ID: req.ID, OK: false, Error: err.Error()})
+		return true
+	}
+	sendResult(hubTrustControlResult{
+		ID:          req.ID,
+		OK:          true,
+		Revoked:     revoked,
+		Fingerprint: fpPrefix,
+	})
+	return true
 }
 
 // PushHubTrust pushes or revokes Hub trust credentials on a LAN peer over

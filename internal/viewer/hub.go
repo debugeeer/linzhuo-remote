@@ -71,6 +71,7 @@ type HubSyncablePeer struct {
 	Online         bool   `json:"online"`
 	Connected      bool   `json:"connected"`
 	HasOwnerInvite bool   `json:"hasOwnerInvite"`
+	CanSync        bool   `json:"canSync"`
 	Authorized     bool   `json:"authorized"`
 	SyncedAt       string `json:"syncedAt,omitempty"`
 }
@@ -986,6 +987,7 @@ func (m *hubManager) mergeSyncablePeersLocked(ownerPeers []host.HubSyncPeerInfo,
 
 	peers := make([]HubSyncablePeer, 0, len(byID))
 	for _, entry := range byID {
+		entry.CanSync = entry.HasOwnerInvite || entry.Connected
 		if entry.Name == "" {
 			if entry.Address != "" {
 				entry.Name = entry.Address
@@ -998,6 +1000,12 @@ func (m *hubManager) mergeSyncablePeersLocked(ownerPeers []host.HubSyncPeerInfo,
 	sort.Slice(peers, func(i, j int) bool {
 		if peers[i].Authorized != peers[j].Authorized {
 			return peers[i].Authorized
+		}
+		if peers[i].CanSync != peers[j].CanSync {
+			return peers[i].CanSync
+		}
+		if peers[i].Connected != peers[j].Connected {
+			return peers[i].Connected
 		}
 		if peers[i].HasOwnerInvite != peers[j].HasOwnerInvite {
 			return peers[i].HasOwnerInvite
@@ -1175,6 +1183,113 @@ func (m *hubManager) updateConfig(req hubConfigUpdateRequest) (HubConfigSnapshot
 	return snap, startErr
 }
 
+func (m *hubManager) findConnectedPeer(shortID string) (hubResolvedDevice, bool) {
+	shortID = strings.ToLower(strings.TrimSpace(shortID))
+	if shortID == "" {
+		return hubResolvedDevice{}, false
+	}
+	for _, dev := range m.collectDevices() {
+		if dev.Connected && strings.EqualFold(dev.ShortID, shortID) {
+			return dev, true
+		}
+	}
+	return hubResolvedDevice{}, false
+}
+
+func (m *hubManager) pushHubTrustViaSession(ctx context.Context, dev hubResolvedDevice, payload host.HubTrustPayload) error {
+	rawParams, err := json.Marshal(payload)
+	if err != nil {
+		return errors.New("编码 AI 枢纽凭据失败")
+	}
+	reply, err := m.dispatchToViewer(ctx, hubSSEEvent{
+		Type: "hub-trust",
+		Device: &hubCommandDevice{
+			ID:        dev.ShortID,
+			RawID:     dev.FullID,
+			ViewerKey: dev.ViewerKey,
+			Name:      dev.Name,
+			Address:   dev.Address,
+		},
+		Params: rawParams,
+	}, hubTrustSyncTimeout)
+	if err != nil {
+		return err
+	}
+	if !reply.OK {
+		msg := strings.TrimSpace(reply.Error)
+		if msg == "" {
+			msg = "通过当前远控通道同步 AI 枢纽凭据失败"
+		}
+		return errors.New(msg)
+	}
+	return nil
+}
+
+func (m *hubManager) validateRemoteHubAddress(addr string) error {
+	if m.advertiseHostFn != nil || m.bindHost != "" {
+		return nil
+	}
+	ap, err := netip.ParseAddrPort(strings.TrimSpace(addr))
+	if err != nil || ap.Port() == 0 {
+		return errors.New("无法获取本机局域网 IP 地址，请检查局域网连接后重试")
+	}
+	ip := ap.Addr().Unmap()
+	if ip.IsLoopback() || !pairing.IsLocal(ip) {
+		return errors.New("无法获取本机局域网 IP 地址，请检查局域网连接后重试")
+	}
+	return nil
+}
+
+func (m *hubManager) syncHubTrustToPeer(ctx context.Context, shortID, liveAddress string, payload host.HubTrustPayload) (pushedAddr string, status int, err error) {
+	if !payload.Revoke {
+		if addrErr := m.validateRemoteHubAddress(payload.Address); addrErr != nil {
+			return "", http.StatusConflict, addrErr
+		}
+	}
+
+	inv, hasOwner := m.findOwnerInvite(shortID, liveAddress)
+	connectedDev, hasConnected := m.findConnectedPeer(shortID)
+
+	if hasOwner {
+		pushCtx, cancel := context.WithTimeout(ctx, hubTrustSyncTimeout)
+		pushErr := m.pushHubTrust(pushCtx, inv, payload)
+		cancel()
+		if pushErr == nil {
+			return inv.Authority(), http.StatusOK, nil
+		}
+		if hasConnected {
+			sessCtx, sessCancel := context.WithTimeout(ctx, hubTrustSyncTimeout)
+			sessErr := m.pushHubTrustViaSession(sessCtx, connectedDev, payload)
+			sessCancel()
+			if sessErr == nil {
+				addr := strings.TrimSpace(connectedDev.Address)
+				if addr == "" {
+					addr = inv.Authority()
+				}
+				return addr, http.StatusOK, nil
+			}
+			return "", http.StatusBadGateway, sessErr
+		}
+		return "", http.StatusBadGateway, pushErr
+	}
+
+	if hasConnected {
+		sessCtx, sessCancel := context.WithTimeout(ctx, hubTrustSyncTimeout)
+		sessErr := m.pushHubTrustViaSession(sessCtx, connectedDev, payload)
+		sessCancel()
+		if sessErr != nil {
+			return "", http.StatusBadGateway, sessErr
+		}
+		addr := strings.TrimSpace(connectedDev.Address)
+		if addr == "" {
+			addr = strings.TrimSpace(liveAddress)
+		}
+		return addr, http.StatusOK, nil
+	}
+
+	return "", http.StatusConflict, errors.New("请先在首页连接该设备（或用配对链接配对），再点击一键授权")
+}
+
 func (m *hubManager) repushAuthorizedPeers(peers []HubSyncedPeer, payload host.HubTrustPayload) []string {
 	ctx, cancel := context.WithTimeout(m.parentCtx, hubTrustSyncTimeout)
 	defer cancel()
@@ -1189,12 +1304,8 @@ func (m *hubManager) repushAuthorizedPeers(peers []HubSyncedPeer, payload host.H
 		wg.Add(1)
 		go func(idx int, peer HubSyncedPeer) {
 			defer wg.Done()
-			inv, ok := m.findOwnerInvite(peer.ID, peer.Address)
-			if !ok {
-				results[idx] = outcome{peer: peer, err: errors.New("缺少机主配对链接")}
-				return
-			}
-			results[idx] = outcome{peer: peer, err: m.pushHubTrust(ctx, inv, payload)}
+			_, _, err := m.syncHubTrustToPeer(ctx, peer.ID, peer.Address, payload)
+			results[idx] = outcome{peer: peer, err: err}
 		}(i, p)
 	}
 	wg.Wait()
@@ -1245,23 +1356,13 @@ func (m *hubManager) syncPeer(ctx context.Context, req hubSyncPeerRequest) (HubC
 
 	if req.Revoke {
 		var warnings []string
-		if inv, ok := m.findOwnerInvite(shortID, req.Address); ok {
-			pushCtx, cancel := context.WithTimeout(ctx, hubTrustSyncTimeout)
-			err := m.pushHubTrust(pushCtx, inv, host.HubTrustPayload{Revoke: true})
-			cancel()
-			if err != nil {
-				label := strings.TrimSpace(req.Name)
-				if label == "" {
-					label = shortID
-				}
-				warnings = append(warnings, fmt.Sprintf("%s 当前离线或未响应，已从本机列表移除；如需立即作废旧凭据，可在高级设置中轮换加密凭据。", label))
-			}
-		} else {
+		_, _, err := m.syncHubTrustToPeer(ctx, shortID, req.Address, host.HubTrustPayload{Revoke: true})
+		if err != nil {
 			label := strings.TrimSpace(req.Name)
 			if label == "" {
 				label = shortID
 			}
-			warnings = append(warnings, fmt.Sprintf("未找到 %s 的机主配对链接，已从本机列表移除；如需作废旧凭据，请轮换加密凭据。", label))
+			warnings = append(warnings, fmt.Sprintf("%s 当前离线或未连接，已从本机列表移除；如需立即作废旧凭据，可在高级设置中轮换加密凭据。", label))
 		}
 		m.mu.Lock()
 		delete(m.config.AuthorizedPeers, shortID)
@@ -1292,16 +1393,9 @@ func (m *hubManager) syncPeer(ctx context.Context, req hubSyncPeerRequest) (HubC
 		return m.configSnapshot(), http.StatusConflict, errors.New("请先开启 AI 跨机枢纽后再授权设备")
 	}
 
-	inv, ok := m.findOwnerInvite(shortID, req.Address)
-	if !ok {
-		return m.configSnapshot(), http.StatusConflict, errors.New("未找到该设备的机主配对链接，请先在手动连接中粘贴对方链接完成配对")
-	}
-
-	pushCtx, cancel := context.WithTimeout(ctx, hubTrustSyncTimeout)
-	err := m.pushHubTrust(pushCtx, inv, payload)
-	cancel()
+	pushedAddr, status, err := m.syncHubTrustToPeer(ctx, shortID, req.Address, payload)
 	if err != nil {
-		return m.configSnapshot(), http.StatusBadGateway, err
+		return m.configSnapshot(), status, err
 	}
 
 	name := strings.TrimSpace(req.Name)
@@ -1320,7 +1414,11 @@ func (m *hubManager) syncPeer(ctx context.Context, req hubSyncPeerRequest) (HubC
 		}
 	}
 	if name == "" {
-		name = inv.Authority()
+		if pushedAddr != "" {
+			name = pushedAddr
+		} else {
+			name = shortID
+		}
 	}
 
 	m.mu.Lock()
@@ -1330,7 +1428,7 @@ func (m *hubManager) syncPeer(ctx context.Context, req hubSyncPeerRequest) (HubC
 	m.config.AuthorizedPeers[shortID] = HubSyncedPeer{
 		ID:       shortID,
 		Name:     name,
-		Address:  inv.Authority(),
+		Address:  pushedAddr,
 		OS:       osName,
 		SyncedAt: time.Now().UTC().Format(time.RFC3339),
 	}

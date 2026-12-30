@@ -2,10 +2,14 @@ import { timeoutSignal } from "./compat.js";
 import { getLocale } from "./i18n.js";
 
 export const DEFAULT_MCP_COMMANDS = Object.freeze({
-  windows: "C:\\Program Files\\Linzhuo\\Linzhuo.exe",
+  windows: "%LOCALAPPDATA%\\Programs\\Linzhuo\\Linzhuo.exe",
   darwin: "/Applications/Linzhuo.app/Contents/MacOS/Linzhuo",
   linux: "linzhuo",
 });
+
+export function isWindowsUserProfilePath(raw) {
+  return /^[a-z]:\\users\\[^\\]+\\/i.test(String(raw || "").trim());
+}
 
 export function normalizeTargetOS(raw) {
   const s = String(raw || "").trim().toLowerCase();
@@ -20,6 +24,11 @@ export function resolveCommandForOS(targetOS, localPlatform = "", defaultCommand
   const normLocal = normalizeTargetOS(localPlatform);
   const customCmd = String(defaultCommand || "").trim();
   if (customCmd && normLocal && normTarget === normLocal) {
+    // Never embed a Host-specific Windows user profile path (e.g. C:\Users\HostUser\...)
+    // into a prompt that may be pasted on another Windows machine with a different username.
+    if (normTarget === "windows" && isWindowsUserProfilePath(customCmd)) {
+      return DEFAULT_MCP_COMMANDS.windows;
+    }
     return customCmd;
   }
   return DEFAULT_MCP_COMMANDS[normTarget] || DEFAULT_MCP_COMMANDS.windows;
@@ -36,28 +45,46 @@ export function buildAIInstallPrompt({
   const command = resolveCommandForOS(normOS, localPlatform, defaultCommand);
   const safeHubName = String(hubName || "Linzhuo").trim() || "Linzhuo";
 
+  const isWindows = normOS === "windows";
+  const isCustomWinCmd = isWindows && command !== DEFAULT_MCP_COMMANDS.windows && command !== "C:\\Program Files\\Linzhuo\\Linzhuo.exe";
+
   if (locale === "en") {
+    const commandLine = isWindows
+      ? (isCustomWinCmd
+        ? `- Command: Auto-detect the local Linzhuo.exe path on this PC (check "${command}", "%LOCALAPPDATA%\\Programs\\Linzhuo\\Linzhuo.exe", or "C:\\Program Files\\Linzhuo\\Linzhuo.exe") and write the resolved absolute path`
+        : `- Command: Auto-detect the local Linzhuo.exe path on this PC (check "%LOCALAPPDATA%\\Programs\\Linzhuo\\Linzhuo.exe" first, then "C:\\Program Files\\Linzhuo\\Linzhuo.exe") and write the expanded absolute path`)
+      : `- Command: ${command}`;
     return [
       `Please configure and enable the "Linzhuo" MCP server in this AI client:`,
       `- Server name: linzhuo`,
       `- Transport: stdio`,
-      `- Command: ${command}`,
+      commandLine,
       `- Args: ["mcp", "--hub", "auto"]`,
       `- Auth: No token, API key, or environment variables needed (Linzhuo has already saved credentials to the local protected config directory).`,
       ``,
-      `After saving the MCP configuration, please call the linzhuo list_devices tool to verify that you are connected to the "${safeHubName}" Hub and list the available devices.`,
+      `After saving the MCP configuration, please verify in two steps:`,
+      `1. Immediately run a quick local stdio JSON-RPC handshake (initialize + tools/call list_devices) against the configured command and args to confirm connectivity to the "${safeHubName}" Hub and list the available devices. (If it reports missing credentials, remind me to click Authorize for this PC in "${safeHubName}" -> Linzhuo -> Settings -> AI Hub.)`,
+      `2. If this AI client hot-reloads newly added MCP servers, also call the linzhuo list_devices tool directly; otherwise let me know to refresh MCP Servers or open a new chat so the linzhuo tools become active.`,
     ].join("\n");
   }
+
+  const commandLine = isWindows
+    ? (isCustomWinCmd
+      ? `- 启动命令：自动定位本机实际安装的 Linzhuo.exe 绝对路径（依次检查 ${command}、%LOCALAPPDATA%\\Programs\\Linzhuo\\Linzhuo.exe、C:\\Program Files\\Linzhuo\\Linzhuo.exe），写入展开后的本机真实绝对路径`
+      : `- 启动命令：自动定位本机实际安装的 Linzhuo.exe 绝对路径（优先检查 %LOCALAPPDATA%\\Programs\\Linzhuo\\Linzhuo.exe，其次 C:\\Program Files\\Linzhuo\\Linzhuo.exe），写入展开后的本机真实绝对路径`)
+    : `- 启动命令：${command}`;
 
   return [
     `请帮我在当前 AI 工具中配置并启用「邻桌 Linzhuo」MCP 服务，参数如下：`,
     `- 服务名称：linzhuo`,
     `- 传输方式：stdio`,
-    `- 启动命令：${command}`,
+    commandLine,
     `- 启动参数：["mcp", "--hub", "auto"]`,
     `- 认证说明：无需任何 Token、API Key 或环境变量（凭据已由邻桌自动存入本机受保护配置目录）`,
     ``,
-    `配置完成后，请调用 linzhuo 的 list_devices 工具，验证是否已连上「${safeHubName}」主控枢纽并列出可操控的设备。`,
+    `配置完成后，请按以下两步验证：`,
+    `1. 先直接用本地进程以 stdio JSON-RPC 发送一次 initialize 和 tools/call（list_devices）测试上述命令，确认已连通「${safeHubName}」主控枢纽并列出可操控设备（若提示缺少凭据，请提醒我先在「${safeHubName}」的邻桌「设置 → AI 枢纽」中对本机点击「一键授权」）。`,
+    `2. 如果当前 AI 客户端支持热加载新 MCP，直接调用 linzhuo 的 list_devices 工具；如果新写入的 MCP 需重载才能生效，请告知我在客户端刷新 MCP 服务或新开对话即可使用。`,
   ].join("\n");
 }
 
@@ -381,6 +408,7 @@ export function mountHubSettings() {
       const actions = document.createElement("div");
       actions.className = "aihub-peer-actions";
       const isSyncing = syncingPeers.has(peer.id);
+      const canSync = Boolean(peer.canSync || peer.hasOwnerInvite || peer.connected);
 
       if (peer.authorized) {
         const badge = document.createElement("span");
@@ -392,7 +420,7 @@ export function mountHubSettings() {
         resyncBtn.type = "button";
         resyncBtn.className = "btn-subtle btn-xs";
         resyncBtn.textContent = isSyncing ? "同步中…" : "重新同步";
-        resyncBtn.disabled = isSyncing || !hubRunning || !peer.hasOwnerInvite;
+        resyncBtn.disabled = isSyncing || !hubRunning || !canSync;
         resyncBtn.addEventListener("click", () => void doSyncPeer(peer, false));
 
         const revokeBtn = document.createElement("button");
@@ -403,7 +431,7 @@ export function mountHubSettings() {
         revokeBtn.addEventListener("click", () => void doSyncPeer(peer, true));
 
         actions.append(badge, resyncBtn, revokeBtn);
-      } else if (peer.hasOwnerInvite) {
+      } else if (canSync) {
         const authBtn = document.createElement("button");
         authBtn.type = "button";
         authBtn.className = "btn-primary btn-xs";
@@ -418,8 +446,8 @@ export function mountHubSettings() {
         const hintPill = document.createElement("span");
         hintPill.className = "perm-pill";
         hintPill.dataset.state = "checking";
-        hintPill.textContent = "需先用配对链接配对";
-        hintPill.title = "请在首页「手动连接」中粘贴一次对方本机配对链接完成机主认证";
+        hintPill.textContent = "连接后可授权";
+        hintPill.title = "请先在首页连接该设备（或用配对链接配对），即可一键推送加密凭据";
         actions.append(hintPill);
       }
 

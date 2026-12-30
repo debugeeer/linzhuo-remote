@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/webrtc/v4"
+
 	"lanremote/internal/discovery"
 	"lanremote/internal/input"
 	"lanremote/internal/pairing"
@@ -328,5 +330,184 @@ func TestHubTrustOwnerInviteLookupAndPairedPeers(t *testing.T) {
 	}})
 	if len(peers) != 1 || peers[0].Name != "eagle" || peers[0].Address != "192.168.1.6:48731" {
 		t.Fatalf("unexpected management peer merge: %+v", peers)
+	}
+}
+
+func TestSessionHandleHubTrustControlChannelAndRevoke(t *testing.T) {
+	targetDir := t.TempDir()
+	primaryPath := filepath.Join(targetDir, "Linzhuo", hubTrustFileName)
+	prevPathsFunc := hubTrustPathsFunc
+	hubTrustPathsFunc = func(bool) (string, []string, error) {
+		return primaryPath, []string{primaryPath}, nil
+	}
+	t.Cleanup(func() { hubTrustPathsFunc = prevPathsFunc })
+
+	viewerPC, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer viewerPC.Close()
+	hostPC, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hostPC.Close()
+
+	var logBuf bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sess := &session{
+		host: &host{
+			options: Options{approvals: true},
+			logger:  log.New(&logBuf, "", 0),
+		},
+		ctx:    ctx,
+		cancel: cancel,
+		source: netip.MustParseAddr("192.168.1.5"),
+	}
+
+	results := make(chan hubTrustControlResult, 4)
+	hostReady := make(chan struct{})
+	hostPC.OnDataChannel(func(dc *webrtc.DataChannel) {
+		dc.OnOpen(func() {
+			sess.controlDC.Store(dc)
+			close(hostReady)
+		})
+		dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+			var header controlMessage
+			if json.Unmarshal(msg.Data, &header) == nil {
+				sess.handleHubTrust(dc, header.Type, msg.Data)
+			}
+		})
+	})
+
+	ordered := true
+	controlDC, err := viewerPC.CreateDataChannel("control", &webrtc.DataChannelInit{Ordered: &ordered})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dcOpen := make(chan struct{})
+	controlDC.OnOpen(func() { close(dcOpen) })
+	controlDC.OnMessage(func(msg webrtc.DataChannelMessage) {
+		var res hubTrustControlResult
+		if json.Unmarshal(msg.Data, &res) == nil && res.Type == "hub-trust-result" {
+			results <- res
+		}
+	})
+
+	offer, err := viewerPC.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gatherViewer := webrtc.GatheringCompletePromise(viewerPC)
+	if err := viewerPC.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	<-gatherViewer
+	if err := hostPC.SetRemoteDescription(*viewerPC.LocalDescription()); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := hostPC.CreateAnswer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gatherHost := webrtc.GatheringCompletePromise(hostPC)
+	if err := hostPC.SetLocalDescription(answer); err != nil {
+		t.Fatal(err)
+	}
+	<-gatherHost
+	if err := viewerPC.SetRemoteDescription(*hostPC.LocalDescription()); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-dcOpen:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for viewer control channel open")
+	}
+	select {
+	case <-hostReady:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for host control channel open")
+	}
+
+	hubFP := strings.Repeat("ef", 32)
+	hubToken := strings.Repeat("9a", 32)
+	pushMsg, _ := json.Marshal(hubTrustControlMessage{
+		Type:        "hub-trust",
+		ID:          "req-1",
+		Address:     "192.168.1.5:48739",
+		Fingerprint: hubFP,
+		Token:       hubToken,
+		Name:        "Host",
+	})
+	if err := controlDC.SendText(string(pushMsg)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-results:
+		if !res.OK || res.ID != "req-1" || res.Fingerprint != hubFP[:12] || res.Revoked {
+			t.Fatalf("unexpected hub-trust-result: %+v", res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for hub-trust-result")
+	}
+
+	raw, err := os.ReadFile(primaryPath)
+	if err != nil {
+		t.Fatalf("expected mcp-hub.json written via control channel: %v", err)
+	}
+	var saved savedHubTrustFile
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Address != "192.168.1.5:48739" || saved.Fingerprint != hubFP || saved.Token != hubToken || saved.Name != "Host" {
+		t.Fatalf("unexpected saved credential: %+v", saved)
+	}
+	if strings.Contains(logBuf.String(), hubToken) {
+		t.Fatalf("hub token leaked into host logs: %s", logBuf.String())
+	}
+
+	// Revoke via control channel.
+	revokeMsg, _ := json.Marshal(hubTrustControlMessage{
+		Type:   "hub-trust",
+		ID:     "req-2",
+		Revoke: true,
+	})
+	if err := controlDC.SendText(string(revokeMsg)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-results:
+		if !res.OK || res.ID != "req-2" || !res.Revoked {
+			t.Fatalf("unexpected revoke hub-trust-result: %+v", res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for revoke hub-trust-result")
+	}
+	if _, err := os.Stat(primaryPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected mcp-hub.json removed after control-channel revoke, err=%v", err)
+	}
+
+	// Restricted host rejects control-channel hub-trust cleanly.
+	sess.host.options.restrictedHost = true
+	pushMsg2, _ := json.Marshal(hubTrustControlMessage{
+		Type:        "hub-trust",
+		ID:          "req-3",
+		Address:     "192.168.1.5:48739",
+		Fingerprint: hubFP,
+		Token:       hubToken,
+		Name:        "Host",
+	})
+	if err := controlDC.SendText(string(pushMsg2)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-results:
+		if res.OK || res.ID != "req-3" || res.Error == "" {
+			t.Fatalf("expected restrictedHost rejection, got %+v", res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for restrictedHost rejection")
 	}
 }

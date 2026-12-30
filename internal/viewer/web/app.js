@@ -1861,6 +1861,8 @@ function monitorSession(session) {
           session.fileReceiveSupported = message.fileReceive === true;
           session.fileInboxEvents = session.fileReceiveSupported && message.fileInboxEvents === true;
           session.fileStream = (session.filesSupported || session.fileReceiveSupported) && message.fileStream === true;
+          session.capabilitiesReceived = true;
+          session.hubTrustSupported = message.hubTrust === true;
           session.clipboardSupported = message.clipboard === true;
           session.clipboardFilesSupported = message.clipboardFiles === true;
           session.micSupported = message.mic === true;

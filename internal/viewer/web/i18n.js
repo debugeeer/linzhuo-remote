@@ -533,6 +533,8 @@ export const ZH_TO_EN = Object.freeze({
   "同步中…": "Syncing…",
   "撤销": "Revoke",
   "需先用配对链接配对": "Pairing Link Needed",
+  "连接后可授权": "Connect First to Authorize",
+  "请先在首页连接该设备（或用配对链接配对），即可一键推送加密凭据": "Connect to this device on the home screen (or pair via link) to push encrypted credentials with one click",
   "请在首页「手动连接」中粘贴一次对方本机配对链接完成机主认证": "Paste the device's pairing link once in Manual Connect to verify owner access",
   "请先开启 AI 跨机枢纽": "Enable AI Hub first",
   "当前离线": "Offline",

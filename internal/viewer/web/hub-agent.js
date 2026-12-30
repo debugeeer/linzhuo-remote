@@ -376,6 +376,7 @@ export function createHubAgent(deps) {
   const delegations = new Map(); // 12-hex deviceId -> delegation snapshot
   const deviceQueues = new Map(); // session.key -> Promise tail
   const pendingClipboardJobs = new Map(); // clipboard request id -> { resolve, reject, timer, resultChunk }
+  const pendingHubTrustJobs = new Map(); // hub-trust request id -> { resolve, reject, timer }
   const bgVideoMirrors = new Map(); // session.key -> HTMLVideoElement
   const doubleEsc = createDoubleEscDetector(600);
 
@@ -726,7 +727,21 @@ export function createHubAgent(deps) {
   }
 
   function handleControlMessage(session, message, rawData) {
-    if (!message || typeof message.id !== "string" || !pendingClipboardJobs.has(message.id)) {
+    if (!message || typeof message.id !== "string") {
+      return false;
+    }
+    if (message.type === "hub-trust-result" && pendingHubTrustJobs.has(message.id)) {
+      const job = pendingHubTrustJobs.get(message.id);
+      clearTimeout(job.timer);
+      pendingHubTrustJobs.delete(message.id);
+      if (message.ok) {
+        job.resolve(message);
+      } else {
+        job.reject(new Error(typeof message.error === "string" && message.error ? message.error : "同步 AI 枢纽凭据失败"));
+      }
+      return true;
+    }
+    if (!pendingClipboardJobs.has(message.id)) {
       return false;
     }
     const job = pendingClipboardJobs.get(message.id);
@@ -746,6 +761,45 @@ export function createHubAgent(deps) {
       job.resolve(message);
     }
     return true;
+  }
+
+  function sendHubTrustOverSession(session, payload) {
+    if (!session?.control || session.control.readyState !== "open") {
+      return Promise.reject(new Error("目标设备当前未建立连接，请先在首页连接后再授权"));
+    }
+    if (session.capabilitiesReceived && !session.hubTrustSupported) {
+      return Promise.reject(new Error("对方设备的邻桌版本过旧，请先更新后再一键授权"));
+    }
+    const id = "hub-trust-" + randomUUID();
+    return new Promise((resolve, reject) => {
+      const job = { resolve, reject, timer: 0 };
+      job.timer = setTimeout(() => {
+        if (pendingHubTrustJobs.get(id) === job) {
+          pendingHubTrustJobs.delete(id);
+          reject(new Error("等待对方保存 AI 枢纽凭据超时，请确认对方邻桌已更新到最新版本"));
+        }
+      }, 7000);
+      pendingHubTrustJobs.set(id, job);
+      try {
+        const wire = {
+          type: "hub-trust",
+          id,
+          ...(payload?.revoke
+            ? { revoke: true }
+            : {
+              address: String(payload?.address || ""),
+              fingerprint: String(payload?.fingerprint || ""),
+              token: String(payload?.token || ""),
+              name: String(payload?.name || ""),
+            }),
+        };
+        session.control.send(JSON.stringify(wire));
+      } catch (err) {
+        clearTimeout(job.timer);
+        pendingHubTrustJobs.delete(id);
+        reject(new Error(err?.message || "发送 AI 枢纽凭据请求失败"));
+      }
+    });
   }
 
   function sendHubClipboardRead(session) {
@@ -1190,6 +1244,23 @@ export function createHubAgent(deps) {
     });
   }
 
+  async function handleHubTrustEvent(ev) {
+    const session = findSessionForTarget(ev.device);
+    if (!session) {
+      await postReply(ev.reqId, false, null, "目标设备当前未建立连接，请先在首页连接后再授权");
+      return;
+    }
+    try {
+      const res = await sendHubTrustOverSession(session, ev.params || {});
+      await postReply(ev.reqId, true, {
+        revoked: Boolean(res?.revoked),
+        fingerprint: String(res?.fingerprint || ""),
+      });
+    } catch (err) {
+      await postReply(ev.reqId, false, null, err instanceof Error ? err.message : String(err || "同步 AI 枢纽凭据失败"));
+    }
+  }
+
   function handleSSEEvent(ev) {
     if (!ev || typeof ev !== "object") return;
     switch (ev.type) {
@@ -1214,6 +1285,9 @@ export function createHubAgent(deps) {
         break;
       case "command":
         void handleCommandEvent(ev);
+        break;
+      case "hub-trust":
+        void handleHubTrustEvent(ev);
         break;
     }
   }
@@ -1372,6 +1446,11 @@ export function createHubAgent(deps) {
     clearTimeout(sseReconnectTimer);
     clearTimeout(stateReportTimer);
     sseAbort?.abort();
+    for (const job of pendingHubTrustJobs.values()) {
+      clearTimeout(job.timer);
+      job.reject(new Error("页面正在关闭"));
+    }
+    pendingHubTrustJobs.clear();
     for (const mirror of bgVideoMirrors.values()) {
       mirror.srcObject = null;
       mirror.remove();

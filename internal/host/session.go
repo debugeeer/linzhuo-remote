@@ -326,6 +326,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				LocalCursor          bool   `json:"localCursor,omitempty"`
 				MultiDisplay         bool   `json:"multiDisplay,omitempty"`
 				ResolutionSwitch     bool   `json:"resolutionSwitch,omitempty"`
+				HubTrust             bool   `json:"hubTrust,omitempty"`
 			}{
 				CurtainSupport: canCurtain, CurtainAllowed: canCurtain && s.curtainAllowed(),
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
@@ -338,6 +339,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				HostLink: string(s.effectiveLink()), HostOS: runtime.GOOS, LiveQuality: true, ServiceMode: capture.IsRunningAsSystem(), BackgroundPause: true,
 				BackgroundMode: backgroundMode(runtime.GOOS), LocalCursor: s.localCursor,
 				MultiDisplay: s.multiDisplaySupported(), ResolutionSwitch: s.resolutionSwitchSupported(),
+				HubTrust: !s.host.options.restrictedHost,
 			}
 			payload, _ := json.Marshal(capabilities)
 			_ = channel.SendText(string(payload))
@@ -362,6 +364,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				(s.curtainPending() && strings.HasPrefix(header.Type, "clipboard-")) ||
 				(strings.HasPrefix(header.Type, "clipboard-") && s.pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected) ||
 				s.handleClipboard(channel, clipboard, header, message.Data) ||
+				s.handleHubTrust(channel, header.Type, message.Data) ||
 				s.handleAudio(channel, header.Type, len(message.Data)) ||
 				s.handleMic(channel, header.Type, len(message.Data)) ||
 				s.handleDisplays(channel, header.Type, message.Data) ||

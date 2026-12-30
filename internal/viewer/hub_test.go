@@ -933,3 +933,218 @@ func TestHubSyncPeerAndRotateRepush(t *testing.T) {
 	}
 	pushMu.Unlock()
 }
+
+func TestHubSyncConnectedSessionWithoutOwnerInvite(t *testing.T) {
+	cfgDir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Note: NO owner-invites.json! Peer is connected via normal LAN approval.
+	hub := newHubManagerWithOptions(ctx, nil, hubManagerOptions{
+		configDir:     cfgDir,
+		bindHost:      "127.0.0.1",
+		allowZeroPort: true,
+		advertiseHostFn: func(context.Context) string {
+			return "192.168.1.5"
+		},
+	})
+	defer hub.Close()
+
+	desktop := &desktopEndpoints{key: "test-session-sync-key-1234", hub: hub}
+	server, listener, origin, err := localServer(0, desktop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = serveLocal(ctx, server, listener)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	loopbackJSON := func(method, path string, body any) (int, HubConfigSnapshot) {
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, origin+path, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-LanRemote-Desktop", desktop.key)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var snap HubConfigSnapshot
+		if err := json.NewDecoder(resp.Body).Decode(&snap); err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, snap
+	}
+
+	// Open fake Viewer SSE listener to simulate Host browser tab forwarding hub-trust over DataChannel.
+	sseReq, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/hub/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseReq.Header.Set("X-LanRemote-Desktop", desktop.key)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sseResp.Body.Close()
+
+	var evMu sync.Mutex
+	var receivedTrusts []host.HubTrustPayload
+	sseReady := make(chan struct{})
+	go func() {
+		scanner := bufio.NewScanner(sseResp.Body)
+		scanner.Buffer(make([]byte, 0, 64<<10), 2<<20)
+		signaled := false
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data:") {
+				continue
+			}
+			var ev hubSSEEvent
+			if json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))), &ev) != nil {
+				continue
+			}
+			if !signaled {
+				signaled = true
+				close(sseReady)
+			}
+			if ev.Type != "hub-trust" {
+				continue
+			}
+			var payload host.HubTrustPayload
+			_ = json.Unmarshal(ev.Params, &payload)
+			evMu.Lock()
+			receivedTrusts = append(receivedTrusts, payload)
+			evMu.Unlock()
+
+			replyBody, _ := json.Marshal(hubReplyPayload{
+				ReqID: ev.ReqID,
+				OK:    true,
+				Data:  json.RawMessage(`{"revoked":false}`),
+			})
+			rReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/api/hub/reply", bytes.NewReader(replyBody))
+			rReq.Header.Set("Origin", origin)
+			rReq.Header.Set("X-LanRemote-Desktop", desktop.key)
+			rReq.Header.Set("Content-Type", "application/json")
+			if rResp, err := http.DefaultClient.Do(rReq); err == nil {
+				_ = rResp.Body.Close()
+			}
+		}
+	}()
+	select {
+	case <-sseReady:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for SSE handshake")
+	}
+
+	// Report live connected tab for eagle (remembered LAN approval, no owner-invites.json).
+	eagleFullFP := strings.Repeat("5a", 32)
+	eagleID := eagleFullFP[:12]
+	stateBody, _ := json.Marshal(map[string]any{
+		"sessions": []map[string]any{{
+			"key":         eagleFullFP,
+			"deviceId":    eagleFullFP,
+			"fingerprint": eagleFullFP,
+			"name":        "eagle",
+			"os":          "windows",
+			"address":     "192.168.1.6:48731",
+			"connected":   true,
+			"hasFrame":    true,
+		}},
+		"devices": []map[string]any{},
+	})
+	stReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/api/hub/state", bytes.NewReader(stateBody))
+	stReq.Header.Set("Origin", origin)
+	stReq.Header.Set("X-LanRemote-Desktop", desktop.key)
+	stReq.Header.Set("Content-Type", "application/json")
+	stResp, err := http.DefaultClient.Do(stReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = stResp.Body.Close()
+
+	// Enable Hub and confirm eagle appears with CanSync=true despite HasOwnerInvite=false.
+	code, snap := loopbackJSON(http.MethodPost, "/api/hub/config", map[string]any{"enabled": true, "port": 0})
+	if code != http.StatusOK || !snap.Running {
+		t.Fatalf("enable hub failed: code=%d snap=%+v", code, snap)
+	}
+	if len(snap.SyncablePeers) != 1 || snap.SyncablePeers[0].ID != eagleID ||
+		!snap.SyncablePeers[0].Connected || snap.SyncablePeers[0].HasOwnerInvite || !snap.SyncablePeers[0].CanSync {
+		t.Fatalf("expected connected peer with CanSync=true and HasOwnerInvite=false, got %+v", snap.SyncablePeers)
+	}
+
+	// 1. 1-click Authorize dispatches SSE hub-trust over active WebRTC control channel.
+	code, snap = loopbackJSON(http.MethodPost, "/api/hub/sync-peer", map[string]any{
+		"id":      eagleID,
+		"name":    "eagle",
+		"address": "192.168.1.6:48731",
+		"os":      "windows",
+		"revoke":  false,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("sync-peer via session failed: code=%d err=%s", code, snap.Error)
+	}
+	if _, ok := snap.AuthorizedPeers[eagleID]; !ok {
+		t.Fatalf("expected eagle authorized via session: %+v", snap.AuthorizedPeers)
+	}
+	evMu.Lock()
+	if len(receivedTrusts) != 1 || receivedTrusts[0].Revoke || !strings.HasPrefix(receivedTrusts[0].Address, "192.168.1.5:") {
+		t.Fatalf("unexpected SSE hub-trust payload: %+v", receivedTrusts)
+	}
+	firstTok := receivedTrusts[0].Token
+	evMu.Unlock()
+
+	// 2. Token rotation re-pushes connected peer over SSE hub-trust with new token.
+	code, rotSnap := loopbackJSON(http.MethodPost, "/api/hub/config", map[string]any{"rotateToken": true})
+	if code != http.StatusOK || len(rotSnap.SyncWarnings) != 0 {
+		t.Fatalf("rotateToken via session failed: code=%d warnings=%+v", code, rotSnap.SyncWarnings)
+	}
+	evMu.Lock()
+	if len(receivedTrusts) != 2 || receivedTrusts[1].Token == firstTok || receivedTrusts[1].Revoke {
+		t.Fatalf("expected rotated token over SSE hub-trust, got %+v", receivedTrusts)
+	}
+	evMu.Unlock()
+
+	// 3. Revoke sends SSE hub-trust with Revoke=true and removes from authorizedPeers.
+	code, revSnap := loopbackJSON(http.MethodPost, "/api/hub/sync-peer", map[string]any{
+		"id":     eagleID,
+		"name":   "eagle",
+		"revoke": true,
+	})
+	if code != http.StatusOK || len(revSnap.SyncWarnings) != 0 {
+		t.Fatalf("revoke via session failed: code=%d warnings=%+v", code, revSnap.SyncWarnings)
+	}
+	if _, still := revSnap.AuthorizedPeers[eagleID]; still {
+		t.Fatalf("expected eagle removed from authorizedPeers: %+v", revSnap.AuthorizedPeers)
+	}
+	evMu.Lock()
+	if len(receivedTrusts) != 3 || !receivedTrusts[2].Revoke {
+		t.Fatalf("expected revoke SSE hub-trust payload, got %+v", receivedTrusts)
+	}
+	evMu.Unlock()
+
+	// 4. Loopback Hub address guard refuses pushing 127.0.0.1 to remote peers in production mode.
+	prodHub := newHubManagerWithOptions(ctx, nil, hubManagerOptions{configDir: t.TempDir()})
+	if err := prodHub.validateRemoteHubAddress("127.0.0.1:48739"); err == nil {
+		t.Fatal("expected validateRemoteHubAddress to reject loopback address 127.0.0.1")
+	}
+	if err := prodHub.validateRemoteHubAddress("192.168.1.5:48739"); err != nil {
+		t.Fatalf("expected LAN IP to pass validateRemoteHubAddress, got %v", err)
+	}
+}
