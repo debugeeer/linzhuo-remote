@@ -46,6 +46,7 @@ func WithEncoderReport(ctx context.Context, fn func(string)) context.Context {
 type Config struct {
 	FFmpeg           string
 	Encoder          string
+	Codec            string // "" / "h264" (default) or "h265" (hardware-only HEVC)
 	Display          string
 	Width            int
 	Height           int
@@ -90,12 +91,24 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 		return err
 	}
 
-	candidates := encoderCandidates(runtime.GOOS)
+	candidates := encoderCandidatesForCodec(runtime.GOOS, config.Codec)
 	if len(candidates) == 0 {
+		if config.Codec == CodecH265 {
+			return fmt.Errorf("%w: unsupported on %s", ErrHEVCUnavailable, runtime.GOOS)
+		}
 		return fmt.Errorf("screen capture is unavailable on %s", runtime.GOOS)
 	}
 	if config.Encoder != "auto" {
-		if _, supported := candidates[config.Encoder]; !supported {
+		lookup := config.Encoder
+		if config.Codec == CodecH265 {
+			if mapped := mapToHEVCEncoder(lookup); mapped != "" {
+				lookup = mapped
+			}
+		}
+		if _, supported := candidates[lookup]; !supported {
+			if config.Codec == CodecH265 {
+				return fmt.Errorf("%w: unsupported %s H.265 encoder %q", ErrHEVCUnavailable, runtime.GOOS, config.Encoder)
+			}
 			return fmt.Errorf("unsupported %s capture encoder %q", runtime.GOOS, config.Encoder)
 		}
 	}
@@ -115,9 +128,13 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 
 	buildOrder := func(cfg Config, target DXGIOutputInfo) []encoderSettings {
 		var ddaOrder, gdiOrder []encoderSettings
-		names := encoderOrder(runtime.GOOS, cfg.Encoder)
-		lastDXGIEncoder.Load().prefer(names, cfg.FFmpeg, target)
-		preferCGDS := runtime.GOOS == "darwin" && preferCGDisplayStream()
+		names := encoderOrderForCodec(runtime.GOOS, cfg.Codec, cfg.Encoder)
+		if cfg.Codec == CodecH265 {
+			lastDXGIHEVCEncoder.Load().prefer(names, cfg.FFmpeg, target)
+		} else {
+			lastDXGIEncoder.Load().prefer(names, cfg.FFmpeg, target)
+		}
+		preferCGDS := runtime.GOOS == "darwin" && cfg.Codec != CodecH265 && preferCGDisplayStream()
 		for _, name := range names {
 			if !available[name] {
 				continue
@@ -130,8 +147,8 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 							continue
 						}
 						// Skip zero-copy NVENC directly on non-NVIDIA D3D11 adapters
-						// (e.g. hybrid Intel/AMD iGPU); hwdownload -> h264_nvenc still works.
-						if candidate.name == "h264_nvenc" && cfg.useDXGIAdapter && cfg.dxgiVendorID != 0 && cfg.dxgiVendorID != 0x10DE {
+						// (e.g. hybrid Intel/AMD iGPU); hwdownload -> NVENC still works.
+						if (candidate.name == "h264_nvenc" || candidate.name == "hevc_nvenc") && cfg.useDXGIAdapter && cfg.dxgiVendorID != 0 && cfg.dxgiVendorID != 0x10DE {
 							continue
 						}
 					}
@@ -172,6 +189,10 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 	}
 
 	if len(buildOrder(config, DXGIOutputInfo{})) == 0 {
+		if config.Codec == CodecH265 {
+			hevcHardwareBroken.Store(true)
+			return fmt.Errorf("%w: FFmpeg has no usable hardware H.265 encoder for %s (requested %s)", ErrHEVCUnavailable, runtime.GOOS, config.Encoder)
+		}
 		return fmt.Errorf("FFmpeg has no usable H.264 encoder for %s (requested %s)", runtime.GOOS, config.Encoder)
 	}
 	var failures []error
@@ -275,7 +296,7 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 		// On a single NVIDIA display, WGC can deliver frames even if a
 		// simulated console output doesn't support Desktop Duplication.
 		wgcFirst := false
-		if runtime.GOOS == "windows" && targetDesktop == "" && config.Display == "0" && encoderTarget.Attached && encoderTarget.VendorID == 0x10DE && len(order) > 0 && order[0].name == "h264_nvenc" && len(EnumerateDXGIOutputs()) == 1 {
+		if runtime.GOOS == "windows" && targetDesktop == "" && config.Display == "0" && encoderTarget.Attached && encoderTarget.VendorID == 0x10DE && len(order) > 0 && (order[0].name == "h264_nvenc" || order[0].name == "hevc_nvenc") && len(EnumerateDXGIOutputs()) == 1 {
 			wgcFirst = iterConfig.monitorless
 			order = withGraphicsCapture(order, wgcFirst)
 		}
@@ -368,7 +389,12 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 			}
 			if ctx.Err() != nil {
 				if started && encoderTarget.Attached && !encoder.useGDI && encoder.name != "libx264" {
-					lastDXGIEncoder.Store(&dxgiEncoderChoice{config.FFmpeg, encoderTarget, encoder.name})
+					choice := &dxgiEncoderChoice{config.FFmpeg, encoderTarget, encoder.name}
+					if config.Codec == CodecH265 {
+						lastDXGIHEVCEncoder.Store(choice)
+					} else {
+						lastDXGIEncoder.Store(choice)
+					}
 				}
 				iterCancel()
 				if watchDone != nil {
@@ -499,6 +525,10 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 					continue
 				}
 			}
+			if config.Codec == CodecH265 {
+				hevcHardwareBroken.Store(true)
+				return fmt.Errorf("%w: %w", ErrHEVCUnavailable, joined)
+			}
 			return fmt.Errorf("start desktop capture: %w", joined)
 		}
 		select {
@@ -522,6 +552,11 @@ func (c *Config) normalize() error {
 	if c.Encoder == "" {
 		c.Encoder = "auto"
 	}
+	codec, err := NormalizeCodec(c.Codec)
+	if err != nil {
+		return err
+	}
+	c.Codec = codec
 	if c.Display == "" {
 		c.Display = "0"
 	}
@@ -560,9 +595,10 @@ func (c *Config) normalize() error {
 }
 
 var (
-	encoderCacheMu  sync.Mutex
-	encoderCache    = map[string]map[string]bool{}
-	lastDXGIEncoder atomic.Pointer[dxgiEncoderChoice]
+	encoderCacheMu      sync.Mutex
+	encoderCache        = map[string]map[string]bool{}
+	lastDXGIEncoder     atomic.Pointer[dxgiEncoderChoice]
+	lastDXGIHEVCEncoder atomic.Pointer[dxgiEncoderChoice]
 	// cudaScaleBroken remembers that GPU scaling failed on this machine so
 	// later restarts go straight to the working pipeline.
 	cudaScaleBroken  atomic.Bool

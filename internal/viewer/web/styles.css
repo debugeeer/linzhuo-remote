@@ -2530,6 +2530,13 @@ body[data-platform="darwin"][data-remote="true"] .switch-toast {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+.toggle-row[data-disabled="true"] {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+.toggle-row input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
 
 .keymap-options {
   display: flex;

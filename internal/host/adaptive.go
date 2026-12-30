@@ -234,7 +234,8 @@ func (c *bitrateController) observeSample(s adaptSample) (bitrateLevel, perfLeve
 		decoderBehind = activeCapture && s.viewerFPS > 0 &&
 			float64(s.viewerFPS) < s.actualFPS*0.75 && s.decMs >= (700+s.targetFPS-1)/s.targetFPS &&
 			s.loss < 0.01 && s.rttMs >= 0 && s.rttMs < 65
-		viewerOverload = (s.targetFPS >= 45 && s.decMs >= 18) ||
+		viewerOverload = (s.targetFPS >= 90 && s.decMs >= 10) ||
+			(s.targetFPS >= 45 && s.decMs >= 18) ||
 			(s.targetFPS > 0 && s.targetFPS < 45 && s.decMs >= 38) ||
 			(s.viewerDropped && s.loss < 0.01) || decoderBehind
 		if hostOverload || (viewerOverload && !s.repeatedViewer) {
@@ -288,6 +289,14 @@ func (c *bitrateController) observeSample(s adaptSample) (bitrateLevel, perfLeve
 
 	case c.level < lastBitrate && (netSevere || c.badWindows >= 2):
 		c.level++
+		// On high-refresh (>60 fps) streams, sustained packet loss or high RTT
+		// that already reduced bitrate should also step frame rate down
+		// gracefully (120 -> 60 -> 30 fps) instead of keeping 120 fps overhead.
+		if s.allowPerf && c.perfLevel < s.maxPerf && ((s.targetFPS > 60 && c.level >= 2) || (c.perfLevel >= 1 && c.level >= 4)) {
+			c.perfLevel++
+			c.perfBadWindows = 0
+			c.perfCleanSince = s.now
+		}
 		c.badWindows = 0
 		c.lastChange, c.cleanSince, c.warmupEnd = s.now, s.now, s.now.Add(6*time.Second)
 		if s.rttMs >= 65 && s.loss < 0.04 {
@@ -339,6 +348,12 @@ func scaledBitrate(base, level int) int {
 }
 
 func maxPerfLevel(base capture.Config) int {
+	if base.FPS > 60 {
+		if base.Width > 1280 || base.Height > 720 {
+			return 3
+		}
+		return 2
+	}
 	if base.FPS > 30 {
 		if base.Width > 1280 || base.Height > 720 {
 			return 2
@@ -361,20 +376,36 @@ func applyAdaptiveConfig(base capture.Config, bitrateLevel, perfLevel int) captu
 	if maxP := maxPerfLevel(base); perfLevel > maxP {
 		perfLevel = maxP
 	}
-	if perfLevel >= 1 {
-		if cfg.FPS > 30 {
-			cfg.FPS = 30
-		} else if cfg.Width > 1920 || cfg.Height > 1080 {
-			cfg.Width, cfg.Height = 1920, 1080
-		} else if cfg.Width > 1280 || cfg.Height > 720 {
-			cfg.Width, cfg.Height = 1280, 720
+	if base.FPS > 60 {
+		if perfLevel >= 1 {
+			cfg.FPS = 60
 		}
-	}
-	if perfLevel >= 2 {
-		if cfg.Width > 1920 || cfg.Height > 1080 {
-			cfg.Width, cfg.Height = 1920, 1080
-		} else if cfg.Width > 1280 || cfg.Height > 720 {
-			cfg.Width, cfg.Height = 1280, 720
+		if perfLevel >= 2 {
+			cfg.FPS = 30
+		}
+		if perfLevel >= 3 {
+			if cfg.Width > 1920 || cfg.Height > 1080 {
+				cfg.Width, cfg.Height = 1920, 1080
+			} else if cfg.Width > 1280 || cfg.Height > 720 {
+				cfg.Width, cfg.Height = 1280, 720
+			}
+		}
+	} else {
+		if perfLevel >= 1 {
+			if cfg.FPS > 30 {
+				cfg.FPS = 30
+			} else if cfg.Width > 1920 || cfg.Height > 1080 {
+				cfg.Width, cfg.Height = 1920, 1080
+			} else if cfg.Width > 1280 || cfg.Height > 720 {
+				cfg.Width, cfg.Height = 1280, 720
+			}
+		}
+		if perfLevel >= 2 {
+			if cfg.Width > 1920 || cfg.Height > 1080 {
+				cfg.Width, cfg.Height = 1920, 1080
+			} else if cfg.Width > 1280 || cfg.Height > 720 {
+				cfg.Width, cfg.Height = 1280, 720
+			}
 		}
 	}
 	cfg.BitrateKbps = scaledBitrate(base.BitrateKbps, bitrateLevel)
@@ -386,7 +417,7 @@ func applyAdaptiveConfig(base capture.Config, bitrateLevel, perfLevel int) captu
 		cfg.H264Level = 31
 	case cfg.Width <= 1920 && cfg.Height <= 1080 && cfg.FPS <= 30:
 		cfg.H264Level = 40
-	case cfg.Width <= 1920 && cfg.Height <= 1080:
+	case cfg.Width <= 1920 && cfg.Height <= 1080 && cfg.FPS <= 60:
 		cfg.H264Level = 42
 	default:
 		cfg.H264Level = 52

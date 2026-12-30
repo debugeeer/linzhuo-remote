@@ -58,6 +58,7 @@ func localServer(port uint16, desktop *desktopEndpoints) (*http.Server, *net.TCP
 			ViewerWidth  int    `json:"viewerWidth,omitempty"`
 			ViewerHeight int    `json:"viewerHeight,omitempty"`
 			LocalCursor  bool   `json:"localCursor,omitempty"`
+			PreferCodec  string `json:"preferCodec,omitempty"`
 			signaling.Offer
 		}
 		if err := signaling.ReadJSON(w, r, &request); err != nil {
@@ -75,6 +76,12 @@ func localServer(port uint16, desktop *desktopEndpoints) (*http.Server, *net.TCP
 				headers = make(map[string]string, 1)
 			}
 			headers["X-Linzhuo-Cursor"] = "local"
+		}
+		if codec := strings.ToLower(strings.TrimSpace(request.PreferCodec)); codec == "h265" || codec == "hevc" {
+			if headers == nil {
+				headers = make(map[string]string, 1)
+			}
+			headers["X-Linzhuo-Codec"] = "h265"
 		}
 		forwardWithHeaders(w, r, request.Invite, "/connect", request.Offer, headers, approvals)
 	})

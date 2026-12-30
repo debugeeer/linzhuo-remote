@@ -88,6 +88,8 @@ type session struct {
 	viewerW            int
 	viewerH            int
 	preset             string
+	preferCodec        string
+	activeCodec        string
 	h264Profile        string
 	qualityMu          sync.Mutex
 	qualityReq         string
@@ -210,7 +212,32 @@ func h264CodecLine(profilePrefix string, level int) string {
 	return fmt.Sprintf("level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=%s%02x", profilePrefix, level)
 }
 
+func (s *session) resolvedCodec() string {
+	if s != nil && s.activeCodec == capture.CodecH265 {
+		return capture.CodecH265
+	}
+	return capture.CodecH264
+}
+
 func (s *session) negotiate(parent context.Context, offer webrtc.SessionDescription, config *capture.Config) (webrtc.SessionDescription, error) {
+	chosen := selectNegotiatedCodec(s.preferCodec, offer, s.host.hevcAvailable())
+	answer, err := s.negotiateWithCodec(parent, offer, config, chosen)
+	if err != nil && chosen == capture.CodecH265 && parent.Err() == nil && s.ctx.Err() == nil {
+		if s.host != nil && s.host.logger != nil {
+			s.host.logger.Printf("[video-sdp] H.265 协商失败，自动回退至 H.264: %v", err)
+		}
+		if s.pc != nil {
+			_ = s.pc.Close()
+			s.pc = nil
+			s.track = nil
+			s.audioTrack = nil
+		}
+		return s.negotiateWithCodec(parent, offer, config, capture.CodecH264)
+	}
+	return answer, err
+}
+
+func (s *session) negotiateWithCodec(parent context.Context, offer webrtc.SessionDescription, config *capture.Config, targetCodec string) (webrtc.SessionDescription, error) {
 	var empty webrtc.SessionDescription
 	pc, err := s.host.api.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
@@ -225,19 +252,32 @@ func (s *session) negotiate(parent context.Context, offer webrtc.SessionDescript
 	if err := pc.SetRemoteDescription(offer); err != nil {
 		return empty, err
 	}
-	profilePrefix, ffmpegProfile := selectH264Profile(offer)
-	s.h264Profile = ffmpegProfile
-	if config != nil {
-		config.H264Profile = ffmpegProfile
-	}
-	level := 0
-	if config != nil {
-		level = config.H264Level
-	}
-	codec := webrtc.RTPCodecCapability{
-		MimeType:    webrtc.MimeTypeH264,
-		ClockRate:   90000,
-		SDPFmtpLine: h264CodecLine(profilePrefix, level),
+	var codec webrtc.RTPCodecCapability
+	if targetCodec == capture.CodecH265 {
+		s.activeCodec = capture.CodecH265
+		s.h264Profile = ""
+		if config != nil {
+			config.Codec = capture.CodecH265
+			config.H264Profile = ""
+		}
+		codec = h265VideoCodecCapability()
+	} else {
+		profilePrefix, ffmpegProfile := selectH264Profile(offer)
+		s.activeCodec = capture.CodecH264
+		s.h264Profile = ffmpegProfile
+		if config != nil {
+			config.Codec = capture.CodecH264
+			config.H264Profile = ffmpegProfile
+		}
+		level := 0
+		if config != nil {
+			level = config.H264Level
+		}
+		codec = webrtc.RTPCodecCapability{
+			MimeType:    webrtc.MimeTypeH264,
+			ClockRate:   90000,
+			SDPFmtpLine: h264CodecLine(profilePrefix, level),
+		}
 	}
 	s.track, err = webrtc.NewTrackLocalStaticRTP(codec, "desktop", "lanremote")
 	if err != nil {
@@ -329,6 +369,9 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				ResolutionSwitch     bool   `json:"resolutionSwitch,omitempty"`
 				HubTrust             bool   `json:"hubTrust,omitempty"`
 				WallMode             bool   `json:"wallMode,omitempty"`
+				HEVCSupported        bool   `json:"hevcSupported"`
+				ActiveCodec          string `json:"activeCodec"`
+				HighRefresh120       bool   `json:"highRefresh120"`
 			}{
 				CurtainSupport: canCurtain, CurtainAllowed: canCurtain && s.curtainAllowed(),
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
@@ -342,6 +385,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				BackgroundMode: backgroundMode(runtime.GOOS), LocalCursor: s.localCursor,
 				MultiDisplay: s.multiDisplaySupported(), ResolutionSwitch: s.resolutionSwitchSupported(),
 				HubTrust: !s.host.options.restrictedHost, WallMode: true,
+				HEVCSupported: s.host.hevcAvailable(), ActiveCodec: s.resolvedCodec(), HighRefresh120: s.host.highRefreshAvailable(),
 			}
 			payload, _ := json.Marshal(capabilities)
 			_ = channel.SendText(string(payload))
@@ -497,13 +541,15 @@ func (s *session) logNegotiatedVideo(desc webrtc.SessionDescription) {
 		if m.MediaName.Media != "video" {
 			continue
 		}
-		var h264, rtx, fb []string
+		var h264, h265, rtx, fb []string
 		for _, attr := range m.Attributes {
 			switch attr.Key {
 			case "rtpmap":
 				low := strings.ToLower(attr.Value)
 				if strings.Contains(low, "h264") {
 					h264 = append(h264, attr.Value)
+				} else if strings.Contains(low, "h265") || strings.Contains(low, "hevc") {
+					h265 = append(h265, attr.Value)
 				} else if strings.Contains(low, "rtx") {
 					rtx = append(rtx, attr.Value)
 				}
@@ -513,7 +559,7 @@ func (s *session) logNegotiatedVideo(desc webrtc.SessionDescription) {
 				}
 			}
 		}
-		s.host.logger.Printf("[video-sdp] from=%s profile=%s h264=%d rtx=%d playoutDelayExt=%d fb=[%s]", s.source, s.h264Profile, len(h264), len(rtx), s.playoutDelayExt, strings.Join(fb, ","))
+		s.host.logger.Printf("[video-sdp] from=%s codec=%s profile=%s h264=%d h265=%d rtx=%d playoutDelayExt=%d fb=[%s]", s.source, s.resolvedCodec(), s.h264Profile, len(h264), len(h265), len(rtx), s.playoutDelayExt, strings.Join(fb, ","))
 		return
 	}
 }
@@ -642,12 +688,16 @@ func (s *session) profile(preset string) (capture.Config, error) {
 	cfg, err := s.host.profileForLink(preset, s.effectiveLink())
 	cfg.HideCursor = s.localCursor
 	cfg.Display = s.currentDisplayID()
+	cfg.Codec = s.resolvedCodec()
+	if s.h264Profile != "" {
+		cfg.H264Profile = s.h264Profile
+	}
 	return cfg, err
 }
 
 func isValidPreset(preset string) bool {
 	switch preset {
-	case "auto", "auto-wifi", "quality", "qhd", "balanced", "wired", "wifi":
+	case "auto", "auto-wifi", "quality", "qhd", "balanced", "wired", "smooth120", "wifi":
 		return true
 	default:
 		return false
@@ -760,19 +810,22 @@ func (s *session) notifyStream(cfg capture.Config, maxKbps int, preset string, a
 		return
 	}
 	payload, _ := json.Marshal(struct {
-		Type         string `json:"type"`
-		Preset       string `json:"preset,omitempty"`
-		AutoMode     bool   `json:"autoMode"`
-		Width        int    `json:"width,omitempty"`
-		Height       int    `json:"height,omitempty"`
-		FPS          int    `json:"fps,omitempty"`
-		Kbps         int    `json:"kbps"`
-		MaxKbps      int    `json:"maxKbps"`
-		BitrateLevel int    `json:"bitrateLevel"`
-		PerfLevel    int    `json:"perfLevel"`
-		HostLink     string `json:"hostLink"`
-		Reason       string `json:"reason,omitempty"`
-	}{"stream", preset, autoMode, cfg.Width, cfg.Height, cfg.FPS, cfg.BitrateKbps, maxKbps, bitrateLevel, perfLevel, string(s.effectiveLink()), reason})
+		Type           string `json:"type"`
+		Preset         string `json:"preset,omitempty"`
+		AutoMode       bool   `json:"autoMode"`
+		Width          int    `json:"width,omitempty"`
+		Height         int    `json:"height,omitempty"`
+		FPS            int    `json:"fps,omitempty"`
+		Kbps           int    `json:"kbps"`
+		MaxKbps        int    `json:"maxKbps"`
+		BitrateLevel   int    `json:"bitrateLevel"`
+		PerfLevel      int    `json:"perfLevel"`
+		HostLink       string `json:"hostLink"`
+		ActiveCodec    string `json:"activeCodec,omitempty"`
+		HEVCSupported  bool   `json:"hevcSupported"`
+		HighRefresh120 bool   `json:"highRefresh120"`
+		Reason         string `json:"reason,omitempty"`
+	}{"stream", preset, autoMode, cfg.Width, cfg.Height, cfg.FPS, cfg.BitrateKbps, maxKbps, bitrateLevel, perfLevel, string(s.effectiveLink()), s.resolvedCodec(), s.host.hevcAvailable(), s.host.highRefreshAvailable(), reason})
 	_ = channel.SendText(string(payload))
 }
 
@@ -1076,8 +1129,8 @@ func (s *session) run(config capture.Config) {
 			}
 		}()
 	}
-	s.host.logger.Printf("远控已连接，来源 %s，本机网络 %s，画质档位 %s（%d×%d %d fps），码率 %d/%d kbps",
-		s.source, s.effectiveLink(), currentPreset, config.Width, config.Height, config.FPS, config.BitrateKbps, baseConfig.BitrateKbps)
+	s.host.logger.Printf("远控已连接，来源 %s，本机网络 %s，编码 %s，画质档位 %s（%d×%d %d fps），码率 %d/%d kbps",
+		s.source, s.effectiveLink(), strings.ToUpper(s.resolvedCodec()), currentPreset, config.Width, config.Height, config.FPS, config.BitrateKbps, baseConfig.BitrateKbps)
 	s.notifyStream(config, baseConfig.BitrateKbps, currentPreset, autoMode, controller.level, controller.perfLevel, "")
 	pacer := newBurstPacer(s.effectiveLink() == netinfo.Wired)
 	defer pacer.close()
@@ -1361,6 +1414,12 @@ func (s *session) run(config capture.Config) {
 					// link cannot sustain 60fps without dropping frames.
 					allowPerf = true
 					maxPerf = 1
+				} else if !autoMode && currentPreset == "smooth120" && baseConfig.FPS > 60 {
+					// Preserve 1080p resolution in smooth120 mode while gracefully
+					// stepping 120 -> 60 -> 30 fps under packet loss, high RTT, or
+					// encode/decode overload, and recovering cleanly when stable.
+					allowPerf = true
+					maxPerf = 2
 				}
 				adapt(adaptSample{
 					now:            now,
@@ -1488,10 +1547,34 @@ func (s *session) run(config capture.Config) {
 		}
 	}
 	if err != nil && s.ctx.Err() == nil {
+		if s.resolvedCodec() == capture.CodecH265 && errors.Is(err, capture.ErrHEVCUnavailable) {
+			s.host.logger.Printf("[video] 硬件 H.265 编码器启动失败，通知主控端回退至 H.264: %v", err)
+			s.sendCodecFallback("被控端硬件 H.265 编码不可用，正在自动回退至 H.264…")
+			return
+		}
 		diagSummary := capture.DesktopDiagnostics().Format()
 		s.problem = capture.DescribeCaptureFailure(err)
 		s.host.logger.Printf("画面采集失败 [%s]: %v", diagSummary, err)
 		s.sendCaptureError()
+	}
+}
+
+func (s *session) sendCodecFallback(message string) {
+	channel := s.controlDC.Load()
+	if channel == nil || channel.ReadyState() != webrtc.DataChannelStateOpen {
+		return
+	}
+	payload, _ := json.Marshal(struct {
+		Type    string `json:"type"`
+		From    string `json:"from"`
+		To      string `json:"to"`
+		Message string `json:"message"`
+	}{"codec-fallback", capture.CodecH265, capture.CodecH264, message})
+	if channel.SendText(string(payload)) == nil {
+		select {
+		case <-s.ctx.Done():
+		case <-time.After(150 * time.Millisecond):
+		}
 	}
 }
 
