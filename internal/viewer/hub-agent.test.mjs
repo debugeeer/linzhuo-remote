@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildSmoothPointerPath,
   buildTypeKeySteps,
   clamp01,
   computeCaptureSize,
@@ -50,6 +51,32 @@ test("mapPointerCoordinates translates pixel and normalized coordinates accurate
   // Missing dimensions in pixel mode returns null
   assert.equal(mapPointerCoordinates({ x: 100, y: 100 }, 0, 0), null);
   assert.equal(clamp01(Number.NaN), 0);
+});
+
+test("buildSmoothPointerPath generates clamped, smooth multi-step trajectories ending on exact target", () => {
+  // Zero-distance move returns single exact target point
+  assert.deepEqual(
+    buildSmoothPointerPath({ x: 0.4, y: 0.6 }, { x: 0.4, y: 0.6 }),
+    [{ x: 0.4, y: 0.6 }],
+  );
+
+  // Cross-screen move produces smooth intermediate points clamped within [0, 1]
+  const path = buildSmoothPointerPath({ x: 0.1, y: 0.9 }, { x: 0.8, y: 0.2 }, { curveSign: 1 });
+  assert.ok(path.length >= 16 && path.length <= 26, `expected 16..26 steps, got ${path.length}`);
+  assert.deepEqual(path[path.length - 1], { x: 0.8, y: 0.2 });
+  for (const pt of path) {
+    assert.ok(pt.x >= 0 && pt.x <= 1 && pt.y >= 0 && pt.y <= 1);
+  }
+  // Easing moves monotonically toward target along primary axis
+  assert.ok(path[0].x > 0.1 && path[0].x < 0.2);
+  assert.ok(path[Math.floor(path.length / 2)].x > 0.35 && path[Math.floor(path.length / 2)].x < 0.65);
+
+  // Edge-clamped target stays inside [0, 1]
+  const edgePath = buildSmoothPointerPath({ x: 0.0, y: 0.0 }, { x: 0.0, y: 1.0 }, { curveSign: -1 });
+  assert.deepEqual(edgePath[edgePath.length - 1], { x: 0.0, y: 1.0 });
+  for (const pt of edgePath) {
+    assert.ok(pt.x >= 0 && pt.x <= 1 && pt.y >= 0 && pt.y <= 1);
+  }
 });
 
 test("computeCaptureSize scales proportionally without upscaling", () => {

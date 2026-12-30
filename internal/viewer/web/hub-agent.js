@@ -10,6 +10,42 @@ export function clamp01(value) {
   return Math.min(1, Math.max(0, n));
 }
 
+export function buildSmoothPointerPath(from, to, { minSteps = 8, maxSteps = 26, curveSign = 1 } = {}) {
+  const startX = clamp01(from?.x ?? 0.5);
+  const startY = clamp01(from?.y ?? 0.5);
+  const endX = clamp01(to?.x ?? startX);
+  const endY = clamp01(to?.y ?? startY);
+
+  const dx = endX - startX;
+  const dy = endY - startY;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 0.002) {
+    return [{ x: endX, y: endY }];
+  }
+
+  const steps = Math.max(minSteps, Math.min(maxSteps, Math.round(dist * 26)));
+  // Subtle perpendicular offset for natural easing (capped at 1.8% of viewport).
+  const arcMag = Math.min(0.018, dist * 0.08) * (curveSign >= 0 ? 1 : -1);
+  const perpX = (-dy / dist) * arcMag;
+  const perpY = (dx / dist) * arcMag;
+  const ctrlX = clamp01((startX + endX) * 0.5 + perpX);
+  const ctrlY = clamp01((startY + endY) * 0.5 + perpY);
+
+  const points = [];
+  for (let i = 1; i <= steps; i++) {
+    const rawT = i / steps;
+    // Cubic ease-in-out so velocity ramps up smoothly and decelerates onto the target.
+    const t = rawT < 0.5
+      ? 4 * rawT * rawT * rawT
+      : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+    const inv = 1 - t;
+    const x = i === steps ? endX : clamp01(inv * inv * startX + 2 * inv * t * ctrlX + t * t * endX);
+    const y = i === steps ? endY : clamp01(inv * inv * startY + 2 * inv * t * ctrlY + t * t * endY);
+    points.push({ x, y });
+  }
+  return points;
+}
+
 export function computeCaptureSize(videoWidth, videoHeight, maxWidth = 1280) {
   const vw = Math.max(0, Math.round(Number(videoWidth) || 0));
   const vh = Math.max(0, Math.round(Number(videoHeight) || 0));
@@ -952,6 +988,31 @@ export function createHubAgent(deps) {
     };
   }
 
+  function jitterMs(base, spread) {
+    return Math.max(8, Math.round(base + (Math.random() - 0.5) * 2 * spread));
+  }
+
+  async function smoothGlideTo(session, targetX, targetY, { label = "", minSteps = 8, maxSteps = 26 } = {}) {
+    const from = session.aiPointerPos || { x: 0.5, y: 0.5 };
+    const curveSign = Math.random() < 0.5 ? -1 : 1;
+    const points = buildSmoothPointerPath(from, { x: targetX, y: targetY }, { minSteps, maxSteps, curveSign });
+    for (let i = 0; i < points.length; i++) {
+      if (!getSessions().has(session.key) || session.control?.readyState !== "open") {
+        throw new Error("目标设备控制通道已断开");
+      }
+      if (!isAIRunningOnSession(session)) {
+        throw new Error("AI 控制已暂停或终止");
+      }
+      const pt = points[i];
+      sendReliablePos(session, "move", pt.x, pt.y);
+      session.aiPointerPos = { x: pt.x, y: pt.y };
+      showVisualOverlay(session, { normX: pt.x, normY: pt.y, label: i === points.length - 1 ? label : "" });
+      if (i < points.length - 1) {
+        await sleep(jitterMs(13, 3));
+      }
+    }
+  }
+
   async function execMouseAction(session, params) {
     if (session.inputSupported === false) {
       throw new Error("被控端当前限制为仅观看，无法执行鼠标操作");
@@ -967,12 +1028,17 @@ export function createHubAgent(deps) {
       if (!mapped) throw new Error("无效的滚动坐标");
       const deltaX = Number(params?.deltaX) || 0;
       const deltaY = Number(params?.deltaY) || 0;
+      if (hasCoords) {
+        await smoothGlideTo(session, mapped.x, mapped.y, { minSteps: 6, maxSteps: 18 });
+        await sleep(jitterMs(30, 10));
+      }
       if (session.positionedWheel) {
         sendReliablePos(session, "wheel", mapped.x, mapped.y, { deltaX, deltaY });
       } else {
         sendReliablePos(session, "move", mapped.x, mapped.y);
         sendChannel(session.control, { type: "wheel", deltaX, deltaY });
       }
+      session.aiPointerPos = { x: mapped.x, y: mapped.y };
       showVisualOverlay(session, {
         normX: mapped.x,
         normY: mapped.y,
@@ -989,31 +1055,36 @@ export function createHubAgent(deps) {
     const label = formatOverlayActionLabel("mouse_action", { op, pixelX: mapped.pixelX, pixelY: mapped.pixelY });
     switch (op) {
       case "move":
-        sendReliablePos(session, "move", mapped.x, mapped.y);
-        showVisualOverlay(session, { normX: mapped.x, normY: mapped.y, label });
+        await smoothGlideTo(session, mapped.x, mapped.y, { label });
         return { summary: `move (${mapped.pixelX}, ${mapped.pixelY})` };
       case "click":
-        sendReliablePos(session, "move", mapped.x, mapped.y);
+        await smoothGlideTo(session, mapped.x, mapped.y, { label });
+        await sleep(jitterMs(45, 15));
+        if (!isAIRunningOnSession(session)) throw new Error("AI 控制已暂停或终止");
         sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: true });
-        await sleep(25);
+        await sleep(jitterMs(58, 16));
         sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: false });
         showVisualOverlay(session, { normX: mapped.x, normY: mapped.y, rippleKind: "click", label });
         return { summary: `click (${mapped.pixelX}, ${mapped.pixelY})` };
       case "double_click":
-        sendReliablePos(session, "move", mapped.x, mapped.y);
+        await smoothGlideTo(session, mapped.x, mapped.y, { label });
+        await sleep(jitterMs(45, 15));
+        if (!isAIRunningOnSession(session)) throw new Error("AI 控制已暂停或终止");
         sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: true });
-        await sleep(20);
+        await sleep(jitterMs(46, 12));
         sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: false });
-        await sleep(60);
+        await sleep(jitterMs(85, 18));
         sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: true });
-        await sleep(20);
+        await sleep(jitterMs(46, 12));
         sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: false });
         showVisualOverlay(session, { normX: mapped.x, normY: mapped.y, rippleKind: "double_click", label });
         return { summary: `double_click (${mapped.pixelX}, ${mapped.pixelY})` };
       case "right_click":
-        sendReliablePos(session, "move", mapped.x, mapped.y);
+        await smoothGlideTo(session, mapped.x, mapped.y, { label });
+        await sleep(jitterMs(45, 15));
+        if (!isAIRunningOnSession(session)) throw new Error("AI 控制已暂停或终止");
         sendReliablePos(session, "button", mapped.x, mapped.y, { button: 2, down: true });
-        await sleep(25);
+        await sleep(jitterMs(58, 16));
         sendReliablePos(session, "button", mapped.x, mapped.y, { button: 2, down: false });
         showVisualOverlay(session, { normX: mapped.x, normY: mapped.y, rippleKind: "right_click", label });
         return { summary: `right_click (${mapped.pixelX}, ${mapped.pixelY})` };
@@ -1021,18 +1092,15 @@ export function createHubAgent(deps) {
         if (mapped.toX === undefined || mapped.toY === undefined) {
           throw new Error("drag 操作需要提供 toX 和 toY");
         }
-        sendReliablePos(session, "move", mapped.x, mapped.y);
+        await smoothGlideTo(session, mapped.x, mapped.y, { label });
+        await sleep(jitterMs(45, 15));
+        if (!isAIRunningOnSession(session)) throw new Error("AI 控制已暂停或终止");
         sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: true });
         showVisualOverlay(session, { normX: mapped.x, normY: mapped.y, rippleKind: "click", label });
-        const steps = 8;
+        await sleep(jitterMs(40, 10));
         try {
-          for (let i = 1; i <= steps; i++) {
-            await sleep(16);
-            const t = i / steps;
-            const nx = mapped.x + (mapped.toX - mapped.x) * t;
-            const ny = mapped.y + (mapped.toY - mapped.y) * t;
-            sendReliablePos(session, "move", nx, ny);
-          }
+          await smoothGlideTo(session, mapped.toX, mapped.toY, { label, minSteps: 10, maxSteps: 28 });
+          await sleep(jitterMs(35, 10));
         } finally {
           sendReliablePos(session, "button", mapped.toX, mapped.toY, { button: 0, down: false });
         }
