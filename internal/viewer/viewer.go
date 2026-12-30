@@ -130,7 +130,7 @@ func localServer(port uint16, desktop *desktopEndpoints) (*http.Server, *net.TCP
 	routes.Handle("GET /brand/", http.FileServerFS(brand.Brand))
 	routes.Handle("GET /", http.FileServerFS(web))
 	server := signaling.Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if desktop == nil && strings.HasPrefix(r.URL.Path, "/api/host/") {
+		if desktop == nil && (strings.HasPrefix(r.URL.Path, "/api/host/") || strings.HasPrefix(r.URL.Path, "/api/hub/")) {
 			http.NotFound(w, r)
 			return
 		}

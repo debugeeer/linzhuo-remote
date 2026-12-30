@@ -1,5 +1,309 @@
 import { timeoutSignal } from "./compat.js";
 
+function hubAuthKey() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  return params.get("desktop") || params.get("share") || "";
+}
+
+async function hubRequest(path, payload, signal) {
+  const key = hubAuthKey();
+  const headers = key ? { "X-LanRemote-Desktop": key } : {};
+  if (payload !== undefined && payload !== null) {
+    headers["Content-Type"] = "application/json";
+  }
+  const response = await fetch("/api/hub/" + path, payload !== undefined && payload !== null
+    ? { method: "POST", headers, body: JSON.stringify(payload), signal }
+    : { headers, signal });
+  const result = await response.json();
+  if (!response.ok) {
+    const err = new Error(result?.error || "AI 跨机委派枢纽请求失败。");
+    err.snapshot = result;
+    throw err;
+  }
+  return result;
+}
+
+async function copyHubText(text) {
+  const key = hubAuthKey();
+  try {
+    if (key && typeof window.lanremoteClipboard === "function") {
+      await window.lanremoteClipboard("write", text, key);
+      return true;
+    }
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.append(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+}
+
+function mountHubCard(parent, anchorEl) {
+  if (!hubAuthKey()) return null;
+  const card = document.createElement("section");
+  card.id = "hub-delegation-settings";
+  card.className = "settings-block hub-settings-card";
+  card.setAttribute("aria-labelledby", "hub-delegation-title");
+  card.innerHTML = `
+    <div class="settings-block-head">
+      <h3 id="hub-delegation-title">AI 跨机委派枢纽（Hub）</h3>
+      <span data-hub-badge class="perm-pill" data-state="checking">已关闭</span>
+    </div>
+    <p class="section-desc">开启后，本机作为局域网 TLS 1.3 安全枢纽，允许局域网内已授权的大脑机 AI 通过本机已配对会话协助操控其他电脑。默认关闭，不开放任何局域网端口。</p>
+    <fieldset data-hub-fieldset>
+      <label class="toggle-row">
+        <span class="toggle-copy">
+          <strong>启用 AI 跨机委派枢纽（Hub）</strong>
+          <span>仅接收局域网私有地址与固定证书指纹连接</span>
+        </span>
+        <input name="hubEnabled" type="checkbox">
+      </label>
+      <div class="hub-row">
+        <label for="hub-port-input">监听端口（TLS 1.3）</label>
+        <span class="hub-port-wrap">
+          <input id="hub-port-input" name="hubPort" type="number" min="1" max="65535" value="48739" inputmode="numeric" autocomplete="off">
+          <button type="button" class="btn-subtle btn-sm" data-hub-save-port>应用端口</button>
+        </span>
+      </div>
+      <label class="toggle-row">
+        <span class="toggle-copy">
+          <strong>仅只读观屏</strong>
+          <span>仅允许 AI 截屏与查询状态，禁止所有键鼠输入与剪贴板写入</span>
+        </span>
+        <input name="hubReadOnly" type="checkbox">
+      </label>
+      <label class="toggle-row">
+        <span class="toggle-copy">
+          <strong>新委派默认暂停</strong>
+          <span>AI 接入目标设备后默认处于暂停状态，待机主点击「继续 AI」再操控</span>
+        </span>
+        <input name="hubAutoPause" type="checkbox">
+      </label>
+      <div class="hub-cred-box" data-hub-cred hidden>
+        <p class="hub-cred-warn">请勿将接入凭据粘贴到 AI 对话框或公开聊天中；请在目标大脑机本地终端执行保存命令，存入受保护本机配置。</p>
+        <code class="hub-cred-cmd" data-hub-cmd>lanremote.exe mcp --save-hub "linzhuo-hub://..."</code>
+        <div class="hub-cred-actions">
+          <button type="button" class="btn-primary btn-sm" data-hub-copy-link>复制大脑机接入凭据</button>
+          <button type="button" class="btn-subtle btn-sm" data-hub-copy-cmd>复制终端保存命令</button>
+          <button type="button" class="btn-subtle btn-sm" data-hub-rotate>轮换凭据</button>
+        </div>
+      </div>
+      <p class="copy-feedback" role="status" data-hub-msg hidden></p>
+      <div class="hub-delegations-box">
+        <div class="hub-delegations-head">
+          <span>当前活跃的 AI 委派任务</span>
+          <span data-hub-count class="count-badge" hidden>0</span>
+        </div>
+        <p class="section-desc" data-hub-empty>当前没有正在运行的 AI 委派任务。</p>
+        <ul class="hub-delegations-list" data-hub-list hidden></ul>
+      </div>
+    </fieldset>`;
+  if (anchorEl) anchorEl.after(card);
+  else parent.append(card);
+
+  const find = (sel) => card.querySelector(sel);
+  const enabledInput = find('[name="hubEnabled"]');
+  const portInput = find('[name="hubPort"]');
+  const savePortBtn = find('[data-hub-save-port]');
+  const readOnlyInput = find('[name="hubReadOnly"]');
+  const autoPauseInput = find('[name="hubAutoPause"]');
+  const badge = find('[data-hub-badge]');
+  const credBox = find('[data-hub-cred]');
+  const cmdEl = find('[data-hub-cmd]');
+  const copyLinkBtn = find('[data-hub-copy-link]');
+  const copyCmdBtn = find('[data-hub-copy-cmd]');
+  const rotateBtn = find('[data-hub-rotate]');
+  const msgEl = find('[data-hub-msg]');
+  const countBadge = find('[data-hub-count]');
+  const emptyEl = find('[data-hub-empty]');
+  const listEl = find('[data-hub-list]');
+  const fieldset = find('[data-hub-fieldset]');
+
+  let currentSnap = null;
+  let busy = false;
+
+  function showHubMsg(text = "", isError = false) {
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.dataset.error = String(Boolean(isError));
+    msgEl.hidden = !text;
+  }
+
+  function renderDelegations(sessions) {
+    const items = Array.isArray(sessions) ? sessions : [];
+    countBadge.textContent = String(items.length);
+    countBadge.hidden = items.length === 0;
+    emptyEl.hidden = items.length > 0;
+    listEl.hidden = items.length === 0;
+    const frag = new DocumentFragment();
+    for (const s of items) {
+      const li = document.createElement("li");
+      li.className = "hub-delegation-item";
+
+      const meta = document.createElement("div");
+      meta.className = "hub-delegation-meta";
+      const top = document.createElement("div");
+      top.className = "hub-delegation-top";
+      const name = document.createElement("strong");
+      name.textContent = s.deviceName || s.deviceId;
+      const statePill = document.createElement("span");
+      statePill.className = "perm-pill";
+      statePill.dataset.state = s.paused ? "warn" : "ok";
+      statePill.textContent = s.paused ? "已暂停" : "运行中";
+      top.append(name, statePill);
+
+      const sub = document.createElement("span");
+      sub.className = "hub-delegation-sub";
+      sub.textContent = [s.caller ? `调用方：${s.caller}` : "", s.paused ? (s.pausedReason || "等待机主恢复") : (s.lastAction || "")].filter(Boolean).join(" · ");
+      meta.append(top, sub);
+
+      const actions = document.createElement("div");
+      actions.className = "hub-delegation-actions";
+
+      const viewBtn = document.createElement("button");
+      viewBtn.type = "button";
+      viewBtn.className = "btn-subtle btn-xs";
+      viewBtn.textContent = "查看";
+      viewBtn.addEventListener("click", () => {
+        window.dispatchEvent(new CustomEvent("linzhuo:hub-focus-device", { detail: { deviceId: s.deviceId } }));
+      });
+
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = s.paused ? "btn-primary btn-xs" : "btn-subtle btn-xs";
+      toggleBtn.textContent = s.paused ? "继续" : "暂停";
+      toggleBtn.addEventListener("click", () => void doIntervene(s.deviceId, s.paused ? "resume" : "pause"));
+
+      const stopBtn = document.createElement("button");
+      stopBtn.type = "button";
+      stopBtn.className = "btn-danger-subtle btn-xs";
+      stopBtn.textContent = "终止";
+      stopBtn.addEventListener("click", () => void doIntervene(s.deviceId, "terminate"));
+
+      actions.append(viewBtn, toggleBtn, stopBtn);
+      li.append(meta, actions);
+      frag.append(li);
+    }
+    listEl.replaceChildren(frag);
+  }
+
+  function renderSnapshot(snap) {
+    if (!snap) return;
+    currentSnap = snap;
+    enabledInput.checked = Boolean(snap.enabled);
+    if (document.activeElement !== portInput && snap.port) {
+      portInput.value = String(snap.port);
+    }
+    readOnlyInput.checked = Boolean(snap.readOnly);
+    autoPauseInput.checked = Boolean(snap.autoPause);
+
+    if (snap.running) {
+      badge.textContent = `运行中 · :${snap.port}`;
+      badge.dataset.state = "ok";
+    } else if (snap.error) {
+      badge.textContent = "启动失败";
+      badge.dataset.state = "warn";
+    } else {
+      badge.textContent = "已关闭";
+      badge.dataset.state = "checking";
+    }
+
+    const hasLink = Boolean(snap.enabled && snap.running && snap.hubLink);
+    credBox.hidden = !hasLink;
+    if (hasLink) {
+      const maskedLink = snap.hubLink.replace(/#[0-9a-f]+$/i, "#••••••••");
+      cmdEl.textContent = `lanremote.exe mcp --save-hub "${maskedLink}"`;
+    }
+    renderDelegations(snap.activeDelegations);
+  }
+
+  async function doIntervene(deviceId, action) {
+    try {
+      const res = await hubRequest("intervene", { deviceId, action }, timeoutSignal(6000));
+      if (Array.isArray(res?.sessions)) {
+        renderDelegations(res.sessions);
+      }
+    } catch (err) {
+      showHubMsg(err?.message || "操作委派任务失败。", true);
+    }
+  }
+
+  async function syncHub(payload = null, successText = "") {
+    if (busy) return;
+    busy = true;
+    fieldset.disabled = true;
+    try {
+      const snap = await hubRequest("config", payload, timeoutSignal(8500));
+      renderSnapshot(snap);
+      if (snap.error) {
+        showHubMsg(snap.error, true);
+      } else if (successText) {
+        showHubMsg(successText, false);
+      } else if (!payload) {
+        showHubMsg("");
+      }
+    } catch (err) {
+      if (err?.snapshot) renderSnapshot(err.snapshot);
+      showHubMsg(err?.message || "无法读取 Hub 配置。", true);
+    } finally {
+      fieldset.disabled = false;
+      busy = false;
+    }
+  }
+
+  enabledInput.addEventListener("change", () => {
+    const enabled = enabledInput.checked;
+    void syncHub({ enabled }, enabled ? "已开启 AI 跨机委派枢纽（仅局域网 TLS 1.3）。" : "已关闭 AI 跨机委派枢纽。");
+  });
+  readOnlyInput.addEventListener("change", () => {
+    void syncHub({ readOnly: readOnlyInput.checked }, readOnlyInput.checked ? "已切换为仅只读观屏模式。" : "已允许授权 AI 执行键鼠操作。");
+  });
+  autoPauseInput.addEventListener("change", () => {
+    void syncHub({ autoPause: autoPauseInput.checked }, autoPauseInput.checked ? "已开启新委派默认暂停。" : "已关闭新委派默认暂停。");
+  });
+  savePortBtn.addEventListener("click", () => {
+    const port = Number(portInput.value);
+    if (!Number.isInteger(port) || port < 1 || port > 65535 || (port >= 48731 && port <= 48735)) {
+      showHubMsg("Hub 端口需在 1–65535 之间，且需避开邻桌保留端口 48731–48735。", true);
+      return;
+    }
+    void syncHub({ port }, `已更新 Hub 监听端口为 ${port}。`);
+  });
+  copyLinkBtn.addEventListener("click", async () => {
+    if (!currentSnap?.hubLink) return;
+    const ok = await copyHubText(currentSnap.hubLink);
+    showHubMsg(ok ? "已复制大脑机接入凭据，请勿粘贴到 AI 对话框。" : "复制失败，请稍后重试。", !ok);
+  });
+  copyCmdBtn.addEventListener("click", async () => {
+    if (!currentSnap?.hubLink) return;
+    const cmd = `lanremote.exe mcp --save-hub "${currentSnap.hubLink}"`;
+    const ok = await copyHubText(cmd);
+    showHubMsg(ok ? "已复制大脑机保存命令，请在大脑机本地终端运行。" : "复制失败，请稍后重试。", !ok);
+  });
+  rotateBtn.addEventListener("click", () => {
+    void syncHub({ rotateToken: true }, "已轮换 Hub 凭据，旧大脑机凭据已立即失效。");
+  });
+
+  window.addEventListener("linzhuo:hub-delegations", (event) => {
+    if (Array.isArray(event?.detail?.sessions)) {
+      renderDelegations(event.detail.sessions);
+    }
+  });
+
+  return { load: () => void syncHub(null) };
+}
+
 let mounted;
 export function mountAccess(request, platform) {
   if (mounted) return mounted;
@@ -77,6 +381,7 @@ export function mountAccess(request, platform) {
   const networkCard = parent.querySelector("#host-network-card");
   if (networkCard) networkCard.after(pane);
   else parent.append(pane);
+  const hubCard = mountHubCard(parent, pane);
   const find = selector => pane.querySelector(selector);
   const field = name => find('[name="'+name+'"]');
   const flags = ["denyLogs","denyUpdates","denyFiles"];
@@ -234,6 +539,6 @@ export function mountAccess(request, platform) {
     if (report.canLock === true) change.lockOnDisconnect = field("lockOnDisconnect").checked;
     void sync(change);
   };
-  mounted = { load(tab) { if (tab === "host") void sync(null); } };
+  mounted = { load(tab) { if (tab === "host") { void sync(null); hubCard?.load(); } } };
   return mounted;
 }

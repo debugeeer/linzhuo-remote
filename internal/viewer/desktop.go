@@ -42,7 +42,7 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 	if opts.ServiceBridge != nil {
 		dHost.SetServiceBridge(opts.ServiceBridge)
 	}
-	desktop := &desktopEndpoints{key: rand.Text(), host: dHost, linuxDesktop: runtime.GOOS == "linux"}
+	desktop := &desktopEndpoints{key: rand.Text(), host: dHost, hub: newHubManager(ctx, dHost), linuxDesktop: runtime.GOOS == "linux"}
 	desktop.reportRelay = opts.ReportRelay
 	desktop.reportRelayState = opts.ReportRelayState
 	const preferredDesktopPort = 48733
@@ -52,15 +52,18 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 	}
 	if err != nil {
 		cancel()
+		desktop.hub.Close()
 		desktop.host.Close()
 		return "", nil, nil, err
 	}
 	server.WriteTimeout = 30 * time.Second
 	dHost.InitRelay()
+	desktop.hub.StartIfEnabled()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer cancel()
+		defer desktop.hub.Close()
 		defer desktop.host.Close()
 		if err := serveLocal(ctx, server, listener); err != nil {
 			log.Printf("本机界面服务退出: %v", err)
@@ -84,6 +87,7 @@ type desktopEndpoints struct {
 	clipboardPace    transfer.ClipboardPacer
 	key              string
 	host             *host.Desktop
+	hub              *hubManager
 	linuxDesktop     bool
 }
 
@@ -119,6 +123,14 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 		}))
 	}
 	routes.HandleFunc("GET /api/host/logs", d.authorized(origin, d.logs))
+	if d.hub != nil {
+		routes.HandleFunc("GET /api/hub/config", d.authorized(origin, d.hub.handleLocalGetConfig))
+		routes.HandleFunc("POST /api/hub/config", d.authorized(origin, d.hub.handleLocalPostConfig))
+		routes.HandleFunc("GET /api/hub/events", d.authorized(origin, d.hub.handleLocalEvents))
+		routes.HandleFunc("POST /api/hub/state", d.authorized(origin, d.hub.handleLocalState))
+		routes.HandleFunc("POST /api/hub/reply", d.authorized(origin, d.hub.handleLocalReply))
+		routes.HandleFunc("POST /api/hub/intervene", d.authorized(origin, d.hub.handleLocalIntervene))
+	}
 	if !d.linuxDesktop || runtime.GOOS == "linux" {
 		d.registerRelay(routes, origin)
 	} else {

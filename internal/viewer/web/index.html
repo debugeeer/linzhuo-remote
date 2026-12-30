@@ -254,6 +254,29 @@
            aria-label="远程画面" aria-describedby="input-hint">
         <div id="screen-stage" class="screen-stage"></div>
         <div id="loading" class="loading">正在等待远程画面…</div>
+        <div id="ai-agent-overlay" class="ai-agent-overlay" aria-hidden="true" hidden>
+          <div id="ai-agent-ripples" class="ai-agent-ripples"></div>
+          <div id="ai-agent-cursor" class="ai-agent-cursor" hidden>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 3L19 11.2L11.8 13.4L8.8 20.5L4 3Z" fill="#0a84ff" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+            <span class="ai-cursor-tag">AI</span>
+          </div>
+          <div id="ai-agent-pill" class="ai-agent-pill" hidden></div>
+        </div>
+        <aside id="ai-hub-banner" class="ai-hub-banner" data-viewer-ui role="status" aria-live="polite" hidden>
+          <span id="ai-hub-banner-dot" class="ai-hub-dot" aria-hidden="true"></span>
+          <div class="ai-hub-copy">
+            <strong id="ai-hub-banner-title" class="ai-hub-title">AI 操控中</strong>
+            <span id="ai-hub-banner-action" class="ai-hub-action" hidden></span>
+            <span id="ai-hub-banner-hint" class="ai-hub-hint">点击画面或双击 Esc 接管</span>
+          </div>
+          <div class="ai-hub-buttons">
+            <button id="ai-hub-pause" class="ai-hub-btn" type="button">暂停 AI</button>
+            <button id="ai-hub-resume" class="ai-hub-btn is-primary" type="button" hidden>继续 AI</button>
+            <button id="ai-hub-terminate" class="ai-hub-btn is-danger" type="button">终止委派</button>
+          </div>
+        </aside>
         <div id="file-drop-overlay" class="file-drop-overlay" aria-hidden="true" hidden>
           <div class="file-drop-card">
             <div class="file-drop-icon" aria-hidden="true">

@@ -33,6 +33,7 @@ const (
 var (
 	rePrivateKeyPEM = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	reQuerySecret   = regexp.MustCompile(`([?&](?:token|fp)=)[A-Za-z0-9._~+/=-]+`)
+	reHubURI        = regexp.MustCompile(`linzhuo-hub://[^\s"'<>]+`)
 )
 
 // PublicDevice is the secret-isolated device descriptor safe to expose to an
@@ -103,6 +104,7 @@ func RedactSecrets(s string) string {
 		return ""
 	}
 	out := diag.Sanitize(s)
+	out = reHubURI.ReplaceAllString(out, "linzhuo-hub://[REDACTED]")
 	out = rePrivateKeyPEM.ReplaceAllString(out, "[REDACTED PRIVATE KEY]")
 	out = reQuerySecret.ReplaceAllString(out, "${1}[REDACTED]")
 	return out
@@ -218,7 +220,7 @@ func (r *DeviceResolver) ResolveForConnect(ctx context.Context, selector string)
 		return ResolvedTarget{}, errors.New("device selector is required; pass a device id or name from list_devices")
 	}
 	lower := strings.ToLower(query)
-	if strings.Contains(lower, "lanremote://") || strings.Contains(lower, "token=") {
+	if strings.Contains(lower, "lanremote://") || strings.Contains(lower, "linzhuo-hub://") || strings.Contains(lower, "token=") {
 		return ResolvedTarget{}, errors.New("raw pairing links and tokens are not accepted; pass a device id or name from list_devices")
 	}
 

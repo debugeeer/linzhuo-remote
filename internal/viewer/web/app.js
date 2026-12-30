@@ -38,6 +38,7 @@ import {
   clipboardModifier, isMacPCPair, loadCrossOSKeymap, loadCrossOSWheelInvert,
   mapCrossOSKeyCode, metaKeyLabel, onKeymapChange, shouldSwapAltTab, viewerPlatform,
 } from "./keymap.js";
+import { createHubAgent } from "./hub-agent.js";
 
 const workspace = document.querySelector("#workspace");
 const form = document.querySelector("#connection-form");
@@ -119,6 +120,9 @@ const PRESET_SHORT = {
 };
 
 const RECONNECT_KEY = "linzhuo.autoReconnect.v1";
+const launchHash = new URLSearchParams(location.hash.slice(1));
+const hubAuthKey = desktopKey || launchHash.get("share") || "";
+let hubAgent = null;
 const sessions = new Map(); // key -> session
 let active = null; // currently visible remote session (null = home device list)
 let pendingReconnects = loadSavedReconnects();
@@ -901,6 +905,17 @@ function renderSessionTabs() {
     closeBtn.addEventListener("click", () => disconnectSession(session));
 
     tab.append(dot, label);
+    const deleg = hubAgent?.getDelegation(session);
+    if (deleg) {
+      const aiPill = document.createElement("span");
+      aiPill.className = "session-tab-ai";
+      aiPill.dataset.paused = String(Boolean(deleg.paused));
+      aiPill.textContent = "AI";
+      aiPill.title = deleg.paused
+        ? "AI 委派已暂停（机主控制中）"
+        : "AI 委派运行中（点击可随时观看，不中断 AI）";
+      tab.append(aiPill);
+    }
     tab.addEventListener("click", () => activateSession(session));
     group.append(tab, closeBtn);
     tabFrag.append(group);
@@ -940,6 +955,14 @@ function renderSessionTabs() {
       btn.className = "hud-switch-btn";
       btn.setAttribute("aria-current", String(active === session));
       btn.textContent = curtain.tabName(session);
+      const deleg = hubAgent?.getDelegation(session);
+      if (deleg) {
+        const aiPill = document.createElement("span");
+        aiPill.className = "session-tab-ai";
+        aiPill.dataset.paused = String(Boolean(deleg.paused));
+        aiPill.textContent = "AI";
+        btn.append(aiPill);
+      }
       btn.title = `切换到 ${session.name}`;
       btn.addEventListener("click", () => activateSession(session));
       hudFrag.append(btn);
@@ -1091,6 +1114,7 @@ function showHome(message = "") {
   syncSessionVisibility();
   syncNativePipState();
   renderSessionTabs();
+  hubAgent?.onActiveChanged();
 }
 
 const BG_PAUSE_DELAY_MS = 30000;
@@ -1117,7 +1141,8 @@ function applyLowLatencyReceiverHints(receiver) {
 function syncSessionVisibility() {
   const pageHidden = document.visibilityState === "hidden";
   for (const s of sessions.values()) {
-    const shouldBeHidden = s !== active || remote.hidden || pageHidden;
+    const delegated = Boolean(hubAgent && !hubAgent.shouldAllowBackgroundPause(s));
+    const shouldBeHidden = !delegated && (s !== active || remote.hidden || pageHidden);
     const viewingOtherSession = !pageHidden && !remote.hidden && active !== null && active !== s;
     if (!shouldBeHidden) {
       clearTimeout(s.bgStandbyTimer);
@@ -1142,6 +1167,7 @@ function syncSessionVisibility() {
       clearTimeout(s.bgPauseTimer);
       s.bgPauseTimer = 0;
       const stillHidden = () => sessions.get(s.key) === s && s.recoveryTimer == null &&
+        (!hubAgent || hubAgent.shouldAllowBackgroundPause(s)) &&
         (s !== active || remote.hidden || document.visibilityState === "hidden");
       const standby = () => {
         s.bgStandbyTimer = 0;
@@ -1230,11 +1256,14 @@ function activateSession(session) {
   syncSessionVisibility();
   syncNativePipState();
   renderSessionTabs();
+  hubAgent?.onActiveChanged();
   if (wasRemoteHidden && !fullscreen.active) {
     fullscreen.revealHud(3000);
   }
   if (canCapture() && document.hasFocus()) {
     captureInput();
+  } else if (hubAgent?.isAIRunningOnSession(session) && document.hasFocus()) {
+    screen.focus({ preventScroll: true });
   }
 }
 
@@ -1289,6 +1318,7 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
   session.video.srcObject = null;
   session.picture.remove();
   syncHostViewerState();
+  hubAgent?.onSessionsChanged();
   logClient("session", `ended reason=${message || "manual"} remaining=${sessions.size}`, session.name, message ? "warn" : "info");
 
   if (wasActive) {
@@ -1355,6 +1385,7 @@ function enableInputWhenReady(session) {
     session.statsTimer = setInterval(() => void updateStats(session), 1500);
   }
   renderSessionTabs();
+  hubAgent?.onSessionsChanged();
   if (active === session) {
     curtain.render();
   displays.render();
@@ -1695,6 +1726,7 @@ function monitorSession(session) {
       session.videoReceiver = event.receiver || null;
       session.stream = new MediaStream([event.track]);
       session.video.srcObject = session.stream;
+      hubAgent?.onSessionsChanged();
       void session.video.play().catch((err) => {
         session.playError = err instanceof Error ? err.message : String(err || "play failed");
       });
@@ -1846,6 +1878,10 @@ function monitorSession(session) {
             micDevice: typeof message.micDevice === "string" ? message.micDevice : "",
             micProblem: typeof message.micProblem === "string" ? message.micProblem : "",
           });
+          hubAgent?.onSessionsChanged();
+        }
+        if (hubAgent?.handleControlMessage(session, message, event.data)) {
+          return;
         }
         clipboardMessage(session.control, message, event.data);
       }
@@ -1921,12 +1957,15 @@ async function connect(invite, preset, meta = {}) {
   const fingerprint = pairingFingerprint(invite);
   const key = meta.deviceId || fingerprint || invite;
   if (sessions.has(key)) {
+    const existing = sessions.get(key);
     if (meta.reconnect) {
       meta.reconnect.finish("stop");
-      return;
+      return existing;
     }
-    activateSession(sessions.get(key));
-    return;
+    if (!meta.background) {
+      activateSession(existing);
+    }
+    return existing;
   }
   if (!meta.reconnect) forgetReconnect(fingerprint);
 
@@ -2005,12 +2044,13 @@ async function connect(invite, preset, meta = {}) {
   if (meta.reconnect) {
     meta.reconnect.signal.addEventListener("abort", () => endSession(session, "", false), { once: true });
   }
-  if (meta.reconnect && (meta.background || active)) {
+  if (meta.background || (meta.reconnect && active)) {
     session.picture.hidden = true;
     renderSessionTabs();
   } else {
     activateSession(session);
   }
+  hubAgent?.onSessionsChanged();
   enterSetupStage(session, "local", "正在准备本机 WebRTC 连接");
   showError();
 
@@ -2134,11 +2174,15 @@ async function connect(invite, preset, meta = {}) {
     if (meta.ownerLink) {
       void rememberOwnerLink(invite).catch((error) => showError(error.message));
     }
+    return session;
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : "连接失败";
     logClient("connect", `failed: ${errMsg}`, session.name, "error");
     if (session.setupStage === "local") session.reconnect?.finish("stop");
     endSession(session, `${session.name}：${errMsg}`);
+    if (meta.background) {
+      throw new Error(errMsg);
+    }
   }
 }
 
@@ -2201,6 +2245,7 @@ function canView() {
 
 function canCapture() {
   return canView() && !isEffectiveViewOnly(active) &&
+    !hubAgent?.isAIRunningOnSession(active) &&
     (!curtain.protecting(active) || active.curtain.state === "active");
 }
 
@@ -2708,6 +2753,16 @@ syncPlatformShortcutHints();
 renderMicHint();
 
 screen.addEventListener("pointerdown", (event) => {
+  if (active && !remote.hidden && event.isPrimary && !viewerControl(event.target)
+      && hubAgent?.isAIRunningOnSession(active)) {
+    const touch = event.pointerType === "touch" && active.picture.contains(event.target);
+    const mouse = event.pointerType === "mouse" && mouseButtons.some(([button]) => button === event.button);
+    if ((touch || mouse) && getPosition(event)) {
+      event.preventDefault();
+      hubAgent.handleCanvasPointerDown(active, event);
+    }
+    return;
+  }
   if (!canCapture() || !event.isPrimary || viewerControl(event.target)
       || (dragPointer !== null && dragPointer !== event.pointerId)) {
     return;
@@ -2736,7 +2791,7 @@ screen.addEventListener("pointerdown", (event) => {
 });
 
 window.addEventListener("pointermove", (event) => {
-  if (!captured || !event.isPrimary) {
+  if (!captured || !event.isPrimary || hubAgent?.isAIRunningOnSession(active)) {
     return;
   }
   const dragging = dragPointer === event.pointerId;
@@ -2816,7 +2871,7 @@ for (const type of ["contextmenu", "auxclick"]) {
 
 screen.addEventListener("wheel", (event) => {
   const position = getPosition(event);
-  if (!captured || !position || viewerControl(event.target)) {
+  if (!captured || !position || viewerControl(event.target) || hubAgent?.isAIRunningOnSession(active)) {
     return;
   }
   event.preventDefault();
@@ -3030,6 +3085,13 @@ window.addEventListener("keydown", (event) => {
       if (!event.repeat) {
         switchSession(1);
       }
+      return;
+    }
+  }
+  if (active && !remote.hidden && !isEditableTarget(event.target)
+      && (!viewerControl(event.target) || code === "Escape")
+      && hubAgent?.isAIRunningOnSession(active)) {
+    if (hubAgent.handleWindowKeyDown(active, event, code)) {
       return;
     }
   }
@@ -3256,6 +3318,59 @@ if (presetTrigger && presetMenu) {
   window.addEventListener("blur", () => setPresetMenuOpen(false));
 }
 
+async function connectBackgroundForHub(deviceInfo) {
+  if (!hubAuthKey || !deviceInfo) {
+    throw new Error("本机未启用桌面连接权限");
+  }
+  const wantRaw = String(deviceInfo.rawId || "").toLowerCase();
+  const wantShort = String(deviceInfo.id || "").toLowerCase();
+  const found = lastDiscoveredDevices.find((d) => {
+    const did = String(d.id || "").toLowerCase();
+    return (wantRaw && did === wantRaw) || (wantShort && did.startsWith(wantShort));
+  });
+  const reqId = found?.id || deviceInfo.rawId || deviceInfo.id;
+  if (!reqId) {
+    throw new Error("无法确定目标设备 ID");
+  }
+  const resp = await fetch("/api/host/request", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-LanRemote-Desktop": hubAuthKey,
+    },
+    signal: timeoutSignal(25000),
+    body: JSON.stringify({ id: reqId }),
+  });
+  const result = await resp.json();
+  if (!resp.ok || typeof result?.invite !== "string" || !result.invite.startsWith("lanremote://")) {
+    throw new Error(result?.error || "请求目标设备连接失败");
+  }
+  return await connect(result.invite, presetField.value, {
+    deviceId: found?.id || deviceInfo.rawId || "",
+    name: found ? displayDeviceName(found) : (deviceInfo.name || "远程电脑"),
+    rawName: found?.name || deviceInfo.name || "",
+    mac: found?.mac || "",
+    address: found?.address || deviceInfo.address || "",
+    background: true,
+  });
+}
+
+hubAgent = createHubAgent({
+  authKey: hubAuthKey,
+  getSessions: () => sessions,
+  getActive: () => active,
+  getDevices: () => lastDiscoveredDevices,
+  isRemoteHidden: () => remote.hidden,
+  sendChannel: send,
+  activateSession,
+  connectBackground: connectBackgroundForHub,
+  syncVisibility: syncSessionVisibility,
+  renderTabs: renderSessionTabs,
+  captureInput,
+  releaseInput,
+  showToast: showSwitchToast,
+});
+
 window.linzhuoSaveSessionsForUpdate = prepareForUpdateRestart;
 
 initializeDesktop(
@@ -3267,6 +3382,9 @@ initializeDesktop(
     }
   },
   {
-    onDevicesUpdated: processPendingReconnects,
+    onDevicesUpdated: (discovered) => {
+      processPendingReconnects(discovered);
+      hubAgent?.onDevicesChanged();
+    },
   },
 );

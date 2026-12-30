@@ -27,13 +27,49 @@ func runMCPWithIO(ctx context.Context, args []string, in io.Reader, out, errOut 
 	monitorAddr := flags.String("monitor-addr", "127.0.0.1:0", "Loopback address for the local human supervision & takeover monitor (must be 127.0.0.1 or ::1)")
 	allowDevice := flags.String("allow-device", "", "Optional comma-separated allowlist of device names, 12-char IDs, or LAN addresses")
 	startPaused := flags.Bool("start-paused", false, "Start paused until the local human operator clicks Resume in the monitor")
-	readOnly := flags.Bool("read-only", false, "Read-only mode: permit only list_devices, agent_status, capture_screen, and clipboard_read")
+	readOnly := flags.Bool("read-only", false, "Read-only mode: permit only list_devices, connect_device, disconnect_device, agent_status, capture_screen, and clipboard_read (blocks mouse, keyboard, and clipboard write)")
 	ffmpegPath := flags.String("ffmpeg", "", "Optional path to ffmpeg executable for H.264 screen frame decoding")
+	saveHub := flags.String("save-hub", "", "Parse and securely save a linzhuo-hub:// pairing URI to local mcp-hub.json (mode 0600) and exit")
+	hubFlag := flags.String("hub", "", "Delegate remote control through a Linzhuo Host Hub (auto, default, <host:port>, or <path-to-hub.json>)")
+	caller := flags.String("caller", "", "Caller display name shown on the Host Hub supervision banner (default: local hostname)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("mcp received unexpected positional arguments: %s", strings.Join(flags.Args(), " "))
+	}
+
+	if rawURI := strings.TrimSpace(*saveHub); rawURI != "" {
+		cfg, err := mcp.ParseHubURI(rawURI)
+		if err != nil {
+			return err
+		}
+		savePath := ""
+		if custom := strings.TrimSpace(*hubFlag); strings.HasSuffix(strings.ToLower(custom), ".json") {
+			savePath = custom
+		} else {
+			savePath, err = mcp.DefaultHubConfigPath()
+			if err != nil {
+				return err
+			}
+		}
+		if err := mcp.SaveHubConfig(savePath, cfg); err != nil {
+			return err
+		}
+		fmt.Fprintf(errOut, "Saved Linzhuo Hub config for %s (id=%s) to %s\n", cfg.Address, cfg.SafeID(), savePath)
+		return nil
+	}
+
+	var hubClient *mcp.HubClient
+	if rawHub := strings.TrimSpace(*hubFlag); rawHub != "" {
+		hubCfg, err := mcp.ResolveHubConfig(rawHub)
+		if err != nil {
+			return err
+		}
+		hubClient, err = mcp.NewHubClient(hubCfg, *caller)
+		if err != nil {
+			return err
+		}
 	}
 
 	allowlist := mcp.ParseAllowlist(*allowDevice)
@@ -45,8 +81,12 @@ func runMCPWithIO(ctx context.Context, args []string, in io.Reader, out, errOut 
 		ReadOnly:     *readOnly,
 		FFmpegPath:   *ffmpegPath,
 		LogOut:       errOut,
+		Hub:          hubClient,
 	})
 	if err != nil {
+		if hubClient != nil {
+			hubClient.Close()
+		}
 		return err
 	}
 	defer func() {
@@ -59,7 +99,12 @@ func runMCPWithIO(ctx context.Context, args []string, in io.Reader, out, errOut 
 	} else if *startPaused {
 		modeLabel = "start-paused"
 	}
-	fmt.Fprintf(errOut, "[linzhuo-mcp] Local human supervision monitor: %s (mode=%s, allowlist=%d)\n",
-		server.MonitorURL(), modeLabel, len(allowlist))
+	if hubClient != nil {
+		fmt.Fprintf(errOut, "[linzhuo-mcp] Local human supervision monitor: %s (mode=%s, hub=%s, hub_id=%s, caller=%s, allowlist=%d)\n",
+			server.MonitorURL(), modeLabel, hubClient.Address(), hubClient.SafeID(), hubClient.Caller(), len(allowlist))
+	} else {
+		fmt.Fprintf(errOut, "[linzhuo-mcp] Local human supervision monitor: %s (mode=%s, allowlist=%d)\n",
+			server.MonitorURL(), modeLabel, len(allowlist))
+	}
 	return server.Serve(ctx, in, out)
 }

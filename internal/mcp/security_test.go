@@ -80,7 +80,7 @@ func TestSecretIsolationAndRedaction(t *testing.T) {
 		Paired:  true,
 		State:   "connected",
 	})
-	fake.clipboardText = "copied secret: " + rawLinkA + " and Bearer " + invB.Token + " and -----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----"
+	fake.clipboardText = "copied secret: " + rawLinkA + " and linzhuo-hub://192.168.10.5:48739/" + strings.Repeat("a", 64) + "#" + strings.Repeat("b", 64) + " and Bearer " + invB.Token + " and -----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----"
 
 	srv, err := NewServer(ServerConfig{
 		MonitorAddr: "127.0.0.1:0",
@@ -105,6 +105,8 @@ func TestSecretIsolationAndRedaction(t *testing.T) {
 		invA.Token,
 		invB.Token,
 		"lanremote://192.168",
+		"linzhuo-hub://192.168",
+		strings.Repeat("b", 64),
 		srv.Supervisor().CSRFToken(),
 		"-----BEGIN PRIVATE KEY-----",
 	}
@@ -128,13 +130,20 @@ func TestSecretIsolationAndRedaction(t *testing.T) {
 		t.Fatalf("list_devices missing expected safe device metadata:\n%s", listText)
 	}
 
-	// 2. Passing raw lanremote:// URL to connect_device must be rejected without echoing token.
+	// 2. Passing raw lanremote:// or linzhuo-hub:// URL to connect_device must be rejected without echoing token.
 	rawArgs, _ := json.Marshal(map[string]string{"device": rawLinkA})
 	res, _ = srv.CallTool(context.Background(), "connect_device", rawArgs)
 	if !res.IsError {
 		t.Fatalf("connect_device with raw lanremote:// URL should have failed")
 	}
 	assertNoSecrets("connect_device(raw URL)", res.Content[0].Text)
+
+	rawHubArgs, _ := json.Marshal(map[string]string{"device": "linzhuo-hub://192.168.10.5:48739/" + strings.Repeat("a", 64) + "#" + strings.Repeat("b", 64)})
+	res, _ = srv.CallTool(context.Background(), "connect_device", rawHubArgs)
+	if !res.IsError {
+		t.Fatalf("connect_device with raw linzhuo-hub:// URL should have failed")
+	}
+	assertNoSecrets("connect_device(raw Hub URL)", res.Content[0].Text)
 
 	// 3. Connect failure returning leaked Bearer/raw token must be completely scrubbed.
 	res, _ = srv.CallTool(context.Background(), "connect_device", json.RawMessage(`{"device":"Lab-B"}`))
@@ -263,28 +272,31 @@ func TestAllowDeviceAndReadOnlyEnforcement(t *testing.T) {
 			PeersSnapshotPaths: []string{peersPath},
 			Redactor:           NewSecretRedactor(),
 		}
+		fake := newFakeSession(PublicDevice{ID: SafeDeviceID(invAllowed.Fingerprint), Name: "Allowed-PC", Address: "192.168.10.40:48731", Paired: true})
+		fake.clipboardText = "read-only clipboard ok"
+
 		srv, err := NewServer(ServerConfig{
 			MonitorAddr: "127.0.0.1:0",
 			ReadOnly:    true,
 			Resolver:    resolver,
 			StepDelay:   -1,
 			KeyDelay:    -1,
+			Dialer: func(_ context.Context, target ResolvedTarget, _ string) (SessionBackend, error) {
+				return fake, nil
+			},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer srv.Close()
 
-		fake := newFakeSession(PublicDevice{ID: SafeDeviceID(invAllowed.Fingerprint), Name: "Allowed-PC", Address: "192.168.10.40:48731", Paired: true})
-		fake.clipboardText = "read-only clipboard ok"
-		srv.AttachSession(fake)
-
-		// All 4 read-only tools must succeed.
+		// All 6 read-only tools (including connect_device and disconnect_device) must succeed.
 		for _, tc := range []struct {
 			tool string
 			args string
 		}{
 			{"list_devices", `{}`},
+			{"connect_device", `{"device":"Allowed-PC"}`},
 			{"agent_status", `{}`},
 			{"capture_screen", `{}`},
 			{"clipboard_read", `{}`},
@@ -295,13 +307,11 @@ func TestAllowDeviceAndReadOnlyEnforcement(t *testing.T) {
 			}
 		}
 
-		// All mutating/session tools must be blocked with zero input injection.
+		// Input injection and clipboard mutation tools must stay strictly hard-blocked.
 		for _, tc := range []struct {
 			tool string
 			args string
 		}{
-			{"connect_device", `{"device":"Allowed-PC"}`},
-			{"disconnect_device", `{}`},
 			{"mouse_action", `{"action":"click","x":0.5,"y":0.5}`},
 			{"keyboard_action", `{"action":"press_key","key":"Enter"}`},
 			{"clipboard_write", `{"text":"blocked"}`},
@@ -316,6 +326,18 @@ func TestAllowDeviceAndReadOnlyEnforcement(t *testing.T) {
 		}
 		if len(fake.events) != 0 {
 			t.Errorf("read-only mode leaked %d input events to session", len(fake.events))
+		}
+		if len(fake.writtenClip) != 0 {
+			t.Errorf("read-only mode leaked %d clipboard writes to session", len(fake.writtenClip))
+		}
+
+		// disconnect_device must also succeed in --read-only mode.
+		res, rpcErr := srv.CallTool(context.Background(), "disconnect_device", json.RawMessage(`{}`))
+		if rpcErr != nil || res.IsError {
+			t.Errorf("read-only disconnect_device failed: res=%+v rpcErr=%+v", res, rpcErr)
+		}
+		if !fake.isClosed() {
+			t.Errorf("expected disconnect_device in --read-only mode to close session")
 		}
 	})
 }

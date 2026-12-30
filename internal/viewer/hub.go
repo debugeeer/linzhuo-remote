@@ -1,0 +1,1860 @@
+package viewer
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"lanremote/internal/host"
+	"lanremote/internal/netinfo"
+	"lanremote/internal/pairing"
+	"lanremote/internal/signaling"
+)
+
+const (
+	defaultHubPort    uint16 = 48739
+	hubConfigFileName        = "hub-delegation.json"
+	hubIdentityFile          = "hub-identity.pem"
+	hostIdentityFile         = "host-identity.pem"
+
+	maxHubSmallBody   = 256 << 10
+	maxHubCommandBody = 2 << 20
+	maxHubReplyBody   = 16 << 20
+
+	hubConnectTimeout    = 30 * time.Second
+	hubCommandTimeout    = 15 * time.Second
+	hubDisconnectTimeout = 5 * time.Second
+)
+
+// HubConfig is persisted to <UserConfigDir>/Linzhuo/hub-delegation.json (mode 0600).
+type HubConfig struct {
+	Enabled   bool   `json:"enabled"`
+	Port      uint16 `json:"port"`
+	Token     string `json:"token"`
+	ReadOnly  bool   `json:"readOnly"`
+	AutoPause bool   `json:"autoPause"`
+}
+
+// HubDevice describes a device known to or currently opened on the Host desktop.
+// Never contains pairing tokens, invite links, or secrets.
+type HubDevice struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	OS        string `json:"os"`
+	Address   string `json:"address"`
+	Paired    bool   `json:"paired"`
+	Connected bool   `json:"connected"`
+	ActiveTab bool   `json:"activeTab"`
+	Delegated bool   `json:"delegated"`
+	Paused    bool   `json:"paused"`
+	Caller    string `json:"caller"`
+	State     string `json:"state"`
+}
+
+// HubDelegationSession is the public status view of one active AI delegation.
+type HubDelegationSession struct {
+	DeviceID     string `json:"deviceId"`
+	DeviceName   string `json:"deviceName"`
+	Caller       string `json:"caller"`
+	Paused       bool   `json:"paused"`
+	PausedReason string `json:"pausedReason"`
+	LastAction   string `json:"lastAction"`
+	UpdatedAt    string `json:"updatedAt"`
+}
+
+// HubConfigSnapshot is returned by GET/POST /api/hub/config over loopback only.
+type HubConfigSnapshot struct {
+	Enabled           bool                   `json:"enabled"`
+	Port              uint16                 `json:"port"`
+	ReadOnly          bool                   `json:"readOnly"`
+	AutoPause         bool                   `json:"autoPause"`
+	HubLink           string                 `json:"hubLink"`
+	Fingerprint       string                 `json:"fingerprint"`
+	Running           bool                   `json:"running"`
+	ListenAddr        string                 `json:"listenAddr"`
+	HubName           string                 `json:"hubName"`
+	ActiveDelegations []HubDelegationSession `json:"activeDelegations"`
+	Error             string                 `json:"error"`
+}
+
+type hubViewerSession struct {
+	Key                string `json:"key"`
+	DeviceID           string `json:"deviceId"`
+	Fingerprint        string `json:"fingerprint"`
+	Name               string `json:"name"`
+	RawName            string `json:"rawName"`
+	OS                 string `json:"os"`
+	Address            string `json:"address"`
+	Connected          bool   `json:"connected"`
+	HasFrame           bool   `json:"hasFrame"`
+	ActiveTab          bool   `json:"activeTab"`
+	InputSupported     *bool  `json:"inputSupported,omitempty"`
+	ClipboardSupported bool   `json:"clipboardSupported"`
+}
+
+type hubViewerDevice struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	RawName string `json:"rawName"`
+	OS      string `json:"os"`
+	Address string `json:"address"`
+	Paired  bool   `json:"paired"`
+}
+
+type hubDelegation struct {
+	DeviceID     string
+	RawID        string
+	ViewerKey    string
+	DeviceName   string
+	Caller       string
+	ReadOnly     bool
+	Paused       bool
+	PausedReason string
+	LastAction   string
+	UpdatedAt    time.Time
+}
+
+type hubTerminated struct {
+	Reason string
+	At     time.Time
+}
+
+type hubResolvedDevice struct {
+	ShortID            string
+	FullID             string
+	ViewerKey          string
+	Name               string
+	RawName            string
+	OS                 string
+	Address            string
+	Paired             bool
+	Connected          bool
+	ActiveTab          bool
+	InputSupported     bool
+	ClipboardSupported bool
+}
+
+type hubSSEEvent struct {
+	ReqID    string                 `json:"reqId,omitempty"`
+	Type     string                 `json:"type"`
+	Device   *hubCommandDevice      `json:"device,omitempty"`
+	Caller   string                 `json:"caller,omitempty"`
+	ReadOnly bool                   `json:"readOnly,omitempty"`
+	Enabled  *bool                  `json:"enabled,omitempty"`
+	Action   string                 `json:"action,omitempty"`
+	Params   json.RawMessage        `json:"params,omitempty"`
+	Reason   string                 `json:"reason,omitempty"`
+	Sessions []HubDelegationSession `json:"sessions,omitempty"`
+}
+
+type hubCommandDevice struct {
+	ID        string `json:"id"`
+	RawID     string `json:"rawId,omitempty"`
+	ViewerKey string `json:"viewerKey,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Address   string `json:"address,omitempty"`
+}
+
+type hubReplyPayload struct {
+	ReqID string          `json:"reqId"`
+	OK    bool            `json:"ok"`
+	Data  json.RawMessage `json:"data,omitempty"`
+	Error string          `json:"error,omitempty"`
+}
+
+type hubManagerOptions struct {
+	configDir       string
+	bindHost        string // optional override for tests (e.g. "127.0.0.1")
+	allowZeroPort   bool   // allows ephemeral port 0 in tests
+	advertiseHostFn func(context.Context) string
+}
+
+type hubManager struct {
+	parentCtx       context.Context
+	desktopHost     *host.Desktop
+	configDir       string
+	bindHost        string
+	allowZeroPort   bool
+	advertiseHostFn func(context.Context) string
+
+	mu            sync.Mutex
+	config        HubConfig
+	cert          tls.Certificate
+	fingerprint   string
+	server        *http.Server
+	listener      net.Listener
+	listenAddr    string
+	running       bool
+	lastError     string
+	closed        bool
+	viewerOnline  bool
+	viewerTabs    []hubViewerSession
+	viewerDevices []hubViewerDevice
+	delegations   map[string]*hubDelegation // keyed by 12-hex ShortID
+	terminated    map[string]hubTerminated  // keyed by 12-hex ShortID
+
+	subMu       sync.Mutex
+	nextSubID   uint64
+	subscribers map[uint64]chan hubSSEEvent
+
+	replyMu sync.Mutex
+	pending map[string]chan hubReplyPayload
+
+	reqSeq atomic.Uint64
+}
+
+func newHubManager(ctx context.Context, desktopHost *host.Desktop) *hubManager {
+	return newHubManagerWithOptions(ctx, desktopHost, hubManagerOptions{})
+}
+
+func newHubManagerWithOptions(ctx context.Context, desktopHost *host.Desktop, opts hubManagerOptions) *hubManager {
+	dir := opts.configDir
+	if dir == "" {
+		if base, err := os.UserConfigDir(); err == nil && base != "" {
+			dir = filepath.Join(base, "Linzhuo")
+		}
+	}
+	m := &hubManager{
+		parentCtx:       ctx,
+		desktopHost:     desktopHost,
+		configDir:       dir,
+		bindHost:        opts.bindHost,
+		allowZeroPort:   opts.allowZeroPort,
+		advertiseHostFn: opts.advertiseHostFn,
+		config: HubConfig{
+			Enabled:   false,
+			Port:      defaultHubPort,
+			Token:     generateHubToken(),
+			ReadOnly:  false,
+			AutoPause: false,
+		},
+		delegations: make(map[string]*hubDelegation),
+		terminated:  make(map[string]hubTerminated),
+		subscribers: make(map[uint64]chan hubSSEEvent),
+		pending:     make(map[string]chan hubReplyPayload),
+	}
+	m.loadConfigFromDisk()
+	return m
+}
+
+func generateHubToken() string {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		panic(fmt.Errorf("generate hub token: %w", err))
+	}
+	return hex.EncodeToString(raw[:])
+}
+
+func isValidHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+func (m *hubManager) configPath() string {
+	if m.configDir == "" {
+		return ""
+	}
+	return filepath.Join(m.configDir, hubConfigFileName)
+}
+
+func (m *hubManager) loadConfigFromDisk() {
+	path := m.configPath()
+	if path == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var loaded HubConfig
+	if json.Unmarshal(data, &loaded) != nil {
+		return
+	}
+	if loaded.Port == 0 && !m.allowZeroPort {
+		loaded.Port = defaultHubPort
+	}
+	if !isValidHex64(loaded.Token) {
+		loaded.Token = generateHubToken()
+	} else {
+		loaded.Token = strings.ToLower(loaded.Token)
+	}
+	m.mu.Lock()
+	m.config = loaded
+	m.mu.Unlock()
+}
+
+func (m *hubManager) saveConfigLocked() error {
+	path := m.configPath()
+	if path == "" {
+		return errors.New("无法确定配置目录")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m.config, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".hub-delegation-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	_ = tmp.Chmod(0o600)
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	_ = os.Chmod(tmpName, 0o600)
+	if err := os.Rename(tmpName, path); err != nil {
+		// Windows rename over existing file can occasionally fail if briefly held.
+		_ = os.Remove(path)
+		if retryErr := os.Rename(tmpName, path); retryErr != nil {
+			return err
+		}
+	}
+	_ = os.Chmod(path, 0o600)
+	return nil
+}
+
+func (m *hubManager) ensureCertificateLocked() error {
+	if len(m.cert.Certificate) > 0 && m.fingerprint != "" {
+		return nil
+	}
+	if m.configDir == "" {
+		return errors.New("无法确定证书目录")
+	}
+	hubPath := filepath.Join(m.configDir, hubIdentityFile)
+	hostPath := filepath.Join(m.configDir, hostIdentityFile)
+	identityPath := hubPath
+	if _, err := os.Stat(hubPath); errors.Is(err, os.ErrNotExist) {
+		if _, hostErr := os.Stat(hostPath); hostErr == nil {
+			identityPath = hostPath
+		}
+	}
+	addr := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), m.config.Port)
+	if addr.Port() == 0 {
+		addr = netip.AddrPortFrom(addr.Addr(), defaultHubPort)
+	}
+	_, cert, err := pairing.LoadIdentity(addr, identityPath)
+	if err != nil && identityPath == hostPath {
+		// Fall back to dedicated hub-identity.pem if host-identity.pem is unreadable/corrupt.
+		_, cert, err = pairing.LoadIdentity(addr, hubPath)
+	}
+	if err != nil {
+		return fmt.Errorf("加载 Hub TLS 证书失败: %w", err)
+	}
+	sum := sha256.Sum256(cert.Certificate[0])
+	m.cert = cert
+	m.fingerprint = hex.EncodeToString(sum[:])
+	return nil
+}
+
+// StartIfEnabled starts the LAN TLS 1.3 server only when persisted config has enabled=true.
+func (m *hubManager) StartIfEnabled() {
+	m.mu.Lock()
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+	if !enabled {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.startLocked(); err != nil {
+		m.lastError = err.Error()
+		log.Printf("[hub] 自动启动 AI 跨机委派枢纽失败: %v", err)
+	}
+}
+
+func (m *hubManager) startLocked() error {
+	if m.closed {
+		return errors.New("Hub 已关闭")
+	}
+	if err := m.ensureCertificateLocked(); err != nil {
+		return err
+	}
+	if m.running && m.listener != nil {
+		if m.config.Port == 0 {
+			m.lastError = ""
+			return nil
+		}
+		if tcpAddr, ok := m.listener.Addr().(*net.TCPAddr); ok && uint16(tcpAddr.Port) == m.config.Port {
+			m.lastError = ""
+			return nil
+		}
+		m.stopServerLocked()
+	}
+	bindAddr := fmt.Sprintf(":%d", m.config.Port)
+	if m.bindHost != "" {
+		bindAddr = net.JoinHostPort(m.bindHost, strconv.Itoa(int(m.config.Port)))
+	}
+	rawListener, err := net.Listen("tcp", bindAddr)
+	if err != nil {
+		return fmt.Errorf("无法监听 Hub 端口 %d: %w", m.config.Port, err)
+	}
+	tlsCfg := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{m.cert},
+	}
+	tlsListener := tls.NewListener(rawListener, tlsCfg)
+	srv := &http.Server{
+		Handler:           m.lanHandler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       20 * time.Second,
+		WriteTimeout:      45 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    8 << 10,
+	}
+	m.server = srv
+	m.listener = tlsListener
+	m.listenAddr = rawListener.Addr().String()
+	m.running = true
+	m.lastError = ""
+	log.Printf("[hub] AI 跨机委派枢纽已启动 (%s, TLS 1.3)", m.listenAddr)
+	go func(server *http.Server, listener net.Listener) {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+			log.Printf("[hub] 服务退出: %v", err)
+			m.mu.Lock()
+			if m.server == server {
+				m.running = false
+				m.listenAddr = ""
+				m.lastError = err.Error()
+			}
+			m.mu.Unlock()
+		}
+	}(srv, tlsListener)
+	return nil
+}
+
+func (m *hubManager) stopServerLocked() {
+	srv := m.server
+	ln := m.listener
+	m.server = nil
+	m.listener = nil
+	m.listenAddr = ""
+	m.running = false
+	if srv != nil {
+		_ = srv.Close()
+	}
+	if ln != nil {
+		_ = ln.Close()
+	}
+}
+
+func (m *hubManager) Close() {
+	m.mu.Lock()
+	m.closed = true
+	m.stopServerLocked()
+	m.delegations = make(map[string]*hubDelegation)
+	m.terminated = make(map[string]hubTerminated)
+	m.mu.Unlock()
+
+	m.subMu.Lock()
+	for id, ch := range m.subscribers {
+		close(ch)
+		delete(m.subscribers, id)
+	}
+	m.subMu.Unlock()
+
+	m.replyMu.Lock()
+	for id, ch := range m.pending {
+		close(ch)
+		delete(m.pending, id)
+	}
+	m.replyMu.Unlock()
+}
+
+func (m *hubManager) hubName() string {
+	if m.desktopHost != nil {
+		if name := strings.TrimSpace(m.desktopHost.Status().Name); name != "" {
+			return name
+		}
+	}
+	if name, err := os.Hostname(); err == nil && strings.TrimSpace(name) != "" {
+		return strings.TrimSpace(name)
+	}
+	return "Linzhuo-Hub"
+}
+
+func (m *hubManager) preferredAdvertiseHost() string {
+	if m.advertiseHostFn != nil {
+		if h := strings.TrimSpace(m.advertiseHostFn(m.parentCtx)); h != "" {
+			return h
+		}
+	}
+	if m.bindHost != "" {
+		return m.bindHost
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if choice, _ := netinfo.Preferred(ctx); choice.Addr.IsValid() {
+		return choice.Addr.Unmap().WithZone("").String()
+	}
+	return "127.0.0.1"
+}
+
+func (m *hubManager) actualPortLocked() uint16 {
+	if m.listener != nil {
+		if addr, ok := m.listener.Addr().(*net.TCPAddr); ok && addr.Port > 0 {
+			return uint16(addr.Port)
+		}
+	}
+	if m.config.Port > 0 {
+		return m.config.Port
+	}
+	return defaultHubPort
+}
+
+func (m *hubManager) buildHubLinkLocked() string {
+	if !m.config.Enabled || !m.running || m.fingerprint == "" || m.config.Token == "" {
+		return ""
+	}
+	hostAddr := m.preferredAdvertiseHost()
+	port := m.actualPortLocked()
+	return fmt.Sprintf("linzhuo-hub://%s/%s#%s", net.JoinHostPort(hostAddr, strconv.Itoa(int(port))), m.fingerprint, m.config.Token)
+}
+
+func (m *hubManager) snapshotDelegationsLocked() []HubDelegationSession {
+	out := make([]HubDelegationSession, 0, len(m.delegations))
+	for _, d := range m.delegations {
+		out = append(out, HubDelegationSession{
+			DeviceID:     d.DeviceID,
+			DeviceName:   d.DeviceName,
+			Caller:       d.Caller,
+			Paused:       d.Paused,
+			PausedReason: d.PausedReason,
+			LastAction:   d.LastAction,
+			UpdatedAt:    d.UpdatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].DeviceName == out[j].DeviceName {
+			return out[i].DeviceID < out[j].DeviceID
+		}
+		return out[i].DeviceName < out[j].DeviceName
+	})
+	return out
+}
+
+func (m *hubManager) configSnapshot() HubConfigSnapshot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return HubConfigSnapshot{
+		Enabled:           m.config.Enabled,
+		Port:              m.config.Port,
+		ReadOnly:          m.config.ReadOnly,
+		AutoPause:         m.config.AutoPause,
+		HubLink:           m.buildHubLinkLocked(),
+		Fingerprint:       m.fingerprint,
+		Running:           m.running,
+		ListenAddr:        m.listenAddr,
+		HubName:           m.hubName(),
+		ActiveDelegations: m.snapshotDelegationsLocked(),
+		Error:             m.lastError,
+	}
+}
+
+type hubConfigUpdateRequest struct {
+	Enabled     *bool   `json:"enabled"`
+	Port        *uint16 `json:"port"`
+	ReadOnly    *bool   `json:"readOnly"`
+	AutoPause   *bool   `json:"autoPause"`
+	RotateToken bool    `json:"rotateToken"`
+}
+
+func isReservedLinzhuoPort(port uint16) bool {
+	return port >= 48731 && port <= 48735
+}
+
+func (m *hubManager) updateConfig(req hubConfigUpdateRequest) (HubConfigSnapshot, error) {
+	m.mu.Lock()
+	prev := m.config
+	next := m.config
+	if req.Enabled != nil {
+		next.Enabled = *req.Enabled
+	}
+	if req.Port != nil {
+		if (*req.Port == 0 && !m.allowZeroPort) || isReservedLinzhuoPort(*req.Port) {
+			m.mu.Unlock()
+			return m.configSnapshot(), errors.New("Hub 端口需在 1–65535 之间，且需避开邻桌保留端口 48731–48735")
+		}
+		next.Port = *req.Port
+	}
+	if req.ReadOnly != nil {
+		next.ReadOnly = *req.ReadOnly
+	}
+	if req.AutoPause != nil {
+		next.AutoPause = *req.AutoPause
+	}
+	if req.RotateToken || !isValidHex64(next.Token) {
+		next.Token = generateHubToken()
+	}
+
+	m.config = next
+	var releasedDevices []hubCommandDevice
+	var startErr error
+	if next.Enabled {
+		if prev.Port != next.Port && m.running {
+			m.stopServerLocked()
+		}
+		if err := m.startLocked(); err != nil {
+			startErr = err
+			m.lastError = err.Error()
+			// Roll back enabled state if the new port failed to bind while previously stopped.
+			if !prev.Enabled {
+				m.config.Enabled = false
+			} else if prev.Port != next.Port {
+				m.config.Port = prev.Port
+				_ = m.startLocked()
+			}
+		}
+	} else {
+		if m.running {
+			m.stopServerLocked()
+			log.Printf("[hub] AI 跨机委派枢纽已关闭")
+		}
+		for _, d := range m.delegations {
+			releasedDevices = append(releasedDevices, hubCommandDevice{
+				ID:        d.DeviceID,
+				RawID:     d.RawID,
+				ViewerKey: d.ViewerKey,
+				Name:      d.DeviceName,
+			})
+		}
+		m.delegations = make(map[string]*hubDelegation)
+		m.terminated = make(map[string]hubTerminated)
+		m.lastError = ""
+	}
+	if startErr == nil {
+		if err := m.saveConfigLocked(); err != nil {
+			m.lastError = err.Error()
+			startErr = err
+		}
+	}
+	sessions := m.snapshotDelegationsLocked()
+	readOnly := m.config.ReadOnly
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+
+	for _, dev := range releasedDevices {
+		devCopy := dev
+		m.broadcastEvent(hubSSEEvent{
+			Type:   "release",
+			Device: &devCopy,
+			Reason: "Hub 已关闭",
+		})
+	}
+	m.broadcastEvent(hubSSEEvent{
+		Type:     "delegations",
+		Sessions: sessions,
+		ReadOnly: readOnly,
+		Enabled:  &enabled,
+	})
+	return m.configSnapshot(), startErr
+}
+
+// --- Device Merging & Canonical Resolution ---
+
+func canonicalDeviceID(rawID, fingerprint, key string) (shortID, fullID string) {
+	pickHex := func(s string) string {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if len(s) < 12 {
+			return ""
+		}
+		if _, err := hex.DecodeString(s); err != nil {
+			return ""
+		}
+		return s
+	}
+	if h := pickHex(fingerprint); h != "" {
+		return h[:12], h
+	}
+	if h := pickHex(rawID); h != "" {
+		return h[:12], h
+	}
+	if h := pickHex(key); h != "" {
+		return h[:12], h
+	}
+	raw := strings.TrimSpace(rawID)
+	if raw == "" {
+		raw = strings.TrimSpace(key)
+	}
+	if raw == "" {
+		return "", ""
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:6]), raw
+}
+
+func (m *hubManager) collectDevices() []hubResolvedDevice {
+	var hostDevices []hubViewerDevice
+	if m.desktopHost != nil {
+		st := m.desktopHost.Status()
+		for _, dev := range st.Devices {
+			hostDevices = append(hostDevices, hubViewerDevice{
+				ID:      dev.ID,
+				Name:    dev.Name,
+				RawName: dev.Name,
+				OS:      dev.OS,
+				Address: dev.Address,
+				Paired:  dev.Paired,
+			})
+		}
+	}
+
+	m.mu.Lock()
+	tabs := append([]hubViewerSession(nil), m.viewerTabs...)
+	vDevs := append([]hubViewerDevice(nil), m.viewerDevices...)
+	m.mu.Unlock()
+
+	byID := make(map[string]*hubResolvedDevice)
+	upsert := func(shortID, fullID string) *hubResolvedDevice {
+		if shortID == "" {
+			return nil
+		}
+		cur, ok := byID[shortID]
+		if !ok {
+			cur = &hubResolvedDevice{ShortID: shortID, FullID: fullID, InputSupported: true}
+			byID[shortID] = cur
+		} else if len(fullID) > len(cur.FullID) {
+			cur.FullID = fullID
+		}
+		return cur
+	}
+
+	for _, d := range hostDevices {
+		shortID, fullID := canonicalDeviceID(d.ID, "", "")
+		entry := upsert(shortID, fullID)
+		if entry == nil {
+			continue
+		}
+		if d.Name != "" {
+			entry.Name = d.Name
+			entry.RawName = d.Name
+		}
+		if d.OS != "" {
+			entry.OS = d.OS
+		}
+		if d.Address != "" {
+			entry.Address = d.Address
+		}
+		if d.Paired {
+			entry.Paired = true
+		}
+	}
+
+	for _, d := range vDevs {
+		shortID, fullID := canonicalDeviceID(d.ID, "", "")
+		entry := upsert(shortID, fullID)
+		if entry == nil {
+			continue
+		}
+		if d.Name != "" {
+			entry.Name = d.Name
+		}
+		if d.RawName != "" {
+			entry.RawName = d.RawName
+		} else if entry.RawName == "" && d.Name != "" {
+			entry.RawName = d.Name
+		}
+		if d.OS != "" {
+			entry.OS = d.OS
+		}
+		if d.Address != "" {
+			entry.Address = d.Address
+		}
+		if d.Paired {
+			entry.Paired = true
+		}
+	}
+
+	for _, t := range tabs {
+		shortID, fullID := canonicalDeviceID(t.DeviceID, t.Fingerprint, t.Key)
+		entry := upsert(shortID, fullID)
+		if entry == nil {
+			continue
+		}
+		entry.ViewerKey = t.Key
+		if t.Name != "" {
+			entry.Name = t.Name
+		}
+		if t.RawName != "" {
+			entry.RawName = t.RawName
+		} else if entry.RawName == "" && t.Name != "" {
+			entry.RawName = t.Name
+		}
+		if t.OS != "" {
+			entry.OS = t.OS
+		}
+		if t.Address != "" {
+			entry.Address = t.Address
+		}
+		entry.Connected = t.Connected
+		entry.ActiveTab = t.ActiveTab
+		if t.InputSupported != nil {
+			entry.InputSupported = *t.InputSupported
+		}
+		entry.ClipboardSupported = t.ClipboardSupported
+		if t.Connected {
+			entry.Paired = true
+		}
+	}
+
+	out := make([]hubResolvedDevice, 0, len(byID))
+	for _, entry := range byID {
+		out = append(out, *entry)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Connected != out[j].Connected {
+			return out[i].Connected
+		}
+		if out[i].Name == out[j].Name {
+			return out[i].ShortID < out[j].ShortID
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+func (m *hubManager) toPublicDeviceLocked(d hubResolvedDevice) HubDevice {
+	state := "online"
+	if d.Connected {
+		state = "connected"
+	} else if d.Paired {
+		state = "paired"
+	}
+	deleg := m.delegations[d.ShortID]
+	pub := HubDevice{
+		ID:        d.ShortID,
+		Name:      d.Name,
+		OS:        d.OS,
+		Address:   d.Address,
+		Paired:    d.Paired,
+		Connected: d.Connected,
+		ActiveTab: d.ActiveTab,
+		State:     state,
+	}
+	if deleg != nil {
+		pub.Delegated = true
+		pub.Paused = deleg.Paused
+		pub.Caller = deleg.Caller
+	}
+	return pub
+}
+
+func (m *hubManager) resolveDevice(query string) (hubResolvedDevice, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return hubResolvedDevice{}, errors.New("device is required")
+	}
+	qLow := strings.ToLower(q)
+	devices := m.collectDevices()
+
+	// 1. Exact ID / full fingerprint / viewer key match
+	for _, d := range devices {
+		if strings.EqualFold(d.ShortID, q) || strings.EqualFold(d.FullID, q) || (d.ViewerKey != "" && d.ViewerKey == q) {
+			return d, nil
+		}
+	}
+	// 2. Prefix match on hex ID / fingerprint (>= 4 chars)
+	if len(qLow) >= 4 {
+		var prefixMatches []hubResolvedDevice
+		for _, d := range devices {
+			if strings.HasPrefix(strings.ToLower(d.ShortID), qLow) || strings.HasPrefix(strings.ToLower(d.FullID), qLow) {
+				prefixMatches = append(prefixMatches, d)
+			}
+		}
+		if len(prefixMatches) == 1 {
+			return prefixMatches[0], nil
+		}
+		if len(prefixMatches) > 1 {
+			return hubResolvedDevice{}, fmt.Errorf("ambiguous device id prefix %q", q)
+		}
+	}
+	// 3. Exact display name or raw name match (case-insensitive)
+	var exactName []hubResolvedDevice
+	for _, d := range devices {
+		if strings.EqualFold(d.Name, q) || (d.RawName != "" && strings.EqualFold(d.RawName, q)) {
+			exactName = append(exactName, d)
+		}
+	}
+	if len(exactName) == 1 {
+		return exactName[0], nil
+	}
+	if len(exactName) > 1 {
+		return hubResolvedDevice{}, fmt.Errorf("multiple devices named %q; specify device id", q)
+	}
+	// 4. Unique substring match on name
+	var subMatches []hubResolvedDevice
+	for _, d := range devices {
+		if strings.Contains(strings.ToLower(d.Name), qLow) || strings.Contains(strings.ToLower(d.RawName), qLow) {
+			subMatches = append(subMatches, d)
+		}
+	}
+	if len(subMatches) == 1 {
+		return subMatches[0], nil
+	}
+	if len(subMatches) > 1 {
+		names := make([]string, 0, len(subMatches))
+		for _, d := range subMatches {
+			names = append(names, fmt.Sprintf("%s (%s)", d.Name, d.ShortID))
+		}
+		return hubResolvedDevice{}, fmt.Errorf("ambiguous device %q; matches: %s", q, strings.Join(names, ", "))
+	}
+	return hubResolvedDevice{}, fmt.Errorf("device not found on Hub: %s", q)
+}
+
+func (m *hubManager) resolveDelegationIDLocked(query string) string {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return ""
+	}
+	qLow := strings.ToLower(q)
+	if _, ok := m.delegations[qLow]; ok {
+		return qLow
+	}
+	for id, d := range m.delegations {
+		if strings.EqualFold(d.DeviceID, q) || strings.EqualFold(d.RawID, q) || d.ViewerKey == q ||
+			strings.EqualFold(d.DeviceName, q) ||
+			(len(qLow) >= 4 && (strings.HasPrefix(strings.ToLower(d.DeviceID), qLow) || strings.HasPrefix(strings.ToLower(d.RawID), qLow))) {
+			return id
+		}
+	}
+	return ""
+}
+
+// --- SSE & Command Dispatch Bridge ---
+
+func (m *hubManager) addSubscriber() (uint64, chan hubSSEEvent) {
+	m.subMu.Lock()
+	defer m.subMu.Unlock()
+	m.nextSubID++
+	id := m.nextSubID
+	ch := make(chan hubSSEEvent, 64)
+	m.subscribers[id] = ch
+	return id, ch
+}
+
+func (m *hubManager) removeSubscriber(id uint64) {
+	m.subMu.Lock()
+	if ch, ok := m.subscribers[id]; ok {
+		delete(m.subscribers, id)
+		close(ch)
+	}
+	m.subMu.Unlock()
+}
+
+func (m *hubManager) broadcastEvent(ev hubSSEEvent) {
+	m.subMu.Lock()
+	defer m.subMu.Unlock()
+	for _, ch := range m.subscribers {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+}
+
+func (m *hubManager) dispatchToViewer(ctx context.Context, ev hubSSEEvent, timeout time.Duration) (hubReplyPayload, error) {
+	reqID := fmt.Sprintf("hub-%d-%d", time.Now().UnixMilli(), m.reqSeq.Add(1))
+	ev.ReqID = reqID
+	replyCh := make(chan hubReplyPayload, 1)
+
+	m.replyMu.Lock()
+	m.pending[reqID] = replyCh
+	m.replyMu.Unlock()
+	defer func() {
+		m.replyMu.Lock()
+		delete(m.pending, reqID)
+		m.replyMu.Unlock()
+	}()
+
+	// Send only to the newest active subscriber to prevent duplicate input execution during reload.
+	m.subMu.Lock()
+	var targetID uint64
+	var targetCh chan hubSSEEvent
+	for id, ch := range m.subscribers {
+		if id >= targetID {
+			targetID = id
+			targetCh = ch
+		}
+	}
+	var dispatched bool
+	if targetCh != nil {
+		select {
+		case targetCh <- ev:
+			dispatched = true
+		default:
+		}
+	}
+	m.subMu.Unlock()
+
+	if targetCh == nil {
+		return hubReplyPayload{}, errors.New("Host desktop viewer UI is not connected")
+	}
+	if !dispatched {
+		return hubReplyPayload{}, errors.New("Host desktop viewer event queue is busy")
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case reply, ok := <-replyCh:
+		if !ok {
+			return hubReplyPayload{}, errors.New("Hub shutting down")
+		}
+		return reply, nil
+	case <-timer.C:
+		return hubReplyPayload{}, errors.New("Timed out waiting for Host desktop viewer response")
+	case <-ctx.Done():
+		return hubReplyPayload{}, ctx.Err()
+	}
+}
+
+func (m *hubManager) deliverReply(reply hubReplyPayload) {
+	if reply.ReqID == "" {
+		return
+	}
+	m.replyMu.Lock()
+	ch := m.pending[reply.ReqID]
+	m.replyMu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- reply:
+		default:
+		}
+	}
+}
+
+// --- LAN HTTPS Server (/hub/v1/*) ---
+
+func (m *hubManager) lanHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /hub/v1/devices", m.handleLANDevices)
+	mux.HandleFunc("GET /hub/v1/status", m.handleLANStatus)
+	mux.HandleFunc("POST /hub/v1/connect", m.handleLANConnect)
+	mux.HandleFunc("POST /hub/v1/disconnect", m.handleLANDisconnect)
+	mux.HandleFunc("POST /hub/v1/command", m.handleLANCommand)
+	return m.requireLANAndAuth(mux)
+}
+
+func (m *hubManager) requireLANAndAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		remote, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil || !pairing.IsLocal(remote.Addr()) {
+			signaling.JSON(w, http.StatusForbidden, map[string]any{
+				"ok":    false,
+				"error": "Hub only accepts private LAN or local requests",
+			})
+			return
+		}
+		auth := r.Header.Get("Authorization")
+		token, ok := strings.CutPrefix(auth, "Bearer ")
+		m.mu.Lock()
+		expected := m.config.Token
+		enabled := m.config.Enabled
+		m.mu.Unlock()
+		if !enabled {
+			signaling.JSON(w, http.StatusServiceUnavailable, map[string]any{
+				"ok":    false,
+				"error": "Hub delegation is disabled",
+			})
+			return
+		}
+		if !ok || expected == "" || len(token) != len(expected) ||
+			subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+			signaling.JSON(w, http.StatusUnauthorized, map[string]any{
+				"ok":    false,
+				"error": "Unauthorized",
+			})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (m *hubManager) handleLANDevices(w http.ResponseWriter, r *http.Request) {
+	resolved := m.collectDevices()
+	m.mu.Lock()
+	readOnly := m.config.ReadOnly
+	devices := make([]HubDevice, 0, len(resolved))
+	for _, d := range resolved {
+		devices = append(devices, m.toPublicDeviceLocked(d))
+	}
+	m.mu.Unlock()
+	signaling.JSON(w, http.StatusOK, map[string]any{
+		"hubName":  m.hubName(),
+		"readOnly": readOnly,
+		"devices":  devices,
+	})
+}
+
+func (m *hubManager) handleLANStatus(w http.ResponseWriter, r *http.Request) {
+	m.mu.Lock()
+	readOnly := m.config.ReadOnly
+	autoPause := m.config.AutoPause
+	sessions := m.snapshotDelegationsLocked()
+	m.mu.Unlock()
+	signaling.JSON(w, http.StatusOK, map[string]any{
+		"hubName":   m.hubName(),
+		"readOnly":  readOnly,
+		"autoPause": autoPause,
+		"sessions":  sessions,
+	})
+}
+
+func sanitizeCaller(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "ai-agent"
+	}
+	if len(s) > 64 {
+		s = s[:64]
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 0x20 && r != 0x7f {
+			b.WriteRune(r)
+		}
+	}
+	res := strings.TrimSpace(b.String())
+	if res == "" {
+		return "ai-agent"
+	}
+	return res
+}
+
+func (m *hubManager) handleLANConnect(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Device   string `json:"device"`
+		Caller   string `json:"caller"`
+		ReadOnly bool   `json:"readOnly"`
+	}
+	if err := readHubJSON(w, r, maxHubSmallBody, &req); err != nil {
+		signaling.JSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	target, err := m.resolveDevice(req.Device)
+	if err != nil {
+		status := http.StatusNotFound
+		if strings.Contains(err.Error(), "ambiguous") || strings.Contains(err.Error(), "multiple") {
+			status = http.StatusConflict
+		}
+		signaling.JSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	caller := sanitizeCaller(req.Caller)
+	reply, err := m.dispatchToViewer(r.Context(), hubSSEEvent{
+		Type: "connect",
+		Device: &hubCommandDevice{
+			ID:        target.ShortID,
+			RawID:     target.FullID,
+			ViewerKey: target.ViewerKey,
+			Name:      target.Name,
+			Address:   target.Address,
+		},
+		Caller:   caller,
+		ReadOnly: req.ReadOnly,
+	}, hubConnectTimeout)
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "Timed out") {
+			status = http.StatusGatewayTimeout
+		}
+		signaling.JSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if !reply.OK {
+		msg := reply.Error
+		if msg == "" {
+			msg = "Failed to connect target device"
+		}
+		signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": msg})
+		return
+	}
+
+	var connectData struct {
+		ViewerKey    string `json:"viewerKey"`
+		DeviceName   string `json:"deviceName"`
+		OS           string `json:"os"`
+		Address      string `json:"address"`
+		ActiveTab    bool   `json:"activeTab"`
+		Capabilities struct {
+			Clipboard bool `json:"clipboard"`
+			Input     bool `json:"input"`
+		} `json:"capabilities"`
+	}
+	connectData.Capabilities.Input = target.InputSupported
+	connectData.Capabilities.Clipboard = target.ClipboardSupported
+	if len(reply.Data) > 0 {
+		_ = json.Unmarshal(reply.Data, &connectData)
+	}
+	if connectData.ViewerKey != "" {
+		target.ViewerKey = connectData.ViewerKey
+	}
+	if connectData.DeviceName != "" {
+		target.Name = connectData.DeviceName
+	}
+	if connectData.OS != "" {
+		target.OS = connectData.OS
+	}
+	if connectData.Address != "" {
+		target.Address = connectData.Address
+	}
+	target.Connected = true
+	target.ActiveTab = connectData.ActiveTab
+
+	m.mu.Lock()
+	delete(m.terminated, target.ShortID)
+	paused := m.config.AutoPause
+	pausedReason := ""
+	if paused {
+		pausedReason = "新委派已默认暂停"
+	}
+	deleg := &hubDelegation{
+		DeviceID:     target.ShortID,
+		RawID:        target.FullID,
+		ViewerKey:    target.ViewerKey,
+		DeviceName:   target.Name,
+		Caller:       caller,
+		ReadOnly:     req.ReadOnly,
+		Paused:       paused,
+		PausedReason: pausedReason,
+		LastAction:   "connected",
+		UpdatedAt:    time.Now().UTC(),
+	}
+	m.delegations[target.ShortID] = deleg
+	pubDev := m.toPublicDeviceLocked(target)
+	sessions := m.snapshotDelegationsLocked()
+	readOnly := m.config.ReadOnly
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+
+	m.broadcastEvent(hubSSEEvent{
+		Type:     "delegations",
+		Sessions: sessions,
+		ReadOnly: readOnly,
+		Enabled:  &enabled,
+	})
+
+	inputCap := connectData.Capabilities.Input && !readOnly && !req.ReadOnly
+	signaling.JSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"device":       pubDev,
+		"paused":       paused,
+		"pausedReason": pausedReason,
+		"capabilities": map[string]bool{
+			"clipboard": connectData.Capabilities.Clipboard,
+			"input":     inputCap,
+		},
+	})
+}
+
+func (m *hubManager) handleLANDisconnect(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Device string `json:"device"`
+		Caller string `json:"caller"`
+	}
+	if err := readHubJSON(w, r, maxHubSmallBody, &req); err != nil {
+		signaling.JSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	m.mu.Lock()
+	shortID := m.resolveDelegationIDLocked(req.Device)
+	var cmdDev hubCommandDevice
+	if shortID != "" {
+		if d := m.delegations[shortID]; d != nil {
+			cmdDev = hubCommandDevice{ID: d.DeviceID, RawID: d.RawID, ViewerKey: d.ViewerKey, Name: d.DeviceName}
+		}
+		delete(m.delegations, shortID)
+		delete(m.terminated, shortID)
+	}
+	m.mu.Unlock()
+
+	if shortID == "" {
+		if target, err := m.resolveDevice(req.Device); err == nil {
+			shortID = target.ShortID
+			cmdDev = hubCommandDevice{ID: target.ShortID, RawID: target.FullID, ViewerKey: target.ViewerKey, Name: target.Name, Address: target.Address}
+			m.mu.Lock()
+			delete(m.delegations, shortID)
+			delete(m.terminated, shortID)
+			m.mu.Unlock()
+		}
+	}
+
+	m.mu.Lock()
+	sessions := m.snapshotDelegationsLocked()
+	readOnly := m.config.ReadOnly
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+
+	if cmdDev.ID != "" {
+		// Best-effort notify Viewer to release remote keys and restore bgPaused without closing user's tab.
+		_, _ = m.dispatchToViewer(r.Context(), hubSSEEvent{
+			Type:   "disconnect",
+			Device: &cmdDev,
+			Caller: sanitizeCaller(req.Caller),
+		}, hubDisconnectTimeout)
+	}
+	m.broadcastEvent(hubSSEEvent{
+		Type:     "delegations",
+		Sessions: sessions,
+		ReadOnly: readOnly,
+		Enabled:  &enabled,
+	})
+	signaling.JSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func isValidHubAction(action string) bool {
+	switch action {
+	case "capture_screen", "mouse_action", "keyboard_action", "clipboard_read", "clipboard_write":
+		return true
+	default:
+		return false
+	}
+}
+
+func isMutatingHubAction(action string) bool {
+	switch action {
+	case "mouse_action", "keyboard_action", "clipboard_write":
+		return true
+	default:
+		return false
+	}
+}
+
+// sanitizeHubAction produces a human-readable summary that NEVER includes raw typed text or clipboard contents.
+func sanitizeHubAction(action string, params json.RawMessage, replyData json.RawMessage) string {
+	switch action {
+	case "capture_screen":
+		var out struct {
+			Width  int `json:"width"`
+			Height int `json:"height"`
+		}
+		if json.Unmarshal(replyData, &out) == nil && out.Width > 0 && out.Height > 0 {
+			return fmt.Sprintf("capture_screen (%dx%d)", out.Width, out.Height)
+		}
+		return "capture_screen"
+	case "mouse_action":
+		var p struct {
+			Op     string  `json:"op"`
+			X      float64 `json:"x"`
+			Y      float64 `json:"y"`
+			DeltaX float64 `json:"deltaX"`
+			DeltaY float64 `json:"deltaY"`
+		}
+		_ = json.Unmarshal(params, &p)
+		op := sanitizeSafeToken(p.Op, "mouse")
+		if op == "scroll" {
+			return fmt.Sprintf("scroll (%.0f, %.0f)", p.DeltaX, p.DeltaY)
+		}
+		return fmt.Sprintf("%s (%.0f, %.0f)", op, p.X, p.Y)
+	case "keyboard_action":
+		var p struct {
+			Op   string   `json:"op"`
+			Text string   `json:"text"`
+			Key  string   `json:"key"`
+			Keys []string `json:"keys"`
+		}
+		_ = json.Unmarshal(params, &p)
+		switch p.Op {
+		case "type_text":
+			return fmt.Sprintf("type_text (%d chars)", utf8.RuneCountInString(p.Text))
+		case "press_key":
+			return "press_key " + sanitizeSafeToken(p.Key, "key")
+		case "hotkey":
+			safeKeys := make([]string, 0, min(len(p.Keys), 6))
+			for _, k := range p.Keys {
+				if len(safeKeys) >= 6 {
+					break
+				}
+				safeKeys = append(safeKeys, sanitizeSafeToken(k, "key"))
+			}
+			if len(safeKeys) == 0 {
+				return "hotkey"
+			}
+			return "hotkey " + strings.Join(safeKeys, "+")
+		default:
+			return "keyboard_action"
+		}
+	case "clipboard_read":
+		return "clipboard_read"
+	case "clipboard_write":
+		var p struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return fmt.Sprintf("clipboard_write (%d bytes)", len(p.Text))
+	default:
+		return "action"
+	}
+}
+
+func sanitizeSafeToken(raw, fallback string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback
+	}
+	if len(raw) > 24 {
+		raw = raw[:24]
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '+' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return fallback
+	}
+	return b.String()
+}
+
+func (m *hubManager) handleLANCommand(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Device string          `json:"device"`
+		Caller string          `json:"caller"`
+		Action string          `json:"action"`
+		Params json.RawMessage `json:"params"`
+	}
+	if err := readHubJSON(w, r, maxHubCommandBody, &req); err != nil {
+		signaling.JSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if !isValidHubAction(req.Action) {
+		signaling.JSON(w, http.StatusBadRequest, map[string]any{
+			"ok":    false,
+			"error": "Unsupported command action",
+		})
+		return
+	}
+	target, err := m.resolveDevice(req.Device)
+	if err != nil {
+		// Also check if the query matches a recently terminated device ID/name directly.
+		m.mu.Lock()
+		_, termHit := m.terminated[strings.ToLower(strings.TrimSpace(req.Device))]
+		m.mu.Unlock()
+		if termHit {
+			signaling.JSON(w, http.StatusConflict, map[string]any{
+				"ok":         false,
+				"terminated": true,
+				"error":      "Host operator terminated AI delegation",
+			})
+			return
+		}
+		signaling.JSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+
+	mutating := isMutatingHubAction(req.Action)
+	m.mu.Lock()
+	if _, terminated := m.terminated[target.ShortID]; terminated {
+		m.mu.Unlock()
+		signaling.JSON(w, http.StatusConflict, map[string]any{
+			"ok":         false,
+			"terminated": true,
+			"error":      "Host operator terminated AI delegation",
+		})
+		return
+	}
+	deleg := m.delegations[target.ShortID]
+	hubReadOnly := m.config.ReadOnly
+	autoPause := m.config.AutoPause
+	if mutating && (hubReadOnly || (deleg != nil && deleg.ReadOnly)) {
+		m.mu.Unlock()
+		signaling.JSON(w, http.StatusForbidden, map[string]any{
+			"ok":       false,
+			"readOnly": true,
+			"error":    "Hub is in read-only mode",
+		})
+		return
+	}
+	if deleg == nil {
+		if !target.Connected {
+			m.mu.Unlock()
+			signaling.JSON(w, http.StatusConflict, map[string]any{
+				"ok":    false,
+				"error": "Device is not connected; call /hub/v1/connect first",
+			})
+			return
+		}
+		// Auto-register delegation for an already-open tab while strictly respecting AutoPause.
+		pausedReason := ""
+		if autoPause {
+			pausedReason = "新委派已默认暂停"
+		}
+		deleg = &hubDelegation{
+			DeviceID:     target.ShortID,
+			RawID:        target.FullID,
+			ViewerKey:    target.ViewerKey,
+			DeviceName:   target.Name,
+			Caller:       sanitizeCaller(req.Caller),
+			Paused:       autoPause,
+			PausedReason: pausedReason,
+			LastAction:   "attached",
+			UpdatedAt:    time.Now().UTC(),
+		}
+		m.delegations[target.ShortID] = deleg
+	}
+	if mutating && deleg.Paused {
+		m.mu.Unlock()
+		signaling.JSON(w, http.StatusConflict, map[string]any{
+			"ok":     false,
+			"paused": true,
+			"error":  "Host operator paused AI control",
+		})
+		return
+	}
+	caller := deleg.Caller
+	if strings.TrimSpace(req.Caller) != "" {
+		caller = sanitizeCaller(req.Caller)
+	}
+	m.mu.Unlock()
+
+	params := req.Params
+	if len(params) == 0 {
+		params = json.RawMessage(`{}`)
+	}
+	reply, err := m.dispatchToViewer(r.Context(), hubSSEEvent{
+		Type: "command",
+		Device: &hubCommandDevice{
+			ID:        target.ShortID,
+			RawID:     target.FullID,
+			ViewerKey: target.ViewerKey,
+			Name:      target.Name,
+			Address:   target.Address,
+		},
+		Caller: caller,
+		Action: req.Action,
+		Params: params,
+	}, hubCommandTimeout)
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "Timed out") {
+			status = http.StatusGatewayTimeout
+		}
+		signaling.JSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if !reply.OK {
+		msg := reply.Error
+		if msg == "" {
+			msg = "Viewer failed to execute command"
+		}
+		signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": msg})
+		return
+	}
+
+	summary := sanitizeHubAction(req.Action, params, reply.Data)
+	m.mu.Lock()
+	if cur := m.delegations[target.ShortID]; cur != nil {
+		cur.LastAction = summary
+		cur.UpdatedAt = time.Now().UTC()
+	}
+	sessions := m.snapshotDelegationsLocked()
+	readOnly := m.config.ReadOnly
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+
+	m.broadcastEvent(hubSSEEvent{
+		Type:     "delegations",
+		Sessions: sessions,
+		ReadOnly: readOnly,
+		Enabled:  &enabled,
+	})
+
+	var data any = map[string]any{}
+	if len(reply.Data) > 0 && json.Valid(reply.Data) {
+		data = reply.Data
+	}
+	signaling.JSON(w, http.StatusOK, map[string]any{
+		"ok":   true,
+		"data": data,
+	})
+}
+
+// --- Local Loopback Handlers (/api/hub/*, wrapped by d.authorized) ---
+
+func (m *hubManager) handleLocalGetConfig(w http.ResponseWriter, r *http.Request) {
+	signaling.JSON(w, http.StatusOK, m.configSnapshot())
+}
+
+func (m *hubManager) handleLocalPostConfig(w http.ResponseWriter, r *http.Request) {
+	var req hubConfigUpdateRequest
+	if err := readHubJSON(w, r, maxHubSmallBody, &req); err != nil {
+		signaling.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	snap, err := m.updateConfig(req)
+	if err != nil {
+		signaling.JSON(w, http.StatusConflict, snap)
+		return
+	}
+	signaling.JSON(w, http.StatusOK, snap)
+}
+
+func (m *hubManager) handleLocalEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		signaling.Error(w, http.StatusInternalServerError, "SSE 不受支持")
+		return
+	}
+	// Clear server WriteTimeout so this SSE stream stays open indefinitely.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	subID, ch := m.addSubscriber()
+	defer m.removeSubscriber(subID)
+
+	m.mu.Lock()
+	m.viewerOnline = true
+	initSessions := m.snapshotDelegationsLocked()
+	readOnly := m.config.ReadOnly
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+
+	writeEvent := func(ev hubSSEEvent) bool {
+		payload, err := json.Marshal(ev)
+		if err != nil {
+			return true
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
+	if !writeEvent(hubSSEEvent{
+		Type:     "delegations",
+		Sessions: initSessions,
+		ReadOnly: readOnly,
+		Enabled:  &enabled,
+	}) {
+		return
+	}
+
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-m.parentCtx.Done():
+			return
+		case ev, open := <-ch:
+			if !open {
+				return
+			}
+			if !writeEvent(ev) {
+				return
+			}
+		case <-ticker.C:
+			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
+
+func (m *hubManager) handleLocalState(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Sessions []hubViewerSession `json:"sessions"`
+		Devices  []hubViewerDevice  `json:"devices"`
+	}
+	if err := readHubJSON(w, r, 512<<10, &req); err != nil {
+		signaling.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	liveIDs := make(map[string]hubViewerSession, len(req.Sessions))
+	for _, s := range req.Sessions {
+		shortID, _ := canonicalDeviceID(s.DeviceID, s.Fingerprint, s.Key)
+		if shortID != "" {
+			liveIDs[shortID] = s
+		}
+	}
+
+	m.mu.Lock()
+	m.viewerOnline = true
+	m.viewerTabs = req.Sessions
+	m.viewerDevices = req.Devices
+	changed := false
+	for id, d := range m.delegations {
+		sess, alive := liveIDs[id]
+		if !alive {
+			delete(m.delegations, id)
+			changed = true
+			continue
+		}
+		if sess.Key != "" && d.ViewerKey != sess.Key {
+			d.ViewerKey = sess.Key
+		}
+		if sess.Name != "" && d.DeviceName != sess.Name {
+			d.DeviceName = sess.Name
+			changed = true
+		}
+	}
+	sessions := m.snapshotDelegationsLocked()
+	readOnly := m.config.ReadOnly
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+
+	if changed {
+		m.broadcastEvent(hubSSEEvent{
+			Type:     "delegations",
+			Sessions: sessions,
+			ReadOnly: readOnly,
+			Enabled:  &enabled,
+		})
+	}
+	signaling.JSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (m *hubManager) handleLocalReply(w http.ResponseWriter, r *http.Request) {
+	var reply hubReplyPayload
+	if err := readHubJSON(w, r, maxHubReplyBody, &reply); err != nil {
+		signaling.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	m.deliverReply(reply)
+	signaling.JSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (m *hubManager) handleLocalIntervene(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		DeviceID string `json:"deviceId"`
+		Action   string `json:"action"`
+		Reason   string `json:"reason"`
+	}
+	if err := readHubJSON(w, r, maxHubSmallBody, &req); err != nil {
+		signaling.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Action != "pause" && req.Action != "resume" && req.Action != "terminate" {
+		signaling.Error(w, http.StatusBadRequest, "无效的干预操作")
+		return
+	}
+
+	m.mu.Lock()
+	id := m.resolveDelegationIDLocked(req.DeviceID)
+	if id == "" {
+		// Try canonicalizing directly in case full fingerprint was passed.
+		shortID, _ := canonicalDeviceID(req.DeviceID, "", "")
+		if _, ok := m.delegations[shortID]; ok {
+			id = shortID
+		}
+	}
+	deleg := m.delegations[id]
+	if deleg == nil {
+		m.mu.Unlock()
+		signaling.Error(w, http.StatusNotFound, "未找到该设备的活跃 AI 委派任务")
+		return
+	}
+	cmdDev := hubCommandDevice{
+		ID:        deleg.DeviceID,
+		RawID:     deleg.RawID,
+		ViewerKey: deleg.ViewerKey,
+		Name:      deleg.DeviceName,
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if len(reason) > 120 {
+		reason = reason[:120]
+	}
+	sendRelease := false
+	switch req.Action {
+	case "pause":
+		if reason == "" {
+			reason = "机主已暂停 AI 控制"
+		}
+		deleg.Paused = true
+		deleg.PausedReason = reason
+		deleg.UpdatedAt = time.Now().UTC()
+		sendRelease = true
+	case "resume":
+		deleg.Paused = false
+		deleg.PausedReason = ""
+		deleg.UpdatedAt = time.Now().UTC()
+	case "terminate":
+		if reason == "" {
+			reason = "机主已终止 AI 委派"
+		}
+		delete(m.delegations, id)
+		m.terminated[id] = hubTerminated{Reason: reason, At: time.Now().UTC()}
+		sendRelease = true
+	}
+	sessions := m.snapshotDelegationsLocked()
+	readOnly := m.config.ReadOnly
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+
+	if sendRelease {
+		m.broadcastEvent(hubSSEEvent{
+			Type:   "release",
+			Device: &cmdDev,
+			Reason: reason,
+		})
+	}
+	m.broadcastEvent(hubSSEEvent{
+		Type:     "delegations",
+		Sessions: sessions,
+		ReadOnly: readOnly,
+		Enabled:  &enabled,
+	})
+	signaling.JSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"sessions": sessions,
+	})
+}
+
+func readHubJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, value any) error {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return errors.New("请求须使用 JSON 格式")
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
+	if err := decoder.Decode(value); err != nil || !errors.Is(decoder.Decode(new(json.RawMessage)), io.EOF) {
+		return errors.New("请求内容无效")
+	}
+	return nil
+}
