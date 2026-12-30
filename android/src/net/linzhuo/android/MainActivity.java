@@ -1,12 +1,16 @@
 package net.linzhuo.android;
 
 import android.app.Activity;
+import android.app.PictureInPictureParams;
 import android.content.*;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.*;
 import android.os.*;
 import android.provider.Settings;
+import android.util.Rational;
 import android.view.WindowInsets;
 import android.webkit.*;
 import android.widget.FrameLayout;
@@ -24,9 +28,13 @@ public final class MainActivity extends Activity {
     private boolean checkingProxy;
     private final Map<Integer, NearbyClient> nearbyRequests = new HashMap<>();
     private NearbyDiscovery nearby;
+    private FrameLayout rootLayout;
     private WebView view;
     private WebMessagePort port;
     private boolean requesting, allowInput;
+    private boolean remotePipActive;
+    private int remoteVideoWidth, remoteVideoHeight;
+    private boolean enteringPip;
     private String notice = "";
     private final Runnable refresh = () -> sendHostState();
 
@@ -38,9 +46,14 @@ public final class MainActivity extends Activity {
             allowInput = saved.getBoolean("allowInput");
         }
         FrameLayout layout = new FrameLayout(this);
+        rootLayout = layout;
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             layout.setOnApplyWindowInsetsListener((v, insets) -> {
+                if (isInPictureInPictureMode()) {
+                    v.setPadding(0, 0, 0, 0);
+                    return insets;
+                }
                 android.graphics.Insets pad = insets.getInsets(WindowInsets.Type.systemBars()
                     | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 v.setPadding(pad.left, pad.top, pad.right, pad.bottom);
@@ -67,6 +80,7 @@ public final class MainActivity extends Activity {
             @Override public void onPageFinished(WebView v, String url) {
                 if (!PAGE.equals(url) || !PAGE.equals(v.getUrl())) return;
                 cancelNearbyRequests();
+                updateRemotePipState(false, 0, 0);
                 if (port != null) port.close();
                 WebMessagePort[] pair = v.createWebMessageChannel();
                 port = pair[0];
@@ -77,6 +91,7 @@ public final class MainActivity extends Activity {
                 });
                 v.postWebMessage(new WebMessage("linzhuo-native", new WebMessagePort[]{pair[1]}), Uri.parse(ORIGIN));
                 sendHostState();
+                sendPipMode(isInPictureInPictureMode());
             }
         });
         view.loadUrl(PAGE);
@@ -121,6 +136,16 @@ public final class MainActivity extends Activity {
             if (req.has("cancelNearby")) {
                 NearbyClient client = nearbyRequests.remove(req.getInt("cancelNearby"));
                 if (client != null) client.cancel();
+                return;
+            }
+            if (req.has("pip")) {
+                JSONObject pip = req.optJSONObject("pip");
+                if (pip != null) {
+                    updateRemotePipState(
+                        pip.optBoolean("active", false),
+                        pip.optInt("width", 0),
+                        pip.optInt("height", 0));
+                }
                 return;
             }
             if (req.has("action")) {
@@ -234,6 +259,7 @@ public final class MainActivity extends Activity {
                     }
                     requesting = true;
                     allowInput = input;
+                    syncPipParams();
                     if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                         != android.content.pm.PackageManager.PERMISSION_GRANTED
                         && !getPreferences(MODE_PRIVATE).getBoolean("askedNotifications", false)) {
@@ -243,6 +269,7 @@ public final class MainActivity extends Activity {
                     break;
                 case "stop":
                     requesting = false;
+                    syncPipParams();
                     stopService(new Intent(this, PhoneShareService.class));
                     break;
                 case "accessibility":
@@ -262,6 +289,7 @@ public final class MainActivity extends Activity {
             }
         } catch (RuntimeException e) {
             requesting = false;
+            syncPipParams();
             notice = "无法打开系统授权或启动共享，请重新打开邻桌。";
         }
         sendHostState();
@@ -283,12 +311,76 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, result, token);
         if (request != CAPTURE || !requesting) return;
         requesting = false;
+        syncPipParams();
         if (result == RESULT_OK && token != null) {
             try {
                 PhoneShareService.launch(this, token, allowInput);
             } catch (RuntimeException e) { notice = "系统未允许启动屏幕共享。"; }
         } else notice = "已取消屏幕共享授权。";
         sendHostState();
+    }
+
+    private boolean supportsPip() {
+        return getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    private PictureInPictureParams buildPipParams() {
+        int[] ratio = PipHelper.clampAspectRatio(remoteVideoWidth, remoteVideoHeight);
+        PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+            .setAspectRatio(new Rational(ratio[0], ratio[1]));
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setAutoEnterEnabled(PipHelper.shouldEnterPip(remotePipActive, requesting));
+            builder.setSeamlessResizeEnabled(true);
+        }
+        return builder.build();
+    }
+
+    private void syncPipParams() {
+        if (!supportsPip() || isFinishing() || isDestroyed()) return;
+        try {
+            setPictureInPictureParams(buildPipParams());
+        } catch (IllegalStateException | IllegalArgumentException ignored) { }
+    }
+
+    private void updateRemotePipState(boolean active, int width, int height) {
+        remotePipActive = active;
+        remoteVideoWidth = active ? Math.max(0, width) : 0;
+        remoteVideoHeight = active ? Math.max(0, height) : 0;
+        syncPipParams();
+    }
+
+    private void sendPipMode(boolean inPip) {
+        if (port == null) return;
+        port.postMessage(new WebMessage(json("pip", inPip).toString()));
+    }
+
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (!PipHelper.shouldEnterPip(remotePipActive, requesting)
+                || isInPictureInPictureMode() || !supportsPip()) {
+            return;
+        }
+        try {
+            enteringPip = true;
+            if (!enterPictureInPictureMode(buildPipParams())) {
+                enteringPip = false;
+            }
+        } catch (IllegalStateException | IllegalArgumentException ignored) {
+            enteringPip = false;
+        }
+    }
+
+    @Override public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        enteringPip = false;
+        if (rootLayout != null) {
+            if (isInPictureInPictureMode) {
+                rootLayout.setPadding(0, 0, 0, 0);
+            } else {
+                rootLayout.requestApplyInsets();
+            }
+        }
+        sendPipMode(isInPictureInPictureMode);
     }
 
     private void sendHostState() {
@@ -302,18 +394,34 @@ public final class MainActivity extends Activity {
         state.putBoolean("requesting", requesting);
         state.putBoolean("allowInput", allowInput);
     }
+    @Override protected void onStart() {
+        super.onStart();
+        view.onResume();
+    }
     @Override protected void onResume() {
         super.onResume();
+        enteringPip = false;
         nearby.setListener(refresh);
         PhoneShareService.listener = refresh;
         view.onResume();
         sendHostState();
+        sendPipMode(isInPictureInPictureMode());
+        syncPipParams();
     }
     @Override protected void onPause() {
         nearby.setListener(null);
         if (PhoneShareService.listener == refresh) PhoneShareService.listener = null;
-        view.onPause();
+        // Keep WebView rendering active while visible in Picture-in-Picture;
+        // playback pauses in onStop() once the PiP window is dismissed or hidden.
+        if (!isInPictureInPictureMode() && !enteringPip) {
+            view.onPause();
+        }
         super.onPause();
+    }
+    @Override protected void onStop() {
+        enteringPip = false;
+        view.onPause();
+        super.onStop();
     }
     @Override public void onBackPressed() {
         view.evaluateJavascript("Boolean(window.linzhuoAndroidBack && window.linzhuoAndroidBack())",

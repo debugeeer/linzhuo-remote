@@ -78,6 +78,7 @@ body { --header-height: 48px; }
 #shortcut-fullscreen,
 #audio-toggle,
 #shortcut-mic,
+#hud-viewonly-btn,
 #hud-send-sas,
 #file-download,
 .hud-shortcuts-drawer,
@@ -171,4 +172,26 @@ body { --header-height: 48px; }
     grid-template-rows: auto minmax(0, 1fr);
     grid-template-areas: "status tools" "screen screen";
   }
+}
+
+/* Picture-in-Picture mode: hide all chrome so remote video fills 100% cleanly. */
+body[data-platform="android"][data-pip="true"] #remote {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "screen";
+  background: #000;
+}
+body[data-platform="android"][data-pip="true"] #remote-hud,
+body[data-platform="android"][data-pip="true"] .phone-tools,
+body[data-platform="android"][data-pip="true"] .toast-feedback,
+body[data-platform="android"][data-pip="true"] .switch-toast,
+body[data-platform="android"][data-pip="true"] .stream-telemetry,
+body[data-platform="android"][data-pip="true"] .audio-handoff,
+body[data-platform="android"][data-pip="true"] #file-drop-overlay {
+  display: none !important;
+}
+body[data-platform="android"][data-pip="true"] #screen {
+  width: 100%;
+  height: 100%;
+  background: #000;
 }

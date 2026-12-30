@@ -34,11 +34,15 @@ window.enterMockRemote = (opts = {}) => {
     screenStage.replaceChildren(picture);
     const session = {
       key: "mock-win",
+      id: "mock-session-1",
       name: "Studio-PC",
       invite: "lanremote://192.168.10.39:48731?t=abc#fp",
       hostOS: opts.hostOS || "windows",
       serviceMode: Boolean(opts.serviceMode),
-      inputSupported: true,
+      inputSupported: opts.inputSupported !== undefined ? opts.inputSupported : true,
+      localViewOnly: false,
+      filesSupported: opts.filesSupported !== undefined ? opts.filesSupported : true,
+      fileStream: true,
       clipboardSupported: true,
       clipboardFilesSupported: true,
       micSupported: true,
@@ -363,3 +367,144 @@ class HudAndPlatformShortcutsTest(unittest.TestCase):
         page.evaluate("window.__linzhuoMacSpaceChanged(false)")
         self.assertIsNone(page.locator("body").get_attribute("data-macos-space"))
         expect(page.locator("body")).to_have_attribute("data-fullscreen", "native")
+
+    def test_local_view_only_lock_blocks_input_and_respects_host_restriction(self):
+        page = self.open_page("windows")
+        page.evaluate("window.enterMockRemote({ hostOS: 'windows', serviceMode: true })")
+
+        viewonly_btn = page.locator("#hud-viewonly-btn")
+        viewonly_state = page.locator("#hud-viewonly-state")
+        input_hint = page.locator("#input-hint")
+
+        expect(viewonly_btn).to_be_visible()
+        expect(viewonly_btn).to_have_attribute("aria-pressed", "false")
+        expect(viewonly_state).to_have_text("已关")
+        expect(input_hint).to_be_hidden()
+
+        # Hold a key before enabling local view-only lock; enabling must release it cleanly.
+        page.keyboard.down("KeyA")
+        page.evaluate("window.sentMessages = []")
+        viewonly_btn.click()
+
+        expect(viewonly_btn).to_have_attribute("aria-pressed", "true")
+        expect(viewonly_state).to_have_text("已开")
+        expect(input_hint).to_be_visible()
+        expect(input_hint).to_have_text("仅观看")
+        expect(page.locator("#switch-feedback")).to_contain_text("已开启仅观看（防误触）")
+        expect(page.locator("#screen")).to_have_attribute("data-captured", "false")
+        expect(page.locator("#hud-send-sas")).to_be_hidden()
+        self.assertEqual([m["type"] for m in page.evaluate("window.sentMessages")], ["release"])
+
+        # Mouse clicks, moves, wheel, keys, and Ctrl+V must all be blocked while locked.
+        page.evaluate("window.sentMessages = []")
+        pic_box = page.locator(".picture").bounding_box()
+        cx = pic_box["x"] + pic_box["width"] * 0.5
+        cy = pic_box["y"] + pic_box["height"] * 0.5
+        page.mouse.click(cx, cy)
+        page.mouse.move(cx + 20, cy + 15)
+        page.mouse.wheel(0, 120)
+        page.keyboard.press("KeyB")
+        page.keyboard.press("Control+v")
+        self.assertEqual(page.evaluate("window.sentMessages"), [])
+
+        # Fullscreen toggle and HUD controls still work while view-only lock is active!
+        page.keyboard.press("F11")
+        page.wait_for_function("window.fullscreenCalls.length === 1 && window.fullscreenCalls[0] === true")
+        page.keyboard.press("F11")
+        page.wait_for_function("window.fullscreenCalls.length === 2 && window.fullscreenCalls[1] === false")
+
+        # Toggling view-only lock OFF restores keyboard & mouse input.
+        viewonly_btn.click()
+        expect(viewonly_btn).to_have_attribute("aria-pressed", "false")
+        expect(viewonly_state).to_have_text("已关")
+        expect(input_hint).to_be_hidden()
+        expect(page.locator("#switch-feedback")).to_contain_text("已恢复键鼠控制")
+        expect(page.locator("#hud-send-sas")).to_be_visible()
+        page.evaluate("window.sentMessages = []")
+        page.mouse.click(cx, cy)
+        self.assertTrue(any(m.get("type") == "button" for m in page.evaluate("window.sentMessages")))
+
+        # Host-enforced view-only disables the toggle button and shows "远端限制".
+        page.evaluate("window.enterMockRemote({ hostOS: 'harmonyos', inputSupported: false })")
+        expect(viewonly_btn).to_be_disabled()
+        expect(viewonly_btn).to_have_attribute("aria-pressed", "true")
+        expect(viewonly_state).to_have_text("远端限制")
+        expect(input_hint).to_be_visible()
+
+    def test_drag_drop_overlay_upload_and_gating(self):
+        page = self.open_page("windows")
+        uploaded = []
+
+        def handle_upload(route):
+            headers = route.request.headers
+            uploaded.append({
+                "filename": headers.get("x-lanremote-filename"),
+                "relpath": headers.get("x-lanremote-relpath", ""),
+                "body": route.request.post_data or "",
+            })
+            route.fulfill(status=200, json={"name": "demo.txt", "size": len(route.request.post_data or "")})
+
+        page.route("**/api/files/upload", handle_upload)
+        page.evaluate("window.enterMockRemote({ hostOS: 'windows', filesSupported: true })")
+
+        overlay = page.locator("#file-drop-overlay")
+        expect(overlay).to_be_hidden()
+
+        # Simulate dragenter (nested x2) -> dragleave (x1 keeps overlay visible) -> dragleave (x1 hides).
+        page.evaluate("""() => {
+            const remote = document.querySelector("#remote");
+            const dt = new DataTransfer();
+            dt.items.add(new File(["hello"], "demo.txt", { type: "text/plain" }));
+            remote.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dt }));
+            remote.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        }""")
+        expect(overlay).to_be_visible()
+        expect(page.locator("#file-drop-title")).to_have_text("松开即可发送文件到 Studio-PC")
+
+        page.evaluate("""() => {
+            const remote = document.querySelector("#remote");
+            remote.dispatchEvent(new DragEvent("dragleave", { bubbles: true, cancelable: true }));
+        }""")
+        expect(overlay).to_be_visible()
+
+        page.evaluate("""() => {
+            const remote = document.querySelector("#remote");
+            remote.dispatchEvent(new DragEvent("dragleave", { bubbles: true, cancelable: true }));
+        }""")
+        expect(overlay).to_be_hidden()
+
+        # Dropping a file uploads through /api/files/upload and dismisses the overlay.
+        page.evaluate("""() => {
+            const remote = document.querySelector("#remote");
+            const dt = new DataTransfer();
+            dt.items.add(new File(["hello world"], "demo.txt", { type: "text/plain" }));
+            remote.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dt }));
+            remote.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        }""")
+        expect(overlay).to_be_hidden()
+        expect(page.locator("#file-status")).to_contain_text("已发送 1 个文件")
+        self.assertEqual(len(uploaded), 1)
+        self.assertEqual(uploaded[0]["filename"], "demo.txt")
+        self.assertEqual(uploaded[0]["body"], "hello world")
+
+        # Dropping while local view-only lock is active is blocked with an explanatory toast.
+        page.locator("#hud-viewonly-btn").click()
+        page.evaluate("""() => {
+            const remote = document.querySelector("#remote");
+            const dt = new DataTransfer();
+            dt.items.add(new File(["blocked"], "blocked.txt", { type: "text/plain" }));
+            remote.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        }""")
+        expect(page.locator("#switch-feedback")).to_contain_text("当前处于仅观看模式，请先关闭仅观看后再拖放文件")
+        self.assertEqual(len(uploaded), 1)
+
+        # Dropping when host disables files shows a clear toast.
+        page.evaluate("window.enterMockRemote({ hostOS: 'windows', filesSupported: false })")
+        page.evaluate("""() => {
+            const remote = document.querySelector("#remote");
+            const dt = new DataTransfer();
+            dt.items.add(new File(["nope"], "nope.txt", { type: "text/plain" }));
+            remote.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        }""")
+        expect(page.locator("#switch-feedback")).to_contain_text("被控端已关闭文件传输")
+        self.assertEqual(len(uploaded), 1)

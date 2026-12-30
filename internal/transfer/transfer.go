@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -76,6 +77,32 @@ func Receive(ctx context.Context, downloads string, name string, body io.Reader,
 	if !validName(name) || size < 0 || size > MaxStreamBytes {
 		return Result{}, errors.New("文件名或大小无效")
 	}
+	return receiveInto(ctx, downloads, "", name, body, size)
+}
+
+// ReceiveRel saves body inside the Linzhuo subdirectory of downloads while
+// preserving safe slash-separated relative subdirectories from relPath.
+func ReceiveRel(ctx context.Context, downloads string, relPath string, body io.Reader, size int64) (Result, error) {
+	validated, err := ValidateRelPath(relPath)
+	if err != nil || size < 0 || size > MaxStreamBytes {
+		return Result{}, errors.New("文件名或大小无效")
+	}
+	dir := path.Dir(validated)
+	if dir == "." {
+		dir = ""
+	}
+	base := path.Base(validated)
+	res, err := receiveInto(ctx, downloads, dir, base, body, size)
+	if err != nil {
+		return Result{}, err
+	}
+	if dir != "" {
+		res.Name = path.Join(dir, res.Name)
+	}
+	return res, nil
+}
+
+func receiveInto(ctx context.Context, downloads string, subDir string, name string, body io.Reader, size int64) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -95,15 +122,28 @@ func Receive(ctx context.Context, downloads string, name string, body io.Reader,
 		return Result{}, err
 	}
 	defer root.Close()
+	targetRoot := root
+	if subDir != "" {
+		nativeDir := filepath.FromSlash(subDir)
+		if err := root.MkdirAll(nativeDir, 0o700); err != nil {
+			return Result{}, err
+		}
+		opened, err := root.OpenRoot(nativeDir)
+		if err != nil {
+			return Result{}, err
+		}
+		defer opened.Close()
+		targetRoot = opened
+	}
 	if err := EnsureFreeSpace(filepath.Join(downloads, "Linzhuo"), size); err != nil {
 		return Result{}, err
 	}
 	temp := ".lanremote-" + rand.Text() + ".part"
-	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := targetRoot.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return Result{}, err
 	}
-	defer root.Remove(temp)
+	defer targetRoot.Remove(temp)
 	_, copyErr := io.CopyN(file, contextReader{ctx, body}, size)
 	if copyErr == nil && ctx.Err() == nil {
 		copyErr = file.Sync()
@@ -112,7 +152,7 @@ func Receive(ctx context.Context, downloads string, name string, body io.Reader,
 	if err := errors.Join(ctx.Err(), copyErr, closeErr); err != nil {
 		return Result{}, err
 	}
-	return publish(ctx, root, temp, name, size)
+	return publish(ctx, targetRoot, temp, name, size)
 }
 
 func publish(ctx context.Context, root *os.Root, temp, name string, size int64) (Result, error) {

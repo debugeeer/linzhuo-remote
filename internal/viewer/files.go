@@ -3,6 +3,7 @@ package viewer
 import (
 	"errors"
 	"net/http"
+	"path"
 
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
@@ -25,9 +26,18 @@ func uploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, session := r.Header.Get(transfer.NameHeader), r.Header.Get(transfer.SessionHeader)
-	if _, err := transfer.ParseName(name); err != nil || session == "" || len(session) > 128 || r.Header.Get("Content-Type") != fileContentType {
+	parsedName, nameErr := transfer.ParseName(name)
+	if nameErr != nil || session == "" || len(session) > 128 || r.Header.Get("Content-Type") != fileContentType {
 		signaling.Error(w, http.StatusBadRequest, "文件名或远控会话无效")
 		return
+	}
+	rawRel := r.Header.Get(transfer.RelPathHeader)
+	if rawRel != "" {
+		relPath, err := transfer.ParseRelPath(rawRel)
+		if err != nil || path.Base(relPath) != parsedName {
+			signaling.Error(w, http.StatusBadRequest, "文件路径无效")
+			return
+		}
 	}
 	invite, err := pairing.Parse(r.Header.Get(inviteHeader))
 	if err != nil {
@@ -57,6 +67,9 @@ func uploadFile(w http.ResponseWriter, r *http.Request) {
 	request.Header.Set("Content-Type", fileContentType)
 	request.Header.Set(transfer.SessionHeader, session)
 	request.Header.Set(transfer.NameHeader, name)
+	if rawRel != "" {
+		request.Header.Set(transfer.RelPathHeader, rawRel)
+	}
 	response, err := peerClient(invite, 0).Do(request)
 	if err != nil {
 		if errors.Is(err, pairing.ErrFingerprint) {

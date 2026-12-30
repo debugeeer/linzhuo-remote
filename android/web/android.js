@@ -195,6 +195,11 @@ window.linzhuoAndroidBack = () => {
   dialog.close();
   return true;
 };
+window.addEventListener("linzhuo-phone-pip", ({ detail }) => {
+  if (detail?.active && dialog.open) {
+    dialog.close();
+  }
+});
 new MutationObserver(() => {
   if (remote.hidden) selectMode("left");
   if (remote.hidden || remote.dataset.textInput !== "true") {

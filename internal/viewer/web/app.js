@@ -11,10 +11,16 @@ import { logClient } from "./logs.js";
 import {
   attachClipboard, clipboardFocusGained, clipboardFocusLost, clipboardMessage,
   clipboardReading, clipboardShortcut, clipboardTransfers, detachClipboard, noteClipboardInput, noteRemoteClipboardWrite,
-  performClipboard, readyClipboard,
+  pauseClipboardForViewOnly, performClipboard, readyClipboard,
 } from "./clipboard.js";
 import { prepareClipboard } from "./clipboard-channel.js";
-import { attachFiles, updateFiles } from "./files.js";
+import { attachFiles, isFileTransferBusy, sendDroppedFiles, updateFiles } from "./files.js";
+import {
+  describeViewOnlyButton, isEffectiveViewOnly, isHostViewOnly, isLocalViewOnly, toggleLocalViewOnly,
+} from "./view-only.js";
+import {
+  createDragDepthTracker, evaluateDropCapability, extractDroppedFiles, hasDraggedFiles, snapshotDataTransfer,
+} from "./drag-drop.js";
 import { attachInbox, updateInbox, fileInboxChanged } from "./file-inbox.js";
 import {
   attachAudio, audioError, detachAudio, isMicActive, micError, onAudioStateChange,
@@ -89,6 +95,11 @@ const hudQualityLabel = document.querySelector("#hud-quality-label");
 const hudQualityPopover = document.querySelector("#hud-quality-popover");
 const hudQualityOptions = [...document.querySelectorAll(".hud-quality-opt[data-preset]")];
 const hudSendSas = document.querySelector("#hud-send-sas");
+const hudViewOnlyBtn = document.querySelector("#hud-viewonly-btn");
+const hudViewOnlyState = document.querySelector("#hud-viewonly-state");
+const fileDropOverlay = document.querySelector("#file-drop-overlay");
+const fileDropTitle = document.querySelector("#file-drop-title");
+const dropTracker = createDragDepthTracker();
 
 const PRESET_NAMES = {
   auto: "自动（推荐）",
@@ -539,11 +550,96 @@ function syncPlatformShortcutHints() {
   }
 }
 
+function renderViewOnlyHud(session) {
+  if (!hudViewOnlyBtn || !hudViewOnlyState) {
+    return;
+  }
+  const view = describeViewOnlyButton(session);
+  hudViewOnlyBtn.disabled = view.disabled;
+  hudViewOnlyBtn.setAttribute("aria-pressed", String(view.pressed));
+  hudViewOnlyBtn.dataset.enforced = String(view.enforced);
+  hudViewOnlyBtn.title = view.title;
+  hudViewOnlyState.textContent = view.pillText;
+}
+
+function resetDropOverlay() {
+  dropTracker.reset();
+  if (fileDropOverlay) {
+    fileDropOverlay.hidden = true;
+  }
+}
+
+function showDropOverlay(session) {
+  if (!fileDropOverlay || !session) {
+    return;
+  }
+  if (fileDropTitle) {
+    fileDropTitle.textContent = `松开即可发送文件到 ${session.name || "远程设备"}`;
+  }
+  fileDropOverlay.hidden = false;
+}
+
+function syncNativePipState() {
+  const setter = window.linzhuoPhoneHost?.setRemotePipState;
+  if (typeof setter !== "function") {
+    return;
+  }
+  const streaming = Boolean(
+    active
+    && !remote.hidden
+    && active.hasFrame
+    && active.peer?.connectionState === "connected"
+    && active.video?.videoWidth > 0
+    && active.video?.videoHeight > 0,
+  );
+  setter(streaming, streaming ? active.video.videoWidth : 0, streaming ? active.video.videoHeight : 0);
+}
+
+function applyLocalViewOnlyToggle() {
+  if (!active || !sessions.has(active.key)) {
+    return;
+  }
+  const result = toggleLocalViewOnly(active);
+  if (!result.changed) {
+    renderViewOnlyHud(active);
+    return;
+  }
+  if (result.localViewOnly) {
+    if (captured) {
+      releaseInput();
+    } else if (pressedKeys.size || pressedButtons.size) {
+      releaseChannelInput(active.control, true);
+      clearInputCapture();
+    }
+    pauseClipboardForViewOnly(active.control);
+    resetDropOverlay();
+    renderCapabilityHints(active);
+    logClient("input", "local view-only lock enabled", active.name);
+    showSwitchToast("已开启仅观看（防误触）");
+  } else {
+    if (!isHostViewOnly(active)) {
+      attachClipboard(active.control, active);
+      readyClipboard(
+        active.control,
+        Boolean(active.hasFrame && active.recoveryTimer == null && active.control.readyState === "open"),
+      );
+    }
+    renderCapabilityHints(active);
+    logClient("input", "local view-only lock disabled", active.name);
+    showSwitchToast("已恢复键鼠控制");
+    if (canCapture() && document.hasFocus()) {
+      captureInput({ deferCursorHide: true });
+    }
+  }
+}
+
 function renderCapabilityHints(session) {
   const keys = platformShortcuts(localOS, viewerShortcuts);
   syncPlatformShortcutHints();
-  const viewOnly = session.inputSupported === false;
+  const hostViewOnly = isHostViewOnly(session);
+  const viewOnly = isEffectiveViewOnly(session);
   remote.dataset.viewOnly = String(viewOnly);
+  remote.dataset.localViewOnly = String(isLocalViewOnly(session));
   if (hudDeviceName) {
     hudDeviceName.textContent = session.name || "远程设备";
   }
@@ -574,7 +670,7 @@ function renderCapabilityHints(session) {
     shortcutClipLabel.textContent =
       session.clipboardFilesSupported && desktopKey ? "剪贴板与文件" : "文本剪贴板";
   }
-  const micUnavailable = phoneViewer() || ((viewOnly || session.hostOS === "linux") && !session.micSupported);
+  const micUnavailable = phoneViewer() || ((hostViewOnly || session.hostOS === "linux") && !session.micSupported);
   shortcutMic.hidden = micUnavailable;
   renderMicHint();
   if (shortcutMicRow) {
@@ -668,10 +764,11 @@ function updateInputHint() {
     active.picture.dataset.captured = String(captured);
   }
   setCursorHidden(cursorHidden);
+  renderViewOnlyHud(active);
   if (!inputHint) {
     return;
   }
-  const viewOnly = active?.inputSupported === false;
+  const viewOnly = isEffectiveViewOnly(active);
   inputHint.hidden = !viewOnly;
   if (viewOnly) {
     inputHint.textContent = "仅观看";
@@ -738,8 +835,12 @@ function markFrameReady(session) {
     delete session.picture.dataset.waiting;
     enableInputWhenReady(session);
     syncSessionVisibility();
+    if (active === session) {
+      syncNativePipState();
+    }
   } else if (active === session) {
     sizePicture();
+    syncNativePipState();
   }
 }
 
@@ -914,7 +1015,7 @@ function renderQualityHud(session) {
 
 function sendSas(session) {
   setQualityMenuOpen(false);
-  if (session?.inputSupported === false) return;
+  if (isEffectiveViewOnly(session)) return;
   if (!session || session.control.readyState !== "open") {
     showSwitchToast("正在等待连接就绪", true);
     return;
@@ -965,6 +1066,7 @@ function showHome(message = "") {
   setQualityMenuOpen(false);
   setShortcutsPanelOpen(false);
   displays.closeMenu();
+  resetDropOverlay();
   if (fullscreen.active) {
     void fullscreen.leave();
   }
@@ -975,6 +1077,7 @@ function showHome(message = "") {
   active = null;
   curtain.render();
   displays.render();
+  renderViewOnlyHud(null);
   attachAudio(null);
   attachClipboard(null);
   attachFiles(null);
@@ -986,6 +1089,7 @@ function showHome(message = "") {
     showError(message);
   }
   syncSessionVisibility();
+  syncNativePipState();
   renderSessionTabs();
 }
 
@@ -1076,11 +1180,13 @@ function activateSession(session) {
   setQualityMenuOpen(false);
   setShortcutsPanelOpen(false);
   displays.closeMenu();
+  resetDropOverlay();
   if (!session || !sessions.has(session.key)) {
     return;
   }
   if (active === session && !remote.hidden) {
     sizePicture();
+    syncNativePipState();
     if (canCapture() && document.hasFocus()) captureInput();
     return;
   }
@@ -1113,7 +1219,7 @@ function activateSession(session) {
   renderQualityHud(session);
   syncTelemetry(session);
 
-  attachClipboard(session.inputSupported === false ? null : session.control, session);
+  attachClipboard(isEffectiveViewOnly(session) ? null : session.control, session);
   attachFiles(session);
   updateFiles(session, { supported: session.filesSupported, ready: session.hasFrame && session.control.readyState === "open" });
   attachInbox(session, desktopKey);
@@ -1122,6 +1228,7 @@ function activateSession(session) {
 
   sizePicture();
   syncSessionVisibility();
+  syncNativePipState();
   renderSessionTabs();
   if (wasRemoteHidden && !fullscreen.active) {
     fullscreen.revealHud(3000);
@@ -1147,8 +1254,10 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
     return;
   }
   const wasActive = active === session;
+  session.localViewOnly = false;
   if (wasActive) {
     setQualityMenuOpen(false);
+    resetDropOverlay();
     releaseInput();
   }
   const privateSession = curtain.protecting(session);
@@ -1254,6 +1363,7 @@ function enableInputWhenReady(session) {
     updateFiles(session, { supported: session.filesSupported, ready: true });
     updateInbox(session, { supported: session.fileReceiveSupported, ready: true });
     sizePicture();
+    syncNativePipState();
     if (!captured && document.hasFocus()) {
       captureInput();
     }
@@ -1534,6 +1644,7 @@ function monitorSession(session) {
         }
         if (active === session) {
           showStatus(session.statusLabel, session.statusLive);
+          syncNativePipState();
         }
         if (session.hasFrame) {
           enableInputWhenReady(session);
@@ -1546,7 +1657,9 @@ function monitorSession(session) {
         }
         if (active === session) {
           releaseInput();
+          resetDropOverlay();
           showStatus("连接中断，等待恢复（最多 5 秒）");
+          syncNativePipState();
         }
         session.lastControlSequence = 0;
         session.statusLabel = "连接中断，等待恢复（最多 5 秒）";
@@ -1690,7 +1803,9 @@ function monitorSession(session) {
               }
             } else if (wasViewOnly) {
               prepareClipboard(session.control, session);
-              if (active === session) attachClipboard(session.control, session);
+              if (active === session && !isEffectiveViewOnly(session)) {
+                attachClipboard(session.control, session);
+              }
               readyClipboard(session.control, session.hasFrame && session.recoveryTimer == null);
             }
           }
@@ -1723,6 +1838,7 @@ function monitorSession(session) {
             renderQualityHud(session);
             updateFiles(session, { supported: session.filesSupported });
             updateInbox(session, { supported: session.fileReceiveSupported });
+            syncNativePipState();
           }
           updateAudio(session, {
             supported: message.audio === true,
@@ -1873,6 +1989,7 @@ async function connect(invite, preset, meta = {}) {
     lastTelemetrySent: 0,
     filesSupported: false,
     fileReceiveSupported: false,
+    localViewOnly: false,
   };
 
   for (const ev of ["playing", "loadeddata", "canplay", "resize"]) {
@@ -2083,7 +2200,7 @@ function canView() {
 }
 
 function canCapture() {
-  return canView() && active.inputSupported !== false &&
+  return canView() && !isEffectiveViewOnly(active) &&
     (!curtain.protecting(active) || active.curtain.state === "active");
 }
 
@@ -2205,7 +2322,7 @@ function viewerControl(target) {
 }
 
 function sendRemotePasteChord(channel) {
-  if (!captured || channel !== active?.control || active?.inputSupported === false || channel?.readyState !== "open") {
+  if (!captured || channel !== active?.control || isEffectiveViewOnly(active) || channel?.readyState !== "open") {
     return false;
   }
   const mod = active?.hostOS === "darwin" ? "MetaLeft" : "ControlLeft";
@@ -2430,6 +2547,121 @@ for (const opt of hudQualityOptions) {
 hudSendSas?.addEventListener("click", (event) => {
   event.stopPropagation();
   sendSas(active);
+});
+hudViewOnlyBtn?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  applyLocalViewOnlyToggle();
+});
+
+function currentDropState() {
+  return evaluateDropCapability(active, {
+    remoteHidden: remote.hidden,
+    busy: isFileTransferBusy(active),
+    phone: phoneViewer(),
+  });
+}
+
+remote.addEventListener("dragenter", (event) => {
+  if (remote.hidden || !active || !hasDraggedFiles(event.dataTransfer)) {
+    return;
+  }
+  event.preventDefault();
+  dropTracker.enter(true);
+  const state = currentDropState();
+  if (state.allowed) {
+    showDropOverlay(active);
+  } else if (fileDropOverlay) {
+    fileDropOverlay.hidden = true;
+  }
+});
+
+remote.addEventListener("dragover", (event) => {
+  if (remote.hidden || !active || !hasDraggedFiles(event.dataTransfer)) {
+    return;
+  }
+  event.preventDefault();
+  const state = currentDropState();
+  if (state.allowed) {
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "copy";
+    }
+    showDropOverlay(active);
+  } else if (fileDropOverlay) {
+    fileDropOverlay.hidden = true;
+  }
+});
+
+remote.addEventListener("dragleave", () => {
+  if (!dropTracker.active) {
+    return;
+  }
+  if (!dropTracker.leave() && fileDropOverlay) {
+    fileDropOverlay.hidden = true;
+  }
+});
+
+remote.addEventListener("drop", (event) => {
+  if (remote.hidden || !active || !hasDraggedFiles(event.dataTransfer)) {
+    resetDropOverlay();
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  // Capture DataTransfer entries synchronously before any await clears them.
+  const snapshot = snapshotDataTransfer(event.dataTransfer);
+  const targetSession = active;
+  resetDropOverlay();
+  const state = currentDropState();
+  if (!state.allowed) {
+    if (state.toast) {
+      showSwitchToast(state.toast, true, 4500);
+    }
+    return;
+  }
+  void (async () => {
+    try {
+      const extracted = await extractDroppedFiles(snapshot);
+      if (active !== targetSession || !sessions.has(targetSession.key)) {
+        return;
+      }
+      const recheck = evaluateDropCapability(targetSession, {
+        remoteHidden: remote.hidden,
+        busy: isFileTransferBusy(targetSession),
+        phone: phoneViewer(),
+      });
+      if (!recheck.allowed) {
+        if (recheck.toast) {
+          showSwitchToast(recheck.toast, true, 4500);
+        }
+        return;
+      }
+      if (!extracted.files.length) {
+        showSwitchToast(
+          extracted.folderCount > 0 ? "文件夹内没有可发送的文件" : "未检测到可发送的文件",
+          true,
+          4000,
+        );
+        return;
+      }
+      logClient("files", `drop upload files=${extracted.files.length} folders=${extracted.folderCount}`, targetSession.name);
+      await sendDroppedFiles(targetSession, extracted.files, { folderCount: extracted.folderCount });
+    } catch (error) {
+      const msg = error instanceof Error && error.message ? error.message : "读取拖放文件失败，请重试";
+      showSwitchToast(msg, true, 5000);
+    }
+  })();
+});
+
+window.addEventListener("dragend", resetDropOverlay);
+window.addEventListener("linzhuo-phone-pip", ({ detail }) => {
+  if (detail?.active) {
+    setQualityMenuOpen(false);
+    setShortcutsPanelOpen(false);
+    displays.closeMenu();
+    resetDropOverlay();
+    releaseInput();
+  }
+  requestAnimationFrame(sizePicture);
 });
 hudShortcutsToggle?.addEventListener("click", (event) => {
   event.stopPropagation();
@@ -2667,6 +2899,9 @@ onAliasesChange(() => {
     if (active && hudDeviceName) {
       hudDeviceName.textContent = active.name;
     }
+    if (active && fileDropOverlay && !fileDropOverlay.hidden && fileDropTitle) {
+      fileDropTitle.textContent = `松开即可发送文件到 ${active.name || "远程设备"}`;
+    }
     renderSessionTabs();
     refreshAudioLabels();
   }
@@ -2732,15 +2967,18 @@ function isEditableTarget(target) {
 
 window.addEventListener("keydown", (event) => {
   const code = resolveEventCode(event);
-  if (code === "Escape" && ((hudQualityPopover && !hudQualityPopover.hidden) || (hudShortcutsPanel && !hudShortcutsPanel.hidden))) {
+  const targetNode = event.target instanceof Node ? event.target : null;
+  if (code === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey
+      && ((hudQualityPopover && !hudQualityPopover.hidden) || (hudShortcutsPanel && !hudShortcutsPanel.hidden))) {
     event.preventDefault();
     const opener = !hudQualityPopover.hidden ? hudQualityBtn : hudShortcutsToggle;
     setQualityMenuOpen(false);
     setShortcutsPanelOpen(false);
-    if (remoteHud?.contains(event.target)) opener?.focus();
+    if (targetNode && remoteHud?.contains(targetNode)) opener?.focus();
     return;
   }
-  if (code === "Escape" && remoteHud?.contains(event.target) && !hudHotzone?.hidden && !phoneViewer()) {
+  if (code === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey
+      && targetNode && remoteHud?.contains(targetNode) && !hudHotzone?.hidden && !phoneViewer()) {
     event.preventDefault();
     fullscreen.collapseHud();
     hudHotzone.focus();
@@ -2773,7 +3011,7 @@ window.addEventListener("keydown", (event) => {
       return;
     }
     if (isSendSasEvent(event, code, localOS, viewerShortcuts)
-        && active?.inputSupported !== false && (active?.serviceMode || active?.hostOS === "windows")) {
+        && !isEffectiveViewOnly(active) && (active?.serviceMode || active?.hostOS === "windows")) {
       event.preventDefault();
       if (!event.repeat) {
         sendSas(active);
@@ -2903,9 +3141,13 @@ function handleFocusLoss() {
 }
 
 screen.addEventListener("blur", handleFocusLoss);
-window.addEventListener("blur", handleFocusLoss);
+window.addEventListener("blur", () => {
+  resetDropOverlay();
+  handleFocusLoss();
+});
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    resetDropOverlay();
     releaseInput();
   }
 });

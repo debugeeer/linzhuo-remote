@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"path"
 
 	"lanremote/internal/signaling"
 	"lanremote/internal/transfer"
@@ -51,6 +52,14 @@ func (h *host) upload(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	var relPath string
+	if rawRel := r.Header.Get(transfer.RelPathHeader); rawRel != "" {
+		relPath, err = transfer.ParseRelPath(rawRel)
+		if err != nil || path.Base(relPath) != name {
+			signaling.Error(w, http.StatusBadRequest, "文件路径无效")
+			return
+		}
+	}
 	if !session.uploadMu.TryLock() {
 		signaling.Error(w, http.StatusConflict, "当前已有文件正在传输")
 		return
@@ -78,7 +87,12 @@ func (h *host) upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, err := transfer.Receive(ctx, downloads, name, track(r.Body), r.ContentLength)
+	var result transfer.Result
+	if relPath != "" {
+		result, err = transfer.ReceiveRel(ctx, downloads, relPath, track(r.Body), r.ContentLength)
+	} else {
+		result, err = transfer.Receive(ctx, downloads, name, track(r.Body), r.ContentLength)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, transfer.ErrInsufficientSpace):

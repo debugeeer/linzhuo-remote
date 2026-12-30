@@ -51,7 +51,12 @@ class MobileViewerTest(unittest.TestCase):
         self.addCleanup(self.page.close)
         self.page.add_init_script("""
             window.requests = [];
-            window.linzhuoPhoneHost = {nearby: location.search === "?nearby", request: (...args) => requests.push(args)};
+            window.pipStates = [];
+            window.linzhuoPhoneHost = {
+                nearby: location.search === "?nearby",
+                request: (...args) => requests.push(args),
+                setRemotePipState: (active, width, height) => pipStates.push([active, width, height]),
+            };
             window.phoneState = detail => dispatchEvent(new CustomEvent("linzhuo-phone-host", {detail}));
         """)
         self.page.route("**/*", serve)
@@ -151,6 +156,33 @@ class MobileViewerTest(unittest.TestCase):
         self.page.locator("#android-type").tap()
         self.assertTrue(self.page.evaluate("linzhuoAndroidBack()"))
         self.assertTrue(self.page.locator("#android-disconnect").is_visible())
+
+    def test_pip_state_reporting_and_chrome_hiding(self):
+        self.page.evaluate("prepareMobileSession(); announce({hostOS:'windows', input:true, clipboard:true})")
+        self.assertEqual(self.page.evaluate("pipStates.at(-1)"), [True, 640, 360])
+        self.assertTrue(self.page.locator("#remote-hud").is_visible())
+        self.assertTrue(self.page.locator(".phone-tools").is_visible())
+        # Open IME dialog, then enter Android PiP mode: HUD, toolbar, and dialog must hide cleanly.
+        self.page.locator("#android-type").tap()
+        self.assertTrue(self.page.locator(".phone-text-dialog").is_visible())
+        self.page.evaluate("""() => {
+            document.body.dataset.pip = "true";
+            window.dispatchEvent(new CustomEvent("linzhuo-phone-pip", { detail: { active: true } }));
+        }""")
+        self.assertFalse(self.page.locator("#remote-hud").is_visible())
+        self.assertFalse(self.page.locator(".phone-tools").is_visible())
+        self.assertFalse(self.page.locator(".phone-text-dialog").is_visible())
+        self.assertTrue(self.page.locator("#screen").is_visible())
+        # Exiting PiP restores HUD and toolbar normally.
+        self.page.evaluate("""() => {
+            delete document.body.dataset.pip;
+            window.dispatchEvent(new CustomEvent("linzhuo-phone-pip", { detail: { active: false } }));
+        }""")
+        self.assertTrue(self.page.locator("#remote-hud").is_visible())
+        self.assertTrue(self.page.locator(".phone-tools").is_visible())
+        # Disconnecting notifies Android that PiP is no longer active.
+        self.assertTrue(self.page.evaluate("linzhuoAndroidBack()"))
+        self.assertEqual(self.page.evaluate("pipStates.at(-1)"), [False, 0, 0])
 
 
 if __name__ == "__main__":

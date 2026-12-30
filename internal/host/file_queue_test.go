@@ -180,3 +180,44 @@ func TestFileQueueSessionCleanupAndLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadWithRelPathSavesIntoSubfolderAndRejectsMismatch(t *testing.T) {
+	h, _ := testFileSession(t)
+	downloads := t.TempDir()
+	h.options.downloads = downloads
+
+	postUpload := func(filename, relPath, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, transfer.UploadPath, strings.NewReader(body))
+		r.RemoteAddr = "192.168.1.2:5544"
+		r.ContentLength = int64(len(body))
+		r.Header.Set("Authorization", "Bearer test-token")
+		r.Header.Set(transfer.SessionHeader, "test-session")
+		r.Header.Set(transfer.StreamHeader, "1")
+		r.Header.Set("Content-Type", "application/octet-stream")
+		r.Header.Set(transfer.NameHeader, filename)
+		if relPath != "" {
+			r.Header.Set(transfer.RelPathHeader, relPath)
+		}
+		w := &fileRecorder{httptest.NewRecorder()}
+		h.upload(w, r)
+		return w.ResponseRecorder
+	}
+
+	// Valid subfolder upload preserves relative directory structure under Downloads/Linzhuo.
+	ok := postUpload("readme.md", transfer.EncodeRelPath("docs/sub/readme.md"), "hello")
+	if ok.Code != http.StatusOK {
+		t.Fatalf("valid subfolder upload returned %d: %s", ok.Code, ok.Body.String())
+	}
+	saved, err := os.ReadFile(downloads + "/Linzhuo/docs/sub/readme.md")
+	if err != nil || string(saved) != "hello" {
+		t.Fatalf("saved subfolder file = %q, %v", saved, err)
+	}
+
+	// Traversal or mismatched basename is rejected with 400.
+	if w := postUpload("readme.md", "../readme.md", "bad"); w.Code != http.StatusBadRequest {
+		t.Fatalf("traversal relPath returned %d, want 400", w.Code)
+	}
+	if w := postUpload("other.md", transfer.EncodeRelPath("docs/readme.md"), "bad"); w.Code != http.StatusBadRequest {
+		t.Fatalf("mismatched basename returned %d, want 400", w.Code)
+	}
+}

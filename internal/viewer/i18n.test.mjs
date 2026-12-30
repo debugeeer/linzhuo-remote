@@ -35,6 +35,22 @@ test("translateText converts static UI labels and dynamic templates cleanly", ()
   assert.equal(translateText("100.88.1.9 · 私有组网（需确认）", "en"), "100.88.1.9 · Private Mesh (Approval Required)");
   assert.equal(translateText("画面正常，继续（12 秒）", "en"), "Screen OK, continue (12s)");
   assert.equal(translateText("发送进度 65%", "en"), "Sending 65%");
+  assert.equal(translateText("远端限制", "en"), "Host Restricted");
+  assert.equal(translateText("已开启仅观看（防误触）", "en"), "View-Only Lock enabled");
+  assert.equal(translateText("已恢复键鼠控制", "en"), "Keyboard & mouse control restored");
+  assert.equal(translateText("松开即可发送文件到 Studio-PC", "en"), "Drop files to send to Studio-PC");
+  assert.equal(
+    translateText("当前处于仅观看模式，请先关闭仅观看后再拖放文件", "en"),
+    "View-Only Lock is active; disable it before dropping files",
+  );
+  assert.equal(
+    translateText("单次拖放文件数量超过上限（500 个），请压缩或分批发送", "en"),
+    "Too many dropped files (limit 500); compress or send in smaller batches",
+  );
+  assert.equal(
+    translateText("已发送 3 个文件（含 1 个文件夹），保存到对方Downloads/Linzhuo", "en"),
+    "Sent 3 files (1 folder) to remote Downloads/Linzhuo",
+  );
 });
 
 test("web index.html embeds language selector and core labels exist in dictionary", () => {

@@ -1070,6 +1070,22 @@ function releaseSource(source, reason) {
   }
 }
 
+export function pauseClipboardForViewOnly(channel) {
+  if (!channel) return;
+  const ctx = contexts.get(channel);
+  if (!ctx) return;
+  if (ctx.pasteJob) {
+    finishPaste(ctx, ctx.pasteJob, "", false, "cancelled");
+  }
+  ctx.captured = false;
+  ctx.needsLocalCheck = true;
+  if (clipboard === ctx) {
+    clipboard = null;
+    showMessage();
+    renderFileFeedback(null);
+  }
+}
+
 export function detachClipboard(channel) {
   if (!channel) {
     return;

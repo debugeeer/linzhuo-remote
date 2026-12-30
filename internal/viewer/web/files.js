@@ -1,3 +1,5 @@
+import { encodeRelPathHeader, MAX_DROP_FILES } from "./drag-drop.js";
+
 const slot = document.querySelector("#file-slot");
 const sendButton = document.querySelector("#file-send");
 const input = document.querySelector("#file-input");
@@ -62,11 +64,18 @@ export function fileProgress(loaded, total, started) {
 // Keep the browser File objects in the active session. Each request sends a
 // single stream so neither a batch nor a large file is buffered in JavaScript.
 export async function sendFileQueue(list, path, headers, signal, update, staging = false) {
-  if (!list.length || list.length > 16) throw new Error("每次请选择 1 至 16 个文件");
-  for (const [index, file] of list.entries()) {
+  const maxFiles = staging ? 16 : MAX_DROP_FILES;
+  if (!list.length || list.length > maxFiles) {
+    throw new Error(staging ? "每次请选择 1 至 16 个文件" : `每次最多发送 ${maxFiles} 个文件`);
+  }
+  for (const [index, entry] of list.entries()) {
     signal.throwIfAborted?.();
     if (signal.aborted) throw new Error("已取消");
-    const label = (index + 1) + "/" + list.length + " " + file.name;
+    const file = entry?.file && typeof entry.file.size === "number" ? entry.file : entry;
+    const name = typeof entry?.name === "string" && entry.name ? entry.name : file.name;
+    const relPath = typeof entry?.relPath === "string" ? entry.relPath : "";
+    const displayName = relPath || name;
+    const label = (index + 1) + "/" + list.length + " " + displayName;
     const prefix = staging ? "正在准备 " : "正在发送 ";
     update(prefix + label);
     await new Promise((resolve, reject) => {
@@ -75,8 +84,11 @@ export async function sendFileQueue(list, path, headers, signal, update, staging
       const stop = () => request.abort();
       request.open("POST", path);
       request.responseType = "json";
-      for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
-      request.setRequestHeader("X-LanRemote-Filename", encodeURIComponent(file.name));
+      for (const [headerName, value] of Object.entries(headers)) request.setRequestHeader(headerName, value);
+      request.setRequestHeader("X-LanRemote-Filename", encodeURIComponent(name));
+      if (!staging && relPath && relPath.includes("/")) {
+        request.setRequestHeader("X-LanRemote-RelPath", encodeRelPathHeader(relPath));
+      }
       request.setRequestHeader("Content-Type", "application/octet-stream");
       request.upload.addEventListener("progress", (event) => {
         if (event.lengthComputable) update(prefix + label + " · " + fileProgress(event.loaded, event.total, started));
@@ -99,17 +111,24 @@ export async function sendFileQueue(list, path, headers, signal, update, staging
   }
 }
 
-async function transfer(list, context) {
-  if (!context?.ready || context !== files || !context.supported || context.transfer || !context.session.id) return;
+function entryFile(entry) {
+  return entry?.file && typeof entry.file.size === "number" ? entry.file : entry;
+}
+
+async function transfer(list, context, { folderCount = 0 } = {}) {
+  if (!context?.ready || context !== files || !context.supported || context.transfer || !context.session.id) return false;
   const headers = {
     "X-LanRemote-Invite": context.session.invite,
     "X-LanRemote-Session": context.session.id,
   };
   if (context.session.fileStream) {
     headers["X-LanRemote-File-Stream"] = "1";
-  } else if (list.some((f) => f.size > legacyLimit || !f.size)) {
+  } else if (list.some((item) => {
+    const f = entryFile(item);
+    return f.size > legacyLimit || !f.size;
+  })) {
     show("旧版被控端仅支持不超过 512 MiB 的非空文件", true);
-    return;
+    return false;
   }
   const task = new AbortController();
   context.transfer = task;
@@ -122,14 +141,30 @@ async function transfer(list, context) {
       const folder = context.session.serviceMode
         ? "系统账户的 Downloads/Linzhuo，访问可能需要管理员权限。建议用剪贴板复制粘贴"
         : "Downloads/Linzhuo";
-      show("已发送 " + list.length + " 个文件，保存到对方" + folder);
+      const summary = folderCount > 0
+        ? `已发送 ${list.length} 个文件（含 ${folderCount} 个文件夹），保存到对方${folder}`
+        : `已发送 ${list.length} 个文件，保存到对方${folder}`;
+      show(summary);
     }
+    return true;
   } catch (error) {
     if (files === context) show(task.signal.aborted ? "已取消剩余队列" : error.message, !task.signal.aborted);
+    return false;
   } finally {
     context.transfer = null;
     refresh();
   }
+}
+
+export function isFileTransferBusy(session) {
+  return Boolean(files && files.session === session && files.transfer);
+}
+
+export function sendDroppedFiles(session, list, options = {}) {
+  if (!files || files.session !== session || !Array.isArray(list) || list.length === 0) {
+    return Promise.resolve(false);
+  }
+  return transfer(list, files, options);
 }
 
 sendButton?.addEventListener("click", () => {

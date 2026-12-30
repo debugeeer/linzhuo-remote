@@ -52,3 +52,31 @@ func TestReceiveDoesNotOverwriteAndCleansPartialFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestReceiveRelPreservesSubdirectoriesAndRejectsTraversal(t *testing.T) {
+	ctx := context.Background()
+	downloads := t.TempDir()
+
+	res1, err := ReceiveRel(ctx, downloads, "project/src/main.go", strings.NewReader("package main"), 12)
+	if err != nil || res1 != (Result{Name: "project/src/main.go", Size: 12}) {
+		t.Fatalf("first ReceiveRel = %+v, %v", res1, err)
+	}
+	res2, err := ReceiveRel(ctx, downloads, "project/src/main.go", strings.NewReader("package v2"), 10)
+	if err != nil || res2 != (Result{Name: "project/src/main (2).go", Size: 10}) {
+		t.Fatalf("duplicate ReceiveRel = %+v, %v", res2, err)
+	}
+	for _, bad := range []string{"", "../escape.txt", "a/../b.txt", "/abs/path.txt", `win\path.txt`, "dir/CON.txt"} {
+		if _, err := ReceiveRel(ctx, downloads, bad, strings.NewReader("x"), 1); err == nil {
+			t.Errorf("ReceiveRel accepted invalid relPath %q", bad)
+		}
+	}
+	for rel, want := range map[string]string{
+		filepath.Join("Linzhuo", "project", "src", "main.go"):     "package main",
+		filepath.Join("Linzhuo", "project", "src", "main (2).go"): "package v2",
+	} {
+		data, err := os.ReadFile(filepath.Join(downloads, rel))
+		if err != nil || string(data) != want {
+			t.Fatalf("%q = %q, %v", rel, data, err)
+		}
+	}
+}

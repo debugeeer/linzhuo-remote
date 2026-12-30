@@ -15,6 +15,15 @@
           window.dispatchEvent(new CustomEvent("linzhuo-phone-host", { detail: reply.host }));
           return;
         }
+        if (typeof reply.pip === "boolean") {
+          if (reply.pip) {
+            document.body.dataset.pip = "true";
+          } else {
+            delete document.body.dataset.pip;
+          }
+          window.dispatchEvent(new CustomEvent("linzhuo-phone-pip", { detail: { active: reply.pip } }));
+          return;
+        }
         const finish = pending.get(reply.id);
         if (finish) finish(reply);
       };
@@ -33,6 +42,8 @@
     return port;
   }
 
+  let lastPipKey = "";
+
   window.linzhuoPhoneHost = {
     nearby: true,
     wifiProxy: true,
@@ -41,6 +52,19 @@
         (await nativePort()).postMessage(JSON.stringify({action, allowInput, requestId}));
       } catch (error) {
         window.dispatchEvent(new CustomEvent("linzhuo-phone-host", {detail: {message: error.message}}));
+      }
+    },
+    async setRemotePipState(active, width = 0, height = 0) {
+      const normalizedActive = Boolean(active);
+      const w = normalizedActive ? Math.max(0, Math.round(Number(width) || 0)) : 0;
+      const h = normalizedActive ? Math.max(0, Math.round(Number(height) || 0)) : 0;
+      const key = `${normalizedActive}:${w}x${h}`;
+      if (key === lastPipKey) return;
+      lastPipKey = key;
+      try {
+        (await nativePort()).postMessage(JSON.stringify({pip: {active: normalizedActive, width: w, height: h}}));
+      } catch {
+        lastPipKey = "";
       }
     }
   };

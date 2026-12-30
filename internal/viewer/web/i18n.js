@@ -153,6 +153,23 @@ export const ZH_TO_EN = Object.freeze({
   "WebRTC 已连通，等待远程画面": "WebRTC connected, waiting for video",
   "已连接 · 语音已通": "Connected · Audio active",
   "仅观看": "View Only",
+  "远端限制": "Host Restricted",
+  "开启仅观看模式（防误触，暂停键鼠输入与剪贴板推送）": "Enable View-Only Lock (blocks input & clipboard push)",
+  "当前处于仅观看模式，点击恢复键鼠控制": "View-Only Lock is active — click to restore input",
+  "被控端已限制为仅观看，无法在主控端开启键鼠控制": "Host enforces View-Only mode; input cannot be enabled locally",
+  "已开启仅观看（防误触）": "View-Only Lock enabled",
+  "已恢复键鼠控制": "Keyboard & mouse control restored",
+  "松开即可发送文件": "Drop files to send",
+  "支持单个文件、多个文件或整个文件夹": "Supports single files, multiple files, or folders",
+  "正在等待连接就绪，请稍后再拖放文件": "Waiting for connection before dropping files",
+  "被控端正在更新重启，请稍后再拖放文件": "Host is updating and restarting; try dropping files later",
+  "保密屏正在准备中，请等待确认后再拖放文件": "Screen Curtain is preparing; wait for confirmation before dropping files",
+  "当前处于仅观看模式，请先关闭仅观看后再拖放文件": "View-Only Lock is active; disable it before dropping files",
+  "被控端已限制为仅观看，无法拖放发送文件": "Host is in View-Only mode; drag-and-drop file transfer is unavailable",
+  "被控端已关闭文件传输，无法拖放发送文件": "Host has disabled file transfer",
+  "当前已有文件正在发送，请等待完成或先取消": "A file transfer is already in progress; wait or cancel first",
+  "文件夹内没有可发送的文件": "No sendable files found in dropped folder",
+  "未检测到可发送的文件": "No sendable files detected",
   "串流统计": "Stream stats",
   "点击显示或隐藏右下角详细状态": "Click to show or hide stream telemetry",
   "固定侧边栏": "Pin sidebar",
@@ -463,6 +480,13 @@ const TEMPLATE_RULES = [
   [/^([0-9]+:[0-9]+) · 当前$/, (_, r) => `${r} · Current`],
   [/^([0-9]+:[0-9]+) · 原分辨率$/, (_, r) => `${r} · Original`],
   [/^(.+?)\s*·\s*离线$/, (_, head) => `${head} · Offline`],
+  [/^松开即可发送文件到\s+(.+)$/, (_, name) => `Drop files to send to ${name}`],
+  [/^单次拖放文件数量超过上限（(\d+)\s*个），请压缩或分批发送$/, (_, n) => `Too many dropped files (limit ${n}); compress or send in smaller batches`],
+  [/^每次最多发送\s+(\d+)\s*个文件$/, (_, n) => `Up to ${n} files can be sent at once`],
+  [/^已发送\s+(\d+)\s*个文件（含\s+(\d+)\s*个文件夹），保存到对方(.+)$/, (_, f, d, dest) =>
+    `Sent ${f} ${Number(f) === 1 ? "file" : "files"} (${d} ${Number(d) === 1 ? "folder" : "folders"}) to remote ${dest}`],
+  [/^已发送\s+(\d+)\s*个文件，保存到对方(.+)$/, (_, f, dest) =>
+    `Sent ${f} ${Number(f) === 1 ? "file" : "files"} to remote ${dest}`],
 ];
 
 const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "PRE", "CODE", "KBD", "TEXTAREA"]);

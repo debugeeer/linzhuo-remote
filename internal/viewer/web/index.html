@@ -254,6 +254,15 @@
            aria-label="远程画面" aria-describedby="input-hint">
         <div id="screen-stage" class="screen-stage"></div>
         <div id="loading" class="loading">正在等待远程画面…</div>
+        <div id="file-drop-overlay" class="file-drop-overlay" aria-hidden="true" hidden>
+          <div class="file-drop-card">
+            <div class="file-drop-icon" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <p id="file-drop-title" class="file-drop-title">松开即可发送文件</p>
+            <p id="file-drop-sub" class="file-drop-sub">支持单个文件、多个文件或整个文件夹</p>
+          </div>
+        </div>
         <section id="curtain-panel" class="curtain-panel" data-viewer-ui aria-labelledby="curtain-title" hidden>
           <div class="curtain-head">
             <strong id="curtain-title">保密屏（试用）</strong>
@@ -398,6 +407,16 @@
                 <span class="hud-row-label">本机麦克风</span>
               </span>
               <span id="shortcut-mic-label" class="hud-state-pill">已关</span>
+            </button>
+
+            <button id="hud-viewonly-btn" class="hud-row-btn" type="button" aria-pressed="false" data-enforced="false" title="开启仅观看模式（防误触，暂停键鼠输入与剪贴板推送）">
+              <span class="hud-row-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </span>
+              <span class="hud-row-copy">
+                <span class="hud-row-label">仅观看</span>
+              </span>
+              <span id="hud-viewonly-state" class="hud-state-pill">已关</span>
             </button>
 
             <button id="hud-curtain" class="hud-row-btn" type="button" aria-controls="curtain-panel" aria-expanded="false" hidden>
