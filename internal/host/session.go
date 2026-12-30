@@ -100,6 +100,7 @@ type session struct {
 	bgWake             chan struct{}
 	bgStandby          atomic.Bool
 	bgFrameGate        *capture.FrameRateUpdates // protected by qualityMu
+	wall               wallSessionState          // protected by qualityMu
 	keyFrameReq        chan struct{}
 	localCursor        bool
 	cursorWake         chan struct{}
@@ -327,6 +328,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				MultiDisplay         bool   `json:"multiDisplay,omitempty"`
 				ResolutionSwitch     bool   `json:"resolutionSwitch,omitempty"`
 				HubTrust             bool   `json:"hubTrust,omitempty"`
+				WallMode             bool   `json:"wallMode,omitempty"`
 			}{
 				CurtainSupport: canCurtain, CurtainAllowed: canCurtain && s.curtainAllowed(),
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
@@ -339,7 +341,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				HostLink: string(s.effectiveLink()), HostOS: runtime.GOOS, LiveQuality: true, ServiceMode: capture.IsRunningAsSystem(), BackgroundPause: true,
 				BackgroundMode: backgroundMode(runtime.GOOS), LocalCursor: s.localCursor,
 				MultiDisplay: s.multiDisplaySupported(), ResolutionSwitch: s.resolutionSwitchSupported(),
-				HubTrust: !s.host.options.restrictedHost,
+				HubTrust: !s.host.options.restrictedHost, WallMode: true,
 			}
 			payload, _ := json.Marshal(capabilities)
 			_ = channel.SendText(string(payload))
@@ -369,6 +371,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				s.handleMic(channel, header.Type, len(message.Data)) ||
 				s.handleDisplays(channel, header.Type, message.Data) ||
 				s.handleQuality(header.Type, message.Data) ||
+				s.handleWallMode(header.Type, message.Data) ||
 				s.handleVisibility(header.Type, message.Data) ||
 				s.handleTelemetry(header.Type, message.Data) {
 				return
@@ -702,18 +705,22 @@ func (s *session) handleVisibility(msgType string, data []byte) bool {
 		return true
 	}
 	s.qualityMu.Lock()
+	if s.wall.state.active && req.Hidden {
+		s.qualityMu.Unlock()
+		return true
+	}
 	// Standby never tears down the video source. On Windows this freezes
 	// adaptation only: a fixed-rate FFmpeg restart would stall the next switch.
 	s.bgStandby.Store(req.Hidden)
 	if req.Hidden && req.Standby {
 		if !s.bgPaused {
-			s.bgFrameGate.SetLimit(backgroundEncodeFPS)
+			s.syncFrameGateLocked()
 		}
 		s.qualityMu.Unlock()
 		return true
 	}
 	if !req.Hidden {
-		s.bgFrameGate.SetLimit(0)
+		s.syncFrameGateLocked()
 	}
 	if s.bgPaused == req.Hidden {
 		s.qualityMu.Unlock()
@@ -1175,16 +1182,14 @@ func (s *session) run(config capture.Config) {
 		var bitrateApplied <-chan struct{}
 		attemptConfig := config
 		attemptConfig.KeyFrameRequests = s.keyFrameReq
+		s.qualityMu.Lock()
 		if runtime.GOOS == "darwin" {
 			attemptConfig.BitrateUpdates = capture.NewBitrateUpdates()
 			attemptConfig.FrameRateUpdates = capture.NewFrameRateUpdates(baseConfig.FPS)
-			s.qualityMu.Lock()
 			s.bgFrameGate = attemptConfig.FrameRateUpdates
-			if s.bgStandby.Load() {
-				s.bgFrameGate.SetLimit(backgroundEncodeFPS)
-			}
-			s.qualityMu.Unlock()
 		}
+		attemptConfig = s.prepareWallCaptureLocked(attemptConfig, config)
+		s.qualityMu.Unlock()
 		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 			now := time.Now()
 			wired := s.effectiveLink() == netinfo.Wired && !s.usesPacedLink()
@@ -1199,7 +1204,7 @@ func (s *session) run(config capture.Config) {
 			}
 			// Deliberately reduced FPS is not overload. Time spent hidden
 			// also must not count toward a clean-window bitrate upgrade.
-			if s.bgStandby.Load() {
+			if s.bgStandby.Load() || s.wallActive() {
 				standbySample = true
 				return
 			}
@@ -1387,6 +1392,7 @@ func (s *session) run(config capture.Config) {
 		s.qualityMu.Lock()
 		s.captureCancel = nil
 		s.bgFrameGate = nil
+		wallRestart := s.finishWallCaptureLocked()
 		pendingPreset := s.qualityReq
 		s.qualityReq = ""
 		pendingDisplay := s.displayReq
@@ -1434,6 +1440,23 @@ func (s *session) run(config capture.Config) {
 			// update was still pending. Advertise it when capture can resume.
 			config = *nextAdaptCfg
 			restartAdaptReason = adaptReason
+			continue
+		}
+		if wallRestart && !pausedNow {
+			resumeNow := time.Now()
+			lastLog = resumeNow
+			winPkts, winBytes, winFrames, winGaps = 0, 0, 0, 0
+			prevNack = s.rtcpStats.nack.Load()
+			prevPLI = s.rtcpStats.pli.Load()
+			prevFIR = s.rtcpStats.fir.Load()
+			prevRR = s.rtcpStats.rrCount.Load()
+			prevViewer = nil
+			s.viewerStats.Store(nil)
+			s.viewerBuffer.Store(nil)
+			s.host.rtx.reset()
+			congestedUntil = time.Time{}
+			controller.resetOnResume(resumeNow)
+			config = applyAdaptiveConfig(baseConfig, controller.level, controller.perfLevel)
 			continue
 		}
 		if canceledForBg && !pausedNow {
