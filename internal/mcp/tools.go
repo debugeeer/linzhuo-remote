@@ -1,0 +1,1112 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"lanremote/internal/input"
+	"lanremote/internal/update"
+)
+
+const (
+	defaultStepDelay = 20 * time.Millisecond
+	defaultKeyDelay  = 8 * time.Millisecond
+	maxTypeTextBytes = 16 << 10
+)
+
+// ServerConfig configures the native Go Linzhuo MCP server.
+type ServerConfig struct {
+	Version      string
+	MonitorAddr  string
+	AllowDevices []string
+	StartPaused  bool
+	ReadOnly     bool
+	FFmpegPath   string
+	LogOut       io.Writer
+
+	// Optional dependency overrides for tests.
+	Resolver  *DeviceResolver
+	Dialer    Dialer
+	StepDelay time.Duration
+	KeyDelay  time.Duration
+}
+
+// Server ties together the MCP stdio transport, secret-isolated device
+// resolver, local human takeover supervisor, and active remote session.
+type Server struct {
+	cfg        ServerConfig
+	redactor   *SecretRedactor
+	resolver   *DeviceResolver
+	supervisor *Supervisor
+	dialer     Dialer
+	transport  *Transport
+	logOut     io.Writer
+	stepDelay  time.Duration
+	keyDelay   time.Duration
+
+	mu      sync.Mutex
+	session SessionBackend
+	frameW  int
+	frameH  int
+}
+
+// NewServer constructs and starts the local human supervision monitor along
+// with the MCP server ready to serve stdio JSON-RPC 2.0.
+func NewServer(cfg ServerConfig) (*Server, error) {
+	if cfg.Version == "" {
+		cfg.Version = update.BuildVersion
+	}
+	if cfg.LogOut == nil {
+		cfg.LogOut = io.Discard
+	}
+	redactor := NewSecretRedactor()
+	resolver := cfg.Resolver
+	if resolver == nil {
+		resolver = DefaultDeviceResolver(cfg.AllowDevices, redactor)
+	} else {
+		if resolver.Redactor == nil {
+			resolver.Redactor = redactor
+		} else {
+			redactor = resolver.Redactor
+		}
+		if len(cfg.AllowDevices) > 0 && len(resolver.AllowDevices) == 0 {
+			resolver.AllowDevices = NormalizeAllowlist(cfg.AllowDevices)
+		}
+	}
+
+	dialer := cfg.Dialer
+	if dialer == nil {
+		dialer = NewWebRTCDialer(WebRTCDialerConfig{
+			FFmpegPath: cfg.FFmpegPath,
+			Redactor:   redactor,
+			LogOut:     cfg.LogOut,
+		})
+	}
+
+	stepDelay := cfg.StepDelay
+	if stepDelay == 0 {
+		stepDelay = defaultStepDelay
+	} else if stepDelay < 0 {
+		stepDelay = 0
+	}
+	keyDelay := cfg.KeyDelay
+	if keyDelay == 0 {
+		keyDelay = defaultKeyDelay
+	} else if keyDelay < 0 {
+		keyDelay = 0
+	}
+
+	srv := &Server{
+		cfg:       cfg,
+		redactor:  redactor,
+		resolver:  resolver,
+		dialer:    dialer,
+		logOut:    cfg.LogOut,
+		stepDelay: stepDelay,
+		keyDelay:  keyDelay,
+	}
+
+	supervisor, err := StartSupervisor(SupervisorConfig{
+		ListenAddr:      cfg.MonitorAddr,
+		StartPaused:     cfg.StartPaused,
+		ReadOnly:        cfg.ReadOnly,
+		AllowlistActive: resolver.AllowlistActive(),
+		Redactor:        redactor,
+		OnPause:         srv.handleHumanPause,
+		OnDisconnect:    srv.handleHumanDisconnect,
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Never allow the local monitor CSRF token to leak into MCP output or logs.
+	redactor.Register(supervisor.CSRFToken())
+	srv.supervisor = supervisor
+
+	instructions := "Linzhuo native LAN remote control MCP server. Devices are referenced strictly by safe id or name from list_devices; pairing links and Bearer tokens are never exposed. If a local human operator pauses control via the supervision monitor, mutating actions are blocked until resumed."
+	srv.transport = NewTransport(
+		"linzhuo-mcp",
+		cfg.Version,
+		instructions,
+		srv.ListTools,
+		srv.CallTool,
+		redactor.Redact,
+		cfg.LogOut,
+	)
+	return srv, nil
+}
+
+// MonitorURL returns the loopback HTTP URL of the local human supervision dashboard.
+func (s *Server) MonitorURL() string {
+	return s.supervisor.URL()
+}
+
+// Supervisor returns the local human supervision & takeover monitor.
+func (s *Server) Supervisor() *Supervisor {
+	return s.supervisor
+}
+
+// Transport returns the underlying MCP JSON-RPC stdio transport.
+func (s *Server) Transport() *Transport {
+	return s.transport
+}
+
+// Serve runs the stdio JSON-RPC loop until in reaches EOF or ctx is canceled.
+func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
+	return s.transport.Serve(ctx, in, out)
+}
+
+// Close disconnects any active remote session and shuts down the local monitor.
+func (s *Server) Close() error {
+	s.disconnectActive(context.Background())
+	return s.supervisor.Close()
+}
+
+// AttachSession binds an existing SessionBackend directly (useful in tests or
+// pre-connected read-only inspection).
+func (s *Server) AttachSession(sess SessionBackend) {
+	s.mu.Lock()
+	prev := s.session
+	s.session = sess
+	s.frameW, s.frameH = 0, 0
+	if sess != nil {
+		s.frameW, s.frameH = sess.FrameSize()
+	}
+	s.mu.Unlock()
+
+	if prev != nil && prev != sess {
+		_ = prev.Close(context.Background())
+	}
+	if sess != nil {
+		dev := sess.Device()
+		caps := sess.Capabilities()
+		s.supervisor.SetSession(&dev, &caps)
+	} else {
+		s.supervisor.SetSession(nil, nil)
+	}
+}
+
+func (s *Server) handleHumanPause(ctx context.Context) {
+	s.mu.Lock()
+	sess := s.session
+	s.mu.Unlock()
+	if sess != nil {
+		relCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		_ = sess.ReleaseAll(relCtx)
+	}
+}
+
+func (s *Server) handleHumanDisconnect(ctx context.Context) {
+	s.disconnectActive(ctx)
+}
+
+func (s *Server) disconnectActive(ctx context.Context) (PublicDevice, bool) {
+	s.mu.Lock()
+	sess := s.session
+	s.session = nil
+	s.frameW, s.frameH = 0, 0
+	s.mu.Unlock()
+
+	s.supervisor.SetSession(nil, nil)
+	if sess == nil {
+		return PublicDevice{}, false
+	}
+	dev := sess.Device()
+	closeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	_ = sess.ReleaseAll(closeCtx)
+	_ = sess.Close(closeCtx)
+	return dev, true
+}
+
+func (s *Server) activeSession() (SessionBackend, int, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w, h := s.frameW, s.frameH
+	if s.session != nil && (w <= 0 || h <= 0) {
+		w, h = s.session.FrameSize()
+	}
+	return s.session, w, h
+}
+
+func (s *Server) activeDeviceID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session == nil {
+		return ""
+	}
+	return s.session.Device().ID
+}
+
+// isReadOnlyAllowedTool defines the strict tool allowlist when --read-only is enabled.
+func isReadOnlyAllowedTool(name string) bool {
+	switch name {
+	case "list_devices", "agent_status", "capture_screen", "clipboard_read":
+		return true
+	default:
+		return false
+	}
+}
+
+// isPauseBlockedTool defines all mutating tools immediately blocked when the
+// local human operator pauses or takes over control.
+func isPauseBlockedTool(name string) bool {
+	switch name {
+	case "connect_device", "mouse_action", "keyboard_action", "clipboard_write":
+		return true
+	default:
+		return false
+	}
+}
+
+// ListTools returns the 9 MCP tool definitions exposed by linzhuo-mcp.
+func (s *Server) ListTools() []ToolDefinition {
+	ro := s.supervisor.IsReadOnly()
+	roNote := func(desc string, allowedInRO bool) string {
+		if ro && !allowedInRO {
+			return "[DISABLED in --read-only mode] " + desc
+		}
+		return desc
+	}
+	return []ToolDefinition{
+		{
+			Name:        "list_devices",
+			Description: "List authorized and discovered Linzhuo LAN devices using safe device IDs and names. Pairing links and Bearer tokens are never exposed.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"scan": map[string]any{
+						"type":        "boolean",
+						"description": "Set true to perform an active 2-second LAN UDP discovery scan in addition to reading local snapshots.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "connect_device",
+			Description: roNote("Connect to an authorized paired Linzhuo LAN device by its safe device id or name from list_devices.", false),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"device": map[string]any{
+						"type":        "string",
+						"description": "Safe 12-char device id, device name, or LAN address returned by list_devices. Raw lanremote:// links are rejected.",
+					},
+					"preset": map[string]any{
+						"type":        "string",
+						"enum":        []string{"balanced", "auto", "wifi", "wired", "qhd", "quality"},
+						"description": "Optional video stream quality preset (default: balanced).",
+					},
+				},
+				"required":             []string{"device"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "disconnect_device",
+			Description: roNote("Disconnect the currently active remote Linzhuo session and release all held keys and buttons.", false),
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "agent_status",
+			Description: "Inspect current supervision status (active/paused/read-only), connected device metadata, latest frame dimensions, and local human monitor URL.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "capture_screen",
+			Description: "Capture the current remote desktop screen as a scaled JPEG or PNG image along with exact image dimensions for coordinate targeting.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"max_width": map[string]any{
+						"type":        "integer",
+						"minimum":     minCaptureMaxWidth,
+						"maximum":     maxCaptureMaxWidth,
+						"description": "Maximum image width in pixels (default 1280, range 320-2560).",
+					},
+					"format": map[string]any{
+						"type":        "string",
+						"enum":        []string{"jpeg", "png"},
+						"description": "Image encoding format (default jpeg).",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "mouse_action",
+			Description: roNote("Perform a mouse action on the connected remote desktop (move, click, double_click, right_click, drag, scroll). Accepts normalized [0..1] or pixel coordinates relative to the latest captured frame.", false),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type": "string",
+						"enum": []string{"move", "click", "double_click", "right_click", "drag", "scroll"},
+					},
+					"x": map[string]any{
+						"type":        "number",
+						"description": "Target X coordinate (normalized 0..1 or pixel X relative to latest capture_screen width).",
+					},
+					"y": map[string]any{
+						"type":        "number",
+						"description": "Target Y coordinate (normalized 0..1 or pixel Y relative to latest capture_screen height).",
+					},
+					"end_x": map[string]any{
+						"type":        "number",
+						"description": "Drag destination X coordinate (required for action=drag).",
+					},
+					"end_y": map[string]any{
+						"type":        "number",
+						"description": "Drag destination Y coordinate (required for action=drag).",
+					},
+					"button": map[string]any{
+						"type":        "string",
+						"enum":        []string{"left", "middle", "right"},
+						"description": "Mouse button for click or drag (default left).",
+					},
+					"delta_x": map[string]any{
+						"type":        "number",
+						"description": "Horizontal scroll delta in CSS pixels for action=scroll.",
+					},
+					"delta_y": map[string]any{
+						"type":        "number",
+						"description": "Vertical scroll delta in CSS pixels for action=scroll (positive scrolls down, negative scrolls up).",
+					},
+					"coordinate_space": map[string]any{
+						"type":        "string",
+						"enum":        []string{"auto", "normalized", "pixels"},
+						"description": "How to interpret coordinates (default auto: <=1 treated as normalized, >1 treated as pixels).",
+					},
+				},
+				"required":             []string{"action"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "keyboard_action",
+			Description: roNote("Send keyboard input to the connected remote desktop: type_text, press_key, or hotkey (e.g. Ctrl+C, Alt+Tab, Meta+L).", false),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type": "string",
+						"enum": []string{"type_text", "press_key", "hotkey"},
+					},
+					"text": map[string]any{
+						"type":        "string",
+						"description": "Text to type for action=type_text. ASCII uses keystrokes; non-ASCII UTF-8 automatically uses clipboard-paste when supported.",
+					},
+					"key": map[string]any{
+						"type":        "string",
+						"description": "Single key name (e.g. Enter, Tab, Escape, ArrowUp, F5, a) for press_key, or '+'-joined combo (e.g. Ctrl+Shift+T) for hotkey.",
+					},
+					"keys": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Ordered key list for action=hotkey (e.g. [\"Ctrl\", \"c\"]).",
+					},
+					"use_clipboard": map[string]any{
+						"type":        "boolean",
+						"description": "For action=type_text, force delivery via Linzhuo clipboard-paste instead of individual keystrokes.",
+					},
+				},
+				"required":             []string{"action"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "clipboard_read",
+			Description: "Read bounded plain UTF-8 text from the connected remote desktop's clipboard (pairing links and Bearer secrets are redacted).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"max_bytes": map[string]any{
+						"type":        "integer",
+						"minimum":     256,
+						"maximum":     maxMCPClipboardRead,
+						"description": "Maximum UTF-8 bytes to return (default 65536).",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "clipboard_write",
+			Description: roNote("Write bounded plain UTF-8 text to the connected remote desktop clipboard and paste it via Linzhuo's clipboard-paste channel.", false),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"text": map[string]any{
+						"type":        "string",
+						"description": "Plain UTF-8 text to write/paste on the remote desktop (max 256 KiB).",
+					},
+				},
+				"required":             []string{"text"},
+				"additionalProperties": false,
+			},
+		},
+	}
+}
+
+// CallTool enforces --read-only and local human supervision pause/takeover
+// gates, dispatches the named tool, and records a sanitized audit entry.
+func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMessage) (ToolResult, *RPCError) {
+	started := time.Now()
+	if !s.isKnownTool(name) {
+		return ToolResult{}, &RPCError{
+			Code:    errCodeInvalidParams,
+			Message: fmt.Sprintf("unknown MCP tool %q", name),
+		}
+	}
+
+	// Enforce --read-only before any session or device mutation.
+	if s.supervisor.IsReadOnly() && !isReadOnlyAllowedTool(name) {
+		msg := fmt.Sprintf("blocked: server is running in --read-only mode; tool %q is disabled (only list_devices, agent_status, capture_screen, and clipboard_read are permitted)", name)
+		s.supervisor.RecordAudit(AuditEntry{
+			Actor:     "agent",
+			Action:    name,
+			Summary:   "rejected by --read-only policy",
+			Outcome:   "blocked",
+			BlockedBy: "read_only",
+			Duration:  time.Since(started).Milliseconds(),
+		})
+		return ToolErrorResult(msg), nil
+	}
+
+	// Enforce live human supervision pause/takeover gate for mutating tools.
+	if isPauseBlockedTool(name) {
+		if paused, reason := s.supervisor.IsPaused(); paused {
+			msg := fmt.Sprintf("control paused by local human operator (%s); tool %q is blocked until the human clicks Resume in the local monitor (%s)", reason, name, s.supervisor.URL())
+			s.supervisor.RecordAudit(AuditEntry{
+				Actor:     "agent",
+				Action:    name,
+				Summary:   "blocked while human operator holds control",
+				Outcome:   "blocked",
+				BlockedBy: "human_pause",
+				Duration:  time.Since(started).Milliseconds(),
+			})
+			return ToolErrorResult(msg), nil
+		}
+	}
+
+	var (
+		res     ToolResult
+		summary string
+	)
+	switch name {
+	case "list_devices":
+		res, summary = s.toolListDevices(ctx, rawArgs)
+	case "connect_device":
+		res, summary = s.toolConnectDevice(ctx, rawArgs)
+	case "disconnect_device":
+		res, summary = s.toolDisconnectDevice(ctx)
+	case "agent_status":
+		res, summary = s.toolAgentStatus()
+	case "capture_screen":
+		res, summary = s.toolCaptureScreen(ctx, rawArgs)
+	case "mouse_action":
+		res, summary = s.toolMouseAction(ctx, rawArgs)
+	case "keyboard_action":
+		res, summary = s.toolKeyboardAction(ctx, rawArgs)
+	case "clipboard_read":
+		res, summary = s.toolClipboardRead(ctx, rawArgs)
+	case "clipboard_write":
+		res, summary = s.toolClipboardWrite(ctx, rawArgs)
+	}
+
+	outcome := "ok"
+	if res.IsError {
+		outcome = "error"
+	}
+	s.supervisor.RecordAudit(AuditEntry{
+		Actor:    "agent",
+		Action:   name,
+		Summary:  summary,
+		Outcome:  outcome,
+		Duration: time.Since(started).Milliseconds(),
+	})
+	return res, nil
+}
+
+func (s *Server) isKnownTool(name string) bool {
+	switch name {
+	case "list_devices", "connect_device", "disconnect_device", "agent_status",
+		"capture_screen", "mouse_action", "keyboard_action", "clipboard_read", "clipboard_write":
+		return true
+	default:
+		return false
+	}
+}
+
+func decodeToolArgs(raw json.RawMessage, dst any) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("invalid tool arguments: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) toolListDevices(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
+	var args struct {
+		Scan bool `json:"scan"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return ToolErrorResult(err.Error()), "invalid arguments"
+	}
+	connectedID := s.activeDeviceID()
+	devices, err := s.resolver.List(ctx, args.Scan, connectedID)
+	if err != nil {
+		return ToolErrorResult(s.redactor.Redact(err.Error())), "device listing failed"
+	}
+	paused, _ := s.supervisor.IsPaused()
+	payload := map[string]any{
+		"devices":             devices,
+		"count":               len(devices),
+		"connected_device_id": connectedID,
+		"paused":              paused,
+		"read_only":           s.supervisor.IsReadOnly(),
+		"allowlist_active":    s.resolver.AllowlistActive(),
+	}
+	return ToolJSONResult(payload), fmt.Sprintf("scan=%v count=%d", args.Scan, len(devices))
+}
+
+func (s *Server) toolConnectDevice(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
+	var args struct {
+		Device string `json:"device"`
+		Preset string `json:"preset"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return ToolErrorResult(err.Error()), "invalid arguments"
+	}
+	target, err := s.resolver.ResolveForConnect(ctx, args.Device)
+	if err != nil {
+		return ToolErrorResult(s.redactor.Redact(err.Error())), "resolve rejected"
+	}
+	if paused, reason := s.supervisor.IsPaused(); paused {
+		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s); connection aborted", reason)), "paused before connect"
+	}
+
+	// Disconnect any prior active session cleanly before dialing the new host.
+	s.disconnectActive(ctx)
+
+	preset := strings.TrimSpace(args.Preset)
+	if preset == "" {
+		preset = "balanced"
+	}
+	sess, err := s.dialer(ctx, target, preset)
+	if err != nil {
+		return ToolErrorResult(s.redactor.Redact(err.Error())), fmt.Sprintf("connect failed device=%s", target.Public.ID)
+	}
+
+	// Re-check pause after dial completes; if the human paused mid-connect,
+	// drop the session immediately instead of handing control to the agent.
+	if paused, reason := s.supervisor.IsPaused(); paused {
+		_ = sess.Close(context.Background())
+		return ToolErrorResult(fmt.Sprintf("control paused by local human operator during connect (%s); session closed", reason)), "paused during connect"
+	}
+
+	s.AttachSession(sess)
+	dev := sess.Device()
+	caps := sess.Capabilities()
+	return ToolJSONResult(map[string]any{
+		"status":       "connected",
+		"device":       dev,
+		"capabilities": caps,
+		"preset":       preset,
+		"monitor_url":  s.supervisor.URL(),
+	}), fmt.Sprintf("device=%s (%s) preset=%s", dev.Name, dev.ID, preset)
+}
+
+func (s *Server) toolDisconnectDevice(ctx context.Context) (ToolResult, string) {
+	dev, hadSession := s.disconnectActive(ctx)
+	if !hadSession {
+		return ToolJSONResult(map[string]any{
+			"status":  "already_disconnected",
+			"message": "no remote device was connected",
+		}), "no active session"
+	}
+	return ToolJSONResult(map[string]any{
+		"status": "disconnected",
+		"device": dev,
+	}), fmt.Sprintf("disconnected device=%s (%s)", dev.Name, dev.ID)
+}
+
+func (s *Server) toolAgentStatus() (ToolResult, string) {
+	snap := s.supervisor.Snapshot()
+	payload := map[string]any{
+		"paused":           snap.Paused,
+		"paused_reason":    snap.PausedReason,
+		"read_only":        snap.ReadOnly,
+		"allowlist_active": snap.AllowlistActive,
+		"connected":        snap.Connected,
+		"device":           snap.Device,
+		"capabilities":     snap.Capabilities,
+		"frame_width":      snap.FrameWidth,
+		"frame_height":     snap.FrameHeight,
+		"frame_updated_at": snap.FrameUpdatedAt,
+		"monitor_url":      snap.MonitorURL,
+	}
+	if snap.ReadOnly {
+		payload["allowed_tools"] = []string{"list_devices", "agent_status", "capture_screen", "clipboard_read"}
+	}
+	return ToolJSONResult(payload), fmt.Sprintf("connected=%v paused=%v readOnly=%v", snap.Connected, snap.Paused, snap.ReadOnly)
+}
+
+func (s *Server) toolCaptureScreen(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
+	var args struct {
+		MaxWidth int    `json:"max_width"`
+		Format   string `json:"format"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return ToolErrorResult(err.Error()), "invalid arguments"
+	}
+	sess, _, _ := s.activeSession()
+	if sess == nil {
+		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	}
+	maxWidth := clampCaptureWidth(args.MaxWidth)
+	format := normalizeCaptureFormat(args.Format)
+	frame, err := sess.CaptureFrame(ctx, maxWidth, format)
+	if err != nil {
+		return ToolErrorResult(s.redactor.Redact(err.Error())), "capture failed"
+	}
+	if frame.Captured.IsZero() {
+		frame.Captured = time.Now()
+	}
+
+	s.mu.Lock()
+	if s.session == sess {
+		s.frameW = frame.Width
+		s.frameH = frame.Height
+	}
+	s.mu.Unlock()
+	s.supervisor.SetLatestFrame(frame)
+
+	dev := sess.Device()
+	metaBytes, _ := json.MarshalIndent(map[string]any{
+		"device_id":   dev.ID,
+		"device_name": dev.Name,
+		"width":       frame.Width,
+		"height":      frame.Height,
+		"mime_type":   frame.MimeType,
+		"bytes":       len(frame.Data),
+		"captured_at": frame.Captured.UTC().Format(time.RFC3339),
+	}, "", "  ")
+
+	return ToolResult{
+		Content: []ContentBlock{
+			ImageBlock(base64.StdEncoding.EncodeToString(frame.Data), frame.MimeType),
+			TextBlock(string(metaBytes)),
+		},
+	}, fmt.Sprintf("%dx%d %s (%d bytes)", frame.Width, frame.Height, frame.MimeType, len(frame.Data))
+}
+
+func (s *Server) toolMouseAction(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
+	var args struct {
+		Action          string   `json:"action"`
+		X               *float64 `json:"x"`
+		Y               *float64 `json:"y"`
+		EndX            *float64 `json:"end_x"`
+		EndY            *float64 `json:"end_y"`
+		Button          string   `json:"button"`
+		DeltaX          float64  `json:"delta_x"`
+		DeltaY          float64  `json:"delta_y"`
+		CoordinateSpace string   `json:"coordinate_space"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return ToolErrorResult(err.Error()), "invalid arguments"
+	}
+	sess, fw, fh := s.activeSession()
+	if sess == nil {
+		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	}
+
+	btnCode, err := parseMouseButton(args.Button)
+	if err != nil {
+		return ToolErrorResult(err.Error()), "invalid button"
+	}
+
+	action := strings.ToLower(strings.TrimSpace(args.Action))
+	switch action {
+	case "move":
+		if args.X == nil || args.Y == nil {
+			return ToolErrorResult("mouse move requires x and y"), "missing coordinates"
+		}
+		nx, ny, err := TranslateCoordinates(*args.X, *args.Y, args.CoordinateSpace, fw, fh)
+		if err != nil {
+			return ToolErrorResult(err.Error()), "invalid coordinates"
+		}
+		if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "move", X: nx, Y: ny}); err != nil {
+			return ToolErrorResult(s.redactor.Redact(err.Error())), "move failed"
+		}
+		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "x": nx, "y": ny}), fmt.Sprintf("move (%.3f, %.3f)", nx, ny)
+
+	case "click", "right_click", "double_click":
+		if args.X == nil || args.Y == nil {
+			return ToolErrorResult(fmt.Sprintf("mouse %s requires x and y", action)), "missing coordinates"
+		}
+		nx, ny, err := TranslateCoordinates(*args.X, *args.Y, args.CoordinateSpace, fw, fh)
+		if err != nil {
+			return ToolErrorResult(err.Error()), "invalid coordinates"
+		}
+		if action == "right_click" {
+			btnCode = 2
+		}
+		clicks := 1
+		if action == "double_click" {
+			clicks = 2
+		}
+		if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "move", X: nx, Y: ny}); err != nil {
+			return ToolErrorResult(s.redactor.Redact(err.Error())), "click move failed"
+		}
+		for i := 0; i < clicks; i++ {
+			if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "button", Button: btnCode, X: nx, Y: ny, Down: true}); err != nil {
+				return ToolErrorResult(s.redactor.Redact(err.Error())), "button down failed"
+			}
+			if err := sleepContext(ctx, s.stepDelay); err != nil {
+				_ = sess.ReleaseAll(context.Background())
+				return ToolErrorResult(err.Error()), "canceled during click"
+			}
+			if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "button", Button: btnCode, X: nx, Y: ny, Down: false}); err != nil {
+				_ = sess.ReleaseAll(context.Background())
+				return ToolErrorResult(s.redactor.Redact(err.Error())), "button up failed"
+			}
+			if i+1 < clicks {
+				if err := sleepContext(ctx, s.stepDelay*2); err != nil {
+					return ToolErrorResult(err.Error()), "canceled between clicks"
+				}
+			}
+		}
+		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "button": btnCode, "x": nx, "y": ny}), fmt.Sprintf("%s btn=%d (%.3f, %.3f)", action, btnCode, nx, ny)
+
+	case "drag":
+		if args.X == nil || args.Y == nil || args.EndX == nil || args.EndY == nil {
+			return ToolErrorResult("mouse drag requires x, y, end_x, and end_y"), "missing drag coordinates"
+		}
+		sx, sy, err := TranslateCoordinates(*args.X, *args.Y, args.CoordinateSpace, fw, fh)
+		if err != nil {
+			return ToolErrorResult(err.Error()), "invalid start coordinates"
+		}
+		ex, ey, err := TranslateCoordinates(*args.EndX, *args.EndY, args.CoordinateSpace, fw, fh)
+		if err != nil {
+			return ToolErrorResult(err.Error()), "invalid end coordinates"
+		}
+		if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "move", X: sx, Y: sy}); err != nil {
+			return ToolErrorResult(s.redactor.Redact(err.Error())), "drag start move failed"
+		}
+		if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "button", Button: btnCode, X: sx, Y: sy, Down: true}); err != nil {
+			return ToolErrorResult(s.redactor.Redact(err.Error())), "drag press failed"
+		}
+		const steps = 8
+		for step := 1; step <= steps; step++ {
+			if err := sleepContext(ctx, s.stepDelay); err != nil {
+				_ = sess.ReleaseAll(context.Background())
+				return ToolErrorResult(err.Error()), "drag canceled"
+			}
+			t := float64(step) / float64(steps)
+			cx := sx + (ex-sx)*t
+			cy := sy + (ey-sy)*t
+			if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "move", X: cx, Y: cy}); err != nil {
+				_ = sess.ReleaseAll(context.Background())
+				return ToolErrorResult(s.redactor.Redact(err.Error())), "drag interrupted"
+			}
+		}
+		if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "button", Button: btnCode, X: ex, Y: ey, Down: false}); err != nil {
+			_ = sess.ReleaseAll(context.Background())
+			return ToolErrorResult(s.redactor.Redact(err.Error())), "drag release failed"
+		}
+		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "from": []float64{sx, sy}, "to": []float64{ex, ey}}), fmt.Sprintf("drag (%.3f,%.3f)->(%.3f,%.3f)", sx, sy, ex, ey)
+
+	case "scroll":
+		ev := input.Event{Type: "wheel", X: -1, Y: -1, DeltaX: args.DeltaX, DeltaY: args.DeltaY}
+		if args.X != nil && args.Y != nil {
+			nx, ny, err := TranslateCoordinates(*args.X, *args.Y, args.CoordinateSpace, fw, fh)
+			if err != nil {
+				return ToolErrorResult(err.Error()), "invalid scroll coordinates"
+			}
+			ev.X, ev.Y = nx, ny
+		}
+		if err := s.sendCheckedInput(ctx, sess, ev); err != nil {
+			return ToolErrorResult(s.redactor.Redact(err.Error())), "scroll failed"
+		}
+		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "delta_x": args.DeltaX, "delta_y": args.DeltaY}), fmt.Sprintf("scroll dx=%.0f dy=%.0f", args.DeltaX, args.DeltaY)
+
+	default:
+		return ToolErrorResult(fmt.Sprintf("unsupported mouse action %q", args.Action)), "unsupported mouse action"
+	}
+}
+
+func (s *Server) toolKeyboardAction(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
+	var args struct {
+		Action       string   `json:"action"`
+		Text         string   `json:"text"`
+		Key          string   `json:"key"`
+		Keys         []string `json:"keys"`
+		UseClipboard bool     `json:"use_clipboard"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return ToolErrorResult(err.Error()), "invalid arguments"
+	}
+	sess, _, _ := s.activeSession()
+	if sess == nil {
+		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	}
+
+	action := strings.ToLower(strings.TrimSpace(args.Action))
+	switch action {
+	case "press_key":
+		stroke, ok := ResolveKeyCode(args.Key)
+		if !ok {
+			return ToolErrorResult(fmt.Sprintf("unsupported key %q", args.Key)), "unsupported key"
+		}
+		if err := s.sendKeyStroke(ctx, sess, stroke); err != nil {
+			_ = sess.ReleaseAll(context.Background())
+			return ToolErrorResult(s.redactor.Redact(err.Error())), "press_key failed"
+		}
+		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "code": stroke.Code}), fmt.Sprintf("press_key %s", stroke.Code)
+
+	case "hotkey":
+		codes, err := ParseHotkeyCombo(args.Key, args.Keys)
+		if err != nil {
+			return ToolErrorResult(err.Error()), "invalid hotkey"
+		}
+		pressed := make([]string, 0, len(codes))
+		releasePressed := func() {
+			for i := len(pressed) - 1; i >= 0; i-- {
+				_ = sess.SendInput(context.Background(), input.Event{Type: "key", Code: pressed[i], Down: false})
+			}
+		}
+		for _, code := range codes {
+			if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "key", Code: code, Down: true}); err != nil {
+				releasePressed()
+				return ToolErrorResult(s.redactor.Redact(err.Error())), "hotkey interrupted"
+			}
+			pressed = append(pressed, code)
+			if err := sleepContext(ctx, s.keyDelay); err != nil {
+				releasePressed()
+				return ToolErrorResult(err.Error()), "hotkey canceled"
+			}
+		}
+		if err := sleepContext(ctx, s.stepDelay); err != nil {
+			releasePressed()
+			return ToolErrorResult(err.Error()), "hotkey canceled"
+		}
+		for i := len(pressed) - 1; i >= 0; i-- {
+			if err := sess.SendInput(ctx, input.Event{Type: "key", Code: pressed[i], Down: false}); err != nil {
+				_ = sess.ReleaseAll(context.Background())
+				return ToolErrorResult(s.redactor.Redact(err.Error())), "hotkey release failed"
+			}
+		}
+		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "codes": codes}), fmt.Sprintf("hotkey %s", strings.Join(codes, "+"))
+
+	case "type_text":
+		if args.Text == "" {
+			return ToolErrorResult("type_text requires non-empty text"), "empty text"
+		}
+		if !utf8.ValidString(args.Text) || strings.ContainsRune(args.Text, 0) {
+			return ToolErrorResult("type_text requires valid UTF-8 text without NUL bytes"), "invalid utf-8"
+		}
+		if len(args.Text) > maxTypeTextBytes {
+			return ToolErrorResult(fmt.Sprintf("type_text exceeds maximum length (%d bytes); use clipboard_write for larger text", maxTypeTextBytes)), "text too long"
+		}
+
+		// Determine whether all runes map to physical US-QWERTY keystrokes.
+		var strokes []KeyStroke
+		allKeystrokes := !args.UseClipboard
+		if allKeystrokes {
+			strokes = make([]KeyStroke, 0, len(args.Text))
+			for _, r := range args.Text {
+				st, ok := CharToKeyStroke(r)
+				if !ok {
+					allKeystrokes = false
+					break
+				}
+				strokes = append(strokes, st)
+			}
+		}
+
+		// Note: Never log raw args.Text in audit summary to avoid leaking passwords or secrets.
+		runeCount := utf8.RuneCountInString(args.Text)
+		if !allKeystrokes {
+			if !sess.Capabilities().Clipboard {
+				return ToolErrorResult("text contains non-ASCII characters (or use_clipboard=true), but the remote host does not advertise clipboard support"), fmt.Sprintf("type_text len=%d clipboard unavailable", runeCount)
+			}
+			if paused, reason := s.supervisor.IsPaused(); paused {
+				return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s)", reason)), "paused before type_text paste"
+			}
+			if err := sess.ClipboardWrite(ctx, args.Text); err != nil {
+				return ToolErrorResult(s.redactor.Redact(err.Error())), fmt.Sprintf("type_text paste failed len=%d", runeCount)
+			}
+			return ToolJSONResult(map[string]any{"status": "ok", "action": action, "method": "clipboard_paste", "chars": runeCount}), fmt.Sprintf("type_text via clipboard chars=%d", runeCount)
+		}
+
+		for _, st := range strokes {
+			if err := s.sendKeyStroke(ctx, sess, st); err != nil {
+				_ = sess.ReleaseAll(context.Background())
+				return ToolErrorResult(s.redactor.Redact(err.Error())), fmt.Sprintf("type_text interrupted chars=%d", runeCount)
+			}
+		}
+		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "method": "keystrokes", "chars": runeCount}), fmt.Sprintf("type_text keystrokes chars=%d", runeCount)
+
+	default:
+		return ToolErrorResult(fmt.Sprintf("unsupported keyboard action %q", args.Action)), "unsupported keyboard action"
+	}
+}
+
+func (s *Server) sendKeyStroke(ctx context.Context, sess SessionBackend, st KeyStroke) error {
+	if st.Shift {
+		if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "key", Code: "ShiftLeft", Down: true}); err != nil {
+			return err
+		}
+		defer func() {
+			_ = sess.SendInput(context.Background(), input.Event{Type: "key", Code: "ShiftLeft", Down: false})
+		}()
+	}
+	if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "key", Code: st.Code, Down: true}); err != nil {
+		return err
+	}
+	if err := sleepContext(ctx, s.keyDelay); err != nil {
+		return err
+	}
+	if err := sess.SendInput(ctx, input.Event{Type: "key", Code: st.Code, Down: false}); err != nil {
+		return err
+	}
+	return sleepContext(ctx, s.keyDelay)
+}
+
+func (s *Server) sendCheckedInput(ctx context.Context, sess SessionBackend, ev input.Event) error {
+	if paused, reason := s.supervisor.IsPaused(); paused {
+		_ = sess.ReleaseAll(context.Background())
+		return fmt.Errorf("control paused by local human operator (%s)", reason)
+	}
+	return sess.SendInput(ctx, ev)
+}
+
+func (s *Server) toolClipboardRead(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
+	var args struct {
+		MaxBytes int `json:"max_bytes"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return ToolErrorResult(err.Error()), "invalid arguments"
+	}
+	sess, _, _ := s.activeSession()
+	if sess == nil {
+		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	}
+	limit := args.MaxBytes
+	if limit <= 0 {
+		limit = defaultClipboardRead
+	}
+	if limit > maxMCPClipboardRead {
+		limit = maxMCPClipboardRead
+	}
+	text, err := sess.ClipboardRead(ctx)
+	if err != nil {
+		return ToolErrorResult(s.redactor.Redact(err.Error())), "clipboard read failed"
+	}
+	clean := s.redactor.Redact(text)
+	truncated := false
+	if len(clean) > limit {
+		clean = truncateUTF8(clean, limit)
+		truncated = true
+	}
+	return ToolJSONResult(map[string]any{
+		"text":      clean,
+		"bytes":     len(clean),
+		"truncated": truncated,
+	}), fmt.Sprintf("read bytes=%d truncated=%v", len(clean), truncated)
+}
+
+func (s *Server) toolClipboardWrite(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
+	var args struct {
+		Text *string `json:"text"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return ToolErrorResult(err.Error()), "invalid arguments"
+	}
+	if args.Text == nil {
+		return ToolErrorResult("clipboard_write requires text"), "missing text"
+	}
+	text := *args.Text
+	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+		return ToolErrorResult("clipboard_write requires valid UTF-8 text without NUL bytes"), "invalid utf-8"
+	}
+	if len(text) > maxMCPClipboardWrite {
+		return ToolErrorResult(fmt.Sprintf("clipboard_write text exceeds maximum %d bytes", maxMCPClipboardWrite)), "text too large"
+	}
+	sess, _, _ := s.activeSession()
+	if sess == nil {
+		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	}
+	if paused, reason := s.supervisor.IsPaused(); paused {
+		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s)", reason)), "paused before clipboard write"
+	}
+	if err := sess.ClipboardWrite(ctx, text); err != nil {
+		return ToolErrorResult(s.redactor.Redact(err.Error())), fmt.Sprintf("write failed bytes=%d", len(text))
+	}
+	return ToolJSONResult(map[string]any{
+		"status": "ok",
+		"bytes":  len(text),
+		"note":   "text written to remote clipboard and pasted via Linzhuo clipboard-paste",
+	}), fmt.Sprintf("wrote bytes=%d", len(text))
+}
+
+func parseMouseButton(raw string) (int, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "left":
+		return 0, nil
+	case "middle":
+		return 1, nil
+	case "right":
+		return 2, nil
+	default:
+		return 0, fmt.Errorf("invalid mouse button %q (expected left, middle, or right)", raw)
+	}
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := maxBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}

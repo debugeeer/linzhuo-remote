@@ -94,6 +94,8 @@ func run(ctx context.Context, args []string) error {
 		return viewer.Serve(ctx, uint16(*port), os.Stdout)
 	case "logs":
 		return runLogs(ctx, args[1:])
+	case "mcp":
+		return runMCP(ctx, args[1:])
 	case "help", "--help", "-h":
 		usage()
 		return nil
@@ -103,7 +105,7 @@ func run(ctx context.Context, args []string) error {
 }
 
 func usage() {
-	fmt.Print("邻桌 Linzhuo · 局域网远控\n\n  linzhuo host   在被控电脑上开启配对\n  linzhuo view   在主控电脑上打开本机操作入口\n  linzhuo logs   拉取局域网内本机与所有已发现设备的诊断日志\n\n运行 linzhuo <子命令> --help 查看选项。\n")
+	fmt.Print("邻桌 Linzhuo · 局域网远控\n\n  linzhuo host   在被控电脑上开启配对\n  linzhuo view   在主控电脑上打开本机操作入口\n  linzhuo logs   拉取局域网内本机与所有已发现设备的诊断日志\n  linzhuo mcp    启动本地零依赖 Go MCP 服务器（供 AI Agent 在人工监督下控制已授权局域网设备）\n\n运行 linzhuo <子命令> --help 查看选项。\n")
 }
 
 func runLogs(ctx context.Context, args []string) error {
