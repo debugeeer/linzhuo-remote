@@ -117,7 +117,7 @@ function configureDownloadsForEnv(env) {
     harmony: {
       label: "查看鸿蒙手机版试用方式",
       href: "#harmony",
-      meta: "已识别 HarmonyOS · 手机版 v0.1.0 华为应用市场邀请测试"
+      meta: "已识别 HarmonyOS · 手机版 v0.1.1 华为应用市场邀请测试"
     }
   };
   const chosen = presets[env.os] || presets.windows;
