@@ -14,7 +14,7 @@ import {
   pauseClipboardForViewOnly, performClipboard, readyClipboard,
 } from "./clipboard.js";
 import { prepareClipboard } from "./clipboard-channel.js";
-import { attachFiles, isFileTransferBusy, sendDroppedFiles, updateFiles } from "./files.js";
+import { attachFiles, isFileTransferBusy, sendDroppedFiles, sendFileQueue, updateFiles } from "./files.js";
 import {
   describeViewOnlyButton, isEffectiveViewOnly, isHostViewOnly, isLocalViewOnly, toggleLocalViewOnly,
 } from "./view-only.js";
@@ -39,6 +39,7 @@ import {
   mapCrossOSKeyCode, metaKeyLabel, onKeymapChange, shouldSwapAltTab, viewerPlatform,
 } from "./keymap.js";
 import { createHubAgent } from "./hub-agent.js";
+import { createDeskWall } from "./desk-wall.js";
 
 const workspace = document.querySelector("#workspace");
 const form = document.querySelector("#connection-form");
@@ -123,6 +124,7 @@ const RECONNECT_KEY = "linzhuo.autoReconnect.v1";
 const launchHash = new URLSearchParams(location.hash.slice(1));
 const hubAuthKey = desktopKey || launchHash.get("share") || "";
 let hubAgent = null;
+let deskWall = null;
 const sessions = new Map(); // key -> session
 let active = null; // currently visible remote session (null = home device list)
 let pendingReconnects = loadSavedReconnects();
@@ -839,6 +841,7 @@ function markFrameReady(session) {
     delete session.picture.dataset.waiting;
     enableInputWhenReady(session);
     syncSessionVisibility();
+    deskWall?.onSessionsChanged();
     if (active === session) {
       syncNativePipState();
     }
@@ -871,7 +874,7 @@ function renderSessionTabs() {
     const homeBtn = document.createElement("button");
     homeBtn.type = "button";
     homeBtn.className = "session-tab";
-    homeBtn.setAttribute("aria-current", String(active === null));
+    homeBtn.setAttribute("aria-current", String(active === null && !deskWall?.isOpen()));
     homeBtn.title = "返回设备列表（可同时连接更多电脑）";
     homeBtn.textContent = "设备";
     homeBtn.addEventListener("click", () => showHome());
@@ -881,11 +884,12 @@ function renderSessionTabs() {
   for (const session of list) {
     const group = document.createElement("div");
     group.className = "session-tab";
-    group.dataset.active = String(active === session);
+    const isSelectedTab = active === session && !deskWall?.isOpen();
+    group.dataset.active = String(isSelectedTab);
     const tab = document.createElement("button");
     tab.type = "button";
     tab.className = "session-tab-open";
-    tab.setAttribute("aria-current", String(active === session));
+    tab.setAttribute("aria-current", String(isSelectedTab));
     tab.title = session.name;
 
     const dot = document.createElement("span");
@@ -1086,6 +1090,9 @@ function applyLiveQuality(preset) {
 }
 
 function showHome(message = "") {
+  if (deskWall?.isOpen()) {
+    deskWall.close({ silent: true });
+  }
   setQualityMenuOpen(false);
   setShortcutsPanelOpen(false);
   displays.closeMenu();
@@ -1142,7 +1149,8 @@ function syncSessionVisibility() {
   const pageHidden = document.visibilityState === "hidden";
   for (const s of sessions.values()) {
     const delegated = Boolean(hubAgent && !hubAgent.shouldAllowBackgroundPause(s));
-    const shouldBeHidden = !delegated && (s !== active || remote.hidden || pageHidden);
+    const inWall = Boolean(deskWall?.isSessionDisplayed(s));
+    const shouldBeHidden = !delegated && !inWall && (s !== active || remote.hidden || pageHidden);
     const viewingOtherSession = !pageHidden && !remote.hidden && active !== null && active !== s;
     if (!shouldBeHidden) {
       clearTimeout(s.bgStandbyTimer);
@@ -1168,6 +1176,7 @@ function syncSessionVisibility() {
       s.bgPauseTimer = 0;
       const stillHidden = () => sessions.get(s.key) === s && s.recoveryTimer == null &&
         (!hubAgent || hubAgent.shouldAllowBackgroundPause(s)) &&
+        (!deskWall || !deskWall.isSessionDisplayed(s)) &&
         (s !== active || remote.hidden || document.visibilityState === "hidden");
       const standby = () => {
         s.bgStandbyTimer = 0;
@@ -1202,6 +1211,9 @@ function syncSessionVisibility() {
 }
 
 function activateSession(session) {
+  if (deskWall?.isOpen()) {
+    deskWall.close({ silent: true, activating: session });
+  }
   const wasRemoteHidden = remote.hidden;
   setQualityMenuOpen(false);
   setShortcutsPanelOpen(false);
@@ -1319,9 +1331,18 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
   session.picture.remove();
   syncHostViewerState();
   hubAgent?.onSessionsChanged();
+  deskWall?.onSessionsChanged();
   logClient("session", `ended reason=${message || "manual"} remaining=${sessions.size}`, session.name, message ? "warn" : "info");
 
-  if (wasActive) {
+  if (deskWall?.isOpen()) {
+    if (wasActive) {
+      active = null;
+    }
+    renderSessionTabs();
+    if (message) {
+      showError(message);
+    }
+  } else if (wasActive) {
     active = null;
     const remaining = sessions.values().next().value;
     if (remaining) {
@@ -1558,7 +1579,11 @@ async function updateStats(session) {
   if (rttMs >= 0) {
     shortValues.push(`${rttMs} ms`);
   }
+  session.lastFps = fps;
+  session.lastRttMs = rttMs;
+  session.lastMbps = mbps;
   session.statsText = shortValues.join(" · ");
+  deskWall?.onStatsUpdated(session);
   const sender = session.senderStats && performance.now()-session.senderStats.at < 6000 ? session.senderStats : null;
   const health = streamHealth({
     received:dPkts, lost:Math.max(0,pktsLost-(prev?.packetsLost ?? pktsLost)), rtt:rttMs,
@@ -1618,7 +1643,7 @@ async function updateStats(session) {
       dec: decImpl,
       rs: session.video.readyState,
       paused: Boolean(session.video.paused),
-      hidden: Boolean(session.picture.hidden || session.picture.dataset.waiting === "true"),
+      hidden: Boolean((session.picture.hidden || session.picture.dataset.waiting === "true") && !deskWall?.isSessionDisplayed(session)),
       playErr: session.playError || "",
       link: session.viewerLink || "",
       jbMs,
@@ -1680,6 +1705,7 @@ function monitorSession(session) {
         if (session.hasFrame) {
           enableInputWhenReady(session);
         }
+        deskWall?.onSessionsChanged();
         break;
       case "disconnected":
         if (curtain.protecting(session)) {
@@ -1702,6 +1728,7 @@ function monitorSession(session) {
           updateInbox(session, { ready: false });
         }
         startRecovery(session, () => endInterruptedSession(session, `${session.name} 连接已中断`));
+        deskWall?.onSessionsChanged();
         break;
       case "failed":
         endInterruptedSession(session, session.updating ? (session.updatingNotice || `${session.name} 正在重启更新，等待自动重连…`) : `${session.name}：${connectionProblem(session)}`);
@@ -1727,6 +1754,7 @@ function monitorSession(session) {
       session.stream = new MediaStream([event.track]);
       session.video.srcObject = session.stream;
       hubAgent?.onSessionsChanged();
+      deskWall?.onSessionsChanged();
       void session.video.play().catch((err) => {
         session.playError = err instanceof Error ? err.message : String(err || "play failed");
       });
@@ -1863,6 +1891,7 @@ function monitorSession(session) {
           session.fileStream = (session.filesSupported || session.fileReceiveSupported) && message.fileStream === true;
           session.capabilitiesReceived = true;
           session.hubTrustSupported = message.hubTrust === true;
+          session.wallModeSupported = message.wallMode === true;
           session.clipboardSupported = message.clipboard === true;
           session.clipboardFilesSupported = message.clipboardFiles === true;
           session.micSupported = message.mic === true;
@@ -1881,6 +1910,7 @@ function monitorSession(session) {
             micProblem: typeof message.micProblem === "string" ? message.micProblem : "",
           });
           hubAgent?.onSessionsChanged();
+          deskWall?.onSessionsChanged();
         }
         if (hubAgent?.handleControlMessage(session, message, event.data)) {
           return;
@@ -2030,6 +2060,8 @@ async function connect(invite, preset, meta = {}) {
     lastTelemetrySent: 0,
     filesSupported: false,
     fileReceiveSupported: false,
+    wallModeSupported: false,
+    wallModeActive: false,
     localViewOnly: false,
   };
 
@@ -2053,6 +2085,7 @@ async function connect(invite, preset, meta = {}) {
     activateSession(session);
   }
   hubAgent?.onSessionsChanged();
+  deskWall?.onSessionsChanged();
   enterSetupStage(session, "local", "正在准备本机 WebRTC 连接");
   showError();
 
@@ -2537,8 +2570,14 @@ form.addEventListener("submit", async (event) => {
 });
 
 new ResizeObserver(sizePicture).observe(screen);
-document.addEventListener("visibilitychange", syncSessionVisibility);
-window.addEventListener("focus", syncSessionVisibility);
+document.addEventListener("visibilitychange", () => {
+  deskWall?.onVisibilityChanged();
+  syncSessionVisibility();
+});
+window.addEventListener("focus", () => {
+  deskWall?.onVisibilityChanged();
+  syncSessionVisibility();
+});
 stats?.addEventListener("click", () => {
   telemetryVisible = !telemetryVisible;
   syncTelemetry(active);
@@ -2961,6 +3000,7 @@ onAliasesChange(() => {
     }
     renderSessionTabs();
     refreshAudioLabels();
+    deskWall?.onSessionsChanged();
   }
 });
 syncNativeSwitchShortcuts(viewerShortcuts);
@@ -3058,6 +3098,12 @@ window.addEventListener("keydown", (event) => {
       }
       return;
     }
+  }
+  if (deskWall?.isOpen() && code === "Escape" && !isEditableTarget(event.target) &&
+      !document.querySelector(".modal-backdrop:not([hidden])")) {
+    event.preventDefault();
+    deskWall.close();
+    return;
   }
   if (!isShortcutRecording() && sessions.size > 0 && !isEditableTarget(event.target)) {
     if (!shortcutMic.hidden && isMicToggleEvent(event, code, localOS, viewerShortcuts)) {
@@ -3373,6 +3419,53 @@ hubAgent = createHubAgent({
   showToast: showSwitchToast,
 });
 
+deskWall = createDeskWall({
+  container: document.querySelector("#desk-wall-view"),
+  toggleButton: document.querySelector("#desk-wall-toggle"),
+  countBadge: document.querySelector("#desk-wall-count"),
+  getSessions: () => sessions,
+  getActive: () => active,
+  getDevices: () => lastDiscoveredDevices,
+  getDelegation: (session) => hubAgent?.getDelegation(session) || null,
+  getTabName: (session) => curtain.tabName(session),
+  isPhoneViewer: phoneViewer,
+  canBackgroundConnect: () => Boolean(hubAuthKey),
+  sendChannel: send,
+  sendFileQueue,
+  onEnterWall: () => {
+    setQualityMenuOpen(false);
+    setShortcutsPanelOpen(false);
+    displays.closeMenu();
+    resetDropOverlay();
+    if (fullscreen.active) {
+      void fullscreen.leave();
+    }
+    releaseInput();
+    workspace.hidden = true;
+    remote.hidden = true;
+    delete document.body.dataset.remote;
+    renderSessionTabs();
+  },
+  onExitToHome: () => showHome(),
+  onActivateSession: (session) => activateSession(session),
+  onDisconnectSession: (session) => disconnectSession(session, false),
+  onConnectDiscovered: (device) => connectBackgroundForHub({
+    rawId: device.id,
+    id: device.id,
+    name: device.name,
+    address: device.address || "",
+  }),
+  onSyncVisibility: syncSessionVisibility,
+  onShowToast: (message, isError) => {
+    if (active && !remote.hidden) {
+      showSwitchToast(message, isError);
+    } else if (isError) {
+      showError(message);
+    }
+  },
+  onLog: logClient,
+});
+
 window.linzhuoSaveSessionsForUpdate = prepareForUpdateRestart;
 
 initializeDesktop(
@@ -3387,6 +3480,7 @@ initializeDesktop(
     onDevicesUpdated: (discovered) => {
       processPendingReconnects(discovered);
       hubAgent?.onDevicesChanged();
+      deskWall?.onDevicesChanged();
     },
   },
 );
