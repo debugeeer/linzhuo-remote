@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,10 +18,15 @@ func TestBackgroundCaptureTransitions(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	started := make(chan context.Context, 2)
+	var awakeAcquires, awakeReleases atomic.Int32
 	h := &host{
 		input:  &testInput{released: make(chan struct{}, 1)},
 		logger: log.New(io.Discard, "", 0),
 		rtx:    newRTXSeqFactory(),
+		keepAwake: func() func() {
+			awakeAcquires.Add(1)
+			return func() { awakeReleases.Add(1) }
+		},
 		capture: func(video context.Context, cfg capture.Config, _ func([]byte) error) error {
 			if cfg.Width != 2560 || cfg.Height != 1440 || cfg.FPS != 60 || cfg.BitrateKbps != 12000 {
 				t.Errorf("standby changed capture preset: %+v", cfg)
@@ -79,8 +85,23 @@ func TestBackgroundCaptureTransitions(t *testing.T) {
 	if original.Err() == nil || ctx.Err() != nil {
 		t.Fatal("pause should stop only video, not the session")
 	}
+	if awakeAcquires.Load() != 1 || awakeReleases.Load() != 0 {
+		t.Fatalf("background capture pause must keep display awake: acquires=%d releases=%d", awakeAcquires.Load(), awakeReleases.Load())
+	}
 	visibility(resume)
 	if fresh := wantCapture(); fresh == original || fresh.Err() != nil || s.bgStandby.Load() {
 		t.Fatal("full pause did not resume normal capture")
+	}
+	if awakeAcquires.Load() != 1 || awakeReleases.Load() != 0 {
+		t.Fatalf("resuming capture must reuse the session awake lock: acquires=%d releases=%d", awakeAcquires.Load(), awakeReleases.Load())
+	}
+	cancel()
+	select {
+	case <-s.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("capture did not shut down")
+	}
+	if awakeReleases.Load() != 1 {
+		t.Fatalf("expected display awake lock to release on disconnect, got releases=%d", awakeReleases.Load())
 	}
 }

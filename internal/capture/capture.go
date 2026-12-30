@@ -109,7 +109,7 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 		return err
 	}
 
-	defer keepDisplayAwake()()
+	defer KeepDisplayAwake()()
 	defer beginLowLatencyTimer()()
 	WakeDisplay()
 

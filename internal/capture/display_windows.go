@@ -66,24 +66,45 @@ func NudgeDesktopFrame() {
 	})
 }
 
-// keepDisplayAwake prevents Windows from turning off the display during an
-// active remote capture session, which otherwise pauses DXGI Desktop Duplication.
-func keepDisplayAwake() func() {
+// setThreadExecutionState wraps kernel32!SetThreadExecutionState so tests can
+// verify thread-affinity and nested acquire/release behavior deterministically.
+var setThreadExecutionState = func(flags uintptr) uintptr {
+	prev, _, _ := captureSetExecState.Call(flags)
+	return prev
+}
+
+// acquireDisplayAwake prevents Windows from turning off the display or entering
+// Modern Standby while held. Because SetThreadExecutionState is bound to the
+// calling OS thread, the assertion lives on a dedicated locked OS thread so
+// callers can safely release it from any goroutine after background pauses.
+func acquireDisplayAwake() func() {
 	const (
 		esContinuous      = 0x80000000
 		esSystemRequired  = 0x00000001
 		esDisplayRequired = 0x00000002
 	)
-	// Execution state belongs to the calling OS thread, not the goroutine.
-	runtime.LockOSThread()
-	previous, _, _ := captureSetExecState.Call(esContinuous | esSystemRequired | esDisplayRequired)
-	if previous == 0 {
-		runtime.UnlockOSThread()
+	ready := make(chan bool, 1)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		previous := setThreadExecutionState(esContinuous | esSystemRequired | esDisplayRequired)
+		if previous == 0 {
+			ready <- false
+			return
+		}
+		ready <- true
+		<-stop
+		_ = setThreadExecutionState(esContinuous | previous)
+	}()
+	if !<-ready {
 		return func() {}
 	}
 	return func() {
-		_, _, _ = captureSetExecState.Call(esContinuous | previous)
-		runtime.UnlockOSThread()
+		close(stop)
+		<-done
 	}
 }
 

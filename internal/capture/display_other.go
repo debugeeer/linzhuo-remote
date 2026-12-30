@@ -6,7 +6,7 @@ func canCaptureAtNativeSize(Config) bool { return false }
 func canCaptureAtNativeSizeForOutput(Config, DXGIOutputInfo, bool) bool {
 	return false
 }
-func keepDisplayAwake() func() { return func() {} }
+func acquireDisplayAwake() func() { return func() {} }
 
 // WakeDisplay is a no-op on non-Windows hosts.
 func WakeDisplay() {}

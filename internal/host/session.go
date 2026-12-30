@@ -951,6 +951,11 @@ func (s *session) run(config capture.Config) {
 	if s.ctx.Err() != nil {
 		return
 	}
+	if s.host.keepAwake != nil {
+		if releaseAwake := s.host.keepAwake(); releaseAwake != nil {
+			defer releaseAwake()
+		}
+	}
 	if s.host.options.onSession != nil {
 		s.host.options.onSession(true, "")
 	}

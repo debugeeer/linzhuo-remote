@@ -62,6 +62,7 @@ type Options struct {
 	audio           audioCaptureFunc
 	mic             micStartFunc
 	routing         func() func()
+	keepAwake       func() func()
 	onSession       func(connected bool, problem string)
 	onRename        func(custom string) string
 }
@@ -88,6 +89,9 @@ type host struct {
 	// routeAudio prepares host speakers and the virtual mic for a session and
 	// returns a function that restores them; nil when audio is simulated.
 	routeAudio func() func()
+	// keepAwake keeps the host display awake for the full connected session,
+	// including background capture pauses while the controller views another tab.
+	keepAwake  func() func()
 	mu         sync.Mutex
 	deviceName string
 	active     *session
@@ -214,6 +218,10 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 	}
 	h.audio = options.audio
 	h.routeAudio = options.routing
+	h.keepAwake = options.keepAwake
+	if h.keepAwake == nil && options.FFmpeg != "" {
+		h.keepAwake = capture.KeepDisplayAwake
+	}
 	if h.audio == nil && (!options.restrictedHost || options.FFmpeg != "") && capture.AudioAvailable() {
 		h.audio = capture.StreamAudio
 		if h.routeAudio == nil {

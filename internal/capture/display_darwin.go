@@ -122,8 +122,8 @@ func canCaptureAtNativeSizeForOutput(config Config, _ DXGIOutputInfo, _ bool) bo
 	return canCaptureAtNativeSize(config)
 }
 
-// keepDisplayAwake prevents macOS display and idle sleep during an active remote session.
-func keepDisplayAwake() func() {
+// acquireDisplayAwake prevents macOS display and idle sleep during an active remote session.
+func acquireDisplayAwake() func() {
 	cmd := exec.Command("/usr/bin/caffeinate", "-d", "-i", "-w", strconv.Itoa(os.Getpid()))
 	if err := cmd.Start(); err != nil {
 		return func() {}
