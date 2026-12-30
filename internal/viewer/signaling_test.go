@@ -99,3 +99,58 @@ func TestChangePairingAddressKeepsIdentity(t *testing.T) {
 		t.Fatalf("invalid address produced status %d", w.Code)
 	}
 }
+
+func TestConnectForwardsPreferCodecHeader(t *testing.T) {
+	var gotCodecHeader string
+	peer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCodecHeader = r.Header.Get("X-Linzhuo-Codec")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"session":"s1","answer":{"type":"answer","sdp":"v=0"}}`))
+	}))
+	defer peer.Close()
+
+	invite, _, err := pairing.New(netip.MustParseAddrPort(peer.Listener.Addr().String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invite.Fingerprint = sha256.Sum256(peer.Certificate().Raw)
+
+	server, listener, origin, err := localServer(0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	postConnect := func(preferCodec string) int {
+		t.Helper()
+		payload := map[string]any{
+			"invite": invite.String(),
+			"preset": "wired",
+			"offer":  map[string]any{"type": "offer", "sdp": "v=0"},
+		}
+		if preferCodec != "" {
+			payload["preferCodec"] = preferCodec
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, origin+"/api/connect", strings.NewReader(string(raw)))
+		req.Host = listener.Addr().String()
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		server.Handler.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	gotCodecHeader = ""
+	if status := postConnect("h265"); status != http.StatusOK || gotCodecHeader != "h265" {
+		t.Fatalf("preferCodec=h265 -> status=%d header=%q, want 200 and h265", status, gotCodecHeader)
+	}
+
+	gotCodecHeader = "stale"
+	if status := postConnect(""); status != http.StatusOK || gotCodecHeader != "" {
+		t.Fatalf("default preferCodec -> status=%d header=%q, want 200 and empty", status, gotCodecHeader)
+	}
+}

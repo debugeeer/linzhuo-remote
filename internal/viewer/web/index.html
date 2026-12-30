@@ -387,6 +387,10 @@
                   <span class="hud-quality-opt-main">高清流畅</span>
                   <span class="hud-quality-opt-sub">1080p · 60fps · 10 Mbps</span>
                 </button>
+                <button class="hud-quality-opt" type="button" role="menuitemradio" data-preset="smooth120" aria-checked="false" hidden>
+                  <span class="hud-quality-opt-main">高刷 120 FPS</span>
+                  <span class="hud-quality-opt-sub">1080p · 120fps · 20 Mbps（有线局域网）</span>
+                </button>
                 <button class="hud-quality-opt" type="button" role="menuitemradio" data-preset="balanced" aria-checked="false">
                   <span class="hud-quality-opt-main">均衡</span>
                   <span class="hud-quality-opt-sub">1080p · 30fps · 5 Mbps</span>
@@ -800,6 +804,21 @@
                 <button class="scope-seg-btn" type="button" role="radio" data-lang-value="zh-CN" aria-checked="false" data-i18n-ignore>简体中文</button>
                 <button class="scope-seg-btn" type="button" role="radio" data-lang-value="en" aria-checked="false" data-i18n-ignore>English</button>
               </div>
+            </section>
+
+            <section id="video-codec-settings" class="settings-block" aria-labelledby="video-codec-title" data-viewer-setting>
+              <div class="settings-block-head">
+                <h3 id="video-codec-title">视频编解码</h3>
+                <span id="video-codec-badge" class="version-tag" hidden>H.265 可用</span>
+              </div>
+              <label id="prefer-h265-row" class="toggle-row">
+                <span class="toggle-copy">
+                  <strong>优先 H.265 硬件编码（实验）</strong>
+                  <span id="prefer-h265-desc">双方均支持硬件 HEVC 时自动启用，否则无缝回退 H.264（重连后生效）</span>
+                </span>
+                <input id="prefer-h265-toggle" type="checkbox">
+              </label>
+              <p id="prefer-h265-hint" class="section-desc section-desc-tight" hidden>当前浏览器未报告 WebRTC H.265 解码能力，将自动使用 H.264。</p>
             </section>
 
             <section id="device-name-settings" class="settings-block" aria-labelledby="device-name-title">

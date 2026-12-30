@@ -61,9 +61,11 @@ type Options struct {
 	updater         func() UpdateController
 	audio           audioCaptureFunc
 	mic             micStartFunc
-	routing         func() func()
-	keepAwake       func() func()
-	onSession       func(connected bool, problem string)
+	routing              func() func()
+	keepAwake            func() func()
+	hevcAvailable        func() bool
+	highRefreshAvailable func() bool
+	onSession            func(connected bool, problem string)
 	onRename        func(custom string) string
 }
 
@@ -161,8 +163,11 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 	// report a disconnected path after eight seconds.
 	settings.SetICETimeouts(8*time.Second, initialConnectionTimeout, 2*time.Second)
 	settings.SetSCTPMaxMessageSize(64 << 10)
+	if options.FFmpeg != "" {
+		capture.SetDefaultFFmpeg(options.FFmpeg)
+	}
 	mediaEngine := &webrtc.MediaEngine{}
-	if err := mediaEngine.RegisterDefaultCodecs(); err != nil {
+	if err := registerVideoCodecs(mediaEngine); err != nil {
 		return err
 	}
 	interceptorRegistry := &interceptor.Registry{}
@@ -400,12 +405,13 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	viewerW, viewerH := parseScreenHeader(r.Header.Get("X-Linzhuo-Screen"))
 	wantLocalCursor := strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Linzhuo-Cursor")), "local") && h.cursorSupported()
+	preferCodec := parsePreferredCodecHeader(r.Header.Get(codecHeader))
 	config.HideCursor = wantLocalCursor
 	ctx, cancel := context.WithCancel(h.ctx)
 	s := &session{host: h, id: rand.Text(), ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		connected: make(chan struct{}), control: make(chan *webrtc.DataChannel, 1), bgWake: make(chan struct{}, 1),
 		keyFrameReq: make(chan struct{}, 1), localCursor: wantLocalCursor, cursorWake: make(chan struct{}, 1),
-		source: source, token: token, preset: request.Preset, viewerW: viewerW, viewerH: viewerH, link: link}
+		source: source, token: token, preset: request.Preset, preferCodec: preferCodec, viewerW: viewerW, viewerH: viewerH, link: link}
 	h.mu.Lock()
 	if h.ctx.Err() != nil {
 		h.mu.Unlock()
@@ -573,6 +579,12 @@ func (h *host) profileForLink(preset string, link netinfo.Link) (capture.Config,
 		config.Width, config.Height, config.FPS, config.BitrateKbps, config.H264Level = 1920, 1080, 30, 5000, 40
 	case "wired":
 		config.Width, config.Height, config.FPS, config.BitrateKbps, config.H264Level = 1920, 1080, 60, 10000, 42
+	case "smooth120":
+		if link == netinfo.WiFi || link == netinfo.Overlay || link == netinfo.Routed {
+			config.Width, config.Height, config.FPS, config.BitrateKbps, config.H264Level = 1920, 1080, 120, 14000, 52
+		} else {
+			config.Width, config.Height, config.FPS, config.BitrateKbps, config.H264Level = 1920, 1080, 120, 20000, 52
+		}
 	case "wifi":
 		config.Width, config.Height, config.FPS, config.BitrateKbps, config.H264Level = 1280, 720, 30, 2500, 31
 	default:

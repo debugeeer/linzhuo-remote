@@ -1,6 +1,7 @@
 // Shared by the desktop viewer, browser and embedded mobile viewers.
 import { initializeI18n } from "./i18n.js";
 import { mountHubSettings } from "./hub-settings.js";
+import { mountVideoCodecSettings } from "./video-codec.js";
 
 export function initializeInteractions() {
   const maskLinks = [];
@@ -196,6 +197,9 @@ export function initializeInteractions() {
       btn.addEventListener("click", () => applyTheme(btn.dataset.themeValue, true));
     }
   }
+
+  // Video codec preference toggle (experimental opt-in H.265 hardware encoding)
+  mountVideoCodecSettings();
 
   // Language switcher (system / zh-CN / en)
   initializeI18n();

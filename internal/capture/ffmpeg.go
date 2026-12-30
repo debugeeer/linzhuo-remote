@@ -14,6 +14,7 @@ type encoderSettings struct {
 	useWGC    bool
 	useSCK    bool
 	useCGDS   bool
+	useVAAPI  bool
 	avfCompat bool
 	options   []string
 }
@@ -97,6 +98,19 @@ func encoderOrder(platform, requested string) []string {
 }
 
 func ffmpegArgs(platform string, config Config, encoder encoderSettings, addr string) []string {
+	args := ffmpegBaseArgs(platform, config, encoder)
+	return append(args, "-flush_packets", "1", "-rtpflags", "skip_rtcp", "-payload_type", strconv.Itoa(payloadType),
+		"-f", "rtp", fmt.Sprintf("rtp://%s?pkt_size=%d", addr, packetSize))
+}
+
+// ffmpegHEVCAnnexBArgs builds low-latency Annex-B H.265 FFmpeg arguments with
+// zero B-frames and repeated VPS/SPS/PPS headers on keyframes.
+func ffmpegHEVCAnnexBArgs(platform string, config Config, encoder encoderSettings) []string {
+	args := ffmpegBaseArgs(platform, config, encoder)
+	return append(args, "-flush_packets", "1", "-f", "hevc", "pipe:1")
+}
+
+func ffmpegBaseArgs(platform string, config Config, encoder encoderSettings) []string {
 	fps := strconv.Itoa(config.FPS)
 	bitrate := strconv.Itoa(config.BitrateKbps) + "k"
 	bufsize := strconv.Itoa(max(config.BitrateKbps/2, 500)) + "k"
@@ -148,8 +162,13 @@ func ffmpegArgs(platform string, config Config, encoder encoderSettings, addr st
 			args = append(args, "-filter_complex", graph+"[screen]", "-map", "[screen]")
 		}
 	} else if platform == "linux" {
+		vf := scale
+		if encoder.useVAAPI {
+			args = append(args, "-vaapi_device", vaapiRenderDevice())
+			vf += ",hwupload"
+		}
 		args = append(args, "-filter_threads", "4", "-f", "x11grab", "-framerate", fps,
-			"-video_size", config.x11Size, "-draw_mouse", drawMouse, "-i", config.Display, "-map", "0:v:0", "-vf", scale)
+			"-video_size", config.x11Size, "-draw_mouse", drawMouse, "-i", config.Display, "-map", "0:v:0", "-vf", vf)
 	} else {
 		pixFmt := "nv12"
 		if encoder.avfCompat {
@@ -163,21 +182,27 @@ func ffmpegArgs(platform string, config Config, encoder encoderSettings, addr st
 			"-f", "avfoundation", "-framerate", fps, "-capture_cursor", drawMouse, "-pixel_format", pixFmt,
 			"-i", "Capture screen "+config.Display+":none", "-map", "0:v:0", "-vf", scale)
 	}
+
+	hevc := isHEVCEncoderName(encoder.name)
 	profile := config.H264Profile
-	if profile == "" {
-		profile = "baseline"
+	if hevc {
+		profile = "main"
+	} else {
+		if profile == "" {
+			profile = "baseline"
+		}
+		if encoder.name == "h264_amf" && profile == "baseline" {
+			profile = "constrained_baseline"
+		}
 	}
-	if encoder.name == "h264_amf" && profile == "baseline" {
-		profile = "constrained_baseline"
-	}
-	gop := strconv.Itoa(min(max(config.FPS*2, 60), 120))
+	gop := strconv.Itoa(min(max(config.FPS*2, 60), 240))
 	args = append(args,
 		"-an", "-c:v", encoder.name, "-profile:v", profile,
 		"-bf", "0", "-g", gop,
 	)
 	vbvBuf := strconv.Itoa(max(config.BitrateKbps/3, 1500)) + "k"
 	switch encoder.name {
-	case "h264_nvenc":
+	case "h264_nvenc", "hevc_nvenc":
 		// Low-latency VBR with an explicit target bitrate (75% of cap) and
 		// qmin=18: static desktops drop to low bitrate with crisp text, while
 		// heavy motion respects maxrate instead of overshooting ~2x as
@@ -185,10 +210,10 @@ func ffmpegArgs(platform string, config Config, encoder encoderSettings, addr st
 		target := strconv.Itoa(max(config.BitrateKbps*3/4, min(config.BitrateKbps, 1000))) + "k"
 		nvencBuf := strconv.Itoa(max(config.BitrateKbps/4, 1500)) + "k"
 		args = append(args, "-rc", "vbr", "-qmin", "18", "-b:v", target, "-maxrate", bitrate, "-bufsize", nvencBuf)
-	case "h264_amf":
+	case "h264_amf", "hevc_amf":
 		average := strconv.Itoa(max(config.BitrateKbps*3/5, 1000)) + "k"
 		args = append(args, "-rc", "vbr_latency", "-b:v", average, "-maxrate", bitrate, "-bufsize", vbvBuf)
-	case "h264_videotoolbox":
+	case "h264_videotoolbox", "hevc_videotoolbox":
 		vtBuf := strconv.Itoa(max(config.BitrateKbps/4, 1500)) + "k"
 		args = append(args, "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", vtBuf)
 	case "libx264":
@@ -203,12 +228,15 @@ func ffmpegArgs(platform string, config Config, encoder encoderSettings, addr st
 	} else {
 		args = append(args, "-fps_mode", "passthrough")
 	}
-	if config.H264Level != 0 {
+	if !hevc && config.H264Level != 0 {
 		args = append(args, "-level:v", formatH264Level(encoder.name, config.H264Level))
 	}
-	args = append(args, encoder.options...)
-	return append(args, "-flush_packets", "1", "-rtpflags", "skip_rtcp", "-payload_type", strconv.Itoa(payloadType),
-		"-f", "rtp", fmt.Sprintf("rtp://%s?pkt_size=%d", addr, packetSize))
+	if hevc {
+		// Guarantee VPS+SPS+PPS headers precede every keyframe so WebRTC
+		// decoders can start or recover immediately after PLI/FIR.
+		args = append(args, "-bsf:v", "dump_extra=freq=keyframe")
+	}
+	return append(args, encoder.options...)
 }
 
 func formatH264Level(encoderName string, level int) string {

@@ -39,6 +39,9 @@ import {
   mapCrossOSKeyCode, metaKeyLabel, onKeymapChange, shouldSwapAltTab, viewerPlatform,
 } from "./keymap.js";
 import { createHubAgent } from "./hub-agent.js";
+import {
+  browserSupportsH265, formatCodecBadge, loadPreferH265, normalizeCodecName, prioritizeOfferCodec,
+} from "./video-codec.js";
 
 const workspace = document.querySelector("#workspace");
 const form = document.querySelector("#connection-form");
@@ -107,6 +110,7 @@ const PRESET_NAMES = {
   quality: "原画优先",
   qhd: "超清 2.5K",
   wired: "高清流畅",
+  smooth120: "高刷 120 FPS",
   balanced: "均衡",
   wifi: "流畅省资源",
 };
@@ -115,6 +119,7 @@ const PRESET_SHORT = {
   quality: "原画",
   qhd: "2.5K",
   wired: "高清",
+  smooth120: "120 FPS",
   balanced: "均衡",
   wifi: "省流",
 };
@@ -1026,12 +1031,20 @@ function renderQualityHud(session) {
   const key = normalizePresetKey(session?.preset);
   const perfAdapted = (session?.perfLevel || 0) > 0;
   const bitrateAdapted = (session?.bitrateLevel || 0) > 0;
-  const adapted = key === "auto" && Boolean(perfAdapted || bitrateAdapted);
-  hudQualityLabel.textContent = adapted
-    ? (perfAdapted ? "自动·稳帧" : "自动·省流")
-    : (PRESET_SHORT[key] || "自动");
+  const adapted = (key === "auto" || key === "smooth120") && Boolean(perfAdapted || bitrateAdapted);
+  if (key === "auto" && adapted) {
+    hudQualityLabel.textContent = perfAdapted ? "自动·稳帧" : "自动·省流";
+  } else if (key === "smooth120" && perfAdapted) {
+    hudQualityLabel.textContent = "120·稳帧";
+  } else {
+    hudQualityLabel.textContent = PRESET_SHORT[key] || "自动";
+  }
   hudQualityBtn.dataset.adapted = String(adapted);
+  const show120 = session?.highRefresh120 === true || key === "smooth120";
   for (const opt of hudQualityOptions) {
+    if (opt.dataset.preset === "smooth120") {
+      opt.hidden = !show120;
+    }
     opt.setAttribute("aria-checked", String(opt.dataset.preset === key));
   }
 }
@@ -1069,6 +1082,10 @@ function applyLiveQuality(preset) {
   }
   if (!active.liveQualitySupported) {
     showSwitchToast("对方版本低于 v0.6.0，请先同步升级后使用在线画质切换", true);
+    return;
+  }
+  if (chosen === "smooth120" && !active.highRefresh120) {
+    showSwitchToast("当前被控端不支持 120 FPS 硬件高刷", true);
     return;
   }
   const wirePreset = chosen === "auto" && active.viewerLink === "wifi" ? "auto-wifi" : chosen;
@@ -1515,7 +1532,13 @@ async function updateStats(session) {
   const res = session.video.videoWidth && session.video.videoHeight
     ? `${session.video.videoWidth}×${session.video.videoHeight}`
     : "等待画面";
-  const parts = [`${proto} ${linkSummary(session)}`, res];
+  const codecStat = inbound?.codecId ? report.get(inbound.codecId) : undefined;
+  const observedCodec = normalizeCodecName(codecStat?.mimeType);
+  if (observedCodec) {
+    session.activeCodec = observedCodec;
+  }
+  const codecBadge = formatCodecBadge(session.activeCodec);
+  const parts = [`${proto} ${linkSummary(session)}`, codecBadge, res];
   if (fps !== null) {
     parts.push(`${fps} FPS`);
   }
@@ -1550,7 +1573,10 @@ async function updateStats(session) {
 
   const shortValues = [];
   if (session.video.videoWidth && session.video.videoHeight) {
+    shortValues.push(codecBadge);
     shortValues.push(`${session.video.videoWidth}×${session.video.videoHeight}`);
+  } else if (fps !== null) {
+    shortValues.push(codecBadge);
   }
   if (fps !== null) {
     shortValues.push(`${fps} FPS`);
@@ -1787,12 +1813,43 @@ function monitorSession(session) {
         if (typeof message.hostLink === "string") {
           session.hostLink = message.hostLink;
         }
+        if (typeof message.activeCodec === "string" && message.activeCodec) {
+          session.activeCodec = normalizeCodecName(message.activeCodec) || session.activeCodec || "h264";
+        }
+        if (typeof message.hevcSupported === "boolean") {
+          session.hevcSupported = message.hevcSupported;
+        }
+        if (typeof message.highRefresh120 === "boolean") {
+          session.highRefresh120 = message.highRefresh120;
+        }
         if (typeof message.reason === "string" && message.reason && !message.reason.includes("手动")) {
           logClient("adapt", `${message.width || "?"}x${message.height || "?"}@${message.fps || "?"}fps ${session.capKbps}kbps (${message.reason})`, session.name);
         }
         if (active === session) {
           renderQualityHud(session);
         }
+      } else if (message.type === "codec-fallback") {
+        const fallbackMsg = typeof message.message === "string" && message.message.trim()
+          ? message.message.trim()
+          : "被控端硬件 H.265 编码不可用，正在自动回退至 H.264…";
+        logClient("codec", `host reported codec fallback (${message.from || "h265"} -> ${message.to || "h264"})`, session.name, "warn");
+        if (active === session) {
+          showSwitchToast(fallbackMsg, false, 4500);
+        }
+        const retryInvite = session.invite;
+        const retryPreset = session.preset || presetField.value;
+        const retryMeta = {
+          deviceId: session.deviceId,
+          name: session.name,
+          rawName: session.rawName,
+          mac: session.mac,
+          address: session.address,
+          forceH264: true,
+        };
+        endSession(session, "", false);
+        void connect(retryInvite, retryPreset, retryMeta).catch((err) => {
+          showError(err?.message || "H.264 回退重连失败");
+        });
       } else if (message.type === "uipi-blocked" && typeof message.message === "string") {
         const hint = message.message.trim();
         if (hint) {
@@ -1848,6 +1905,11 @@ function monitorSession(session) {
             session.hostOS = message.hostOS;
           }
           session.liveQualitySupported = message.liveQuality === true;
+          session.hevcSupported = message.hevcSupported === true;
+          session.highRefresh120 = message.highRefresh120 === true;
+          if (typeof message.activeCodec === "string" && message.activeCodec) {
+            session.activeCodec = normalizeCodecName(message.activeCodec) || "h264";
+          }
           session.serviceMode = message.serviceMode === true;
           if (!phoneViewer()) {
             curtain.capabilities(session, message);
@@ -1993,6 +2055,9 @@ async function connect(invite, preset, meta = {}) {
     preset: normalizePresetKey(preset),
     autoMode: preset === "auto" || preset === "auto-wifi",
     liveQualitySupported: false,
+    hevcSupported: false,
+    highRefresh120: false,
+    activeCodec: "h264",
     serviceMode: false,
     backgroundPauseSupported: false,
     backgroundMode: "",
@@ -2075,25 +2140,13 @@ async function connect(invite, preset, meta = {}) {
       }
     }
     const capabilities = globalThis.RTCRtpReceiver?.getCapabilities?.("video");
-    if (capabilities && transceiver.setCodecPreferences) {
-      // Keep video/rtx alongside video/h264 so Chromium/WebView2 negotiates
-      // RFC 4588 RTX retransmission for smooth Wi-Fi packet-loss recovery.
-      const h264WithRtx = capabilities.codecs.filter((codec) => {
-        const mime = codec.mimeType.toLowerCase();
-        return mime === "video/h264" || mime === "video/rtx";
-      });
-      const h264Only = h264WithRtx.filter((codec) => codec.mimeType.toLowerCase() === "video/h264");
-      if (!h264Only.length) {
-        if (navigator.userAgent.includes("Firefox/")) {
-          throw new Error("Firefox 尚未提供 WebRTC H.264 解码。请联网，在「附加组件和主题 → 插件」中确认 OpenH264 已安装并启用，再重新连接。");
-        }
-        throw new Error("当前浏览器没有 H.264 解码能力，请换用 Chrome、Edge 或 Safari");
+    const wantH265 = !meta.forceH264 && loadPreferH265() && browserSupportsH265(capabilities);
+    const codecPref = prioritizeOfferCodec(transceiver, wantH265, capabilities);
+    if (!codecPref.hasH264) {
+      if (navigator.userAgent.includes("Firefox/")) {
+        throw new Error("Firefox 尚未提供 WebRTC H.264 解码。请联网，在「附加组件和主题 → 插件」中确认 OpenH264 已安装并启用，再重新连接。");
       }
-      try {
-        transceiver.setCodecPreferences(h264WithRtx);
-      } catch {
-        transceiver.setCodecPreferences(h264Only);
-      }
+      throw new Error("当前浏览器没有 H.264 解码能力，请换用 Chrome、Edge 或 Safari");
     }
 
     const linkProbe = preset === "auto" ? detectViewerLink(session) : null;
@@ -2118,6 +2171,7 @@ async function connect(invite, preset, meta = {}) {
         viewerWidth,
         viewerHeight,
         localCursor: !phoneViewer(),
+        ...(codecPref.h265Requested ? { preferCodec: "h265" } : {}),
       }),
     });
     enterSetupStage(session, "signaling", `正在交换配对信令（${session.endpoint || "被控端"}）`);
@@ -2152,6 +2206,11 @@ async function connect(invite, preset, meta = {}) {
     } else if (response.status === 400 && requestedPreset === "qhd") {
       // Backwards compatibility with <= v0.9.6 hosts that do not know "qhd".
       logClient("connect", "host rejected preset=qhd (400), retrying wired", session.name, "warn");
+      response = await postOffer("wired");
+      result = await response.json();
+    } else if (response.status === 400 && requestedPreset === "smooth120") {
+      // Backwards compatibility with older hosts that do not know "smooth120".
+      logClient("connect", "host rejected preset=smooth120 (400), retrying wired", session.name, "warn");
       response = await postOffer("wired");
       result = await response.json();
     }
