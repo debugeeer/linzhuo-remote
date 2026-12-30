@@ -240,6 +240,7 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 		h.registerTrialChecks(routes)
 		routes.HandleFunc("GET /update", h.getUpdate)
 		routes.HandleFunc("POST /update", h.postUpdate)
+		routes.HandleFunc("POST /hub-trust", h.handleHubTrust)
 	}
 	if (!options.requireInvite && options.confirmRequests) || (options.approvals && !options.restrictedHost) {
 		routes.HandleFunc("POST /request", h.requestApproval)

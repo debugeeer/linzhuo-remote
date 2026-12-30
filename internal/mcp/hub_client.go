@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,7 @@ const (
 	minHubTokenHexChars = 32
 	maxHubResponseBytes = 24 << 20 // 24 MiB to safely accommodate base64 PNG screenshots
 	hubHTTPTimeout      = 25 * time.Second
+	noSavedHubConfigMsg = "no saved Linzhuo Hub credentials found; open Linzhuo -> Settings -> AI Hub on your controller PC, enable AI Hub, and click Authorize for this device"
 )
 
 // ErrHubFingerprint indicates that the Hub's TLS peer certificate SHA-256
@@ -170,6 +172,44 @@ func DefaultHubConfigPath() (string, error) {
 	return filepath.Join(cfgDir, "Linzhuo", "mcp-hub.json"), nil
 }
 
+// ProgramDataHubConfigPath returns the Windows shared fallback path
+// (%ProgramData%\Linzhuo\mcp-hub.json), or "" on non-Windows platforms.
+func ProgramDataHubConfigPath() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	pd, ok := os.LookupEnv("ProgramData")
+	if ok {
+		pd = strings.TrimSpace(pd)
+		if pd == "" {
+			return ""
+		}
+	} else {
+		pd = `C:\ProgramData`
+	}
+	return filepath.Join(pd, "Linzhuo", "mcp-hub.json")
+}
+
+func defaultHubConfigPaths() []string {
+	var paths []string
+	if userPath, err := DefaultHubConfigPath(); err == nil && userPath != "" {
+		paths = append(paths, userPath)
+	}
+	if pdPath := ProgramDataHubConfigPath(); pdPath != "" {
+		dup := false
+		for _, p := range paths {
+			if strings.EqualFold(p, pdPath) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			paths = append(paths, pdPath)
+		}
+	}
+	return paths
+}
+
 // SaveHubConfig validates and atomically writes cfg to path with mode 0600.
 // When path is empty, DefaultHubConfigPath() is used.
 func SaveHubConfig(path string, cfg HubConfig) error {
@@ -230,20 +270,39 @@ func SaveHubConfig(path string, cfg HubConfig) error {
 }
 
 // LoadHubConfig reads and validates a saved mcp-hub.json file. When path is
-// empty, DefaultHubConfigPath() is used.
+// empty, auto-discovery checks <UserConfigDir>/Linzhuo/mcp-hub.json first and
+// falls back to %ProgramData%\Linzhuo\mcp-hub.json on Windows.
 func LoadHubConfig(path string) (HubConfig, error) {
 	target := strings.TrimSpace(path)
 	if target == "" {
-		var err error
-		target, err = DefaultHubConfigPath()
-		if err != nil {
-			return HubConfig{}, err
-		}
+		return loadHubConfigFromPaths(defaultHubConfigPaths())
 	}
+	return loadHubConfigFile(target)
+}
+
+func loadHubConfigFromPaths(paths []string) (HubConfig, error) {
+	for _, candidate := range paths {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" {
+			continue
+		}
+		cfg, err := loadHubConfigFile(candidate)
+		if err == nil {
+			return cfg, nil
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		return HubConfig{}, err
+	}
+	return HubConfig{}, errors.New(noSavedHubConfigMsg)
+}
+
+func loadHubConfigFile(target string) (HubConfig, error) {
 	raw, err := os.ReadFile(target)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return HubConfig{}, fmt.Errorf("saved Hub config not found at %s; run `lanremote mcp --save-hub \"linzhuo-hub://...\"` first", target)
+			return HubConfig{}, fmt.Errorf("saved Hub config not found at %s: %w", target, os.ErrNotExist)
 		}
 		return HubConfig{}, fmt.Errorf("read Hub config %s: %w", target, err)
 	}
@@ -258,9 +317,10 @@ func LoadHubConfig(path string) (HubConfig, error) {
 }
 
 // ResolveHubConfig interprets the --hub CLI flag value:
-//   - "auto" or "default": load from DefaultHubConfigPath()
+//   - "auto" or "default": auto-discover <UserConfigDir>/Linzhuo/mcp-hub.json
+//     (with Windows fallback to %ProgramData%\Linzhuo\mcp-hub.json)
 //   - "*.json": load from that explicit JSON config path
-//   - "<host:port>": load fingerprint & token from default mcp-hub.json and override address
+//   - "<host:port>": load fingerprint & token via auto-discovery and override address
 func ResolveHubConfig(flagVal string) (HubConfig, error) {
 	return resolveHubConfigWithDefault(flagVal, "")
 }
@@ -272,7 +332,7 @@ func resolveHubConfigWithDefault(flagVal, defaultPath string) (HubConfig, error)
 	}
 	lower := strings.ToLower(raw)
 	if strings.Contains(lower, hubScheme+"://") || strings.Contains(lower, "lanremote://") {
-		return HubConfig{}, errors.New("do not pass a raw pairing URI directly to --hub; save it first with `lanremote mcp --save-hub \"<uri>\"` and then run with `--hub auto`")
+		return HubConfig{}, errors.New("do not pass a raw pairing URI directly to --hub; authorize this device in Linzhuo -> Settings -> AI Hub (or save once with --save-hub) and run with --hub auto")
 	}
 	if lower == "auto" || lower == "default" {
 		return LoadHubConfig(defaultPath)
@@ -816,7 +876,7 @@ func (c *HubClient) statusError(status int, raw []byte, fallback string) error {
 	_ = json.Unmarshal(raw, &errObj)
 	detail := strings.TrimSpace(c.redact(errObj.Error))
 	if status == http.StatusUnauthorized {
-		return errors.New("Hub rejected Bearer token (HTTP 401); re-save the Hub pairing URI with `lanremote mcp --save-hub`")
+		return errors.New("Hub rejected Bearer token (HTTP 401); re-authorize this device in Linzhuo -> Settings -> AI Hub on your controller PC (or re-run --save-hub)")
 	}
 	if detail != "" {
 		return fmt.Errorf("%s (HTTP %d): %s", fallback, status, detail)

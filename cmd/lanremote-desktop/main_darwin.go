@@ -76,6 +76,13 @@ type macPermProbeResult struct {
 }
 
 func main() {
+	if handled, err := maybeRunMCPMode(os.Args[1:]); handled {
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "--probe-permissions" {
 		screenOK, accessOK := capture.PlatformPermissions()
 		_ = json.NewEncoder(os.Stdout).Encode(macPermProbeResult{

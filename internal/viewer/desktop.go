@@ -126,6 +126,7 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 	if d.hub != nil {
 		routes.HandleFunc("GET /api/hub/config", d.authorized(origin, d.hub.handleLocalGetConfig))
 		routes.HandleFunc("POST /api/hub/config", d.authorized(origin, d.hub.handleLocalPostConfig))
+		routes.HandleFunc("POST /api/hub/sync-peer", d.authorized(origin, d.hub.handleLocalSyncPeer))
 		routes.HandleFunc("GET /api/hub/events", d.authorized(origin, d.hub.handleLocalEvents))
 		routes.HandleFunc("POST /api/hub/state", d.authorized(origin, d.hub.handleLocalState))
 		routes.HandleFunc("POST /api/hub/reply", d.authorized(origin, d.hub.handleLocalReply))

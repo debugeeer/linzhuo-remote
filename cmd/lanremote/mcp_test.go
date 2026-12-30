@@ -139,11 +139,12 @@ func TestRunMCPSaveHubAndHubModeCLI(t *testing.T) {
 	go func() { _ = srv.ServeTLS(ln, "", "") }()
 	t.Cleanup(func() { _ = srv.Close() })
 
-	// Isolate UserConfigDir so --save-hub and --hub auto never touch real user config.
+	// Isolate UserConfigDir and ProgramData so --save-hub and --hub auto never touch real config.
 	cfgRoot := t.TempDir()
 	t.Setenv("APPDATA", cfgRoot)
 	t.Setenv("XDG_CONFIG_HOME", cfgRoot)
 	t.Setenv("HOME", cfgRoot)
+	t.Setenv("ProgramData", cfgRoot)
 
 	uri := "linzhuo-hub://" + hubAddr + "/" + fpHex + "#" + token
 

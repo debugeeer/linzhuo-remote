@@ -19,9 +19,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"lanremote/internal/host"
 	"lanremote/internal/pairing"
 )
 
@@ -657,4 +659,277 @@ func TestHubSSERoundTripReadOnlyPauseTerminate(t *testing.T) {
 	if code != http.StatusOK || len(afterStatus["sessions"].([]any)) != 0 {
 		t.Fatalf("expected 0 active sessions after disconnect: %v", afterStatus)
 	}
+}
+
+func TestHubAutoSaveLocalCredentialAndCleanup(t *testing.T) {
+	cfgDir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	hub := newHubManagerWithOptions(ctx, nil, hubManagerOptions{
+		configDir:     cfgDir,
+		bindHost:      "127.0.0.1",
+		allowZeroPort: true,
+	})
+	defer hub.Close()
+
+	// 1. Enabling Hub auto-saves <configDir>/mcp-hub.json with reachable address & 0600 mode.
+	en := true
+	zeroPort := uint16(0)
+	snap, err := hub.updateConfig(hubConfigUpdateRequest{Enabled: &en, Port: &zeroPort})
+	if err != nil {
+		t.Fatalf("enable hub: %v", err)
+	}
+	if !snap.LocalSaved || snap.DefaultCommand == "" || snap.HubName == "" {
+		t.Fatalf("expected LocalSaved/DefaultCommand/HubName populated: %+v", snap)
+	}
+	credPath := filepath.Join(cfgDir, mcpHubFileName)
+	info, err := os.Stat(credPath)
+	if err != nil {
+		t.Fatalf("expected auto-saved %s: %v", credPath, err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("mcp-hub.json mode = %o, want 0600", info.Mode().Perm())
+	}
+	raw, err := os.ReadFile(credPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cred localMCPHubCredential
+	if err := json.Unmarshal(raw, &cred); err != nil {
+		t.Fatalf("decode local mcp-hub.json: %v", err)
+	}
+	_, wantFP, wantTok := parseHubTestURI(t, snap.HubLink)
+	if cred.Fingerprint != wantFP || cred.Token != wantTok || cred.Name == "" {
+		t.Fatalf("unexpected auto-saved local credential: %+v", cred)
+	}
+
+	// Verify the auto-saved local address is directly reachable over pinned TLS 1.3.
+	localClient := pinnedHubClient(t, cred.Fingerprint)
+	code, body := hubDoJSON(t, localClient, http.MethodGet, "https://"+cred.Address+"/hub/v1/devices", cred.Token, nil)
+	if code != http.StatusOK {
+		t.Fatalf("auto-saved local address %s failed: status=%d body=%v", cred.Address, code, body)
+	}
+
+	// 2. Rotating token automatically updates local mcp-hub.json.
+	rotSnap, err := hub.updateConfig(hubConfigUpdateRequest{RotateToken: true})
+	if err != nil {
+		t.Fatalf("rotate token: %v", err)
+	}
+	_, _, newTok := parseHubTestURI(t, rotSnap.HubLink)
+	raw, _ = os.ReadFile(credPath)
+	if err := json.Unmarshal(raw, &cred); err != nil {
+		t.Fatal(err)
+	}
+	if cred.Token != newTok {
+		t.Fatalf("local mcp-hub.json token not updated after rotation")
+	}
+
+	// 3. Disabling Hub removes local mcp-hub.json because it belongs to this Hub.
+	dis := false
+	if _, err := hub.updateConfig(hubConfigUpdateRequest{Enabled: &dis}); err != nil {
+		t.Fatalf("disable hub: %v", err)
+	}
+	if _, err := os.Stat(credPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected owned mcp-hub.json removed on disable, got err=%v", err)
+	}
+
+	// 4. Disabling Hub must NOT delete a foreign Hub's mcp-hub.json.
+	foreign := localMCPHubCredential{
+		Address:     "192.168.1.99:48739",
+		Fingerprint: strings.Repeat("99", 32),
+		Token:       strings.Repeat("88", 32),
+		Name:        "Other-Hub",
+	}
+	foreignBytes, _ := json.Marshal(foreign)
+	if err := os.WriteFile(credPath, foreignBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.updateConfig(hubConfigUpdateRequest{Enabled: &dis}); err != nil {
+		t.Fatalf("disable hub with foreign cred: %v", err)
+	}
+	if _, err := os.Stat(credPath); err != nil {
+		t.Fatalf("foreign mcp-hub.json must not be deleted on disable: %v", err)
+	}
+}
+
+func TestHubSyncPeerAndRotateRepush(t *testing.T) {
+	cfgDir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Seed owner-invites.json with two paired LAN peers (eagle online, pc2 offline later).
+	eagleInv, _, err := pairing.New(netip.MustParseAddrPort("192.168.1.6:48731"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc2Inv, _, err := pairing.New(netip.MustParseAddrPort("192.168.1.7:48731"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eagleID := hex.EncodeToString(eagleInv.Fingerprint[:])[:12]
+	pc2ID := hex.EncodeToString(pc2Inv.Fingerprint[:])[:12]
+	invitesJSON, _ := json.Marshal([]string{eagleInv.String(), pc2Inv.String()})
+	if err := os.WriteFile(filepath.Join(cfgDir, ownerInvitesFileName), invitesJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var pushMu sync.Mutex
+	var pushed []struct {
+		addr    string
+		token   string
+		payload host.HubTrustPayload
+	}
+	offlinePeers := map[string]bool{}
+
+	hub := newHubManagerWithOptions(ctx, nil, hubManagerOptions{
+		configDir:     cfgDir,
+		bindHost:      "127.0.0.1",
+		allowZeroPort: true,
+		advertiseHostFn: func(context.Context) string {
+			return "192.168.1.5"
+		},
+		pushHubTrustFn: func(_ context.Context, inv pairing.Invite, payload host.HubTrustPayload) error {
+			pushMu.Lock()
+			defer pushMu.Unlock()
+			fpPrefix := hex.EncodeToString(inv.Fingerprint[:])[:12]
+			if offlinePeers[fpPrefix] {
+				return errors.New("无法连接该设备")
+			}
+			pushed = append(pushed, struct {
+				addr    string
+				token   string
+				payload host.HubTrustPayload
+			}{addr: inv.Authority(), token: inv.Token, payload: payload})
+			return nil
+		},
+	})
+	defer hub.Close()
+
+	desktop := &desktopEndpoints{key: "test-sync-key-1234567890", hub: hub}
+	server, listener, origin, err := localServer(0, desktop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = serveLocal(ctx, server, listener)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	loopbackJSON := func(method, path string, body any) (int, HubConfigSnapshot) {
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, origin+path, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-LanRemote-Desktop", desktop.key)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var snap HubConfigSnapshot
+		if err := json.NewDecoder(resp.Body).Decode(&snap); err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, snap
+	}
+
+	// Enable Hub.
+	code, snap := loopbackJSON(http.MethodPost, "/api/hub/config", map[string]any{"enabled": true, "port": 0})
+	if code != http.StatusOK || !snap.Running {
+		t.Fatalf("enable hub failed: code=%d snap=%+v", code, snap)
+	}
+	if len(snap.SyncablePeers) != 2 {
+		t.Fatalf("expected 2 syncable peers from owner-invites.json, got %+v", snap.SyncablePeers)
+	}
+
+	// 1. 1-click sync eagle with live updated address.
+	code, snap = loopbackJSON(http.MethodPost, "/api/hub/sync-peer", map[string]any{
+		"id":      eagleID,
+		"name":    "eagle",
+		"address": "192.168.1.66:48731",
+		"os":      "windows",
+		"revoke":  false,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("sync-peer eagle failed: code=%d err=%s", code, snap.Error)
+	}
+	if _, ok := snap.AuthorizedPeers[eagleID]; !ok {
+		t.Fatalf("expected eagle in authorizedPeers: %+v", snap.AuthorizedPeers)
+	}
+	pushMu.Lock()
+	if len(pushed) != 1 || pushed[0].addr != "192.168.1.66:48731" || pushed[0].token != eagleInv.Token || pushed[0].payload.Revoke {
+		t.Fatalf("unexpected push call for eagle: %+v", pushed)
+	}
+	if !strings.HasPrefix(pushed[0].payload.Address, "192.168.1.5:") {
+		t.Fatalf("expected LAN advertise host in pushed payload, got %s", pushed[0].payload.Address)
+	}
+	pushMu.Unlock()
+
+	// Also authorize pc2.
+	code, snap = loopbackJSON(http.MethodPost, "/api/hub/sync-peer", map[string]any{
+		"id":      pc2ID,
+		"name":    "pc2",
+		"address": "192.168.1.7:48731",
+		"os":      "windows",
+		"revoke":  false,
+	})
+	if code != http.StatusOK || len(snap.AuthorizedPeers) != 2 {
+		t.Fatalf("sync-peer pc2 failed: code=%d auth=%+v", code, snap.AuthorizedPeers)
+	}
+
+	// 2. Rotate token with pc2 offline -> eagle gets new token, pc2 reported in syncWarnings!
+	pushMu.Lock()
+	offlinePeers[pc2ID] = true
+	pushed = nil
+	pushMu.Unlock()
+
+	code, rotSnap := loopbackJSON(http.MethodPost, "/api/hub/config", map[string]any{"rotateToken": true})
+	if code != http.StatusOK {
+		t.Fatalf("rotateToken failed: code=%d err=%s", code, rotSnap.Error)
+	}
+	if len(rotSnap.SyncWarnings) != 1 || !strings.Contains(rotSnap.SyncWarnings[0], "pc2") {
+		t.Fatalf("expected sync warning naming offline peer pc2, got %+v", rotSnap.SyncWarnings)
+	}
+	pushMu.Lock()
+	if len(pushed) != 1 || pushed[0].token != eagleInv.Token {
+		t.Fatalf("expected online peer eagle to receive rotated token, got %+v", pushed)
+	}
+	pushMu.Unlock()
+
+	// 3. Revoke eagle -> pushes Revoke=true and removes from authorizedPeers.
+	pushMu.Lock()
+	pushed = nil
+	pushMu.Unlock()
+
+	code, revSnap := loopbackJSON(http.MethodPost, "/api/hub/sync-peer", map[string]any{
+		"id":     eagleID,
+		"name":   "eagle",
+		"revoke": true,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("revoke eagle failed: code=%d err=%s", code, revSnap.Error)
+	}
+	if _, still := revSnap.AuthorizedPeers[eagleID]; still {
+		t.Fatalf("expected eagle removed from authorizedPeers: %+v", revSnap.AuthorizedPeers)
+	}
+	pushMu.Lock()
+	if len(pushed) != 1 || !pushed[0].payload.Revoke {
+		t.Fatalf("expected revoke push to eagle, got %+v", pushed)
+	}
+	pushMu.Unlock()
 }

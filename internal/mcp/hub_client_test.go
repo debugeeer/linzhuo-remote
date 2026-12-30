@@ -1013,3 +1013,166 @@ func TestHubHostPausedTerminatedReadOnlyAndAllowlist(t *testing.T) {
 		hub.mu.Unlock()
 	})
 }
+
+func TestResolveHubConfigAutoDiscovery(t *testing.T) {
+	const wantMissing = "no saved Linzhuo Hub credentials found; open Linzhuo -> Settings -> AI Hub on your controller PC, enable AI Hub, and click Authorize for this device"
+
+	fpUser := strings.Repeat("aa", 32)
+	tokUser := strings.Repeat("11", 32)
+	userCfg := HubConfig{
+		Address:     "192.168.1.10:48739",
+		Fingerprint: fpUser,
+		Token:       tokUser,
+		Name:        "UserHost",
+	}
+
+	fpProg := strings.Repeat("bb", 32)
+	tokProg := strings.Repeat("22", 32)
+	progCfg := HubConfig{
+		Address:     "192.168.1.20:48739",
+		Fingerprint: fpProg,
+		Token:       tokProg,
+		Name:        "ServiceHost",
+	}
+
+	t.Run("missing everywhere returns clear user-friendly error", func(t *testing.T) {
+		emptyRoot := t.TempDir()
+		t.Setenv("APPDATA", emptyRoot)
+		t.Setenv("XDG_CONFIG_HOME", emptyRoot)
+		t.Setenv("HOME", emptyRoot)
+		t.Setenv("ProgramData", emptyRoot)
+
+		for _, flagVal := range []string{"auto", "default"} {
+			_, err := ResolveHubConfig(flagVal)
+			if err == nil {
+				t.Fatalf("ResolveHubConfig(%q) expected error, got nil", flagVal)
+			}
+			if err.Error() != wantMissing {
+				t.Errorf("ResolveHubConfig(%q) error = %q, want %q", flagVal, err.Error(), wantMissing)
+			}
+		}
+	})
+
+	t.Run("loadHubConfigFromPaths falls back and prioritizes first existing path", func(t *testing.T) {
+		dir := t.TempDir()
+		p1 := filepath.Join(dir, "primary", "mcp-hub.json")
+		p2 := filepath.Join(dir, "fallback", "mcp-hub.json")
+
+		if _, err := loadHubConfigFromPaths([]string{p1, p2}); err == nil || err.Error() != wantMissing {
+			t.Fatalf("expected missing error %q, got %v", wantMissing, err)
+		}
+
+		if err := SaveHubConfig(p2, progCfg); err != nil {
+			t.Fatalf("SaveHubConfig(p2): %v", err)
+		}
+		got, err := loadHubConfigFromPaths([]string{p1, p2})
+		if err != nil {
+			t.Fatalf("fallback load failed: %v", err)
+		}
+		if got != progCfg {
+			t.Errorf("fallback got %+v, want %+v", got, progCfg)
+		}
+
+		if err := SaveHubConfig(p1, userCfg); err != nil {
+			t.Fatalf("SaveHubConfig(p1): %v", err)
+		}
+		got, err = loadHubConfigFromPaths([]string{p1, p2})
+		if err != nil {
+			t.Fatalf("primary load failed: %v", err)
+		}
+		if got != userCfg {
+			t.Errorf("primary got %+v, want %+v", got, userCfg)
+		}
+	})
+
+	t.Run("Windows ProgramData fallback and UserConfigDir precedence", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("Windows-specific %ProgramData% fallback check")
+		}
+		userRoot := t.TempDir()
+		progRoot := t.TempDir()
+		t.Setenv("APPDATA", userRoot)
+		t.Setenv("ProgramData", progRoot)
+
+		progPath := filepath.Join(progRoot, "Linzhuo", "mcp-hub.json")
+		if gotPath := ProgramDataHubConfigPath(); !strings.EqualFold(gotPath, progPath) {
+			t.Fatalf("ProgramDataHubConfigPath() = %q, want %q", gotPath, progPath)
+		}
+
+		// Only ProgramData exists -> auto, default, and host:port override all resolve cleanly.
+		if err := SaveHubConfig(progPath, progCfg); err != nil {
+			t.Fatalf("SaveHubConfig(ProgramData): %v", err)
+		}
+		for _, flagVal := range []string{"auto", "default"} {
+			got, err := ResolveHubConfig(flagVal)
+			if err != nil {
+				t.Fatalf("ResolveHubConfig(%q) with ProgramData fallback failed: %v", flagVal, err)
+			}
+			if got != progCfg {
+				t.Errorf("ResolveHubConfig(%q) = %+v, want %+v", flagVal, got, progCfg)
+			}
+		}
+		override, err := ResolveHubConfig("192.168.1.99:48739")
+		if err != nil {
+			t.Fatalf("ResolveHubConfig(host:port) with ProgramData fallback failed: %v", err)
+		}
+		if override.Address != "192.168.1.99:48739" || override.Fingerprint != progCfg.Fingerprint || override.Token != progCfg.Token {
+			t.Errorf("unexpected host:port override via ProgramData: %+v", override)
+		}
+
+		// Once UserConfigDir also exists, UserConfigDir takes precedence over ProgramData.
+		userPath := filepath.Join(userRoot, "Linzhuo", "mcp-hub.json")
+		if err := SaveHubConfig(userPath, userCfg); err != nil {
+			t.Fatalf("SaveHubConfig(UserConfigDir): %v", err)
+		}
+		got, err := ResolveHubConfig("auto")
+		if err != nil {
+			t.Fatalf("ResolveHubConfig(auto) with both paths failed: %v", err)
+		}
+		if got != userCfg {
+			t.Errorf("ResolveHubConfig(auto) = %+v, want UserConfigDir config %+v", got, userCfg)
+		}
+	})
+}
+
+func TestRunCLIBareHubAndHelp(t *testing.T) {
+	t.Run("help exits cleanly on stderr with empty stdout", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if err := RunCLI([]string{"--help"}, "1.0.0-test", strings.NewReader(""), &stdout, &stderr); err != nil {
+			t.Fatalf("RunCLI(--help) unexpected error: %v", err)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("expected empty stdout for --help, got: %q", stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "-hub") {
+			t.Errorf("expected flag usage on stderr, got: %q", stderr.String())
+		}
+	})
+
+	t.Run("bare --hub normalizes to --hub=auto", func(t *testing.T) {
+		hub := startMockHubServer(t)
+		cfgRoot := t.TempDir()
+		t.Setenv("APPDATA", cfgRoot)
+		t.Setenv("XDG_CONFIG_HOME", cfgRoot)
+		t.Setenv("HOME", cfgRoot)
+		t.Setenv("ProgramData", cfgRoot)
+
+		if err := SaveHubConfig("", hub.config()); err != nil {
+			t.Fatalf("SaveHubConfig: %v", err)
+		}
+
+		rpcIn := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"agent_status","arguments":{}}}` + "\n"
+		for _, args := range [][]string{
+			{"--hub"},
+			{"--hub", "--read-only"},
+		} {
+			var stdout, stderr bytes.Buffer
+			if err := RunCLI(args, "1.0.0-test", strings.NewReader(rpcIn), &stdout, &stderr); err != nil {
+				t.Fatalf("RunCLI(%v) failed: %v (stderr=%s)", args, err, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), `\"mode\": \"hub\"`) {
+				t.Errorf("RunCLI(%v) did not enter hub mode: %s", args, stdout.String())
+			}
+		}
+	})
+}

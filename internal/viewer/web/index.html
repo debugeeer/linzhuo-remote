@@ -759,6 +759,14 @@
             </svg>
             <span>网络出口</span>
           </button>
+          <button class="settings-nav-item" type="button" role="tab" data-settings-tab="ai-hub" aria-selected="false">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l2.1 5.1L19.2 10.2l-5.1 2.1L12 17.4l-2.1-5.1L4.8 10.2l5.1-2.1L12 3z"></path>
+              <path d="M19 15.5l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8.8-1.9z"></path>
+            </svg>
+            <span>AI 枢纽</span>
+            <span id="nav-aihub-dot" class="nav-dot nav-dot-ai" aria-hidden="true" hidden></span>
+          </button>
           <button class="settings-nav-item" type="button" role="tab" data-settings-tab="about" aria-selected="false">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="23 4 23 10 17 10"></polyline>
@@ -1097,6 +1105,109 @@
               </details>
               <p id="relay-message" class="copy-feedback" role="status" hidden></p>
             </section>
+          </div>
+
+          <!-- AI 枢纽 -->
+          <div class="settings-pane" data-settings-pane="ai-hub" role="tabpanel" hidden>
+            <section id="aihub-active-card" class="settings-block aihub-active-card" aria-labelledby="aihub-active-title" hidden>
+              <div class="settings-block-head">
+                <h3 id="aihub-active-title">正在进行的 AI 任务</h3>
+                <span id="aihub-active-count" class="count-badge">0</span>
+              </div>
+              <ul id="aihub-active-list" class="aihub-active-list" aria-label="正在进行的 AI 任务"></ul>
+            </section>
+
+            <section id="aihub-switch-card" class="settings-block aihub-card" aria-labelledby="aihub-switch-title">
+              <div class="settings-block-head">
+                <h3 id="aihub-switch-title">AI 跨机枢纽</h3>
+                <span id="aihub-status-badge" class="perm-pill" data-state="checking">未开启</span>
+              </div>
+              <p class="section-desc">开启后，本机或已授权的局域网 AI 助手可通过主控统一操控你的多台设备；你可以随时切屏观摩、暂停或终止。</p>
+              <fieldset id="aihub-fieldset" class="aihub-fieldset">
+                <label class="toggle-row aihub-primary-toggle">
+                  <span class="toggle-copy">
+                    <strong>开启 AI 跨机枢纽</strong>
+                    <span>默认仅局域网 TLS 1.3 加密通信，开启后本机自动存好安全凭据</span>
+                  </span>
+                  <input id="aihub-enabled" name="hubEnabled" type="checkbox">
+                </label>
+                <div class="aihub-guard-options">
+                  <label class="toggle-row">
+                    <span class="toggle-copy">
+                      <strong>仅只读观屏（禁止键鼠）</strong>
+                      <span>仅允许 AI 截屏与查询状态，禁止键鼠输入与剪贴板写入</span>
+                    </span>
+                    <input id="aihub-readonly" name="hubReadOnly" type="checkbox">
+                  </label>
+                  <label class="toggle-row">
+                    <span class="toggle-copy">
+                      <strong>新委派默认暂停（需我确认再操作）</strong>
+                      <span>AI 接入设备后先暂停，待你点击「继续 AI」再开始操控</span>
+                    </span>
+                    <input id="aihub-autopause" name="hubAutoPause" type="checkbox">
+                  </label>
+                </div>
+              </fieldset>
+              <p id="aihub-msg" class="copy-feedback" role="status" hidden></p>
+              <div id="aihub-warnings" class="alert-banner alert-warn" role="status" hidden></div>
+            </section>
+
+            <section id="aihub-peers-card" class="settings-block aihub-card" aria-labelledby="aihub-peers-title">
+              <div class="settings-block-head">
+                <h3 id="aihub-peers-title">授权局域网大脑机</h3>
+                <button id="aihub-peers-refresh" class="btn-subtle btn-xs" type="button">刷新设备</button>
+              </div>
+              <p class="section-desc">一键通过加密通道把安全凭据同步到已配对设备，无需命令行，也不经过聊天框。</p>
+              <ul id="aihub-peer-list" class="aihub-peer-list" aria-label="局域网大脑机列表"></ul>
+              <p id="aihub-peers-empty" class="section-desc aihub-peers-empty" hidden>在首页配对其他设备后，即可在这里一键授权给对方运行 AI。</p>
+            </section>
+
+            <section id="aihub-prompt-card" class="settings-block aihub-card" aria-labelledby="aihub-prompt-title">
+              <div class="settings-block-head">
+                <h3 id="aihub-prompt-title">一键配置 AI 客户端</h3>
+                <span class="perm-pill" data-state="ok">零密钥</span>
+              </div>
+              <p class="section-desc">复制下方提示词直接发给 Antigravity、Codex 或 Claude Code，AI 会自动写入 MCP 配置并验证连接；内容不含任何 Token 或密钥。</p>
+              <div class="scope-segmented aihub-os-tabs" role="radiogroup" aria-label="大脑机操作系统">
+                <button class="scope-seg-btn" type="button" role="radio" data-aihub-os="windows" aria-checked="true" data-i18n-ignore>Windows</button>
+                <button class="scope-seg-btn" type="button" role="radio" data-aihub-os="darwin" aria-checked="false" data-i18n-ignore>macOS</button>
+                <button class="scope-seg-btn" type="button" role="radio" data-aihub-os="linux" aria-checked="false" data-i18n-ignore>Linux</button>
+              </div>
+              <div class="aihub-prompt-actions">
+                <button id="aihub-copy-prompt" class="btn-primary btn-sm aihub-copy-prompt-btn" type="button">复制安装提示词（直接发给 AI 即可）</button>
+                <span id="aihub-copy-prompt-feedback" class="mini-feedback" role="status" hidden></span>
+              </div>
+              <textarea id="aihub-prompt-preview" class="aihub-prompt-preview" rows="8" readonly spellcheck="false" aria-label="AI 安装提示词预览"></textarea>
+            </section>
+
+            <details id="aihub-advanced" class="settings-block aihub-advanced">
+              <summary>高级设置</summary>
+              <div class="aihub-advanced-body">
+                <div class="aihub-adv-row">
+                  <label for="aihub-port">监听端口（TLS 1.3）</label>
+                  <span class="aihub-port-wrap">
+                    <input id="aihub-port" name="hubPort" type="number" min="1" max="65535" value="48739" inputmode="numeric" autocomplete="off">
+                    <button id="aihub-save-port" class="btn-subtle btn-sm" type="button">应用端口</button>
+                  </span>
+                </div>
+                <div class="aihub-adv-row">
+                  <div class="aihub-adv-copy">
+                    <strong>轮换加密凭据</strong>
+                    <span>立即作废旧凭据，本机自动更新并尝试同步给已授权的在线设备</span>
+                  </div>
+                  <button id="aihub-rotate" class="btn-subtle btn-sm" type="button">轮换加密凭据</button>
+                </div>
+                <div id="aihub-manual-uri-box" class="hub-cred-box" hidden>
+                  <p class="aihub-manual-title">备用手动 URI（仅给未安装桌面客户端的终端使用）</p>
+                  <p class="hub-cred-warn">请勿将接入凭据粘贴到 AI 对话框或公开聊天中；请在目标设备本地终端执行保存命令。</p>
+                  <code id="aihub-manual-cmd" class="hub-cred-cmd">lanremote mcp --save-hub "linzhuo-hub://..."</code>
+                  <div class="hub-cred-actions">
+                    <button id="aihub-copy-link" class="btn-subtle btn-sm" type="button">复制备用手动 URI</button>
+                    <button id="aihub-copy-cmd" class="btn-subtle btn-sm" type="button">复制终端保存命令</button>
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
 
           <!-- 更新与诊断 -->

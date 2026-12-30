@@ -1,5 +1,6 @@
 // Shared by the desktop viewer, browser and embedded mobile viewers.
 import { initializeI18n } from "./i18n.js";
+import { mountHubSettings } from "./hub-settings.js";
 
 export function initializeInteractions() {
   const maskLinks = [];
@@ -107,12 +108,20 @@ export function initializeInteractions() {
     }
   });
 
+  const hubSettings = mountHubSettings();
+  const settingsBackdrop = document.querySelector("#settings-backdrop");
   const nav = document.querySelector("#settings-nav");
   if (nav) {
     const buttons = Array.from(nav.querySelectorAll("[data-settings-tab]"));
     const content = document.querySelector("#settings-modal .settings-content");
+    let aiHubWasVisible = false;
     function syncSelection() {
       const active = buttons.find(btn => btn.getAttribute("aria-selected") === "true");
+      const aiHubVisible = Boolean(settingsBackdrop && !settingsBackdrop.hidden && active?.dataset.settingsTab === "ai-hub");
+      if (aiHubVisible && !aiHubWasVisible) {
+        hubSettings?.load();
+      }
+      aiHubWasVisible = aiHubVisible;
       if (!active) return;
       for (const btn of buttons) btn.tabIndex = btn === active ? 0 : -1;
       if (!visible(active)) return;
@@ -120,6 +129,9 @@ export function initializeInteractions() {
       if (content) content.scrollTop = 0;
     }
     const observer = new MutationObserver(syncSelection);
+    if (settingsBackdrop) {
+      observer.observe(settingsBackdrop, {attributes:true, attributeFilter:["hidden"]});
+    }
     for (const btn of buttons) {
       const key = btn.dataset.settingsTab;
       const pane = document.querySelector('[data-settings-pane="' + key + '"]');

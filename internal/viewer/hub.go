@@ -18,6 +18,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,10 +34,12 @@ import (
 )
 
 const (
-	defaultHubPort    uint16 = 48739
-	hubConfigFileName        = "hub-delegation.json"
-	hubIdentityFile          = "hub-identity.pem"
-	hostIdentityFile         = "host-identity.pem"
+	defaultHubPort       uint16 = 48739
+	hubConfigFileName           = "hub-delegation.json"
+	hubIdentityFile             = "hub-identity.pem"
+	hostIdentityFile            = "host-identity.pem"
+	mcpHubFileName              = "mcp-hub.json"
+	ownerInvitesFileName        = "owner-invites.json"
 
 	maxHubSmallBody   = 256 << 10
 	maxHubCommandBody = 2 << 20
@@ -45,15 +48,41 @@ const (
 	hubConnectTimeout    = 30 * time.Second
 	hubCommandTimeout    = 15 * time.Second
 	hubDisconnectTimeout = 5 * time.Second
+	hubTrustSyncTimeout  = 8 * time.Second
 )
+
+// HubSyncedPeer records one LAN peer that received encrypted Hub credentials.
+type HubSyncedPeer struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Address  string `json:"address"`
+	OS       string `json:"os,omitempty"`
+	SyncedAt string `json:"syncedAt"`
+}
+
+// HubSyncablePeer merges owner-paired peers, live discovered/connected peers,
+// and previously authorized peers for the AI Hub settings UI.
+type HubSyncablePeer struct {
+	ID             string `json:"id"`
+	FullID         string `json:"fullId,omitempty"`
+	Name           string `json:"name"`
+	OS             string `json:"os,omitempty"`
+	Address        string `json:"address,omitempty"`
+	Online         bool   `json:"online"`
+	Connected      bool   `json:"connected"`
+	HasOwnerInvite bool   `json:"hasOwnerInvite"`
+	Authorized     bool   `json:"authorized"`
+	SyncedAt       string `json:"syncedAt,omitempty"`
+}
 
 // HubConfig is persisted to <UserConfigDir>/Linzhuo/hub-delegation.json (mode 0600).
 type HubConfig struct {
-	Enabled   bool   `json:"enabled"`
-	Port      uint16 `json:"port"`
-	Token     string `json:"token"`
-	ReadOnly  bool   `json:"readOnly"`
-	AutoPause bool   `json:"autoPause"`
+	Enabled         bool                     `json:"enabled"`
+	Port            uint16                   `json:"port"`
+	Token           string                   `json:"token"`
+	ReadOnly        bool                     `json:"readOnly"`
+	AutoPause       bool                     `json:"autoPause"`
+	AuthorizedPeers map[string]HubSyncedPeer `json:"authorizedPeers,omitempty"`
 }
 
 // HubDevice describes a device known to or currently opened on the Host desktop.
@@ -85,17 +114,23 @@ type HubDelegationSession struct {
 
 // HubConfigSnapshot is returned by GET/POST /api/hub/config over loopback only.
 type HubConfigSnapshot struct {
-	Enabled           bool                   `json:"enabled"`
-	Port              uint16                 `json:"port"`
-	ReadOnly          bool                   `json:"readOnly"`
-	AutoPause         bool                   `json:"autoPause"`
-	HubLink           string                 `json:"hubLink"`
-	Fingerprint       string                 `json:"fingerprint"`
-	Running           bool                   `json:"running"`
-	ListenAddr        string                 `json:"listenAddr"`
-	HubName           string                 `json:"hubName"`
-	ActiveDelegations []HubDelegationSession `json:"activeDelegations"`
-	Error             string                 `json:"error"`
+	Enabled           bool                     `json:"enabled"`
+	Port              uint16                   `json:"port"`
+	ReadOnly          bool                     `json:"readOnly"`
+	AutoPause         bool                     `json:"autoPause"`
+	HubLink           string                   `json:"hubLink"`
+	Fingerprint       string                   `json:"fingerprint"`
+	Running           bool                     `json:"running"`
+	ListenAddr        string                   `json:"listenAddr"`
+	HubName           string                   `json:"hubName"`
+	Platform          string                   `json:"platform"`
+	DefaultCommand    string                   `json:"defaultCommand"`
+	LocalSaved        bool                     `json:"localSaved"`
+	AuthorizedPeers   map[string]HubSyncedPeer `json:"authorizedPeers"`
+	SyncablePeers     []HubSyncablePeer        `json:"syncablePeers"`
+	ActiveDelegations []HubDelegationSession   `json:"activeDelegations"`
+	SyncWarnings      []string                 `json:"syncWarnings,omitempty"`
+	Error             string                   `json:"error"`
 }
 
 type hubViewerSession struct {
@@ -188,6 +223,7 @@ type hubManagerOptions struct {
 	bindHost        string // optional override for tests (e.g. "127.0.0.1")
 	allowZeroPort   bool   // allows ephemeral port 0 in tests
 	advertiseHostFn func(context.Context) string
+	pushHubTrustFn  func(context.Context, pairing.Invite, host.HubTrustPayload) error
 }
 
 type hubManager struct {
@@ -197,6 +233,7 @@ type hubManager struct {
 	bindHost        string
 	allowZeroPort   bool
 	advertiseHostFn func(context.Context) string
+	pushHubTrustFn  func(context.Context, pairing.Invite, host.HubTrustPayload) error
 
 	mu            sync.Mutex
 	config        HubConfig
@@ -242,12 +279,14 @@ func newHubManagerWithOptions(ctx context.Context, desktopHost *host.Desktop, op
 		bindHost:        opts.bindHost,
 		allowZeroPort:   opts.allowZeroPort,
 		advertiseHostFn: opts.advertiseHostFn,
+		pushHubTrustFn:  opts.pushHubTrustFn,
 		config: HubConfig{
-			Enabled:   false,
-			Port:      defaultHubPort,
-			Token:     generateHubToken(),
-			ReadOnly:  false,
-			AutoPause: false,
+			Enabled:         false,
+			Port:            defaultHubPort,
+			Token:           generateHubToken(),
+			ReadOnly:        false,
+			AutoPause:       false,
+			AuthorizedPeers: make(map[string]HubSyncedPeer),
 		},
 		delegations: make(map[string]*hubDelegation),
 		terminated:  make(map[string]hubTerminated),
@@ -302,6 +341,22 @@ func (m *hubManager) loadConfigFromDisk() {
 	} else {
 		loaded.Token = strings.ToLower(loaded.Token)
 	}
+	normalizedPeers := make(map[string]HubSyncedPeer, len(loaded.AuthorizedPeers))
+	for k, peer := range loaded.AuthorizedPeers {
+		id := strings.ToLower(strings.TrimSpace(peer.ID))
+		if id == "" {
+			id = strings.ToLower(strings.TrimSpace(k))
+		}
+		if len(id) > 12 {
+			id = id[:12]
+		}
+		if id == "" {
+			continue
+		}
+		peer.ID = id
+		normalizedPeers[id] = peer
+	}
+	loaded.AuthorizedPeers = normalizedPeers
 	m.mu.Lock()
 	m.config = loaded
 	m.mu.Unlock()
@@ -396,6 +451,156 @@ func (m *hubManager) StartIfEnabled() {
 	if err := m.startLocked(); err != nil {
 		m.lastError = err.Error()
 		log.Printf("[hub] 自动启动 AI 跨机委派枢纽失败: %v", err)
+		return
+	}
+	if err := m.saveLocalMCPHubLocked(); err != nil {
+		log.Printf("[hub] 自动保存本机 mcp-hub.json 失败: %v", err)
+	}
+}
+
+type localMCPHubCredential struct {
+	Address     string `json:"address"`
+	Fingerprint string `json:"fingerprint"`
+	Token       string `json:"token"`
+	Name        string `json:"name,omitempty"`
+}
+
+func (m *hubManager) localMCPHubPath() string {
+	if m.configDir == "" {
+		return ""
+	}
+	return filepath.Join(m.configDir, mcpHubFileName)
+}
+
+// localHubAddressLocked returns an address guaranteed to be reachable on this
+// Hub's exact listener interface (127.0.0.1:<port> when listening on all NICs,
+// or <bindHost>:<port> when pinned to a specific bind address).
+func (m *hubManager) localHubAddressLocked() string {
+	port := strconv.Itoa(int(m.actualPortLocked()))
+	hostAddr := strings.TrimSpace(m.bindHost)
+	if hostAddr == "" || hostAddr == "0.0.0.0" || hostAddr == "::" {
+		hostAddr = "127.0.0.1"
+	}
+	return net.JoinHostPort(hostAddr, port)
+}
+
+func (m *hubManager) remoteHubAddressLocked() string {
+	return net.JoinHostPort(m.preferredAdvertiseHost(), strconv.Itoa(int(m.actualPortLocked())))
+}
+
+func (m *hubManager) saveLocalMCPHubLocked() error {
+	path := m.localMCPHubPath()
+	if path == "" {
+		return errors.New("无法确定本机 mcp-hub.json 路径")
+	}
+	if m.fingerprint == "" || m.config.Token == "" {
+		return errors.New("Hub 凭据尚未初始化")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	cred := localMCPHubCredential{
+		Address:     m.localHubAddressLocked(),
+		Fingerprint: strings.ToLower(m.fingerprint),
+		Token:       strings.ToLower(m.config.Token),
+		Name:        m.hubName(),
+	}
+	data, err := json.MarshalIndent(cred, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".mcp-hub-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	_ = tmp.Chmod(0o600)
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	_ = os.Chmod(tmpName, 0o600)
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(path)
+		if retryErr := os.Rename(tmpName, path); retryErr != nil {
+			return err
+		}
+	}
+	_ = os.Chmod(path, 0o600)
+	return nil
+}
+
+// removeLocalMCPHubIfOwnedLocked removes local mcp-hub.json only when it points
+// to this Hub's certificate fingerprint, preserving credentials pushed by other Hubs.
+func (m *hubManager) removeLocalMCPHubIfOwnedLocked() {
+	path := m.localMCPHubPath()
+	if path == "" || m.fingerprint == "" {
+		return
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var cred localMCPHubCredential
+	if json.Unmarshal(raw, &cred) != nil {
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(cred.Fingerprint), m.fingerprint) {
+		_ = os.Remove(path)
+	}
+}
+
+func (m *hubManager) isLocalMCPHubReadyLocked() bool {
+	if !m.config.Enabled || !m.running || m.fingerprint == "" || m.config.Token == "" {
+		return false
+	}
+	path := m.localMCPHubPath()
+	if path == "" {
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var cred localMCPHubCredential
+	if json.Unmarshal(raw, &cred) != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(cred.Fingerprint), m.fingerprint) &&
+		subtle.ConstantTimeCompare([]byte(strings.ToLower(strings.TrimSpace(cred.Token))), []byte(strings.ToLower(m.config.Token))) == 1 &&
+		strings.TrimSpace(cred.Address) == m.localHubAddressLocked()
+}
+
+func defaultMCPCommand() string {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = ""
+	}
+	switch runtime.GOOS {
+	case "windows":
+		if exe != "" && strings.EqualFold(filepath.Base(exe), "Linzhuo.exe") {
+			return exe
+		}
+		return `C:\Program Files\Linzhuo\Linzhuo.exe`
+	case "darwin":
+		if exe != "" && strings.Contains(exe, ".app/Contents/MacOS/") {
+			return exe
+		}
+		return "/Applications/Linzhuo.app/Contents/MacOS/Linzhuo"
+	default:
+		if exe != "" && (filepath.Base(exe) == "linzhuo" || filepath.Base(exe) == "lanremote") {
+			return exe
+		}
+		return "linzhuo"
 	}
 }
 
@@ -569,9 +774,252 @@ func (m *hubManager) snapshotDelegationsLocked() []HubDelegationSession {
 	return out
 }
 
+func (m *hubManager) loadOwnerInvitesFromDisk() map[[32]byte]pairing.Invite {
+	if m.configDir == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(m.configDir, ownerInvitesFileName))
+	if err != nil {
+		return nil
+	}
+	var links []string
+	if json.Unmarshal(raw, &links) != nil {
+		return nil
+	}
+	out := make(map[[32]byte]pairing.Invite, len(links))
+	for _, item := range links {
+		inv, err := pairing.Parse(item)
+		if err != nil || strings.TrimSpace(inv.Token) == "" {
+			continue
+		}
+		if _, exists := out[inv.Fingerprint]; !exists {
+			out[inv.Fingerprint] = inv
+		}
+	}
+	return out
+}
+
+func (m *hubManager) collectOwnerPairedPeers() []host.HubSyncPeerInfo {
+	if m.desktopHost != nil {
+		return m.desktopHost.OwnerPairedPeers()
+	}
+	invites := m.loadOwnerInvitesFromDisk()
+	if len(invites) == 0 {
+		return nil
+	}
+	out := make([]host.HubSyncPeerInfo, 0, len(invites))
+	for fp, inv := range invites {
+		fpHex := hex.EncodeToString(fp[:])
+		addr := inv.Authority()
+		out = append(out, host.HubSyncPeerInfo{
+			ID:             fpHex[:12],
+			FullID:         fpHex,
+			Name:           addr,
+			Address:        addr,
+			HasOwnerInvite: true,
+		})
+	}
+	return out
+}
+
+func (m *hubManager) findOwnerInvite(idPrefix, liveAddress string) (pairing.Invite, bool) {
+	prefix := strings.ToLower(strings.TrimSpace(idPrefix))
+	if len(prefix) < 8 {
+		return pairing.Invite{}, false
+	}
+	if m.desktopHost != nil {
+		if inv, ok := m.desktopHost.OwnerInviteForPeer(prefix, liveAddress); ok {
+			return inv, true
+		}
+	}
+	invites := m.loadOwnerInvitesFromDisk()
+	var matched pairing.Invite
+	var matchedFP string
+	count := 0
+	for fp, inv := range invites {
+		fpHex := hex.EncodeToString(fp[:])
+		if fpHex == prefix {
+			matched = inv
+			matchedFP = fpHex
+			count = 1
+			break
+		}
+		if strings.HasPrefix(fpHex, prefix) {
+			matched = inv
+			matchedFP = fpHex
+			count++
+		}
+	}
+	if count != 1 || strings.TrimSpace(matched.Token) == "" {
+		return pairing.Invite{}, false
+	}
+	endpoint := strings.TrimSpace(liveAddress)
+	if endpoint == "" {
+		for _, dev := range m.collectDevices() {
+			if strings.EqualFold(dev.FullID, matchedFP) || strings.EqualFold(dev.ShortID, matchedFP[:12]) {
+				if strings.TrimSpace(dev.Address) != "" {
+					endpoint = strings.TrimSpace(dev.Address)
+					break
+				}
+			}
+		}
+	}
+	if endpoint != "" {
+		if updated, err := matched.WithEndpoint(endpoint); err == nil {
+			matched = updated
+		}
+	}
+	return matched, true
+}
+
+func (m *hubManager) pushHubTrust(ctx context.Context, inv pairing.Invite, payload host.HubTrustPayload) error {
+	if m.pushHubTrustFn != nil {
+		return m.pushHubTrustFn(ctx, inv, payload)
+	}
+	return host.PushHubTrust(ctx, inv, payload)
+}
+
+func (m *hubManager) mergeSyncablePeersLocked(ownerPeers []host.HubSyncPeerInfo, resolved []hubResolvedDevice) (map[string]HubSyncedPeer, []HubSyncablePeer) {
+	selfShort := ""
+	if len(m.fingerprint) >= 12 {
+		selfShort = strings.ToLower(m.fingerprint[:12])
+	}
+	authCopy := make(map[string]HubSyncedPeer, len(m.config.AuthorizedPeers))
+	for k, v := range m.config.AuthorizedPeers {
+		id := strings.ToLower(strings.TrimSpace(v.ID))
+		if id == "" {
+			id = strings.ToLower(strings.TrimSpace(k))
+		}
+		if id == "" || (selfShort != "" && id == selfShort) {
+			continue
+		}
+		v.ID = id
+		authCopy[id] = v
+	}
+
+	byID := make(map[string]*HubSyncablePeer)
+	upsert := func(shortID string) *HubSyncablePeer {
+		shortID = strings.ToLower(strings.TrimSpace(shortID))
+		if len(shortID) > 12 {
+			shortID = shortID[:12]
+		}
+		if shortID == "" || (selfShort != "" && shortID == selfShort) {
+			return nil
+		}
+		cur, ok := byID[shortID]
+		if !ok {
+			cur = &HubSyncablePeer{ID: shortID}
+			byID[shortID] = cur
+		}
+		return cur
+	}
+
+	for _, op := range ownerPeers {
+		entry := upsert(op.ID)
+		if entry == nil {
+			continue
+		}
+		if op.FullID != "" {
+			entry.FullID = op.FullID
+		}
+		if op.Name != "" {
+			entry.Name = op.Name
+		}
+		if op.OS != "" {
+			entry.OS = op.OS
+		}
+		if op.Address != "" {
+			entry.Address = op.Address
+		}
+		if op.Online {
+			entry.Online = true
+		}
+		if op.HasOwnerInvite {
+			entry.HasOwnerInvite = true
+		}
+	}
+
+	for _, d := range resolved {
+		entry := upsert(d.ShortID)
+		if entry == nil {
+			continue
+		}
+		if len(d.FullID) > len(entry.FullID) {
+			entry.FullID = d.FullID
+		}
+		if d.Name != "" && (entry.Name == "" || entry.Name == entry.Address) {
+			entry.Name = d.Name
+		} else if d.Name != "" {
+			entry.Name = d.Name
+		}
+		if d.OS != "" {
+			entry.OS = d.OS
+		}
+		if d.Address != "" {
+			entry.Address = d.Address
+		}
+		entry.Online = true
+		if d.Connected {
+			entry.Connected = true
+		}
+	}
+
+	for id, synced := range authCopy {
+		entry := upsert(id)
+		if entry == nil {
+			continue
+		}
+		entry.Authorized = true
+		entry.SyncedAt = synced.SyncedAt
+		if entry.Name == "" || entry.Name == entry.Address {
+			if synced.Name != "" {
+				entry.Name = synced.Name
+			}
+		}
+		if entry.OS == "" && synced.OS != "" {
+			entry.OS = synced.OS
+		}
+		if entry.Address == "" && synced.Address != "" {
+			entry.Address = synced.Address
+		}
+	}
+
+	peers := make([]HubSyncablePeer, 0, len(byID))
+	for _, entry := range byID {
+		if entry.Name == "" {
+			if entry.Address != "" {
+				entry.Name = entry.Address
+			} else {
+				entry.Name = entry.ID
+			}
+		}
+		peers = append(peers, *entry)
+	}
+	sort.Slice(peers, func(i, j int) bool {
+		if peers[i].Authorized != peers[j].Authorized {
+			return peers[i].Authorized
+		}
+		if peers[i].HasOwnerInvite != peers[j].HasOwnerInvite {
+			return peers[i].HasOwnerInvite
+		}
+		if peers[i].Online != peers[j].Online {
+			return peers[i].Online
+		}
+		if peers[i].Name != peers[j].Name {
+			return peers[i].Name < peers[j].Name
+		}
+		return peers[i].ID < peers[j].ID
+	})
+	return authCopy, peers
+}
+
 func (m *hubManager) configSnapshot() HubConfigSnapshot {
+	ownerPeers := m.collectOwnerPairedPeers()
+	resolved := m.collectDevices()
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	authCopy, syncable := m.mergeSyncablePeersLocked(ownerPeers, resolved)
 	return HubConfigSnapshot{
 		Enabled:           m.config.Enabled,
 		Port:              m.config.Port,
@@ -582,6 +1030,11 @@ func (m *hubManager) configSnapshot() HubConfigSnapshot {
 		Running:           m.running,
 		ListenAddr:        m.listenAddr,
 		HubName:           m.hubName(),
+		Platform:          runtime.GOOS,
+		DefaultCommand:    defaultMCPCommand(),
+		LocalSaved:        m.isLocalMCPHubReadyLocked(),
+		AuthorizedPeers:   authCopy,
+		SyncablePeers:     syncable,
 		ActiveDelegations: m.snapshotDelegationsLocked(),
 		Error:             m.lastError,
 	}
@@ -622,6 +1075,8 @@ func (m *hubManager) updateConfig(req hubConfigUpdateRequest) (HubConfigSnapshot
 	if req.RotateToken || !isValidHex64(next.Token) {
 		next.Token = generateHubToken()
 	}
+	portChanged := prev.Port != next.Port
+	tokenRotated := req.RotateToken || prev.Token != next.Token
 
 	m.config = next
 	var releasedDevices []hubCommandDevice
@@ -664,6 +1119,30 @@ func (m *hubManager) updateConfig(req hubConfigUpdateRequest) (HubConfigSnapshot
 			startErr = err
 		}
 	}
+	if startErr == nil {
+		if m.config.Enabled {
+			if err := m.saveLocalMCPHubLocked(); err != nil {
+				log.Printf("[hub] 自动保存本机 mcp-hub.json 失败: %v", err)
+			}
+		} else {
+			m.removeLocalMCPHubIfOwnedLocked()
+		}
+	}
+
+	var peersToRepush []HubSyncedPeer
+	var repushPayload host.HubTrustPayload
+	if startErr == nil && m.config.Enabled && (tokenRotated || portChanged) && len(m.config.AuthorizedPeers) > 0 {
+		for _, p := range m.config.AuthorizedPeers {
+			peersToRepush = append(peersToRepush, p)
+		}
+		repushPayload = host.HubTrustPayload{
+			Address:     m.remoteHubAddressLocked(),
+			Fingerprint: m.fingerprint,
+			Token:       m.config.Token,
+			Name:        m.hubName(),
+		}
+	}
+
 	sessions := m.snapshotDelegationsLocked()
 	readOnly := m.config.ReadOnly
 	enabled := m.config.Enabled
@@ -683,7 +1162,186 @@ func (m *hubManager) updateConfig(req hubConfigUpdateRequest) (HubConfigSnapshot
 		ReadOnly: readOnly,
 		Enabled:  &enabled,
 	})
-	return m.configSnapshot(), startErr
+
+	var syncWarnings []string
+	if len(peersToRepush) > 0 {
+		syncWarnings = m.repushAuthorizedPeers(peersToRepush, repushPayload)
+	}
+
+	snap := m.configSnapshot()
+	if len(syncWarnings) > 0 {
+		snap.SyncWarnings = syncWarnings
+	}
+	return snap, startErr
+}
+
+func (m *hubManager) repushAuthorizedPeers(peers []HubSyncedPeer, payload host.HubTrustPayload) []string {
+	ctx, cancel := context.WithTimeout(m.parentCtx, hubTrustSyncTimeout)
+	defer cancel()
+
+	type outcome struct {
+		peer HubSyncedPeer
+		err  error
+	}
+	results := make([]outcome, len(peers))
+	var wg sync.WaitGroup
+	for i, p := range peers {
+		wg.Add(1)
+		go func(idx int, peer HubSyncedPeer) {
+			defer wg.Done()
+			inv, ok := m.findOwnerInvite(peer.ID, peer.Address)
+			if !ok {
+				results[idx] = outcome{peer: peer, err: errors.New("缺少机主配对链接")}
+				return
+			}
+			results[idx] = outcome{peer: peer, err: m.pushHubTrust(ctx, inv, payload)}
+		}(i, p)
+	}
+	wg.Wait()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	updatedAny := false
+	var warnings []string
+
+	m.mu.Lock()
+	for _, res := range results {
+		if res.err == nil {
+			if cur, exists := m.config.AuthorizedPeers[res.peer.ID]; exists {
+				cur.SyncedAt = now
+				m.config.AuthorizedPeers[res.peer.ID] = cur
+				updatedAny = true
+			}
+			continue
+		}
+		label := res.peer.Name
+		if label == "" {
+			label = res.peer.ID
+		}
+		warnings = append(warnings, fmt.Sprintf("%s 离线或未响应，未能同步新凭据，上线后请点击「重新同步」", label))
+	}
+	if updatedAny {
+		_ = m.saveConfigLocked()
+	}
+	m.mu.Unlock()
+
+	sort.Strings(warnings)
+	return warnings
+}
+
+type hubSyncPeerRequest struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	OS      string `json:"os"`
+	Revoke  bool   `json:"revoke"`
+}
+
+func (m *hubManager) syncPeer(ctx context.Context, req hubSyncPeerRequest) (HubConfigSnapshot, int, error) {
+	shortID, _ := canonicalDeviceID(req.ID, "", "")
+	shortID = strings.ToLower(strings.TrimSpace(shortID))
+	if len(shortID) < 8 {
+		return m.configSnapshot(), http.StatusBadRequest, errors.New("设备标识无效")
+	}
+
+	if req.Revoke {
+		var warnings []string
+		if inv, ok := m.findOwnerInvite(shortID, req.Address); ok {
+			pushCtx, cancel := context.WithTimeout(ctx, hubTrustSyncTimeout)
+			err := m.pushHubTrust(pushCtx, inv, host.HubTrustPayload{Revoke: true})
+			cancel()
+			if err != nil {
+				label := strings.TrimSpace(req.Name)
+				if label == "" {
+					label = shortID
+				}
+				warnings = append(warnings, fmt.Sprintf("%s 当前离线或未响应，已从本机列表移除；如需立即作废旧凭据，可在高级设置中轮换加密凭据。", label))
+			}
+		} else {
+			label := strings.TrimSpace(req.Name)
+			if label == "" {
+				label = shortID
+			}
+			warnings = append(warnings, fmt.Sprintf("未找到 %s 的机主配对链接，已从本机列表移除；如需作废旧凭据，请轮换加密凭据。", label))
+		}
+		m.mu.Lock()
+		delete(m.config.AuthorizedPeers, shortID)
+		saveErr := m.saveConfigLocked()
+		m.mu.Unlock()
+		snap := m.configSnapshot()
+		snap.SyncWarnings = warnings
+		if saveErr != nil {
+			return snap, http.StatusInternalServerError, saveErr
+		}
+		return snap, http.StatusOK, nil
+	}
+
+	m.mu.Lock()
+	enabled := m.config.Enabled && m.running && m.fingerprint != "" && m.config.Token != ""
+	var payload host.HubTrustPayload
+	if enabled {
+		payload = host.HubTrustPayload{
+			Address:     m.remoteHubAddressLocked(),
+			Fingerprint: m.fingerprint,
+			Token:       m.config.Token,
+			Name:        m.hubName(),
+		}
+	}
+	m.mu.Unlock()
+
+	if !enabled {
+		return m.configSnapshot(), http.StatusConflict, errors.New("请先开启 AI 跨机枢纽后再授权设备")
+	}
+
+	inv, ok := m.findOwnerInvite(shortID, req.Address)
+	if !ok {
+		return m.configSnapshot(), http.StatusConflict, errors.New("未找到该设备的机主配对链接，请先在手动连接中粘贴对方链接完成配对")
+	}
+
+	pushCtx, cancel := context.WithTimeout(ctx, hubTrustSyncTimeout)
+	err := m.pushHubTrust(pushCtx, inv, payload)
+	cancel()
+	if err != nil {
+		return m.configSnapshot(), http.StatusBadGateway, err
+	}
+
+	name := strings.TrimSpace(req.Name)
+	osName := strings.TrimSpace(req.OS)
+	if name == "" || osName == "" {
+		for _, dev := range m.collectDevices() {
+			if strings.EqualFold(dev.ShortID, shortID) {
+				if name == "" {
+					name = dev.Name
+				}
+				if osName == "" {
+					osName = dev.OS
+				}
+				break
+			}
+		}
+	}
+	if name == "" {
+		name = inv.Authority()
+	}
+
+	m.mu.Lock()
+	if m.config.AuthorizedPeers == nil {
+		m.config.AuthorizedPeers = make(map[string]HubSyncedPeer)
+	}
+	m.config.AuthorizedPeers[shortID] = HubSyncedPeer{
+		ID:       shortID,
+		Name:     name,
+		Address:  inv.Authority(),
+		OS:       osName,
+		SyncedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	saveErr := m.saveConfigLocked()
+	m.mu.Unlock()
+
+	snap := m.configSnapshot()
+	if saveErr != nil {
+		return snap, http.StatusInternalServerError, saveErr
+	}
+	return snap, http.StatusOK, nil
 }
 
 // --- Device Merging & Canonical Resolution ---
@@ -1626,6 +2284,21 @@ func (m *hubManager) handleLocalPostConfig(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	signaling.JSON(w, http.StatusOK, snap)
+}
+
+func (m *hubManager) handleLocalSyncPeer(w http.ResponseWriter, r *http.Request) {
+	var req hubSyncPeerRequest
+	if err := readHubJSON(w, r, maxHubSmallBody, &req); err != nil {
+		signaling.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	snap, status, err := m.syncPeer(r.Context(), req)
+	if err != nil {
+		snap.Error = err.Error()
+		signaling.JSON(w, status, snap)
+		return
+	}
+	signaling.JSON(w, status, snap)
 }
 
 func (m *hubManager) handleLocalEvents(w http.ResponseWriter, r *http.Request) {

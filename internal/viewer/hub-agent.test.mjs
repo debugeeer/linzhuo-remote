@@ -15,6 +15,12 @@ import {
   shortDeviceId,
   shouldAllowBackgroundPause,
 } from "./web/hub-agent.js";
+import {
+  DEFAULT_MCP_COMMANDS,
+  buildAIInstallPrompt,
+  normalizeTargetOS,
+  resolveCommandForOS,
+} from "./web/hub-settings.js";
 import { translateText } from "./web/i18n.js";
 
 test("mapPointerCoordinates translates pixel and normalized coordinates accurately with clamping", () => {
@@ -192,4 +198,52 @@ test("Hub delegation Chinese labels translate cleanly to English", () => {
   assert.equal(translateText("运行中 · :48739", "en"), "Running · :48739");
   assert.equal(translateText("输入文本 (12 字符)", "en"), "Type text (12 chars)");
   assert.equal(translateText("点击 (640, 360)", "en"), "Click (640, 360)");
+  assert.equal(translateText("AI 枢纽", "en"), "AI Hub");
+  assert.equal(translateText("一键授权", "en"), "Authorize");
+  assert.equal(translateText("已授权", "en"), "Authorized");
+  assert.equal(translateText("复制安装提示词（直接发给 AI 即可）", "en"), "Copy AI Auto-Install Prompt");
+  assert.equal(translateText("AI（来自 eagle）→ pc2", "en"), "AI (from eagle) → pc2");
+  assert.equal(translateText("切去查看", "en"), "Watch Live");
+  assert.equal(translateText("已开启 · 本机已自动就绪", "en"), "Enabled · Local Ready");
+});
+
+test("buildAIInstallPrompt generates OS-aware, 100% secret-free MCP install prompts", () => {
+  assert.equal(normalizeTargetOS("Windows"), "windows");
+  assert.equal(normalizeTargetOS("macOS"), "darwin");
+  assert.equal(normalizeTargetOS("Linux"), "linux");
+
+  assert.equal(resolveCommandForOS("windows", "darwin", "/custom/Linzhuo"), DEFAULT_MCP_COMMANDS.windows);
+  assert.equal(resolveCommandForOS("darwin", "windows", "D:\\Linzhuo\\Linzhuo.exe"), DEFAULT_MCP_COMMANDS.darwin);
+  assert.equal(resolveCommandForOS("linux", "windows", "D:\\Linzhuo\\Linzhuo.exe"), DEFAULT_MCP_COMMANDS.linux);
+  assert.equal(resolveCommandForOS("windows", "windows", "D:\\Custom\\Linzhuo.exe"), "D:\\Custom\\Linzhuo.exe");
+
+  const zhPrompt = buildAIInstallPrompt({
+    os: "windows",
+    hubName: "Studio-Host",
+    localPlatform: "windows",
+    defaultCommand: DEFAULT_MCP_COMMANDS.windows,
+    locale: "zh-CN",
+  });
+  assert.match(zhPrompt, /linzhuo/);
+  assert.match(zhPrompt, /stdio/);
+  assert.match(zhPrompt, /C:\\Program Files\\Linzhuo\\Linzhuo\.exe/);
+  assert.match(zhPrompt, /\["mcp", "--hub", "auto"\]/);
+  assert.match(zhPrompt, /list_devices/);
+  assert.match(zhPrompt, /Studio-Host/);
+  assert.doesNotMatch(zhPrompt, /linzhuo-hub:\/\//i);
+  assert.doesNotMatch(zhPrompt, /[0-9a-f]{32,}/i);
+
+  const macPrompt = buildAIInstallPrompt({
+    os: "darwin",
+    hubName: "Studio-Host",
+    localPlatform: "windows",
+    defaultCommand: DEFAULT_MCP_COMMANDS.windows,
+    locale: "en",
+  });
+  assert.match(macPrompt, /\/Applications\/Linzhuo\.app\/Contents\/MacOS\/Linzhuo/);
+  assert.match(macPrompt, /\["mcp", "--hub", "auto"\]/);
+  assert.match(macPrompt, /list_devices/);
+  assert.match(macPrompt, /Studio-Host/);
+  assert.doesNotMatch(macPrompt, /linzhuo-hub:\/\//i);
+  assert.doesNotMatch(macPrompt, /[0-9a-f]{32,}/i);
 });

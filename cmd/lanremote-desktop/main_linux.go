@@ -24,6 +24,13 @@ import (
 )
 
 func main() {
+	if handled, err := maybeRunMCPMode(os.Args[1:]); handled {
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	closeLog := initLinuxDesktopLog()
 	defer closeLog()
 	sessionType := "unknown"

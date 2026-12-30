@@ -34,6 +34,13 @@ const appTitle = "邻桌 Linzhuo"
 var user32 = windows.NewLazySystemDLL("user32.dll")
 
 func main() {
+	if handled, err := maybeRunMCPMode(os.Args[1:]); handled {
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--confirm-machine-winhttp" {
 		if len(os.Args) != 4 {
 			os.Exit(1)
