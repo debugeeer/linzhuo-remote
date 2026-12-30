@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -145,10 +146,23 @@ func run() error {
 	go host.CleanupClipboardCache()
 	relayReport := diag.NewRelayReport(update.BuildVersion, update.BuildID)
 	defer relayReport.Close()
+	var windowMu sync.Mutex
+	var activeWindow webview.WebView
+	var activeHWND uintptr
+
 	launchURL, desktopHost, stop, err := viewer.StartDesktopWithOptions(ctx, viewer.DesktopOptions{
 		ServiceBridge:    &winServiceBridge{},
 		ReportRelay:      relayReport.Record,
 		ReportRelayState: relayReport.RecordState,
+		OnBringToFront: func() {
+			windowMu.Lock()
+			w := activeWindow
+			h := activeHWND
+			windowMu.Unlock()
+			if w != nil && h != 0 {
+				w.Dispatch(func() { restoreFromTray(h) })
+			}
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("无法启动本机界面：%w", err)
@@ -200,6 +214,16 @@ func run() error {
 	}
 	startAutoSyncLocalService(ctx, desktopHost)
 	hwnd := uintptr(window.Window())
+	windowMu.Lock()
+	activeWindow = window
+	activeHWND = hwnd
+	windowMu.Unlock()
+	defer func() {
+		windowMu.Lock()
+		activeWindow = nil
+		activeHWND = 0
+		windowMu.Unlock()
+	}()
 	stopWatch := make(chan struct{})
 	defer close(stopWatch)
 	guard.watch(stopWatch,

@@ -1157,27 +1157,34 @@
                 <h3 id="aihub-peers-title">授权局域网大脑机</h3>
                 <button id="aihub-peers-refresh" class="btn-subtle btn-xs" type="button">刷新设备</button>
               </div>
-              <p class="section-desc">一键通过加密通道把安全凭据同步到已配对设备，无需命令行，也不经过聊天框。</p>
+              <p class="section-desc">一键通过加密通道把安全凭据同步到已连接或已配对的设备，并在对方电脑自动弹出 AI 软件接入确认窗。</p>
               <ul id="aihub-peer-list" class="aihub-peer-list" aria-label="局域网大脑机列表"></ul>
-              <p id="aihub-peers-empty" class="section-desc aihub-peers-empty" hidden>在首页配对其他设备后，即可在这里一键授权给对方运行 AI。</p>
+              <p id="aihub-peers-empty" class="section-desc aihub-peers-empty" hidden>在首页连接或配对其他设备后，即可在这里一键授权给对方运行 AI。</p>
             </section>
 
             <section id="aihub-prompt-card" class="settings-block aihub-card" aria-labelledby="aihub-prompt-title">
               <div class="settings-block-head">
-                <h3 id="aihub-prompt-title">一键配置 AI 客户端</h3>
-                <span class="perm-pill" data-state="ok">零密钥</span>
+                <h3 id="aihub-prompt-title">本机 AI 客户端接入</h3>
+                <span id="aihub-local-mcp-badge" class="perm-pill" data-state="checking">未就绪</span>
               </div>
-              <p class="section-desc">复制下方提示词直接发给 Antigravity、Codex 或 Claude Code，AI 会自动写入 MCP 配置并验证连接；内容不含任何 Token 或密钥。</p>
-              <div class="scope-segmented aihub-os-tabs" role="radiogroup" aria-label="大脑机操作系统">
-                <button class="scope-seg-btn" type="button" role="radio" data-aihub-os="windows" aria-checked="true" data-i18n-ignore>Windows</button>
-                <button class="scope-seg-btn" type="button" role="radio" data-aihub-os="darwin" aria-checked="false" data-i18n-ignore>macOS</button>
-                <button class="scope-seg-btn" type="button" role="radio" data-aihub-os="linux" aria-checked="false" data-i18n-ignore>Linux</button>
+              <p id="aihub-local-mcp-desc" class="section-desc">自动检测本机主流 AI 客户端，勾选即可一键写入本地 MCP 接口，无需手动配置路径。</p>
+              <ul id="aihub-clients-list" class="aihub-client-list" aria-label="本机检测到的 AI 客户端"></ul>
+              <p id="aihub-clients-empty" class="section-desc aihub-peers-empty" hidden>未检测到常见 AI 客户端（Antigravity、Codex、Claude Code、Cursor），可使用下方一句话指令手动接入。</p>
+              <div class="aihub-client-toolbar">
+                <button id="aihub-clients-apply" class="btn-primary btn-sm" type="button">一键接入所选 AI 客户端</button>
+                <button id="aihub-clients-refresh" class="btn-subtle btn-sm" type="button">重新检测</button>
               </div>
-              <div class="aihub-prompt-actions">
-                <button id="aihub-copy-prompt" class="btn-primary btn-sm aihub-copy-prompt-btn" type="button">复制安装提示词（直接发给 AI 即可）</button>
-                <span id="aihub-copy-prompt-feedback" class="mini-feedback" role="status" hidden></span>
+              <p id="aihub-clients-msg" class="copy-feedback" role="status" hidden></p>
+              <div class="aihub-other-box">
+                <div class="aihub-other-head">
+                  <strong>列表中没有你的 AI 工具？</strong>
+                  <div class="aihub-other-actions">
+                    <button id="aihub-copy-prompt" class="btn-subtle btn-xs" type="button">复制一句话指令</button>
+                    <span id="aihub-copy-prompt-feedback" class="mini-feedback" role="status" hidden></span>
+                  </div>
+                </div>
+                <textarea id="aihub-prompt-preview" class="aihub-prompt-preview aihub-prompt-preview-compact" rows="2" readonly spellcheck="false" aria-label="一句话接入指令"></textarea>
               </div>
-              <textarea id="aihub-prompt-preview" class="aihub-prompt-preview" rows="8" readonly spellcheck="false" aria-label="AI 安装提示词预览"></textarea>
             </section>
 
             <details id="aihub-advanced" class="settings-block aihub-advanced">
@@ -1291,6 +1298,45 @@
         <p id="logs-feedback" class="copy-feedback" role="status" hidden></p>
         <p id="logs-meta" class="logs-meta"></p>
         <pre id="logs-content" class="logs-pre"></pre>
+      </div>
+    </section>
+  </div>
+
+  <!-- AI 跨机接入自动检测确认弹窗（由主控一键授权触发） -->
+  <div id="ai-setup-backdrop" class="modal-backdrop" hidden>
+    <section id="ai-setup-modal" class="modal aihub-setup-modal" role="dialog" aria-modal="true" aria-labelledby="ai-setup-title">
+      <div class="modal-header">
+        <h2 id="ai-setup-title">开启本机 AI 跨机接入</h2>
+        <button id="ai-setup-close" class="icon-btn" type="button" aria-label="关闭">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body aihub-setup-body">
+        <div class="aihub-setup-status">
+          <span class="perm-pill" data-state="ok">本地接口已就绪</span>
+          <code id="ai-setup-endpoint" class="aihub-endpoint-chip" data-i18n-ignore>http://127.0.0.1:48738/mcp</code>
+        </div>
+        <p id="ai-setup-desc" class="section-desc">主控已向本机推送加密凭据。请选择要一键接入的 AI 客户端：</p>
+        <ul id="ai-setup-clients-list" class="aihub-client-list" aria-label="自动检测到的本机 AI 客户端"></ul>
+        <p id="ai-setup-clients-empty" class="section-desc aihub-peers-empty" hidden>未检测到常见 AI 客户端，可直接复制下方一句话指令发给你的 AI 工具。</p>
+        <div class="aihub-setup-actions">
+          <button id="ai-setup-apply" class="btn-primary btn-sm" type="button">一键接入所选 AI 客户端</button>
+          <button id="ai-setup-dismiss" class="btn-subtle btn-sm" type="button">暂不配置</button>
+        </div>
+        <p id="ai-setup-msg" class="copy-feedback" role="status" hidden></p>
+        <div class="aihub-other-box">
+          <div class="aihub-other-head">
+            <strong>列表中没有你的 AI 工具？</strong>
+            <div class="aihub-other-actions">
+              <button id="ai-setup-copy-prompt" class="btn-subtle btn-xs" type="button">复制一句话指令</button>
+              <span id="ai-setup-copy-feedback" class="mini-feedback" role="status" hidden></span>
+            </div>
+          </div>
+          <textarea id="ai-setup-prompt-preview" class="aihub-prompt-preview aihub-prompt-preview-compact" rows="2" readonly spellcheck="false" aria-label="其他 AI 工具接入指令"></textarea>
+        </div>
       </div>
     </section>
   </div>

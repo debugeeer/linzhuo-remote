@@ -1089,7 +1089,7 @@ func TestHubSyncConnectedSessionWithoutOwnerInvite(t *testing.T) {
 		t.Fatalf("expected connected peer with CanSync=true and HasOwnerInvite=false, got %+v", snap.SyncablePeers)
 	}
 
-	// 1. 1-click Authorize dispatches SSE hub-trust over active WebRTC control channel.
+	// 1. 1-click Authorize dispatches SSE hub-trust over active WebRTC control channel with PromptSetup=true.
 	code, snap = loopbackJSON(http.MethodPost, "/api/hub/sync-peer", map[string]any{
 		"id":      eagleID,
 		"name":    "eagle",
@@ -1104,20 +1104,20 @@ func TestHubSyncConnectedSessionWithoutOwnerInvite(t *testing.T) {
 		t.Fatalf("expected eagle authorized via session: %+v", snap.AuthorizedPeers)
 	}
 	evMu.Lock()
-	if len(receivedTrusts) != 1 || receivedTrusts[0].Revoke || !strings.HasPrefix(receivedTrusts[0].Address, "192.168.1.5:") {
+	if len(receivedTrusts) != 1 || receivedTrusts[0].Revoke || !receivedTrusts[0].PromptSetup || !strings.HasPrefix(receivedTrusts[0].Address, "192.168.1.5:") {
 		t.Fatalf("unexpected SSE hub-trust payload: %+v", receivedTrusts)
 	}
 	firstTok := receivedTrusts[0].Token
 	evMu.Unlock()
 
-	// 2. Token rotation re-pushes connected peer over SSE hub-trust with new token.
+	// 2. Token rotation re-pushes connected peer silently (PromptSetup=false) with new token.
 	code, rotSnap := loopbackJSON(http.MethodPost, "/api/hub/config", map[string]any{"rotateToken": true})
 	if code != http.StatusOK || len(rotSnap.SyncWarnings) != 0 {
 		t.Fatalf("rotateToken via session failed: code=%d warnings=%+v", code, rotSnap.SyncWarnings)
 	}
 	evMu.Lock()
-	if len(receivedTrusts) != 2 || receivedTrusts[1].Token == firstTok || receivedTrusts[1].Revoke {
-		t.Fatalf("expected rotated token over SSE hub-trust, got %+v", receivedTrusts)
+	if len(receivedTrusts) != 2 || receivedTrusts[1].Token == firstTok || receivedTrusts[1].Revoke || receivedTrusts[1].PromptSetup {
+		t.Fatalf("expected silent rotated token over SSE hub-trust, got %+v", receivedTrusts)
 	}
 	evMu.Unlock()
 
@@ -1146,5 +1146,149 @@ func TestHubSyncConnectedSessionWithoutOwnerInvite(t *testing.T) {
 	}
 	if err := prodHub.validateRemoteHubAddress("192.168.1.5:48739"); err != nil {
 		t.Fatalf("expected LAN IP to pass validateRemoteHubAddress, got %v", err)
+	}
+}
+
+func TestHubSetupPromptWakeAndDismiss(t *testing.T) {
+	cfgDir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Seed mcp-hub.json so the local Streamable HTTP MCP bridge starts on an ephemeral loopback port.
+	credJSON, _ := json.Marshal(localMCPHubCredential{
+		Address:     "192.168.1.5:48739",
+		Fingerprint: strings.Repeat("ab", 32),
+		Token:       strings.Repeat("cd", 32),
+		Name:        "Host",
+	})
+	if err := os.WriteFile(filepath.Join(cfgDir, mcpHubFileName), credJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	broughtCh := make(chan struct{}, 1)
+	hub := newHubManagerWithOptions(ctx, nil, hubManagerOptions{
+		configDir: cfgDir,
+		onBringToFront: func() {
+			select {
+			case broughtCh <- struct{}{}:
+			default:
+			}
+		},
+	})
+	defer hub.Close()
+
+	desktop := &desktopEndpoints{key: "test-setup-prompt-key-1234", hub: hub}
+	server, listener, origin, err := localServer(0, desktop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = serveLocal(ctx, server, listener)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	hub.StartLocalMCPAndWatch()
+
+	// Open SSE listener first so we catch the live setup-prompt broadcast.
+	sseReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/hub/events", nil)
+	sseReq.Header.Set("X-LanRemote-Desktop", desktop.key)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sseResp.Body.Close()
+
+	promptCh := make(chan *HubSetupPromptPayload, 2)
+	sseReady := make(chan struct{})
+	go func() {
+		scanner := bufio.NewScanner(sseResp.Body)
+		signaled := false
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data:") {
+				continue
+			}
+			var ev hubSSEEvent
+			if json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))), &ev) != nil {
+				continue
+			}
+			if !signaled {
+				signaled = true
+				close(sseReady)
+			}
+			if ev.Type == "setup-prompt" && ev.SetupPrompt != nil {
+				promptCh <- ev.SetupPrompt
+			}
+		}
+	}()
+	<-sseReady
+
+	// Write non-secret hub-setup-prompt.json as LinzhuoService does when receiving hub-trust.
+	promptJSON, _ := json.Marshal(host.HubSetupPrompt{
+		ID:        "prompt-1234",
+		HubName:   "Host",
+		HubID:     "abababababab",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	if err := os.WriteFile(filepath.Join(cfgDir, "hub-setup-prompt.json"), promptJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hub.triggerSetupPromptCheck()
+
+	select {
+	case <-broughtCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected OnBringToFront to be invoked when hub-setup-prompt.json arrived")
+	}
+	select {
+	case p := <-promptCh:
+		if p.ID != "prompt-1234" || p.HubName != "Host" || !strings.HasSuffix(p.MCPURL, "/mcp") {
+			t.Fatalf("unexpected SSE setup-prompt payload: %+v", p)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected SSE setup-prompt event")
+	}
+
+	// GET /api/hub/local-mcp returns ready=true + pendingPrompt.
+	getReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/hub/local-mcp", nil)
+	getReq.Header.Set("Origin", origin)
+	getReq.Header.Set("X-LanRemote-Desktop", desktop.key)
+	getResp, err := http.DefaultClient.Do(getReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mcpSnap LocalMCPSnapshot
+	if err := json.NewDecoder(getResp.Body).Decode(&mcpSnap); err != nil {
+		t.Fatal(err)
+	}
+	_ = getResp.Body.Close()
+	if !mcpSnap.Ready || mcpSnap.HubName != "Host" || mcpSnap.PendingPrompt == nil || mcpSnap.PendingPrompt.ID != "prompt-1234" {
+		t.Fatalf("unexpected /api/hub/local-mcp snapshot: %+v", mcpSnap)
+	}
+
+	// POST /api/hub/setup-prompt/dismiss clears the pending prompt file.
+	disReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/api/hub/setup-prompt/dismiss", strings.NewReader(`{}`))
+	disReq.Header.Set("Origin", origin)
+	disReq.Header.Set("X-LanRemote-Desktop", desktop.key)
+	disReq.Header.Set("Content-Type", "application/json")
+	disResp, err := http.DefaultClient.Do(disReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disOut struct {
+		OK       bool             `json:"ok"`
+		LocalMCP LocalMCPSnapshot `json:"localMcp"`
+	}
+	if err := json.NewDecoder(disResp.Body).Decode(&disOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = disResp.Body.Close()
+	if !disOut.OK || disOut.LocalMCP.PendingPrompt != nil {
+		t.Fatalf("expected pending prompt dismissed, got %+v", disOut)
 	}
 }

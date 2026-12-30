@@ -233,7 +233,9 @@ func run() error {
 	go host.CleanupClipboardCache()
 
 	macLaunchStart = time.Now()
-	launchURL, desktopHost, stop, err := viewer.StartDesktop(ctx)
+	launchURL, desktopHost, stop, err := viewer.StartDesktopWithOptions(ctx, viewer.DesktopOptions{
+		OnBringToFront: func() { C.linzhuoMacRestoreWindow() },
+	})
 	if err != nil {
 		return fmt.Errorf("无法启动本机界面：%w", err)
 	}

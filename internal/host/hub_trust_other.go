@@ -21,3 +21,9 @@ func platformHubTrustPaths(_ bool) (writePath string, cleanupPaths []string, err
 	p := filepath.Join(strings.TrimSpace(dir), "Linzhuo", hubTrustFileName)
 	return p, []string{p}, nil
 }
+
+// WakeConsoleDesktopForHubSetup is a no-op on non-Windows platforms where the
+// desktop application hosts the listener directly and handles OnBringToFront.
+func WakeConsoleDesktopForHubSetup() error {
+	return nil
+}

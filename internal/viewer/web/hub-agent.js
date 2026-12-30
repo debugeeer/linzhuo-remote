@@ -791,6 +791,7 @@ export function createHubAgent(deps) {
               fingerprint: String(payload?.fingerprint || ""),
               token: String(payload?.token || ""),
               name: String(payload?.name || ""),
+              promptSetup: Boolean(payload?.promptSetup),
             }),
         };
         session.control.send(JSON.stringify(wire));
@@ -1288,6 +1289,11 @@ export function createHubAgent(deps) {
         break;
       case "hub-trust":
         void handleHubTrustEvent(ev);
+        break;
+      case "setup-prompt":
+        if (ev.setupPrompt) {
+          window.dispatchEvent(new CustomEvent("linzhuo:hub-setup-prompt", { detail: ev.setupPrompt }));
+        }
         break;
     }
   }

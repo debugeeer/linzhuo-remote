@@ -26,6 +26,9 @@ type DesktopOptions struct {
 	ReportRelay func(statusRead bool)
 	// ReportRelayState receives only diagnostic enums and presence, never proxy details.
 	ReportRelayState func(state, verification string, proxyAppRunning bool)
+	// OnBringToFront restores and activates the desktop window (e.g. when a
+	// remote Hub pushes credentials and requests the local AI setup wizard).
+	OnBringToFront func()
 }
 
 // StartDesktop starts the loopback server for the desktop shell and its host controls.
@@ -42,7 +45,12 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 	if opts.ServiceBridge != nil {
 		dHost.SetServiceBridge(opts.ServiceBridge)
 	}
-	desktop := &desktopEndpoints{key: rand.Text(), host: dHost, hub: newHubManager(ctx, dHost), linuxDesktop: runtime.GOOS == "linux"}
+	desktop := &desktopEndpoints{
+		key:          rand.Text(),
+		host:         dHost,
+		hub:          newHubManagerWithOptions(ctx, dHost, hubManagerOptions{onBringToFront: opts.OnBringToFront}),
+		linuxDesktop: runtime.GOOS == "linux",
+	}
 	desktop.reportRelay = opts.ReportRelay
 	desktop.reportRelayState = opts.ReportRelayState
 	const preferredDesktopPort = 48733
@@ -59,6 +67,7 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 	server.WriteTimeout = 30 * time.Second
 	dHost.InitRelay()
 	desktop.hub.StartIfEnabled()
+	desktop.hub.StartLocalMCPAndWatch()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -127,6 +136,10 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 		routes.HandleFunc("GET /api/hub/config", d.authorized(origin, d.hub.handleLocalGetConfig))
 		routes.HandleFunc("POST /api/hub/config", d.authorized(origin, d.hub.handleLocalPostConfig))
 		routes.HandleFunc("POST /api/hub/sync-peer", d.authorized(origin, d.hub.handleLocalSyncPeer))
+		routes.HandleFunc("GET /api/hub/local-mcp", d.authorized(origin, d.hub.handleLocalMCPStatus))
+		routes.HandleFunc("POST /api/hub/clients/apply", d.authorized(origin, d.hub.handleLocalClientsApply))
+		routes.HandleFunc("POST /api/hub/clients/remove", d.authorized(origin, d.hub.handleLocalClientRemove))
+		routes.HandleFunc("POST /api/hub/setup-prompt/dismiss", d.authorized(origin, d.hub.handleLocalDismissSetupPrompt))
 		routes.HandleFunc("GET /api/hub/events", d.authorized(origin, d.hub.handleLocalEvents))
 		routes.HandleFunc("POST /api/hub/state", d.authorized(origin, d.hub.handleLocalState))
 		routes.HandleFunc("POST /api/hub/reply", d.authorized(origin, d.hub.handleLocalReply))

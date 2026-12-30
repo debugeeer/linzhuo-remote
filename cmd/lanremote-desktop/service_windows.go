@@ -29,6 +29,7 @@ import (
 	"lanremote/internal/diag"
 	"lanremote/internal/host"
 	"lanremote/internal/input"
+	"lanremote/internal/mcp"
 	"lanremote/internal/netrelay"
 	"lanremote/internal/update"
 )
@@ -1316,6 +1317,35 @@ func runServiceAgent() error {
 	updater := newServiceUpdater(ctx, desktopHost)
 	desktopHost.SetUpdater(updater)
 	defer updater.close()
+
+	localMCP := mcp.NewLocalMCPBridge(mcp.LocalMCPBridgeOptions{
+		Version: update.BuildVersion,
+		ResolveConfig: func() (mcp.HubConfig, error) {
+			for _, p := range host.ActiveHubTrustConfigPaths(true) {
+				if cfg, err := mcp.LoadHubConfig(p); err == nil {
+					return cfg, nil
+				}
+			}
+			return mcp.HubConfig{}, os.ErrNotExist
+		},
+	})
+	defer localMCP.Close()
+	go func() {
+		if err := localMCP.Sync(); err != nil {
+			log.Printf("[mcp-http] 启动本机 MCP 接口失败: %v", err)
+		}
+	}()
+	host.SetHubTrustCallback(func(ev host.HubTrustEvent) {
+		if err := localMCP.Sync(); err != nil {
+			log.Printf("[mcp-http] 同步本机 MCP 接口失败: %v", err)
+		}
+		if !ev.Revoked && ev.PromptSetup {
+			if err := host.WakeConsoleDesktopForHubSetup(); err != nil {
+				log.Printf("[hub] 唤醒机主桌面显示 AI 接入弹窗失败: %v", err)
+			}
+		}
+	})
+	defer host.SetHubTrustCallback(nil)
 
 	capture.StartHeadlessRecovery(ctx, serviceInstallDir())
 	desktopHost.Start()

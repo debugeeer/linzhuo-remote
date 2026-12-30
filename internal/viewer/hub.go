@@ -28,9 +28,11 @@ import (
 	"unicode/utf8"
 
 	"lanremote/internal/host"
+	"lanremote/internal/mcp"
 	"lanremote/internal/netinfo"
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
+	"lanremote/internal/update"
 )
 
 const (
@@ -192,16 +194,38 @@ type hubResolvedDevice struct {
 }
 
 type hubSSEEvent struct {
-	ReqID    string                 `json:"reqId,omitempty"`
-	Type     string                 `json:"type"`
-	Device   *hubCommandDevice      `json:"device,omitempty"`
-	Caller   string                 `json:"caller,omitempty"`
-	ReadOnly bool                   `json:"readOnly,omitempty"`
-	Enabled  *bool                  `json:"enabled,omitempty"`
-	Action   string                 `json:"action,omitempty"`
-	Params   json.RawMessage        `json:"params,omitempty"`
-	Reason   string                 `json:"reason,omitempty"`
-	Sessions []HubDelegationSession `json:"sessions,omitempty"`
+	ReqID       string                 `json:"reqId,omitempty"`
+	Type        string                 `json:"type"`
+	Device      *hubCommandDevice      `json:"device,omitempty"`
+	Caller      string                 `json:"caller,omitempty"`
+	ReadOnly    bool                   `json:"readOnly,omitempty"`
+	Enabled     *bool                  `json:"enabled,omitempty"`
+	Action      string                 `json:"action,omitempty"`
+	Params      json.RawMessage        `json:"params,omitempty"`
+	Reason      string                 `json:"reason,omitempty"`
+	Sessions    []HubDelegationSession `json:"sessions,omitempty"`
+	SetupPrompt *HubSetupPromptPayload `json:"setupPrompt,omitempty"`
+}
+
+// HubSetupPromptPayload is sent over loopback SSE (and GET /api/hub/local-mcp)
+// to open the local AI client setup confirmation dialog on the target PC.
+type HubSetupPromptPayload struct {
+	ID      string                 `json:"id"`
+	HubName string                 `json:"hubName"`
+	HubID   string                 `json:"hubId"`
+	MCPURL  string                 `json:"mcpUrl"`
+	Clients []mcp.DetectedAIClient `json:"clients"`
+}
+
+// LocalMCPSnapshot describes the local Streamable HTTP MCP bridge status,
+// detected AI clients on this PC, and any pending remote setup confirmation prompt.
+type LocalMCPSnapshot struct {
+	Ready         bool                   `json:"ready"`
+	URL           string                 `json:"url"`
+	HubName       string                 `json:"hubName,omitempty"`
+	HubID         string                 `json:"hubId,omitempty"`
+	Clients       []mcp.DetectedAIClient `json:"clients"`
+	PendingPrompt *HubSetupPromptPayload `json:"pendingPrompt,omitempty"`
 }
 
 type hubCommandDevice struct {
@@ -225,6 +249,9 @@ type hubManagerOptions struct {
 	allowZeroPort   bool   // allows ephemeral port 0 in tests
 	advertiseHostFn func(context.Context) string
 	pushHubTrustFn  func(context.Context, pairing.Invite, host.HubTrustPayload) error
+	onBringToFront  func()
+	localMCPAddr    string // defaults to mcp.DefaultLocalMCPAddr in prod, "127.0.0.1:0" in tests
+	disableLocalMCP bool
 }
 
 type hubManager struct {
@@ -235,6 +262,11 @@ type hubManager struct {
 	allowZeroPort   bool
 	advertiseHostFn func(context.Context) string
 	pushHubTrustFn  func(context.Context, pairing.Invite, host.HubTrustPayload) error
+	onBringToFront  func()
+	localMCP        *mcp.LocalMCPBridge
+	setupWakeCh     chan struct{}
+	lastPromptID    string
+	customConfigDir bool
 
 	mu            sync.Mutex
 	config        HubConfig
@@ -268,6 +300,7 @@ func newHubManager(ctx context.Context, desktopHost *host.Desktop) *hubManager {
 
 func newHubManagerWithOptions(ctx context.Context, desktopHost *host.Desktop, opts hubManagerOptions) *hubManager {
 	dir := opts.configDir
+	customDir := dir != ""
 	if dir == "" {
 		if base, err := os.UserConfigDir(); err == nil && base != "" {
 			dir = filepath.Join(base, "Linzhuo")
@@ -277,10 +310,13 @@ func newHubManagerWithOptions(ctx context.Context, desktopHost *host.Desktop, op
 		parentCtx:       ctx,
 		desktopHost:     desktopHost,
 		configDir:       dir,
+		customConfigDir: customDir,
 		bindHost:        opts.bindHost,
 		allowZeroPort:   opts.allowZeroPort,
 		advertiseHostFn: opts.advertiseHostFn,
 		pushHubTrustFn:  opts.pushHubTrustFn,
+		onBringToFront:  opts.onBringToFront,
+		setupWakeCh:     make(chan struct{}, 1),
 		config: HubConfig{
 			Enabled:         false,
 			Port:            defaultHubPort,
@@ -293,6 +329,26 @@ func newHubManagerWithOptions(ctx context.Context, desktopHost *host.Desktop, op
 		terminated:  make(map[string]hubTerminated),
 		subscribers: make(map[uint64]chan hubSSEEvent),
 		pending:     make(map[string]chan hubReplyPayload),
+	}
+	if !opts.disableLocalMCP {
+		mcpAddr := strings.TrimSpace(opts.localMCPAddr)
+		if mcpAddr == "" {
+			if customDir {
+				mcpAddr = "127.0.0.1:0"
+			} else {
+				mcpAddr = mcp.DefaultLocalMCPAddr
+			}
+		}
+		m.localMCP = mcp.NewLocalMCPBridge(mcp.LocalMCPBridgeOptions{
+			ListenAddr: mcpAddr,
+			Version:    update.BuildVersion,
+			ResolveConfig: func() (mcp.HubConfig, error) {
+				if customDir {
+					return mcp.LoadHubConfig(filepath.Join(dir, mcpHubFileName))
+				}
+				return mcp.ResolveHubConfig("auto")
+			},
+		})
 	}
 	m.loadConfigFromDisk()
 	return m
@@ -448,14 +504,132 @@ func (m *hubManager) StartIfEnabled() {
 		return
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := m.startLocked(); err != nil {
 		m.lastError = err.Error()
+		m.mu.Unlock()
 		log.Printf("[hub] 自动启动 AI 跨机委派枢纽失败: %v", err)
 		return
 	}
 	if err := m.saveLocalMCPHubLocked(); err != nil {
 		log.Printf("[hub] 自动保存本机 mcp-hub.json 失败: %v", err)
+	}
+	m.mu.Unlock()
+	m.syncLocalMCP()
+}
+
+// StartLocalMCPAndWatch starts the loopback Streamable HTTP MCP bridge if saved
+// Hub credentials already exist on this machine, registers the desktop hub-trust
+// callback, and watches for cross-process setup confirmation signals written by
+// LinzhuoService.
+func (m *hubManager) StartLocalMCPAndWatch() {
+	go m.syncLocalMCP()
+	if !m.customConfigDir {
+		host.SetHubTrustCallback(func(ev host.HubTrustEvent) {
+			m.syncLocalMCP()
+			if !ev.Revoked && ev.PromptSetup {
+				m.triggerSetupPromptCheck()
+			}
+		})
+	}
+	go m.watchSetupPrompt()
+}
+
+func (m *hubManager) syncLocalMCP() {
+	if m.localMCP == nil {
+		return
+	}
+	if err := m.localMCP.Sync(); err != nil {
+		log.Printf("[mcp-http] 同步本机 MCP 接口失败: %v", err)
+	}
+}
+
+func (m *hubManager) triggerSetupPromptCheck() {
+	select {
+	case m.setupWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (m *hubManager) readPendingSetupPrompt() *HubSetupPromptPayload {
+	var prompt *host.HubSetupPrompt
+	var ok bool
+	if m.customConfigDir {
+		raw, err := os.ReadFile(filepath.Join(m.configDir, "hub-setup-prompt.json"))
+		if err == nil {
+			var p host.HubSetupPrompt
+			if json.Unmarshal(raw, &p) == nil && strings.TrimSpace(p.ID) != "" {
+				prompt = &p
+				ok = true
+			}
+		}
+	} else {
+		prompt, ok = host.ReadHubSetupPrompt(m.configDir)
+	}
+	if !ok || prompt == nil {
+		return nil
+	}
+	mcpURL := mcp.DefaultLocalMCPURL
+	if m.localMCP != nil {
+		mcpURL = m.localMCP.URL()
+	}
+	return &HubSetupPromptPayload{
+		ID:      prompt.ID,
+		HubName: prompt.HubName,
+		HubID:   prompt.HubID,
+		MCPURL:  mcpURL,
+		Clients: mcp.DetectAIClients(mcpURL, defaultMCPCommand()),
+	}
+}
+
+func (m *hubManager) watchSetupPrompt() {
+	check := func() {
+		payload := m.readPendingSetupPrompt()
+		if payload == nil {
+			return
+		}
+		m.mu.Lock()
+		already := m.lastPromptID == payload.ID
+		if !already {
+			m.lastPromptID = payload.ID
+		}
+		closed := m.closed
+		bringToFront := m.onBringToFront
+		m.mu.Unlock()
+		if already || closed {
+			return
+		}
+		m.syncLocalMCP()
+		if m.localMCP != nil {
+			payload.MCPURL = m.localMCP.URL()
+			payload.Clients = mcp.DetectAIClients(payload.MCPURL, defaultMCPCommand())
+		}
+		if bringToFront != nil {
+			bringToFront()
+		}
+		m.broadcastEvent(hubSSEEvent{
+			Type:        "setup-prompt",
+			SetupPrompt: payload,
+		})
+	}
+
+	check()
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.parentCtx.Done():
+			return
+		case <-m.setupWakeCh:
+			check()
+		case <-ticker.C:
+			m.mu.Lock()
+			closed := m.closed
+			m.mu.Unlock()
+			if closed {
+				return
+			}
+			check()
+		}
 	}
 }
 
@@ -687,6 +861,13 @@ func (m *hubManager) Close() {
 	m.delegations = make(map[string]*hubDelegation)
 	m.terminated = make(map[string]hubTerminated)
 	m.mu.Unlock()
+
+	if !m.customConfigDir {
+		host.SetHubTrustCallback(nil)
+	}
+	if m.localMCP != nil {
+		_ = m.localMCP.Close()
+	}
 
 	m.subMu.Lock()
 	for id, ch := range m.subscribers {
@@ -1057,7 +1238,7 @@ type hubConfigUpdateRequest struct {
 }
 
 func isReservedLinzhuoPort(port uint16) bool {
-	return port >= 48731 && port <= 48735
+	return (port >= 48731 && port <= 48735) || port == mcp.DefaultLocalMCPPort
 }
 
 func (m *hubManager) updateConfig(req hubConfigUpdateRequest) (HubConfigSnapshot, error) {
@@ -1070,7 +1251,7 @@ func (m *hubManager) updateConfig(req hubConfigUpdateRequest) (HubConfigSnapshot
 	if req.Port != nil {
 		if (*req.Port == 0 && !m.allowZeroPort) || isReservedLinzhuoPort(*req.Port) {
 			m.mu.Unlock()
-			return m.configSnapshot(), errors.New("Hub 端口需在 1–65535 之间，且需避开邻桌保留端口 48731–48735")
+			return m.configSnapshot(), errors.New("Hub 端口需在 1–65535 之间，且需避开邻桌保留端口 48731–48735 与 48738")
 		}
 		next.Port = *req.Port
 	}
@@ -1155,6 +1336,10 @@ func (m *hubManager) updateConfig(req hubConfigUpdateRequest) (HubConfigSnapshot
 	readOnly := m.config.ReadOnly
 	enabled := m.config.Enabled
 	m.mu.Unlock()
+
+	if startErr == nil {
+		m.syncLocalMCP()
+	}
 
 	for _, dev := range releasedDevices {
 		devCopy := dev
@@ -1340,11 +1525,12 @@ func (m *hubManager) repushAuthorizedPeers(peers []HubSyncedPeer, payload host.H
 }
 
 type hubSyncPeerRequest struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Address string `json:"address"`
-	OS      string `json:"os"`
-	Revoke  bool   `json:"revoke"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Address     string `json:"address"`
+	OS          string `json:"os"`
+	Revoke      bool   `json:"revoke"`
+	PromptSetup *bool  `json:"promptSetup,omitempty"`
 }
 
 func (m *hubManager) syncPeer(ctx context.Context, req hubSyncPeerRequest) (HubConfigSnapshot, int, error) {
@@ -1376,6 +1562,10 @@ func (m *hubManager) syncPeer(ctx context.Context, req hubSyncPeerRequest) (HubC
 		return snap, http.StatusOK, nil
 	}
 
+	promptSetup := true
+	if req.PromptSetup != nil {
+		promptSetup = *req.PromptSetup
+	}
 	m.mu.Lock()
 	enabled := m.config.Enabled && m.running && m.fingerprint != "" && m.config.Token != ""
 	var payload host.HubTrustPayload
@@ -1385,6 +1575,7 @@ func (m *hubManager) syncPeer(ctx context.Context, req hubSyncPeerRequest) (HubC
 			Fingerprint: m.fingerprint,
 			Token:       m.config.Token,
 			Name:        m.hubName(),
+			PromptSetup: promptSetup,
 		}
 	}
 	m.mu.Unlock()
@@ -2384,6 +2575,116 @@ func (m *hubManager) handleLocalPostConfig(w http.ResponseWriter, r *http.Reques
 	signaling.JSON(w, http.StatusOK, snap)
 }
 
+func (m *hubManager) localMCPSnapshot(ctx context.Context) LocalMCPSnapshot {
+	var health mcp.LocalMCPHealth
+	if m.localMCP != nil {
+		health = m.localMCP.Health(ctx)
+		if !health.OK {
+			// Best-effort sync in case credentials were just written by another process.
+			m.syncLocalMCP()
+			health = m.localMCP.Health(ctx)
+		}
+	} else {
+		health = mcp.LocalMCPHealth{OK: false, URL: mcp.DefaultLocalMCPURL}
+	}
+	mcpURL := strings.TrimSpace(health.URL)
+	if mcpURL == "" {
+		mcpURL = mcp.DefaultLocalMCPURL
+	}
+	snap := LocalMCPSnapshot{
+		Ready:         health.OK,
+		URL:           mcpURL,
+		HubName:       health.HubName,
+		HubID:         health.HubID,
+		Clients:       mcp.DetectAIClients(mcpURL, defaultMCPCommand()),
+		PendingPrompt: m.readPendingSetupPrompt(),
+	}
+	if snap.PendingPrompt != nil {
+		snap.PendingPrompt.MCPURL = mcpURL
+		snap.PendingPrompt.Clients = snap.Clients
+	}
+	return snap
+}
+
+func (m *hubManager) dismissSetupPrompt() {
+	if m.customConfigDir {
+		_ = os.Remove(filepath.Join(m.configDir, "hub-setup-prompt.json"))
+	} else {
+		host.DismissHubSetupPrompt(m.configDir)
+	}
+	m.mu.Lock()
+	m.lastPromptID = ""
+	m.mu.Unlock()
+}
+
+func (m *hubManager) handleLocalMCPStatus(w http.ResponseWriter, r *http.Request) {
+	signaling.JSON(w, http.StatusOK, m.localMCPSnapshot(r.Context()))
+}
+
+func (m *hubManager) handleLocalClientsApply(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs           []string `json:"ids"`
+		DismissPrompt bool     `json:"dismissPrompt"`
+	}
+	if err := readHubJSON(w, r, maxHubSmallBody, &req); err != nil {
+		signaling.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(req.IDs) == 0 {
+		signaling.Error(w, http.StatusBadRequest, "请至少勾选一个 AI 客户端")
+		return
+	}
+	m.syncLocalMCP()
+	mcpURL := mcp.DefaultLocalMCPURL
+	if m.localMCP != nil {
+		mcpURL = m.localMCP.URL()
+	}
+	results := mcp.ConfigureAIClients(req.IDs, mcpURL, defaultMCPCommand())
+	if req.DismissPrompt {
+		m.dismissSetupPrompt()
+	}
+	snap := m.localMCPSnapshot(r.Context())
+	signaling.JSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"results":  results,
+		"localMcp": snap,
+	})
+}
+
+func (m *hubManager) handleLocalClientRemove(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := readHubJSON(w, r, maxHubSmallBody, &req); err != nil {
+		signaling.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res := mcp.RemoveAIClient(req.ID)
+	snap := m.localMCPSnapshot(r.Context())
+	if !res.OK {
+		signaling.JSON(w, http.StatusConflict, map[string]any{
+			"ok":       false,
+			"error":    res.Error,
+			"result":   res,
+			"localMcp": snap,
+		})
+		return
+	}
+	signaling.JSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"result":   res,
+		"localMcp": snap,
+	})
+}
+
+func (m *hubManager) handleLocalDismissSetupPrompt(w http.ResponseWriter, r *http.Request) {
+	m.dismissSetupPrompt()
+	signaling.JSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"localMcp": m.localMCPSnapshot(r.Context()),
+	})
+}
+
 func (m *hubManager) handleLocalSyncPeer(w http.ResponseWriter, r *http.Request) {
 	var req hubSyncPeerRequest
 	if err := readHubJSON(w, r, maxHubSmallBody, &req); err != nil {
@@ -2443,6 +2744,14 @@ func (m *hubManager) handleLocalEvents(w http.ResponseWriter, r *http.Request) {
 		Enabled:  &enabled,
 	}) {
 		return
+	}
+	if pending := m.readPendingSetupPrompt(); pending != nil {
+		if !writeEvent(hubSSEEvent{
+			Type:        "setup-prompt",
+			SetupPrompt: pending,
+		}) {
+			return
+		}
 	}
 
 	ticker := time.NewTicker(15 * time.Second)

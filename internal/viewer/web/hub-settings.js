@@ -1,15 +1,7 @@
 import { timeoutSignal } from "./compat.js";
 import { getLocale } from "./i18n.js";
 
-export const DEFAULT_MCP_COMMANDS = Object.freeze({
-  windows: "%LOCALAPPDATA%\\Programs\\Linzhuo\\Linzhuo.exe",
-  darwin: "/Applications/Linzhuo.app/Contents/MacOS/Linzhuo",
-  linux: "linzhuo",
-});
-
-export function isWindowsUserProfilePath(raw) {
-  return /^[a-z]:\\users\\[^\\]+\\/i.test(String(raw || "").trim());
-}
+export const DEFAULT_LOCAL_MCP_URL = "http://127.0.0.1:48738/mcp";
 
 export function normalizeTargetOS(raw) {
   const s = String(raw || "").trim().toLowerCase();
@@ -19,73 +11,15 @@ export function normalizeTargetOS(raw) {
   return "";
 }
 
-export function resolveCommandForOS(targetOS, localPlatform = "", defaultCommand = "") {
-  const normTarget = normalizeTargetOS(targetOS) || "windows";
-  const normLocal = normalizeTargetOS(localPlatform);
-  const customCmd = String(defaultCommand || "").trim();
-  if (customCmd && normLocal && normTarget === normLocal) {
-    // Never embed a Host-specific Windows user profile path (e.g. C:\Users\HostUser\...)
-    // into a prompt that may be pasted on another Windows machine with a different username.
-    if (normTarget === "windows" && isWindowsUserProfilePath(customCmd)) {
-      return DEFAULT_MCP_COMMANDS.windows;
-    }
-    return customCmd;
-  }
-  return DEFAULT_MCP_COMMANDS[normTarget] || DEFAULT_MCP_COMMANDS.windows;
-}
-
 export function buildAIInstallPrompt({
-  os = "windows",
-  hubName = "Linzhuo",
-  localPlatform = "",
-  defaultCommand = "",
+  mcpUrl = DEFAULT_LOCAL_MCP_URL,
   locale = "zh-CN",
 } = {}) {
-  const normOS = normalizeTargetOS(os) || "windows";
-  const command = resolveCommandForOS(normOS, localPlatform, defaultCommand);
-  const safeHubName = String(hubName || "Linzhuo").trim() || "Linzhuo";
-
-  const isWindows = normOS === "windows";
-  const isCustomWinCmd = isWindows && command !== DEFAULT_MCP_COMMANDS.windows && command !== "C:\\Program Files\\Linzhuo\\Linzhuo.exe";
-
+  const url = String(mcpUrl || "").trim() || DEFAULT_LOCAL_MCP_URL;
   if (locale === "en") {
-    const commandLine = isWindows
-      ? (isCustomWinCmd
-        ? `- Command: Auto-detect the local Linzhuo.exe path on this PC (check "${command}", "%LOCALAPPDATA%\\Programs\\Linzhuo\\Linzhuo.exe", or "C:\\Program Files\\Linzhuo\\Linzhuo.exe") and write the resolved absolute path`
-        : `- Command: Auto-detect the local Linzhuo.exe path on this PC (check "%LOCALAPPDATA%\\Programs\\Linzhuo\\Linzhuo.exe" first, then "C:\\Program Files\\Linzhuo\\Linzhuo.exe") and write the expanded absolute path`)
-      : `- Command: ${command}`;
-    return [
-      `Please configure and enable the "Linzhuo" MCP server in this AI client:`,
-      `- Server name: linzhuo`,
-      `- Transport: stdio`,
-      commandLine,
-      `- Args: ["mcp", "--hub", "auto"]`,
-      `- Auth: No token, API key, or environment variables needed (Linzhuo has already saved credentials to the local protected config directory).`,
-      ``,
-      `After saving the MCP configuration, please verify in two steps:`,
-      `1. Immediately run a quick local stdio JSON-RPC handshake (initialize + tools/call list_devices) against the configured command and args to confirm connectivity to the "${safeHubName}" Hub and list the available devices. (If it reports missing credentials, remind me to click Authorize for this PC in "${safeHubName}" -> Linzhuo -> Settings -> AI Hub.)`,
-      `2. If this AI client hot-reloads newly added MCP servers, also call the linzhuo list_devices tool directly; otherwise let me know to refresh MCP Servers or open a new chat so the linzhuo tools become active.`,
-    ].join("\n");
+    return `Please add and enable the "Linzhuo" MCP server: name "linzhuo", Streamable HTTP URL ${url} (no token or binary path needed).`;
   }
-
-  const commandLine = isWindows
-    ? (isCustomWinCmd
-      ? `- 启动命令：自动定位本机实际安装的 Linzhuo.exe 绝对路径（依次检查 ${command}、%LOCALAPPDATA%\\Programs\\Linzhuo\\Linzhuo.exe、C:\\Program Files\\Linzhuo\\Linzhuo.exe），写入展开后的本机真实绝对路径`
-      : `- 启动命令：自动定位本机实际安装的 Linzhuo.exe 绝对路径（优先检查 %LOCALAPPDATA%\\Programs\\Linzhuo\\Linzhuo.exe，其次 C:\\Program Files\\Linzhuo\\Linzhuo.exe），写入展开后的本机真实绝对路径`)
-    : `- 启动命令：${command}`;
-
-  return [
-    `请帮我在当前 AI 工具中配置并启用「邻桌 Linzhuo」MCP 服务，参数如下：`,
-    `- 服务名称：linzhuo`,
-    `- 传输方式：stdio`,
-    commandLine,
-    `- 启动参数：["mcp", "--hub", "auto"]`,
-    `- 认证说明：无需任何 Token、API Key 或环境变量（凭据已由邻桌自动存入本机受保护配置目录）`,
-    ``,
-    `配置完成后，请按以下两步验证：`,
-    `1. 先直接用本地进程以 stdio JSON-RPC 发送一次 initialize 和 tools/call（list_devices）测试上述命令，确认已连通「${safeHubName}」主控枢纽并列出可操控设备（若提示缺少凭据，请提醒我先在「${safeHubName}」的邻桌「设置 → AI 枢纽」中对本机点击「一键授权」）。`,
-    `2. 如果当前 AI 客户端支持热加载新 MCP，直接调用 linzhuo 的 list_devices 工具；如果新写入的 MCP 需重载才能生效，请告知我在客户端刷新 MCP 服务或新开对话即可使用。`,
-  ].join("\n");
+  return `请帮我添加并启用「邻桌 Linzhuo」MCP 服务：名称 linzhuo，Streamable HTTP 地址 ${url}（无需密钥或程序路径）。`;
 }
 
 function hubAuthKey() {
@@ -155,6 +89,23 @@ function formatOSLabel(osName) {
   return "";
 }
 
+function basenameOfPath(p) {
+  const s = String(p || "").trim();
+  if (!s) return "";
+  const parts = s.split(/[\\/]/);
+  return parts[parts.length - 1] || s;
+}
+
+function clientStatusBadge(client) {
+  if (client.configured && client.upToDate) {
+    return { text: "已接入", state: "ok" };
+  }
+  if (client.configured) {
+    return { text: "可一键更新", state: "warn" };
+  }
+  return { text: "未接入", state: "checking" };
+}
+
 let mountedInstance = null;
 
 export function mountHubSettings() {
@@ -188,7 +139,14 @@ export function mountHubSettings() {
   const peerList = pane.querySelector("#aihub-peer-list");
   const peersEmpty = pane.querySelector("#aihub-peers-empty");
 
-  const osButtons = Array.from(pane.querySelectorAll("[data-aihub-os]"));
+  const localMCPBadge = pane.querySelector("#aihub-local-mcp-badge");
+  const localMCPDesc = pane.querySelector("#aihub-local-mcp-desc");
+  const clientsList = pane.querySelector("#aihub-clients-list");
+  const clientsEmpty = pane.querySelector("#aihub-clients-empty");
+  const clientsApplyBtn = pane.querySelector("#aihub-clients-apply");
+  const clientsRefreshBtn = pane.querySelector("#aihub-clients-refresh");
+  const clientsMsg = pane.querySelector("#aihub-clients-msg");
+
   const copyPromptBtn = pane.querySelector("#aihub-copy-prompt");
   const copyPromptFeedback = pane.querySelector("#aihub-copy-prompt-feedback");
   const promptPreview = pane.querySelector("#aihub-prompt-preview");
@@ -201,13 +159,29 @@ export function mountHubSettings() {
   const copyLinkBtn = pane.querySelector("#aihub-copy-link");
   const copyCmdBtn = pane.querySelector("#aihub-copy-cmd");
 
+  // Target-PC confirmation modal elements
+  const setupBackdrop = document.querySelector("#ai-setup-backdrop");
+  const setupCloseBtn = document.querySelector("#ai-setup-close");
+  const setupTitle = document.querySelector("#ai-setup-title");
+  const setupEndpoint = document.querySelector("#ai-setup-endpoint");
+  const setupDesc = document.querySelector("#ai-setup-desc");
+  const setupClientsList = document.querySelector("#ai-setup-clients-list");
+  const setupClientsEmpty = document.querySelector("#ai-setup-clients-empty");
+  const setupApplyBtn = document.querySelector("#ai-setup-apply");
+  const setupDismissBtn = document.querySelector("#ai-setup-dismiss");
+  const setupMsg = document.querySelector("#ai-setup-msg");
+  const setupCopyPromptBtn = document.querySelector("#ai-setup-copy-prompt");
+  const setupCopyFeedback = document.querySelector("#ai-setup-copy-feedback");
+  const setupPromptPreview = document.querySelector("#ai-setup-prompt-preview");
+
   let currentSnap = null;
+  let currentLocalMCP = null;
   let currentDelegations = [];
-  const navPlatform = typeof navigator !== "undefined" ? String(navigator.platform || "") : "";
-  let selectedOS = normalizeTargetOS(navPlatform.includes("Mac") ? "darwin" : navPlatform.includes("Linux") ? "linux" : "windows") || "windows";
-  let userPickedOS = false;
+  let activePromptID = "";
   let busy = false;
+  let clientBusy = false;
   let copyFeedbackTimer = 0;
+  let modalCopyFeedbackTimer = 0;
   const syncingPeers = new Set();
 
   function showMsg(text = "", isError = false) {
@@ -215,6 +189,20 @@ export function mountHubSettings() {
     msgEl.textContent = text;
     msgEl.dataset.error = String(Boolean(isError));
     msgEl.hidden = !text;
+  }
+
+  function showClientsMsg(text = "", isError = false) {
+    if (!clientsMsg) return;
+    clientsMsg.textContent = text;
+    clientsMsg.dataset.error = String(Boolean(isError));
+    clientsMsg.hidden = !text;
+  }
+
+  function showSetupMsg(text = "", isError = false) {
+    if (!setupMsg) return;
+    setupMsg.textContent = text;
+    setupMsg.dataset.error = String(Boolean(isError));
+    setupMsg.hidden = !text;
   }
 
   function showWarnings(warnings) {
@@ -232,24 +220,263 @@ export function mountHubSettings() {
   function updateNavDot() {
     if (!navDot) return;
     const activeTasks = currentDelegations.length > 0;
-    const running = Boolean(currentSnap?.enabled && currentSnap?.running);
+    const running = Boolean(currentSnap?.enabled && currentSnap?.running) || Boolean(currentLocalMCP?.ready);
     navDot.hidden = !activeTasks && !running;
     navDot.dataset.active = String(activeTasks);
   }
 
-  function renderPromptPreview() {
-    for (const btn of osButtons) {
-      btn.setAttribute("aria-checked", String(btn.dataset.aihubOs === selectedOS));
-    }
-    if (!promptPreview) return;
+  function activeMCPURL() {
+    return currentLocalMCP?.url || DEFAULT_LOCAL_MCP_URL;
+  }
+
+  function renderPromptPreviews() {
     const prompt = buildAIInstallPrompt({
-      os: selectedOS,
-      hubName: currentSnap?.hubName || "Linzhuo",
-      localPlatform: currentSnap?.platform || "",
-      defaultCommand: currentSnap?.defaultCommand || "",
+      mcpUrl: activeMCPURL(),
       locale: getLocale(),
     });
-    promptPreview.value = prompt;
+    if (promptPreview) promptPreview.value = prompt;
+    if (setupPromptPreview) setupPromptPreview.value = prompt;
+  }
+
+  function renderClientChecklist(listEl, emptyEl, applyBtn, clients, { allowRemove = false, precheckAll = false } = {}) {
+    if (!listEl || !emptyEl) return;
+    const detected = (Array.isArray(clients) ? clients : []).filter((c) => c && c.detected);
+    emptyEl.hidden = detected.length > 0;
+    if (applyBtn) {
+      applyBtn.disabled = clientBusy || detected.length === 0;
+    }
+
+    const frag = new DocumentFragment();
+    for (const c of detected) {
+      const li = document.createElement("li");
+      li.className = "aihub-client-row";
+      li.dataset.clientId = c.id;
+
+      const label = document.createElement("label");
+      label.className = "aihub-client-check";
+
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.value = c.id;
+      checkbox.disabled = clientBusy;
+      // Pre-check detected clients that are not yet up-to-date (or all when requested and none pending).
+      checkbox.checked = precheckAll ? true : (!c.configured || !c.upToDate);
+
+      const info = document.createElement("span");
+      info.className = "aihub-client-info";
+      const titleRow = document.createElement("span");
+      titleRow.className = "aihub-peer-title-row";
+      const nameStrong = document.createElement("strong");
+      nameStrong.setAttribute("data-i18n-ignore", "");
+      nameStrong.textContent = c.name || c.id;
+      const modeChip = document.createElement("span");
+      modeChip.className = "aihub-os-chip";
+      modeChip.setAttribute("data-i18n-ignore", "");
+      modeChip.textContent = c.transport === "stdio" ? "stdio" : "HTTP";
+      titleRow.append(nameStrong, modeChip);
+
+      const sub = document.createElement("span");
+      sub.className = "aihub-client-sub";
+      sub.setAttribute("data-i18n-ignore", "");
+      sub.textContent = basenameOfPath(c.configPath);
+      sub.title = c.configPath || "";
+      info.append(titleRow, sub);
+      label.append(checkbox, info);
+
+      const right = document.createElement("div");
+      right.className = "aihub-peer-actions";
+      const badgeInfo = clientStatusBadge(c);
+      const pill = document.createElement("span");
+      pill.className = "perm-pill";
+      pill.dataset.state = badgeInfo.state;
+      pill.textContent = badgeInfo.text;
+      right.append(pill);
+
+      if (allowRemove && c.configured) {
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "btn-danger-subtle btn-xs";
+        rmBtn.textContent = "移除";
+        rmBtn.disabled = clientBusy;
+        rmBtn.addEventListener("click", () => void doRemoveClient(c));
+        right.append(rmBtn);
+      }
+
+      li.append(label, right);
+      frag.append(li);
+    }
+    listEl.replaceChildren(frag);
+
+    if (applyBtn) {
+      const updateBtnState = () => {
+        const checkedCount = listEl.querySelectorAll('input[type="checkbox"]:checked').length;
+        applyBtn.disabled = clientBusy || checkedCount === 0;
+      };
+      listEl.onchange = updateBtnState;
+      updateBtnState();
+    }
+  }
+
+  function renderLocalMCP(localMcp) {
+    if (!localMcp) return;
+    currentLocalMCP = localMcp;
+    updateNavDot();
+
+    const url = localMcp.url || DEFAULT_LOCAL_MCP_URL;
+    if (localMCPBadge) {
+      if (localMcp.ready) {
+        localMCPBadge.textContent = localMcp.hubName
+          ? `已就绪 · ${localMcp.hubName}`
+          : "已就绪";
+        localMCPBadge.dataset.state = "ok";
+      } else {
+        localMCPBadge.textContent = "未就绪";
+        localMCPBadge.dataset.state = "checking";
+      }
+    }
+    if (localMCPDesc) {
+      localMCPDesc.textContent = localMcp.ready
+        ? `本机 MCP 接口 ${url} 已就绪。勾选下方 AI 客户端一键写入配置，无需关心安装路径。`
+        : "开启上方枢纽开关，或在主控机点击「一键授权」后，本机 MCP 接口将自动就绪。";
+    }
+
+    const detected = (Array.isArray(localMcp.clients) ? localMcp.clients : []).filter((c) => c && c.detected);
+    const allAlreadyUpToDate = detected.length > 0 && detected.every((c) => c.configured && c.upToDate);
+    renderClientChecklist(clientsList, clientsEmpty, clientsApplyBtn, localMcp.clients, {
+      allowRemove: true,
+      precheckAll: allAlreadyUpToDate,
+    });
+    renderPromptPreviews();
+
+    if (localMcp.pendingPrompt && localMcp.pendingPrompt.id && localMcp.pendingPrompt.id !== activePromptID) {
+      openSetupModal(localMcp.pendingPrompt);
+    }
+  }
+
+  function openSetupModal(prompt) {
+    if (!setupBackdrop || !prompt) return;
+    activePromptID = prompt.id || "pending";
+    const hubName = prompt.hubName || "主控";
+    const mcpUrl = prompt.mcpUrl || activeMCPURL();
+    if (setupTitle) {
+      setupTitle.textContent = `接入「${hubName}」AI 跨机枢纽`;
+    }
+    if (setupEndpoint) {
+      setupEndpoint.textContent = mcpUrl;
+    }
+    if (setupDesc) {
+      setupDesc.textContent = `「${hubName}」已向本机推送加密凭据并启动本地 MCP 接口。勾选要开启的 AI 软件即可一键接入：`;
+    }
+    const clients = Array.isArray(prompt.clients) ? prompt.clients : (currentLocalMCP?.clients || []);
+    const detected = clients.filter((c) => c && c.detected);
+    const allUpToDate = detected.length > 0 && detected.every((c) => c.configured && c.upToDate);
+    renderClientChecklist(setupClientsList, setupClientsEmpty, setupApplyBtn, clients, {
+      allowRemove: false,
+      precheckAll: allUpToDate,
+    });
+    if (setupPromptPreview) {
+      setupPromptPreview.value = buildAIInstallPrompt({ mcpUrl, locale: getLocale() });
+    }
+    showSetupMsg("");
+    setupBackdrop.hidden = false;
+  }
+
+  async function closeSetupModal(dismissServer = true) {
+    if (setupBackdrop) {
+      setupBackdrop.hidden = true;
+    }
+    if (dismissServer) {
+      try {
+        const res = await hubRequest("setup-prompt/dismiss", {}, timeoutSignal(5000));
+        if (res?.localMcp) renderLocalMCP(res.localMcp);
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+  }
+
+  function selectedClientIDs(listEl) {
+    if (!listEl) return [];
+    return Array.from(listEl.querySelectorAll('input[type="checkbox"]:checked'))
+      .map((el) => el.value)
+      .filter(Boolean);
+  }
+
+  async function doApplyClients(listEl, { fromModal = false } = {}) {
+    const ids = selectedClientIDs(listEl);
+    if (!ids.length || clientBusy) return;
+    clientBusy = true;
+    if (clientsApplyBtn) clientsApplyBtn.disabled = true;
+    if (setupApplyBtn) setupApplyBtn.disabled = true;
+    if (fromModal) showSetupMsg("正在写入 AI 客户端配置…");
+    else showClientsMsg("正在写入 AI 客户端配置…");
+
+    try {
+      const res = await hubRequest(
+        "clients/apply",
+        { ids, dismissPrompt: fromModal },
+        timeoutSignal(8000),
+      );
+      const results = Array.isArray(res?.results) ? res.results : [];
+      const okNames = results.filter((r) => r.ok).map((r) => r.name || r.id);
+      const errs = results.filter((r) => !r.ok).map((r) => `${r.name || r.id}：${r.error || "写入失败"}`);
+
+      if (res?.localMcp) {
+        renderLocalMCP(res.localMcp);
+        if (fromModal) {
+          renderClientChecklist(setupClientsList, setupClientsEmpty, setupApplyBtn, res.localMcp.clients, {
+            allowRemove: false,
+            precheckAll: false,
+          });
+        }
+      }
+      if (errs.length === 0) {
+        const doneText = `已一键接入 ${okNames.join("、")}。在对应 AI 客户端刷新 MCP 服务或新开对话即可使用。`;
+        if (fromModal) showSetupMsg(doneText, false);
+        else showClientsMsg(doneText, false);
+      } else {
+        const partial = (okNames.length ? `已接入 ${okNames.join("、")}；` : "") + errs.join("；");
+        if (fromModal) showSetupMsg(partial, true);
+        else showClientsMsg(partial, true);
+      }
+    } catch (err) {
+      const msg = err?.message || "写入 AI 客户端配置失败。";
+      if (fromModal) showSetupMsg(msg, true);
+      else showClientsMsg(msg, true);
+    } finally {
+      clientBusy = false;
+      if (currentLocalMCP) {
+        const detected = (currentLocalMCP.clients || []).filter((c) => c && c.detected);
+        if (clientsApplyBtn) clientsApplyBtn.disabled = selectedClientIDs(clientsList).length === 0 || detected.length === 0;
+        if (setupApplyBtn) setupApplyBtn.disabled = selectedClientIDs(setupClientsList).length === 0 || detected.length === 0;
+      }
+    }
+  }
+
+  async function doRemoveClient(client) {
+    if (!client?.id || clientBusy) return;
+    clientBusy = true;
+    showClientsMsg("");
+    try {
+      const res = await hubRequest("clients/remove", { id: client.id }, timeoutSignal(6000));
+      if (res?.localMcp) renderLocalMCP(res.localMcp);
+      showClientsMsg(`已从 ${client.name || client.id} 移除邻桌 MCP 配置。`, false);
+    } catch (err) {
+      showClientsMsg(err?.message || "移除配置失败。", true);
+    } finally {
+      clientBusy = false;
+      if (currentLocalMCP) renderLocalMCP(currentLocalMCP);
+    }
+  }
+
+  async function fetchLocalMCP({ quiet = false } = {}) {
+    try {
+      const snap = await hubRequest("local-mcp", null, timeoutSignal(6000));
+      renderLocalMCP(snap);
+      if (!quiet) showClientsMsg("");
+    } catch (err) {
+      if (!quiet) showClientsMsg(err?.message || "检测本机 AI 客户端失败。", true);
+    }
   }
 
   function renderActiveDelegations(sessions) {
@@ -350,7 +577,7 @@ export function mountHubSettings() {
     const localSub = document.createElement("span");
     localSub.className = "aihub-peer-sub";
     localSub.textContent = hubRunning && snap?.localSaved
-      ? "本机安全凭据已自动保存，可直接安装 MCP"
+      ? "本机安全凭据与本地 MCP 接口已自动就绪"
       : "开启上方枢纽开关后，本机将自动保存安全凭据";
     localInfo.append(localTop, localSub);
 
@@ -416,12 +643,12 @@ export function mountHubSettings() {
         badge.dataset.state = "ok";
         badge.textContent = "已授权";
 
-        const resyncBtn = document.createElement("button");
-        resyncBtn.type = "button";
-        resyncBtn.className = "btn-subtle btn-xs";
-        resyncBtn.textContent = isSyncing ? "同步中…" : "重新同步";
-        resyncBtn.disabled = isSyncing || !hubRunning || !canSync;
-        resyncBtn.addEventListener("click", () => void doSyncPeer(peer, false));
+        const setupBtn = document.createElement("button");
+        setupBtn.type = "button";
+        setupBtn.className = "btn-subtle btn-xs";
+        setupBtn.textContent = isSyncing ? "同步中…" : "弹窗配置 AI";
+        setupBtn.disabled = isSyncing || !hubRunning || !canSync;
+        setupBtn.addEventListener("click", () => void doSyncPeer(peer, false));
 
         const revokeBtn = document.createElement("button");
         revokeBtn.type = "button";
@@ -430,7 +657,7 @@ export function mountHubSettings() {
         revokeBtn.disabled = isSyncing;
         revokeBtn.addEventListener("click", () => void doSyncPeer(peer, true));
 
-        actions.append(badge, resyncBtn, revokeBtn);
+        actions.append(badge, setupBtn, revokeBtn);
       } else if (canSync) {
         const authBtn = document.createElement("button");
         authBtn.type = "button";
@@ -462,14 +689,6 @@ export function mountHubSettings() {
     if (!snap) return;
     currentSnap = snap;
 
-    if (!userPickedOS) {
-      const peerOS = Array.isArray(snap.syncablePeers)
-        ? snap.syncablePeers.find((p) => p.authorized && normalizeTargetOS(p.os))?.os
-        : "";
-      const autoOS = normalizeTargetOS(peerOS) || normalizeTargetOS(snap.platform) || selectedOS;
-      selectedOS = autoOS;
-    }
-
     if (enabledInput) enabledInput.checked = Boolean(snap.enabled);
     if (readOnlyInput) readOnlyInput.checked = Boolean(snap.readOnly);
     if (autoPauseInput) autoPauseInput.checked = Boolean(snap.autoPause);
@@ -500,7 +719,7 @@ export function mountHubSettings() {
 
     showWarnings(snap.syncWarnings);
     renderPeers(snap);
-    renderPromptPreview();
+    renderPromptPreviews();
     renderActiveDelegations(snap.activeDelegations);
   }
 
@@ -529,21 +748,16 @@ export function mountHubSettings() {
           address: peer.address || "",
           os: peer.os || "",
           revoke: Boolean(revoke),
+          promptSetup: !revoke,
         },
         timeoutSignal(10000),
       );
-      if (!revoke) {
-        const peerOS = normalizeTargetOS(peer.os);
-        if (peerOS) {
-          selectedOS = peerOS;
-        }
-      }
       renderSnapshot(snap);
       const label = peer.name || peer.id;
       showMsg(
         revoke
           ? `已撤销 ${label} 的 AI 枢纽授权。`
-          : `已将安全凭据加密同步到 ${label}，直接复制下方安装提示词发给对方的 AI 即可。`,
+          : `已同步加密凭据到 ${label}，并在对方屏幕弹出 AI 客户端一键接入窗口。`,
         false,
       );
     } catch (err) {
@@ -569,6 +783,7 @@ export function mountHubSettings() {
       } else if (!payload && !quiet) {
         showMsg("");
       }
+      void fetchLocalMCP({ quiet: true });
     } catch (err) {
       if (err?.snapshot) renderSnapshot(err.snapshot);
       if (!quiet) {
@@ -584,7 +799,7 @@ export function mountHubSettings() {
     const enabled = enabledInput.checked;
     void syncHub(
       { enabled },
-      enabled ? "已开启 AI 跨机枢纽，本机安全凭据已自动就绪。" : "已关闭 AI 跨机枢纽。",
+      enabled ? "已开启 AI 跨机枢纽，本机安全凭据与本地 MCP 接口已自动就绪。" : "已关闭 AI 跨机枢纽。",
     );
   });
 
@@ -606,40 +821,66 @@ export function mountHubSettings() {
     void syncHub(null, "已刷新设备列表。");
   });
 
-  for (const btn of osButtons) {
-    btn.addEventListener("click", () => {
-      const next = normalizeTargetOS(btn.dataset.aihubOs);
-      if (!next) return;
-      selectedOS = next;
-      userPickedOS = true;
-      renderPromptPreview();
-    });
-  }
+  clientsApplyBtn?.addEventListener("click", () => {
+    void doApplyClients(clientsList, { fromModal: false });
+  });
 
-  copyPromptBtn?.addEventListener("click", async () => {
-    const prompt = promptPreview?.value || buildAIInstallPrompt({
-      os: selectedOS,
-      hubName: currentSnap?.hubName || "Linzhuo",
-      localPlatform: currentSnap?.platform || "",
-      defaultCommand: currentSnap?.defaultCommand || "",
+  clientsRefreshBtn?.addEventListener("click", () => {
+    void fetchLocalMCP({ quiet: false });
+  });
+
+  setupApplyBtn?.addEventListener("click", () => {
+    void doApplyClients(setupClientsList, { fromModal: true });
+  });
+
+  setupDismissBtn?.addEventListener("click", () => {
+    void closeSetupModal(true);
+  });
+
+  setupCloseBtn?.addEventListener("click", () => {
+    void closeSetupModal(true);
+  });
+
+  setupBackdrop?.addEventListener("click", (event) => {
+    if (event.target === setupBackdrop) {
+      void closeSetupModal(true);
+    }
+  });
+
+  async function handleCopyPrompt(previewEl, feedbackEl, timerSetter) {
+    const prompt = previewEl?.value || buildAIInstallPrompt({
+      mcpUrl: activeMCPURL(),
       locale: getLocale(),
     });
     const ok = await copyText(prompt);
-    if (copyPromptFeedback) {
-      clearTimeout(copyFeedbackTimer);
-      copyPromptFeedback.textContent = ok ? "已复制，直接发给 AI 即可" : "复制失败";
-      copyPromptFeedback.dataset.error = String(!ok);
-      copyPromptFeedback.hidden = false;
-      copyFeedbackTimer = setTimeout(() => {
-        copyPromptFeedback.hidden = true;
-      }, 2800);
+    if (feedbackEl) {
+      feedbackEl.textContent = ok ? "已复制" : "复制失败";
+      feedbackEl.dataset.error = String(!ok);
+      feedbackEl.hidden = false;
+      timerSetter(() => {
+        feedbackEl.hidden = true;
+      });
     }
+  }
+
+  copyPromptBtn?.addEventListener("click", () => {
+    void handleCopyPrompt(promptPreview, copyPromptFeedback, (fn) => {
+      clearTimeout(copyFeedbackTimer);
+      copyFeedbackTimer = setTimeout(fn, 2600);
+    });
+  });
+
+  setupCopyPromptBtn?.addEventListener("click", () => {
+    void handleCopyPrompt(setupPromptPreview, setupCopyFeedback, (fn) => {
+      clearTimeout(modalCopyFeedbackTimer);
+      modalCopyFeedbackTimer = setTimeout(fn, 2600);
+    });
   });
 
   savePortBtn?.addEventListener("click", () => {
     const port = Number(portInput?.value);
-    if (!Number.isInteger(port) || port < 1 || port > 65535 || (port >= 48731 && port <= 48735)) {
-      showMsg("Hub 端口需在 1–65535 之间，且需避开邻桌保留端口 48731–48735。", true);
+    if (!Number.isInteger(port) || port < 1 || port > 65535 || (port >= 48731 && port <= 48735) || port === 48738) {
+      showMsg("Hub 端口需在 1–65535 之间，且需避开邻桌保留端口 48731–48735 与 48738。", true);
       return;
     }
     void syncHub({ port }, `已更新 Hub 监听端口为 ${port}。`);
@@ -671,21 +912,30 @@ export function mountHubSettings() {
     }
   });
 
+  window.addEventListener("linzhuo:hub-setup-prompt", (event) => {
+    const prompt = event?.detail;
+    if (prompt && prompt.id) {
+      openSetupModal(prompt);
+      void fetchLocalMCP({ quiet: true });
+    }
+  });
+
   // Keep prompt preview synced when user switches UI language live.
   if (typeof MutationObserver !== "undefined" && document.documentElement) {
-    new MutationObserver(() => renderPromptPreview()).observe(document.documentElement, {
+    new MutationObserver(() => renderPromptPreviews()).observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["data-lang", "lang"],
     });
   }
 
-  renderPromptPreview();
-  // Quiet initial fetch so the nav dot reflects live Hub state immediately on launch.
+  renderPromptPreviews();
   void syncHub(null, "", { quiet: true });
+  void fetchLocalMCP({ quiet: true });
 
   mountedInstance = {
     load() {
       void syncHub(null);
+      void fetchLocalMCP({ quiet: true });
     },
   };
   return mountedInstance;

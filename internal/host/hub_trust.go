@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -27,19 +29,196 @@ import (
 
 const (
 	hubTrustFileName        = "mcp-hub.json"
+	hubSetupPromptFileName  = "hub-setup-prompt.json"
 	minHubTrustTokenHexLen  = 32
 	maxHubTrustTokenHexLen  = 256
 	maxHubTrustRequestBytes = 8 << 10
 )
 
 // HubTrustPayload is pushed over an owner-authenticated TLS 1.3 LAN channel
-// to save or revoke a Hub credential (<UserConfigDir>/Linzhuo/mcp-hub.json).
+// or active encrypted WebRTC control channel to save or revoke a Hub credential
+// (<UserConfigDir>/Linzhuo/mcp-hub.json).
 type HubTrustPayload struct {
 	Address     string `json:"address,omitempty"`     // e.g. "192.168.1.5:48739"
 	Fingerprint string `json:"fingerprint,omitempty"` // 64 lowercase hex
 	Token       string `json:"token,omitempty"`       // 64 lowercase hex (>= 32 hex chars)
 	Name        string `json:"name,omitempty"`        // Hub device name e.g. "Host"
 	Revoke      bool   `json:"revoke,omitempty"`
+	PromptSetup bool   `json:"promptSetup,omitempty"` // pop up AI client setup wizard on target PC
+}
+
+// HubSetupPrompt is a non-secret signal written next to mcp-hub.json so the
+// target PC's desktop UI immediately shows the AI client setup confirmation dialog.
+type HubSetupPrompt struct {
+	ID        string `json:"id"`
+	HubName   string `json:"hubName"`
+	HubID     string `json:"hubId"`
+	CreatedAt string `json:"createdAt"`
+}
+
+// HubTrustEvent notifies the local process (desktop app or LinzhuoService)
+// whenever Hub trust credentials are written or revoked.
+type HubTrustEvent struct {
+	Revoked     bool
+	PromptSetup bool
+	HubName     string
+	HubID       string
+}
+
+var (
+	hubTrustCallbackMu sync.RWMutex
+	hubTrustCallback   func(HubTrustEvent)
+)
+
+// SetHubTrustCallback registers a callback invoked after Hub credentials are
+// saved or revoked on this device. Pass nil to clear.
+func SetHubTrustCallback(fn func(HubTrustEvent)) {
+	hubTrustCallbackMu.Lock()
+	hubTrustCallback = fn
+	hubTrustCallbackMu.Unlock()
+}
+
+func notifyHubTrustEvent(ev HubTrustEvent) {
+	hubTrustCallbackMu.RLock()
+	fn := hubTrustCallback
+	hubTrustCallbackMu.RUnlock()
+	if fn != nil {
+		go fn(ev)
+	}
+}
+
+// ActiveHubTrustConfigPaths returns the ordered candidate mcp-hub.json paths
+// for the current execution mode (e.g. console user Roaming AppData first,
+// then ProgramData fallback when running under Windows LinzhuoService).
+func ActiveHubTrustConfigPaths(serviceMode bool) []string {
+	writePath, cleanupPaths, err := hubTrustPathsFunc(serviceMode)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(cleanupPaths)+1)
+	seen := make(map[string]bool)
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		key := strings.ToLower(p)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, p)
+	}
+	add(writePath)
+	for _, p := range cleanupPaths {
+		add(p)
+	}
+	return out
+}
+
+func setupPromptPathForTrustFile(trustPath string) string {
+	trustPath = strings.TrimSpace(trustPath)
+	if trustPath == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(trustPath), hubSetupPromptFileName)
+}
+
+func writeHubSetupPromptFile(path string, prompt HubSetupPrompt) error {
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(prompt, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(dir, ".hub-setup-prompt-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	_ = tmp.Chmod(0o600)
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	_ = os.Chmod(tmpPath, 0o600)
+	if err := renamePreferenceFile(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	_ = os.Chmod(path, 0o600)
+	return nil
+}
+
+func newHubSetupPromptID() string {
+	var raw [8]byte
+	_, _ = rand.Read(raw[:])
+	return hex.EncodeToString(raw[:])
+}
+
+// ReadHubSetupPrompt reads any pending non-secret setup confirmation prompt
+// from configDir (or active ProgramData fallback when absent).
+func ReadHubSetupPrompt(configDir string) (*HubSetupPrompt, bool) {
+	paths := make([]string, 0, 2)
+	if dir := strings.TrimSpace(configDir); dir != "" {
+		paths = append(paths, filepath.Join(dir, hubSetupPromptFileName))
+	}
+	for _, tp := range ActiveHubTrustConfigPaths(false) {
+		sp := setupPromptPathForTrustFile(tp)
+		if sp != "" {
+			paths = append(paths, sp)
+		}
+	}
+	seen := make(map[string]bool)
+	for _, p := range paths {
+		key := strings.ToLower(p)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var prompt HubSetupPrompt
+		if json.Unmarshal(raw, &prompt) != nil || strings.TrimSpace(prompt.ID) == "" {
+			continue
+		}
+		return &prompt, true
+	}
+	return nil, false
+}
+
+// DismissHubSetupPrompt removes any pending setup confirmation prompt file so
+// the confirmation modal is not shown again until the next explicit authorization.
+func DismissHubSetupPrompt(configDir string) {
+	if dir := strings.TrimSpace(configDir); dir != "" {
+		_ = os.Remove(filepath.Join(dir, hubSetupPromptFileName))
+	}
+	for _, tp := range ActiveHubTrustConfigPaths(false) {
+		if sp := setupPromptPathForTrustFile(tp); sp != "" {
+			_ = os.Remove(sp)
+		}
+	}
 }
 
 // HubSyncPeerInfo describes an owner-paired LAN peer eligible for encrypted
@@ -183,10 +362,14 @@ func applyHubTrustPayload(serviceMode bool, payload HubTrustPayload, source stri
 				}
 				return false, "", http.StatusInternalServerError, errors.New("撤销本机 AI 枢纽凭据失败")
 			}
+			if sp := setupPromptPathForTrustFile(p); sp != "" {
+				_ = os.Remove(sp)
+			}
 		}
 		if logger != nil {
 			logger.Printf("[host] 机主 %s 已撤销本机 AI 枢纽凭据", source)
 		}
+		notifyHubTrustEvent(HubTrustEvent{Revoked: true})
 		return true, "", http.StatusOK, nil
 	}
 
@@ -204,11 +387,33 @@ func applyHubTrustPayload(serviceMode bool, payload HubTrustPayload, source stri
 	for _, p := range cleanupPaths {
 		if p != "" && p != writePath {
 			_ = os.Remove(p)
+			if sp := setupPromptPathForTrustFile(p); sp != "" {
+				_ = os.Remove(sp)
+			}
+		}
+	}
+	if payload.PromptSetup {
+		prompt := HubSetupPrompt{
+			ID:        newHubSetupPromptID(),
+			HubName:   cfg.Name,
+			HubID:     cfg.Fingerprint[:12],
+			CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		}
+		if sp := setupPromptPathForTrustFile(writePath); sp != "" {
+			if err := writeHubSetupPromptFile(sp, prompt); err != nil && logger != nil {
+				logger.Printf("[host] 写入 AI 接入弹窗信号失败: %v", err)
+			}
 		}
 	}
 	if logger != nil {
-		logger.Printf("[host] 机主 %s 已同步 AI 枢纽凭据 (hub=%q addr=%s fp=%s)", source, cfg.Name, cfg.Address, cfg.Fingerprint[:12])
+		logger.Printf("[host] 机主 %s 已同步 AI 枢纽凭据 (hub=%q addr=%s fp=%s prompt=%t)", source, cfg.Name, cfg.Address, cfg.Fingerprint[:12], payload.PromptSetup)
 	}
+	notifyHubTrustEvent(HubTrustEvent{
+		Revoked:     false,
+		PromptSetup: payload.PromptSetup,
+		HubName:     cfg.Name,
+		HubID:       cfg.Fingerprint[:12],
+	})
 	return false, cfg.Fingerprint[:12], http.StatusOK, nil
 }
 
@@ -251,6 +456,7 @@ type hubTrustControlMessage struct {
 	Token       string `json:"token,omitempty"`
 	Name        string `json:"name,omitempty"`
 	Revoke      bool   `json:"revoke,omitempty"`
+	PromptSetup bool   `json:"promptSetup,omitempty"`
 }
 
 type hubTrustControlResult struct {
@@ -298,6 +504,7 @@ func (s *session) handleHubTrust(channel *webrtc.DataChannel, msgType string, da
 		Token:       req.Token,
 		Name:        req.Name,
 		Revoke:      req.Revoke,
+		PromptSetup: req.PromptSetup,
 	}
 	source := "控制通道"
 	if s.source.IsValid() {
@@ -337,6 +544,7 @@ func PushHubTrust(ctx context.Context, inv pairing.Invite, payload HubTrustPaylo
 			Fingerprint: cfg.Fingerprint,
 			Token:       cfg.Token,
 			Name:        cfg.Name,
+			PromptSetup: payload.PromptSetup,
 		}
 	}
 	body, err := json.Marshal(wire)
