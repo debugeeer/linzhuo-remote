@@ -253,6 +253,13 @@ const displays = makeDisplays({
   release: releaseInput,
   toast: (message, failed = false) => showSwitchToast(message, failed, 4500),
   getVideo: session => session?.video || null,
+  onMenuToggle: (open) => {
+    if (open) {
+      setQualityMenuOpen(false);
+      setShortcutsPanelOpen(false);
+    }
+    syncHudMenuOpenState();
+  },
 });
 
 function loadSavedReconnects() {
@@ -848,7 +855,8 @@ function syncHudMenuOpenState() {
   }
   const qualityOpen = Boolean(hudQualityPopover && !hudQualityPopover.hidden);
   const shortcutsOpen = Boolean(hudShortcutsPanel && !hudShortcutsPanel.hidden);
-  if (qualityOpen || shortcutsOpen) {
+  const resolutionOpen = displays.isMenuOpen();
+  if (qualityOpen || shortcutsOpen || resolutionOpen) {
     remoteHud.dataset.menuOpen = "true";
   } else {
     delete remoteHud.dataset.menuOpen;
@@ -859,6 +867,9 @@ function syncHudMenuOpenState() {
 function setShortcutsPanelOpen(open) {
   if (!hudShortcutsPanel || !hudShortcutsToggle) {
     return;
+  }
+  if (open) {
+    displays.closeMenu();
   }
   hudShortcutsPanel.hidden = !open;
   hudShortcutsToggle.setAttribute("aria-expanded", String(open));
@@ -875,6 +886,9 @@ function normalizePresetKey(preset) {
 function setQualityMenuOpen(open) {
   if (!hudQualityPopover || !hudQualityBtn) {
     return;
+  }
+  if (open) {
+    displays.closeMenu();
   }
   hudQualityPopover.hidden = !open;
   hudQualityBtn.setAttribute("aria-expanded", String(open));
@@ -950,6 +964,7 @@ function applyLiveQuality(preset) {
 function showHome(message = "") {
   setQualityMenuOpen(false);
   setShortcutsPanelOpen(false);
+  displays.closeMenu();
   if (fullscreen.active) {
     void fullscreen.leave();
   }
@@ -1060,6 +1075,7 @@ function activateSession(session) {
   const wasRemoteHidden = remote.hidden;
   setQualityMenuOpen(false);
   setShortcutsPanelOpen(false);
+  displays.closeMenu();
   if (!session || !sessions.has(session.key)) {
     return;
   }
@@ -2451,6 +2467,9 @@ document.addEventListener("pointerdown", (event) => {
   }
   if (hudShortcutsPanel && !hudShortcutsPanel.hidden) {
     setShortcutsPanelOpen(false);
+  }
+  if (displays.isMenuOpen()) {
+    displays.closeMenu();
   }
 }, true);
 syncPlatformShortcutHints();

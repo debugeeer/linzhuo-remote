@@ -131,11 +131,57 @@ export function clearPreferredResolution(fingerprint, displayId, storage) {
   savePrefs(prefs, storage);
 }
 
-function formatModeLabel(mode) {
-  return `${mode.width} × ${mode.height}${mode.hz ? ` · ${mode.hz}Hz` : ""}`;
+export function formatAspectRatio(width, height) {
+  if (!width || !height) return "";
+  const r = width / height;
+  const presets = [
+    [32 / 9, "32:9", 0.08],
+    [21 / 9, "21:9", 0.08],
+    [16 / 9, "16:9", 0.025],
+    [16 / 10, "16:10", 0.025],
+    [3 / 2, "3:2", 0.025],
+    [4 / 3, "4:3", 0.025],
+    [5 / 4, "5:4", 0.025],
+  ];
+  for (const [target, label, tol] of presets) {
+    if (Math.abs(r - target) <= tol) return label;
+  }
+  const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+  const g = gcd(width, height);
+  const rw = Math.round(width / g);
+  const rh = Math.round(height / g);
+  return rw <= 32 && rh <= 32 ? `${rw}:${rh}` : "";
 }
 
-export function makeDisplays({ current, send, ready, release, toast, getVideo }) {
+export function partitionDisplayModes(modes, activeDisp, original, bestMatch) {
+  const list = Array.isArray(modes) ? modes : [];
+  if (list.length <= 6) return { common: list, more: [] };
+  const isSame = (a, b) => Boolean(a && b && a.width === b.width && a.height === b.height);
+  const activeRatio = activeDisp?.width && activeDisp?.height ? activeDisp.width / activeDisp.height : 0;
+  const modernRatios = new Set(["16:9", "16:10", "3:2", "21:9", "32:9"]);
+  const common = [];
+  const more = [];
+  for (const m of list) {
+    const ratioLabel = formatAspectRatio(m.width, m.height);
+    const sameAsActiveRatio = activeRatio > 0 && Math.abs(m.width / m.height - activeRatio) <= 0.045;
+    const pinned = isSame(m, activeDisp) || isSame(m, original) || isSame(m, bestMatch);
+    if (pinned || (m.width >= 1280 && (modernRatios.has(ratioLabel) || sameAsActiveRatio))) {
+      common.push(m);
+    } else {
+      more.push(m);
+    }
+  }
+  if (common.length < 2) {
+    return { common: list.slice(0, 6), more: list.slice(6) };
+  }
+  return { common, more };
+}
+
+function formatModeLabel(mode) {
+  return `${mode.width}×${mode.height}`;
+}
+
+export function makeDisplays({ current, send, ready, release, toast, getVideo, onMenuToggle }) {
   const section = document.getElementById("hud-display-section");
   const tabsEl = document.getElementById("hud-display-tabs");
   const refreshBtn = document.getElementById("hud-display-refresh");
@@ -147,16 +193,42 @@ export function makeDisplays({ current, send, ready, release, toast, getVideo })
 
   let popoutOpen = false;
   let pipWindow = null;
+  let moreExpanded = false;
 
   function activeDisplayOf(state) {
     if (!state || !state.displays?.length) return null;
     return state.displays.find(d => d.id === state.active) || state.displays[0];
   }
 
+  function isMenuOpen() {
+    return Boolean(resPopover && !resPopover.hidden);
+  }
+
   function closePopover() {
     if (!resPopover || !resBtn) return;
+    const wasOpen = !resPopover.hidden;
     resPopover.hidden = true;
+    moreExpanded = false;
     resBtn.setAttribute("aria-expanded", "false");
+    if (wasOpen && typeof onMenuToggle === "function") {
+      onMenuToggle(false);
+    }
+  }
+
+  function openPopover(session, state, activeDisp) {
+    if (!resPopover || !resBtn || !state || !activeDisp) return;
+    release();
+    renderPopover(session, state, activeDisp);
+    resPopover.hidden = false;
+    resBtn.setAttribute("aria-expanded", "true");
+    if (typeof onMenuToggle === "function") {
+      onMenuToggle(true);
+    }
+    requestAnimationFrame(() => {
+      if (!resPopover.hidden && typeof resPopover.scrollIntoView === "function") {
+        resPopover.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    });
   }
 
   function requestResolution(session, displayId, mode, rememberAuto) {
@@ -189,6 +261,43 @@ export function makeDisplays({ current, send, ready, release, toast, getVideo })
     closePopover();
   }
 
+  function makeChip(mode, session, state, activeDisp, autoApplyChecked) {
+    const isCurrent = mode.width === activeDisp.width && mode.height === activeDisp.height;
+    const isOrig = Boolean(state.resolutionModified && state.original &&
+      mode.width === state.original.width && mode.height === state.original.height);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "hud-res-chip";
+    btn.setAttribute("role", "menuitemradio");
+    btn.setAttribute("aria-checked", String(isCurrent));
+
+    const main = document.createElement("span");
+    main.className = "hud-res-chip-main";
+    main.textContent = `${mode.width}×${mode.height}`;
+
+    const sub = document.createElement("span");
+    sub.className = "hud-res-chip-sub";
+    const ratio = formatAspectRatio(mode.width, mode.height);
+    if (isCurrent) {
+      sub.textContent = ratio ? `${ratio} · 当前` : "当前";
+    } else if (isOrig) {
+      sub.textContent = ratio ? `${ratio} · 原分辨率` : "原分辨率";
+    } else {
+      sub.textContent = ratio || `${mode.hz}Hz`;
+    }
+
+    btn.append(main, sub);
+    btn.onclick = (event) => {
+      event.stopPropagation();
+      if (isCurrent) {
+        closePopover();
+        return;
+      }
+      requestResolution(session, activeDisp.id, mode, autoApplyChecked);
+    };
+    return btn;
+  }
+
   function renderPopover(session, state, activeDisp) {
     if (!resPopover || !activeDisp) return;
     resPopover.replaceChildren();
@@ -200,60 +309,96 @@ export function makeDisplays({ current, send, ready, release, toast, getVideo })
     const viewerH = Math.round((window.screen?.height || window.innerHeight || 0) * (window.devicePixelRatio || 1));
     const bestMatch = pickBestMatchingMode(activeDisp.modes, viewerW, viewerH);
 
-    if (bestMatch && (bestMatch.width !== activeDisp.width || bestMatch.height !== activeDisp.height)) {
-      const matchBtn = document.createElement("button");
-      matchBtn.type = "button";
-      matchBtn.className = "hud-quality-opt hud-res-match";
-      matchBtn.setAttribute("role", "menuitem");
-      matchBtn.innerHTML = `<span class="hud-quality-opt-main">匹配主控屏幕</span><span class="hud-quality-opt-sub">${formatModeLabel(bestMatch)}</span>`;
-      matchBtn.onclick = () => requestResolution(session, activeDisp.id, bestMatch, autoApplyChecked);
-      resPopover.append(matchBtn);
+    const showMatch = Boolean(bestMatch && (bestMatch.width !== activeDisp.width || bestMatch.height !== activeDisp.height));
+    if (showMatch || state.resolutionModified) {
+      const quick = document.createElement("div");
+      quick.className = "hud-res-quick";
+
+      if (showMatch) {
+        const matchBtn = document.createElement("button");
+        matchBtn.type = "button";
+        matchBtn.className = "hud-res-action hud-res-match";
+        matchBtn.setAttribute("role", "menuitem");
+        const mLabel = document.createElement("span");
+        mLabel.className = "hud-res-action-label";
+        mLabel.textContent = "匹配主控屏";
+        const mVal = document.createElement("span");
+        mVal.className = "hud-res-action-val";
+        mVal.textContent = formatModeLabel(bestMatch);
+        matchBtn.append(mLabel, mVal);
+        matchBtn.onclick = (event) => {
+          event.stopPropagation();
+          requestResolution(session, activeDisp.id, bestMatch, autoApplyChecked);
+        };
+        quick.append(matchBtn);
+      }
+
+      if (state.resolutionModified) {
+        const resetBtn = document.createElement("button");
+        resetBtn.type = "button";
+        resetBtn.className = "hud-res-action hud-res-reset";
+        resetBtn.setAttribute("role", "menuitem");
+        const rLabel = document.createElement("span");
+        rLabel.className = "hud-res-action-label";
+        rLabel.textContent = "恢复原分辨率";
+        const rVal = document.createElement("span");
+        rVal.className = "hud-res-action-val";
+        rVal.textContent = state.original ? formatModeLabel(state.original) : "";
+        resetBtn.append(rLabel, rVal);
+        resetBtn.onclick = (event) => {
+          event.stopPropagation();
+          requestResetResolution(session, activeDisp.id);
+        };
+        quick.append(resetBtn);
+      }
+      resPopover.append(quick);
     }
 
-    if (state.resolutionModified) {
-      const resetBtn = document.createElement("button");
-      resetBtn.type = "button";
-      resetBtn.className = "hud-quality-opt hud-res-reset";
-      resetBtn.setAttribute("role", "menuitem");
-      const origText = state.original ? formatModeLabel(state.original) : "恢复连接前设置";
-      resetBtn.innerHTML = `<span class="hud-quality-opt-main">恢复原分辨率</span><span class="hud-quality-opt-sub">${origText}</span>`;
-      resetBtn.onclick = () => requestResetResolution(session, activeDisp.id);
-      resPopover.append(resetBtn);
+    const { common, more } = partitionDisplayModes(activeDisp.modes, activeDisp, state.original, bestMatch);
+    const grid = document.createElement("div");
+    grid.className = "hud-res-grid";
+    for (const mode of common) {
+      grid.append(makeChip(mode, session, state, activeDisp, autoApplyChecked));
     }
+    resPopover.append(grid);
 
-    for (const mode of activeDisp.modes) {
-      const isCurrent = mode.width === activeDisp.width && mode.height === activeDisp.height;
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "hud-quality-opt";
-      btn.setAttribute("role", "menuitemradio");
-      btn.setAttribute("aria-checked", String(isCurrent));
-      const main = document.createElement("span");
-      main.className = "hud-quality-opt-main";
-      main.textContent = `${mode.width} × ${mode.height}`;
-      const sub = document.createElement("span");
-      sub.className = "hud-quality-opt-sub";
-      sub.textContent = `${mode.hz}Hz${isCurrent ? " · 当前" : ""}`;
-      btn.append(main, sub);
-      btn.onclick = () => {
-        if (isCurrent) {
-          closePopover();
-          return;
+    if (more.length > 0) {
+      const moreToggle = document.createElement("button");
+      moreToggle.type = "button";
+      moreToggle.className = "hud-res-more-toggle";
+      moreToggle.setAttribute("aria-expanded", String(moreExpanded));
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = `更多比例 (${more.length})`;
+      const caretSpan = document.createElement("span");
+      caretSpan.className = "hud-res-more-caret";
+      caretSpan.setAttribute("aria-hidden", "true");
+      caretSpan.textContent = "▾";
+      moreToggle.append(labelSpan, caretSpan);
+
+      const moreGrid = document.createElement("div");
+      moreGrid.className = "hud-res-grid hud-res-more-grid";
+      moreGrid.hidden = !moreExpanded;
+      for (const mode of more) {
+        moreGrid.append(makeChip(mode, session, state, activeDisp, autoApplyChecked));
+      }
+      moreToggle.onclick = (event) => {
+        event.stopPropagation();
+        moreExpanded = !moreExpanded;
+        moreToggle.setAttribute("aria-expanded", String(moreExpanded));
+        moreGrid.hidden = !moreExpanded;
+        if (moreExpanded && typeof moreGrid.scrollIntoView === "function") {
+          requestAnimationFrame(() => moreGrid.scrollIntoView({ block: "nearest", behavior: "smooth" }));
         }
-        requestResolution(session, activeDisp.id, mode, autoApplyChecked);
       };
-      resPopover.append(btn);
+      resPopover.append(moreToggle, moreGrid);
     }
 
     const foot = document.createElement("div");
     foot.className = "hud-res-footer";
-    const note = document.createElement("span");
-    note.className = "hud-res-note";
-    note.textContent = "断开后自动恢复原分辨率";
-    foot.append(note);
     if (session.fingerprint) {
       const lbl = document.createElement("label");
       lbl.className = "hud-res-auto";
+      lbl.onclick = (event) => event.stopPropagation();
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.checked = autoApplyChecked;
@@ -270,6 +415,10 @@ export function makeDisplays({ current, send, ready, release, toast, getVideo })
       lbl.append(cb, txt);
       foot.append(lbl);
     }
+    const note = document.createElement("span");
+    note.className = "hud-res-note";
+    note.textContent = "断开自动恢复原分辨率";
+    foot.append(note);
     resPopover.append(foot);
   }
 
@@ -407,30 +556,34 @@ export function makeDisplays({ current, send, ready, release, toast, getVideo })
     popoutBtn.onclick = () => void togglePopout();
   }
   if (resBtn) {
-    resBtn.onclick = () => {
+    resBtn.onclick = (event) => {
+      event.stopPropagation();
       const session = current();
       const state = session?.displays;
       const activeDisp = activeDisplayOf(state);
       if (!state || !activeDisp) return;
-      const opening = resPopover.hidden;
-      if (opening) {
-        release();
-        renderPopover(session, state, activeDisp);
-        resPopover.hidden = false;
-        resBtn.setAttribute("aria-expanded", "true");
+      if (resPopover.hidden) {
+        openPopover(session, state, activeDisp);
       } else {
         closePopover();
       }
     };
   }
-  document.addEventListener("pointerdown", (event) => {
-    if (!resPopover || resPopover.hidden) return;
-    if (resSlot && !resSlot.contains(event.target)) {
-      closePopover();
-    }
-  });
+  if (resPopover) {
+    resPopover.addEventListener("click", (event) => event.stopPropagation());
+    resPopover.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closePopover();
+        resBtn?.focus();
+      }
+    });
+  }
 
   return {
+    isMenuOpen,
+    closeMenu: closePopover,
     capabilities(session, message) {
       if (!session || !message) return;
       if (message.multiDisplay === true || message.resolutionSwitch === true) {
