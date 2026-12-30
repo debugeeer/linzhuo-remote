@@ -256,6 +256,20 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 				iterConfig.nativeSize = canCaptureAtNativeSizeForOutput(iterConfig, DXGIOutputInfo{}, false)
 				slog.Warn("no active DXGI output enumerated before capture", "desktop", targetDesktop, "dxgi", formatDXGISummary(EnumerateDXGIAdapters()))
 			}
+		} else if runtime.GOOS == "darwin" && !vddAttempted && fallbackLease == nil && NeedsVirtualDisplay() {
+			if installed, _ := VDDStatus(); installed {
+				vddAttempted = true
+				vTarget := config.VirtualTarget
+				if vTarget.Width < 640 || vTarget.Height < 480 {
+					vTarget = DisplayModeSpec{Width: min(max(config.Width, 1280), 3840), Height: min(max(config.Height, 720), 2160), Hz: min(max(config.FPS, 30), 60)}
+				}
+				if lease, vErr := EnsureVirtualDisplay(ctx, vTarget); vErr == nil && lease != nil {
+					fallbackLease = lease
+					iterConfig.nativeSize = canCaptureAtNativeSize(iterConfig)
+				} else if vErr != nil {
+					slog.Warn("macOS virtual display unavailable", "err", vErr)
+				}
+			}
 		}
 		order := buildOrder(iterConfig, encoderTarget)
 		// On a single NVIDIA display, WGC can deliver frames even if a

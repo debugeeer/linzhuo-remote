@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package capture
 
@@ -7,14 +7,16 @@ import (
 	"errors"
 )
 
-// VirtualDisplayLease is a no-op stub on non-Windows platforms.
+// VirtualDisplayLease is a no-op stub on platforms without virtual display support.
 type VirtualDisplayLease struct {
-	Width  int
-	Height int
-	Hz     int
+	Width     int
+	Height    int
+	Hz        int
+	DisplayID uint32
 }
 
-func (l *VirtualDisplayLease) Close() {}
+func (l *VirtualDisplayLease) Close()   {}
+func (l *VirtualDisplayLease) Release() { l.Close() }
 
 func BeginHeadlessSession(context.Context, DisplayModeSpec) (*VirtualDisplayLease, func(), bool) {
 	return nil, func() {}, false

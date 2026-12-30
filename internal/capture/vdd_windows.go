@@ -533,6 +533,11 @@ type VirtualDisplayLease struct {
 	closeMu       sync.Once
 }
 
+// Release is an alias for Close so callers can release a virtual display lease uniformly.
+func (l *VirtualDisplayLease) Release() {
+	l.Close()
+}
+
 // Close detaches the virtual monitor (when created by this lease) and stops
 // its keepalive heartbeat.
 func (l *VirtualDisplayLease) Close() {

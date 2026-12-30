@@ -125,3 +125,17 @@ func clampEven(v, lo, hi int) int {
 func encodeVDDRemoveIndex(index int) [2]byte {
 	return [2]byte{byte((index >> 8) & 0xff), byte(index & 0xff)}
 }
+
+// SupportsVirtualDisplay reports whether the current host can attach an
+// on-demand virtual display (Parsec VDD on Windows, driverless CGVirtualDisplay
+// on macOS 12+).
+func SupportsVirtualDisplay() bool {
+	ok, _ := VDDStatus()
+	return ok
+}
+
+// VirtualDisplayStatus reports whether the host's virtual display backend is
+// ready along with a human-readable backend description.
+func VirtualDisplayStatus() (bool, string) {
+	return VDDStatus()
+}

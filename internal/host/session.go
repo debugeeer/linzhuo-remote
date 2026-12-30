@@ -1001,9 +1001,10 @@ func (s *session) run(config capture.Config) {
 	}
 	autoMode := isAutoPreset(currentPreset)
 
-	// On headless Windows hosts without a physical display, automatically attach
-	// the Parsec Virtual Display Driver at the optimal resolution matching the
-	// controller's screen, then cleanly detach it when this session ends.
+	// On headless hosts without a physical display (Parsec VDD on Windows,
+	// driverless CGVirtualDisplay on macOS 12+), automatically attach a virtual
+	// display at the optimal resolution matching the controller's screen, then
+	// cleanly detach it when this session ends.
 	var virtualTarget capture.DisplayModeSpec
 	vddAttached := false
 	vddManaged := false
@@ -1033,12 +1034,16 @@ func (s *session) run(config capture.Config) {
 		if lease != nil {
 			defer lease.Close()
 			vddAttached = true
+			if s.host.logger != nil && lease.Width > 0 && lease.Height > 0 {
+				s.host.logger.Printf("[vdd] 会话已启用虚拟显示器 %dx%d@%dHz", lease.Width, lease.Height, lease.Hz)
+			}
 			if autoMode {
 				if refreshed, pErr := s.profile(currentPreset); pErr == nil {
 					refreshed.H264Profile = s.h264Profile
 					config = refreshed
 				}
 			}
+			s.sendDisplays(nil)
 		}
 	}
 
