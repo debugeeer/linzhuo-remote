@@ -234,6 +234,24 @@ test("Hub delegation Chinese labels translate cleanly to English", () => {
   assert.equal(translateText("连接后可授权", "en"), "Connect First to Authorize");
   assert.equal(translateText("弹窗配置 AI", "en"), "Open AI Setup");
   assert.equal(translateText("复制一句话指令", "en"), "Copy 1-Line Prompt");
+  assert.equal(
+    translateText("敏感应用自动暂停保护（微信 / 密码库 / 安全软件）", "en"),
+    "Sensitive App Auto-Pause Guard (WeChat / Vaults / Security)",
+  );
+  assert.equal(
+    translateText("已开启敏感应用自动暂停保护。", "en"),
+    "Sensitive app auto-pause guard enabled.",
+  );
+  assert.equal(
+    translateText("已关闭敏感应用自动暂停保护。", "en"),
+    "Sensitive app auto-pause guard disabled.",
+  );
+  assert.equal(
+    translateText("检测到敏感应用（WeChat），已自动暂停 AI 保护账号安全，请机主接管确认", "en"),
+    "Sensitive app detected (WeChat) — AI auto-paused to protect your account; host confirmation required",
+  );
+  assert.equal(translateText("发送文件到远端", "en"), "Send file to remote");
+  assert.equal(translateText("获取远端文件", "en"), "Fetch remote file");
 });
 
 test("buildAIInstallPrompt generates a 1-line, zero-path, cross-platform, 100% secret-free MCP prompt", () => {

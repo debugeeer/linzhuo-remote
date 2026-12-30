@@ -18,13 +18,16 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"math"
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -213,7 +216,25 @@ type mockHubServer struct {
 	connectReqs        []hubConnectRequest
 	disconnectReqs     []hubDisconnectRequest
 	commandReqs        []recordedHubCommand
+	sendFileReqs       []recordedHubSendFile
+	fetchFileReqs      []recordedHubFetchFile
+	fetchReplyAsBinary bool
+	fetchFilename      string
+	fetchBytes         []byte
 	leakSecretInError  bool
+}
+
+type recordedHubSendFile struct {
+	Device   string
+	Caller   string
+	Filename string
+	Body     []byte
+}
+
+type recordedHubFetchFile struct {
+	Device string
+	Caller string
+	Path   string
 }
 
 type recordedHubCommand struct {
@@ -297,6 +318,8 @@ func startMockHubServer(t *testing.T) *mockHubServer {
 	mux.HandleFunc("POST /hub/v1/connect", m.requireAuth(m.handleConnect))
 	mux.HandleFunc("POST /hub/v1/disconnect", m.requireAuth(m.handleDisconnect))
 	mux.HandleFunc("POST /hub/v1/command", m.requireAuth(m.handleCommand))
+	mux.HandleFunc("POST /hub/v1/send-file", m.requireAuth(m.handleSendFile))
+	mux.HandleFunc("POST /hub/v1/fetch-file", m.requireAuth(m.handleFetchFile))
 
 	m.server = &http.Server{
 		Handler: mux,
@@ -531,6 +554,140 @@ func (m *mockHubServer) handleCommand(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "unknown action"})
 	}
+}
+
+func (m *mockHubServer) handleSendFile(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	dev := r.Header.Get("X-Linzhuo-Device")
+	caller := r.Header.Get("X-Linzhuo-Caller")
+	fname, _ := url.PathUnescape(r.Header.Get("X-Linzhuo-Filename"))
+
+	m.mu.Lock()
+	m.sendFileReqs = append(m.sendFileReqs, recordedHubSendFile{
+		Device:   dev,
+		Caller:   caller,
+		Filename: fname,
+		Body:     body,
+	})
+	paused := m.nextCommandPaused
+	term := m.nextCommandTerm
+	ro := m.nextCommandRO || m.hubReadOnly
+	errMsg := m.nextCommandErr
+	leak := m.leakSecretInError
+	tok := m.token
+	uri := m.config().URI()
+	m.mu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json")
+	if term {
+		msg := errMsg
+		if leak {
+			msg += " " + tok + " " + uri
+		}
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "terminated": true, "error": msg})
+		return
+	}
+	if paused {
+		msg := errMsg
+		if leak {
+			msg += " Bearer " + tok + " " + uri
+		}
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "paused": true, "error": msg})
+		return
+	}
+	if ro {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "readOnly": true, "error": "Hub is in read-only mode"})
+		return
+	}
+	sum := sha256.Sum256(body)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok": true,
+		"data": map[string]any{
+			"filename":  fname,
+			"size":      len(body),
+			"sha256":    hex.EncodeToString(sum[:]),
+			"remoteDir": "Downloads/Linzhuo",
+		},
+	})
+}
+
+func (m *mockHubServer) handleFetchFile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Device string `json:"device"`
+		Caller string `json:"caller"`
+		Path   string `json:"path"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	m.mu.Lock()
+	m.fetchFileReqs = append(m.fetchFileReqs, recordedHubFetchFile{
+		Device: req.Device,
+		Caller: req.Caller,
+		Path:   req.Path,
+	})
+	term := m.nextCommandTerm
+	errMsg := m.nextCommandErr
+	leak := m.leakSecretInError
+	tok := m.token
+	uri := m.config().URI()
+	asBin := m.fetchReplyAsBinary
+	fname := m.fetchFilename
+	if fname == "" {
+		fname = "hub-remote.pdf"
+	}
+	data := m.fetchBytes
+	if len(data) == 0 {
+		data = []byte("%PDF-1.4 mock-hub-fetched-file")
+	}
+	m.mu.Unlock()
+
+	if term {
+		msg := errMsg
+		if leak {
+			msg += " " + tok + " " + uri
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "terminated": true, "error": msg})
+		return
+	}
+	if strings.Contains(strings.ToLower(req.Path), "mcp-hub.json") {
+		msg := "安全策略拒绝读取敏感路径"
+		if leak {
+			msg += " " + tok + " " + uri
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": msg})
+		return
+	}
+
+	sum := sha256.Sum256(data)
+	sumHex := hex.EncodeToString(sum[:])
+	if asBin {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Linzhuo-Filename", url.PathEscape(fname))
+		w.Header().Set("X-Linzhuo-Mime-Type", "application/pdf")
+		w.Header().Set("X-Linzhuo-Sha256", sumHex)
+		w.Header().Set("X-Linzhuo-Size", strconv.Itoa(len(data)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok": true,
+		"data": map[string]any{
+			"filename":      fname,
+			"size":          len(data),
+			"sha256":        sumHex,
+			"mimeType":      "application/pdf",
+			"contentBase64": base64.StdEncoding.EncodeToString(data),
+		},
+	})
 }
 
 func TestHubClientTLSPinningAndBearerAuth(t *testing.T) {
@@ -1175,4 +1332,136 @@ func TestRunCLIBareHubAndHelp(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestHubSendFileAndFetchFileMCPTools(t *testing.T) {
+	hub := startMockHubServer(t)
+	hub.fetchFilename = "quarterly-report.pdf"
+	hub.fetchBytes = []byte("%PDF-1.7 Hub-Fetched-Report-Payload")
+
+	client, err := NewHubClient(hub.config(), "eagle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(ServerConfig{
+		MonitorAddr: "127.0.0.1:0",
+		Hub:         client,
+		StepDelay:   -1,
+		KeyDelay:    -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	if r, _ := srv.CallTool(context.Background(), "connect_device", json.RawMessage(`{"device":"pc2"}`)); r.IsError {
+		t.Fatalf("connect_device failed: %s", r.Content[0].Text)
+	}
+
+	// 1. send_file uploads local file over TLS 1.3 pinned /hub/v1/send-file.
+	localSrc := filepath.Join(t.TempDir(), "diagram.png")
+	wantSendBytes := []byte("PNG-FAKE-BYTES-FOR-HUB-SEND-FILE")
+	if err := os.WriteFile(localSrc, wantSendBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sendArgs, _ := json.Marshal(map[string]string{"local_path": localSrc})
+	res, _ := srv.CallTool(context.Background(), "send_file", sendArgs)
+	if res.IsError {
+		t.Fatalf("send_file failed: %s", res.Content[0].Text)
+	}
+	if !strings.Contains(res.Content[0].Text, `"filename": "diagram.png"`) || !strings.Contains(res.Content[0].Text, `"remote_dir": "Downloads/Linzhuo"`) {
+		t.Fatalf("unexpected send_file result: %s", res.Content[0].Text)
+	}
+	hub.mu.Lock()
+	if len(hub.sendFileReqs) != 1 || hub.sendFileReqs[0].Filename != "diagram.png" || !bytes.Equal(hub.sendFileReqs[0].Body, wantSendBytes) {
+		t.Fatalf("unexpected Hub /send-file request: %+v", hub.sendFileReqs)
+	}
+	hub.mu.Unlock()
+
+	// 2. fetch_file via Hub binary streaming reply saves atomically to local_dir.
+	outDir := t.TempDir()
+	hub.mu.Lock()
+	hub.fetchReplyAsBinary = true
+	hub.mu.Unlock()
+	fetchArgs, _ := json.Marshal(map[string]string{"remote_path": "latest-download", "local_dir": outDir})
+	res, _ = srv.CallTool(context.Background(), "fetch_file", fetchArgs)
+	if res.IsError {
+		t.Fatalf("fetch_file (binary) failed: %s", res.Content[0].Text)
+	}
+	var out1 map[string]any
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &out1); err != nil {
+		t.Fatalf("unmarshal fetch_file result: %v", err)
+	}
+	if out1["filename"] != "quarterly-report.pdf" || out1["mime_type"] != "application/pdf" {
+		t.Fatalf("unexpected fetch_file result: %+v", out1)
+	}
+	gotBytes, err := os.ReadFile(out1["saved_path"].(string))
+	if err != nil || !bytes.Equal(gotBytes, hub.fetchBytes) {
+		t.Fatalf("saved fetched bytes mismatch: err=%v got=%q", err, string(gotBytes))
+	}
+
+	// 3. Second fetch_file via JSON reply does NOT overwrite existing file (gets unique suffix).
+	hub.mu.Lock()
+	hub.fetchReplyAsBinary = false
+	hub.mu.Unlock()
+	res, _ = srv.CallTool(context.Background(), "fetch_file", fetchArgs)
+	if res.IsError {
+		t.Fatalf("fetch_file (JSON) failed: %s", res.Content[0].Text)
+	}
+	var out2 map[string]any
+	_ = json.Unmarshal([]byte(res.Content[0].Text), &out2)
+	if out2["filename"] != "quarterly-report (2).pdf" {
+		t.Fatalf("expected non-overwriting filename quarterly-report (2).pdf, got %v", out2["filename"])
+	}
+
+	// 4. Secret redaction when remote/Hub returns an error containing token/URI.
+	hub.mu.Lock()
+	hub.leakSecretInError = true
+	hub.mu.Unlock()
+	blockedArgs, _ := json.Marshal(map[string]string{"remote_path": `C:\Users\me\AppData\Roaming\Linzhuo\mcp-hub.json`, "local_dir": outDir})
+	res, _ = srv.CallTool(context.Background(), "fetch_file", blockedArgs)
+	if !res.IsError {
+		t.Fatalf("expected error for blocked remote path")
+	}
+	if strings.Contains(res.Content[0].Text, hub.token) || strings.Contains(res.Content[0].Text, "linzhuo-hub://127.0.0.1") {
+		t.Fatalf("fetch_file error leaked Hub secret: %s", res.Content[0].Text)
+	}
+	hub.mu.Lock()
+	hub.leakSecretInError = false
+	hub.mu.Unlock()
+
+	// 5. Read-only mode blocks send_file locally before hitting Hub, while allowing fetch_file.
+	roClient, err := NewHubClient(hub.config(), "ro-agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roSrv, err := NewServer(ServerConfig{
+		MonitorAddr: "127.0.0.1:0",
+		ReadOnly:    true,
+		Hub:         roClient,
+		StepDelay:   -1,
+		KeyDelay:    -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer roSrv.Close()
+
+	if r, _ := roSrv.CallTool(context.Background(), "connect_device", json.RawMessage(`{"device":"pc2"}`)); r.IsError {
+		t.Fatalf("ro connect_device failed: %s", r.Content[0].Text)
+	}
+	hub.mu.Lock()
+	beforeSend := len(hub.sendFileReqs)
+	hub.mu.Unlock()
+	if r, _ := roSrv.CallTool(context.Background(), "send_file", sendArgs); !r.IsError || !strings.Contains(r.Content[0].Text, "--read-only") {
+		t.Fatalf("expected --read-only block for send_file, got %+v", r)
+	}
+	hub.mu.Lock()
+	if len(hub.sendFileReqs) != beforeSend {
+		t.Fatalf("read-only blocked send_file must not hit Hub")
+	}
+	hub.mu.Unlock()
+	if r, _ := roSrv.CallTool(context.Background(), "fetch_file", fetchArgs); r.IsError {
+		t.Fatalf("fetch_file should succeed in --read-only mode, got: %s", r.Content[0].Text)
+	}
 }

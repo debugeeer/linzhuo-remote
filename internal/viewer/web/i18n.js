@@ -504,6 +504,8 @@ export const ZH_TO_EN = Object.freeze({
   "滚动画面": "Scroll",
   "读取剪贴板": "Read clipboard",
   "写入剪贴板": "Write clipboard",
+  "发送文件到远端": "Send file to remote",
+  "获取远端文件": "Fetch remote file",
   "键盘操作": "Keyboard input",
   "AI 枢纽": "AI Hub",
   "AI 跨机枢纽": "AI Cross-Machine Hub",
@@ -515,6 +517,10 @@ export const ZH_TO_EN = Object.freeze({
   "仅允许 AI 截屏与查询状态，禁止键鼠输入与剪贴板写入": "Allow AI screenshots and status queries only; block mouse, keyboard, and clipboard writes",
   "新委派默认暂停（需我确认再操作）": "Auto-Pause New Delegations (Require Approval)",
   "AI 接入设备后先暂停，待你点击「继续 AI」再开始操控": "Start new AI sessions paused until you click Resume AI",
+  "敏感应用自动暂停保护（微信 / 密码库 / 安全软件）": "Sensitive App Auto-Pause Guard (WeChat / Vaults / Security)",
+  "检测到微信、QQ、密码管理器、网银或系统安全界面处于前台时，自动暂停 AI 操控待机主确认": "Automatically pause AI when WeChat, QQ, password managers, banking, or security dialogs are in the foreground",
+  "已开启敏感应用自动暂停保护。": "Sensitive app auto-pause guard enabled.",
+  "已关闭敏感应用自动暂停保护。": "Sensitive app auto-pause guard disabled.",
   "已开启 · 本机已自动就绪": "Enabled · Local Ready",
   "未开启": "Off",
   "授权局域网大脑机": "Authorize LAN Brain Machines",
@@ -643,6 +649,7 @@ const TEMPLATE_RULES = [
   [/^右键\s*\(([^)]+)\)$/, (_, c) => `Right-click (${c})`],
   [/^移动\s*\(([^)]+)\)$/, (_, c) => `Move (${c})`],
   [/^拖拽\s*\(([^)]+)\)$/, (_, c) => `Drag (${c})`],
+  [/^检测到敏感应用（(.+?)），已自动暂停 AI 保护账号安全，请机主接管确认$/, (_, app) => `Sensitive app detected (${app}) — AI auto-paused to protect your account; host confirmation required`],
 ];
 
 const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "PRE", "CODE", "KBD", "TEXTAREA"]);

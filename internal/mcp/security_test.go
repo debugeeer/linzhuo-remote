@@ -290,7 +290,9 @@ func TestAllowDeviceAndReadOnlyEnforcement(t *testing.T) {
 		}
 		defer srv.Close()
 
-		// All 6 read-only tools (including connect_device and disconnect_device) must succeed.
+		// All 7 read-only tools (including connect_device, fetch_file, and disconnect_device) must succeed.
+		fetchDir := t.TempDir()
+		fetchArgsJSON, _ := json.Marshal(map[string]string{"remote_path": "latest-download", "local_dir": fetchDir})
 		for _, tc := range []struct {
 			tool string
 			args string
@@ -300,6 +302,7 @@ func TestAllowDeviceAndReadOnlyEnforcement(t *testing.T) {
 			{"agent_status", `{}`},
 			{"capture_screen", `{}`},
 			{"clipboard_read", `{}`},
+			{"fetch_file", string(fetchArgsJSON)},
 		} {
 			res, rpcErr := srv.CallTool(context.Background(), tc.tool, json.RawMessage(tc.args))
 			if rpcErr != nil || res.IsError {
@@ -307,7 +310,10 @@ func TestAllowDeviceAndReadOnlyEnforcement(t *testing.T) {
 			}
 		}
 
-		// Input injection and clipboard mutation tools must stay strictly hard-blocked.
+		// Input injection, clipboard mutation, and send_file must stay strictly hard-blocked.
+		blockedFile := filepath.Join(t.TempDir(), "blocked.txt")
+		_ = os.WriteFile(blockedFile, []byte("no"), 0o600)
+		sendBlockedJSON, _ := json.Marshal(map[string]string{"local_path": blockedFile})
 		for _, tc := range []struct {
 			tool string
 			args string
@@ -315,6 +321,7 @@ func TestAllowDeviceAndReadOnlyEnforcement(t *testing.T) {
 			{"mouse_action", `{"action":"click","x":0.5,"y":0.5}`},
 			{"keyboard_action", `{"action":"press_key","key":"Enter"}`},
 			{"clipboard_write", `{"text":"blocked"}`},
+			{"send_file", string(sendBlockedJSON)},
 		} {
 			res, rpcErr := srv.CallTool(context.Background(), tc.tool, json.RawMessage(tc.args))
 			if rpcErr != nil {

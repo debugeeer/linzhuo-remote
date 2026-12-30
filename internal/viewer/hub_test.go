@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1290,5 +1291,492 @@ func TestHubSetupPromptWakeAndDismiss(t *testing.T) {
 	_ = disResp.Body.Close()
 	if !disOut.OK || disOut.LocalMCP.PendingPrompt != nil {
 		t.Fatalf("expected pending prompt dismissed, got %+v", disOut)
+	}
+}
+
+func TestHubSensitiveGuardAutoPauseAndResumeOverride(t *testing.T) {
+	cfgDir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// 1. Legacy hub-delegation.json without "sensitiveGuard" MUST default to SensitiveGuard=true!
+	legacyJSON := `{"enabled":false,"port":48739,"token":"` + strings.Repeat("ab", 32) + `","readOnly":false,"autoPause":false}`
+	if err := os.WriteFile(filepath.Join(cfgDir, hubConfigFileName), []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	hub := newHubManagerWithOptions(ctx, nil, hubManagerOptions{
+		configDir:       cfgDir,
+		bindHost:        "127.0.0.1",
+		allowZeroPort:   true,
+		disableLocalMCP: true,
+	})
+	defer hub.Close()
+	if snap := hub.configSnapshot(); !snap.SensitiveGuard {
+		t.Fatalf("legacy hub-delegation.json must default SensitiveGuard=true, got %+v", snap)
+	}
+
+	desktop := &desktopEndpoints{key: "test-fg-guard-key-12345678", hub: hub}
+	server, listener, origin, err := localServer(0, desktop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = serveLocal(ctx, server, listener)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	loopbackReq := func(method, path string, body any) *http.Response {
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, origin+path, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-LanRemote-Desktop", desktop.key)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	enResp := loopbackReq(http.MethodPost, "/api/hub/config", map[string]any{"enabled": true, "port": 0})
+	var cfgSnap HubConfigSnapshot
+	_ = json.NewDecoder(enResp.Body).Decode(&cfgSnap)
+	enResp.Body.Close()
+	hostPort, fp, token := parseHubTestURI(t, cfgSnap.HubLink)
+	lanBase := "https://" + hostPort
+	lanClient := pinnedHubClient(t, fp)
+
+	var fgMu sync.Mutex
+	curFG := map[string]any{"supported": true, "sensitive": true, "app": "WeChat", "category": "messaging"}
+	executedMouse := 0
+
+	sseReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/hub/events", nil)
+	sseReq.Header.Set("X-LanRemote-Desktop", desktop.key)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sseResp.Body.Close()
+
+	releaseCh := make(chan hubSSEEvent, 8)
+	sseReady := make(chan struct{})
+	go func() {
+		scanner := bufio.NewScanner(sseResp.Body)
+		scanner.Buffer(make([]byte, 64<<10), 2<<20)
+		ready := false
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data:") {
+				continue
+			}
+			var ev hubSSEEvent
+			if json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))), &ev) != nil {
+				continue
+			}
+			if !ready {
+				ready = true
+				close(sseReady)
+			}
+			switch ev.Type {
+			case "release":
+				releaseCh <- ev
+			case "connect":
+				r := loopbackReq(http.MethodPost, "/api/hub/reply", map[string]any{
+					"reqId": ev.ReqID,
+					"ok":    true,
+					"data": map[string]any{
+						"viewerKey":    "1122334455660011223344556677889911223344556600112233445566778899",
+						"deviceName":   "pc2",
+						"os":           "windows",
+						"address":      "192.168.1.20:48731",
+						"capabilities": map[string]bool{"clipboard": true, "input": true, "foregroundGuard": true, "mcpFiles": true},
+					},
+				})
+				r.Body.Close()
+			case "foreground-check":
+				fgMu.Lock()
+				replyData := curFG
+				fgMu.Unlock()
+				r := loopbackReq(http.MethodPost, "/api/hub/reply", map[string]any{
+					"reqId": ev.ReqID,
+					"ok":    true,
+					"data":  replyData,
+				})
+				r.Body.Close()
+			case "command":
+				if ev.Action == "mouse_action" {
+					fgMu.Lock()
+					executedMouse++
+					fgMu.Unlock()
+				}
+				r := loopbackReq(http.MethodPost, "/api/hub/reply", map[string]any{
+					"reqId": ev.ReqID,
+					"ok":    true,
+					"data":  map[string]any{"summary": "ok"},
+				})
+				r.Body.Close()
+			}
+		}
+	}()
+	<-sseReady
+
+	fullID := "1122334455660011223344556677889911223344556600112233445566778899"
+	stResp := loopbackReq(http.MethodPost, "/api/hub/state", map[string]any{
+		"sessions": []map[string]any{{
+			"key":                      fullID,
+			"deviceId":                 fullID,
+			"fingerprint":              fullID,
+			"name":                     "pc2",
+			"os":                       "windows",
+			"address":                  "192.168.1.20:48731",
+			"connected":                true,
+			"hasFrame":                 true,
+			"inputSupported":           true,
+			"clipboardSupported":       true,
+			"foregroundGuardSupported": true,
+			"mcpFilesSupported":        true,
+		}},
+		"devices": []map[string]any{},
+	})
+	stResp.Body.Close()
+
+	code, connBody := hubDoJSON(t, lanClient, http.MethodPost, lanBase+"/hub/v1/connect", token, map[string]any{"device": "pc2", "caller": "eagle"})
+	if code != http.StatusOK || connBody["ok"] != true {
+		t.Fatalf("connect failed: %d %v", code, connBody)
+	}
+
+	// 2. Mutating mouse_action while WeChat is in foreground -> auto-pauses and blocks click!
+	code, pauseBody := hubDoJSON(t, lanClient, http.MethodPost, lanBase+"/hub/v1/command", token, map[string]any{
+		"device": "112233445566",
+		"caller": "eagle",
+		"action": "mouse_action",
+		"params": map[string]any{"op": "click", "x": 100, "y": 100},
+	})
+	if code != http.StatusConflict || pauseBody["ok"] != false || pauseBody["paused"] != true || pauseBody["sensitiveApp"] != "WeChat" {
+		t.Fatalf("expected sensitive auto-pause for WeChat, got status=%d body=%v", code, pauseBody)
+	}
+	if !strings.Contains(pauseBody["error"].(string), "WeChat") {
+		t.Fatalf("expected WeChat in pause reason, got %v", pauseBody["error"])
+	}
+	fgMu.Lock()
+	if executedMouse != 0 {
+		t.Fatalf("mouse_action must not execute when sensitive guard pauses")
+	}
+	fgMu.Unlock()
+	select {
+	case <-releaseCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected SSE release event on sensitive auto-pause")
+	}
+
+	// 3. Human operator clicks Resume -> WeChat is explicitly approved for this delegation -> mouse_action succeeds!
+	resResp := loopbackReq(http.MethodPost, "/api/hub/intervene", map[string]any{"deviceId": "112233445566", "action": "resume"})
+	resResp.Body.Close()
+	code, okBody := hubDoJSON(t, lanClient, http.MethodPost, lanBase+"/hub/v1/command", token, map[string]any{
+		"device": "112233445566",
+		"caller": "eagle",
+		"action": "mouse_action",
+		"params": map[string]any{"op": "click", "x": 100, "y": 100},
+	})
+	if code != http.StatusOK || okBody["ok"] != true {
+		t.Fatalf("mouse_action after operator Resume override should succeed, got %d %v", code, okBody)
+	}
+
+	// 4. Switching foreground to a DIFFERENT sensitive app (1Password) auto-pauses again!
+	fgMu.Lock()
+	curFG = map[string]any{"supported": true, "sensitive": true, "app": "1Password", "category": "password_manager"}
+	fgMu.Unlock()
+	code, pauseBody2 := hubDoJSON(t, lanClient, http.MethodPost, lanBase+"/hub/v1/command", token, map[string]any{
+		"device": "112233445566",
+		"caller": "eagle",
+		"action": "keyboard_action",
+		"params": map[string]any{"op": "press_key", "key": "Enter"},
+	})
+	if code != http.StatusConflict || pauseBody2["paused"] != true || pauseBody2["sensitiveApp"] != "1Password" {
+		t.Fatalf("expected auto-pause for newly focused 1Password, got %d %v", code, pauseBody2)
+	}
+
+	// 5. Turning SensitiveGuard off via /api/hub/config disables auto-pause after resume.
+	offResp := loopbackReq(http.MethodPost, "/api/hub/config", map[string]any{"sensitiveGuard": false})
+	var offSnap HubConfigSnapshot
+	_ = json.NewDecoder(offResp.Body).Decode(&offSnap)
+	offResp.Body.Close()
+	if offSnap.SensitiveGuard {
+		t.Fatalf("expected SensitiveGuard=false after update")
+	}
+	resResp2 := loopbackReq(http.MethodPost, "/api/hub/intervene", map[string]any{"deviceId": "112233445566", "action": "resume"})
+	resResp2.Body.Close()
+	fgMu.Lock()
+	curFG = map[string]any{"supported": true, "sensitive": true, "app": "Bitwarden", "category": "password_manager"}
+	fgMu.Unlock()
+	code, okBody2 := hubDoJSON(t, lanClient, http.MethodPost, lanBase+"/hub/v1/command", token, map[string]any{
+		"device": "112233445566",
+		"caller": "eagle",
+		"action": "mouse_action",
+		"params": map[string]any{"op": "click", "x": 50, "y": 50},
+	})
+	if code != http.StatusOK || okBody2["ok"] != true {
+		t.Fatalf("mouse_action with sensitiveGuard=false should succeed, got %d %v", code, okBody2)
+	}
+}
+
+func TestHubSendFileAndFetchFileRelay(t *testing.T) {
+	cfgDir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	hub := newHubManagerWithOptions(ctx, nil, hubManagerOptions{
+		configDir:       cfgDir,
+		bindHost:        "127.0.0.1",
+		allowZeroPort:   true,
+		disableLocalMCP: true,
+	})
+	defer hub.Close()
+
+	desktop := &desktopEndpoints{key: "test-files-hub-key-1234567", hub: hub}
+	server, listener, origin, err := localServer(0, desktop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = serveLocal(ctx, server, listener)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	loopbackReq := func(method, path string, body any) *http.Response {
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, origin+path, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-LanRemote-Desktop", desktop.key)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	enResp := loopbackReq(http.MethodPost, "/api/hub/config", map[string]any{"enabled": true, "port": 0})
+	var cfgSnap HubConfigSnapshot
+	_ = json.NewDecoder(enResp.Body).Decode(&cfgSnap)
+	enResp.Body.Close()
+	hostPort, fp, token := parseHubTestURI(t, cfgSnap.HubLink)
+	lanBase := "https://" + hostPort
+	lanClient := pinnedHubClient(t, fp)
+
+	var stagedGotMu sync.Mutex
+	var stagedGotBytes []byte
+	wantFetchBytes := []byte("hello-from-pc2-via-hub-reply-file")
+	wantFetchSum := sha256.Sum256(wantFetchBytes)
+	wantFetchHex := hex.EncodeToString(wantFetchSum[:])
+
+	sseReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/hub/events", nil)
+	sseReq.Header.Set("X-LanRemote-Desktop", desktop.key)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sseResp.Body.Close()
+
+	sseReady := make(chan struct{})
+	go func() {
+		scanner := bufio.NewScanner(sseResp.Body)
+		scanner.Buffer(make([]byte, 64<<10), 2<<20)
+		ready := false
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data:") {
+				continue
+			}
+			var ev hubSSEEvent
+			if json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))), &ev) != nil {
+				continue
+			}
+			if !ready {
+				ready = true
+				close(sseReady)
+			}
+			switch ev.Type {
+			case "send-file":
+				var p struct {
+					TransferID string `json:"transferId"`
+					Filename   string `json:"filename"`
+				}
+				_ = json.Unmarshal(ev.Params, &p)
+				// Pull staged binary from loopback GET /api/hub/staged-file just like hub-agent.js.
+				getReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/hub/staged-file?id="+url.QueryEscape(p.TransferID), nil)
+				getReq.Header.Set("X-LanRemote-Desktop", desktop.key)
+				getResp, err := http.DefaultClient.Do(getReq)
+				if err != nil {
+					r := loopbackReq(http.MethodPost, "/api/hub/reply", map[string]any{"reqId": ev.ReqID, "ok": false, "error": err.Error()})
+					r.Body.Close()
+					continue
+				}
+				raw, _ := io.ReadAll(getResp.Body)
+				getResp.Body.Close()
+				stagedGotMu.Lock()
+				stagedGotBytes = raw
+				stagedGotMu.Unlock()
+				r := loopbackReq(http.MethodPost, "/api/hub/reply", map[string]any{
+					"reqId": ev.ReqID,
+					"ok":    true,
+					"data": map[string]any{
+						"savedName": p.Filename,
+						"size":      len(raw),
+						"remoteDir": "Downloads/Linzhuo",
+					},
+				})
+				r.Body.Close()
+			case "fetch-file":
+				// Post fetched bytes via loopback POST /api/hub/reply-file just like hub-agent.js.
+				upReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/api/hub/reply-file", bytes.NewReader(wantFetchBytes))
+				upReq.Header.Set("Origin", origin)
+				upReq.Header.Set("X-LanRemote-Desktop", desktop.key)
+				upReq.Header.Set("Content-Type", "application/octet-stream")
+				upReq.Header.Set("X-Hub-Req-Id", ev.ReqID)
+				upReq.Header.Set("X-Hub-Filename", url.PathEscape("remote-shot.txt"))
+				upReq.Header.Set("X-Hub-Mime-Type", "text/plain")
+				upReq.Header.Set("X-Hub-Sha256", wantFetchHex)
+				upResp, err := http.DefaultClient.Do(upReq)
+				if err == nil {
+					upResp.Body.Close()
+				}
+			}
+		}
+	}()
+	<-sseReady
+
+	fullID := "2233445566770011223344556677889922334455667700112233445566778899"
+	stResp := loopbackReq(http.MethodPost, "/api/hub/state", map[string]any{
+		"sessions": []map[string]any{{
+			"key":               fullID,
+			"deviceId":          fullID,
+			"fingerprint":       fullID,
+			"name":              "pc2",
+			"os":                "windows",
+			"address":           "192.168.1.20:48731",
+			"connected":         true,
+			"hasFrame":          true,
+			"inputSupported":    true,
+			"mcpFilesSupported": true,
+		}},
+		"devices": []map[string]any{},
+	})
+	stResp.Body.Close()
+
+	// 1. POST /hub/v1/send-file (binary stream) -> staged -> Viewer fetches -> returns metadata.
+	sendPayload := []byte("binary-payload-sent-via-hub")
+	sendReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, lanBase+"/hub/v1/send-file", bytes.NewReader(sendPayload))
+	sendReq.Header.Set("Authorization", "Bearer "+token)
+	sendReq.Header.Set("Content-Type", "application/octet-stream")
+	sendReq.Header.Set("X-Linzhuo-Device", "pc2")
+	sendReq.Header.Set("X-Linzhuo-Caller", "eagle")
+	sendReq.Header.Set("X-Linzhuo-Filename", url.PathEscape("hello world.txt"))
+	sendResp, err := lanClient.Do(sendReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sendOut map[string]any
+	_ = json.NewDecoder(sendResp.Body).Decode(&sendOut)
+	sendResp.Body.Close()
+	if sendResp.StatusCode != http.StatusOK || sendOut["ok"] != true {
+		t.Fatalf("POST /hub/v1/send-file failed: status=%d body=%v", sendResp.StatusCode, sendOut)
+	}
+	stagedGotMu.Lock()
+	if !bytes.Equal(stagedGotBytes, sendPayload) {
+		t.Fatalf("staged file bytes mismatch: got %q want %q", string(stagedGotBytes), string(sendPayload))
+	}
+	stagedGotMu.Unlock()
+
+	// 2. POST /hub/v1/send-file (JSON base64) works too.
+	code, sendJSONOut := hubDoJSON(t, lanClient, http.MethodPost, lanBase+"/hub/v1/send-file", token, map[string]any{
+		"device":        "pc2",
+		"caller":        "eagle",
+		"filename":      "json.txt",
+		"contentBase64": base64.StdEncoding.EncodeToString([]byte("via-json")),
+	})
+	if code != http.StatusOK || sendJSONOut["ok"] != true {
+		t.Fatalf("JSON /hub/v1/send-file failed: status=%d body=%v", code, sendJSONOut)
+	}
+
+	// 3. POST /hub/v1/fetch-file (JSON response) returns base64 + SHA-256.
+	code, fetchOut := hubDoJSON(t, lanClient, http.MethodPost, lanBase+"/hub/v1/fetch-file", token, map[string]any{
+		"device": "pc2",
+		"caller": "eagle",
+		"path":   "latest-download",
+	})
+	if code != http.StatusOK || fetchOut["ok"] != true {
+		t.Fatalf("JSON /hub/v1/fetch-file failed: status=%d body=%v", code, fetchOut)
+	}
+	fData := fetchOut["data"].(map[string]any)
+	dec, err := base64.StdEncoding.DecodeString(fData["contentBase64"].(string))
+	if err != nil || !bytes.Equal(dec, wantFetchBytes) || fData["sha256"] != wantFetchHex {
+		t.Fatalf("unexpected fetch-file JSON payload: %v", fData)
+	}
+
+	// 4. POST /hub/v1/fetch-file (binary Accept) streams raw bytes with X-Linzhuo-* headers.
+	binBody, _ := json.Marshal(map[string]any{"device": "pc2", "caller": "eagle", "path": "latest-download"})
+	binReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, lanBase+"/hub/v1/fetch-file", bytes.NewReader(binBody))
+	binReq.Header.Set("Authorization", "Bearer "+token)
+	binReq.Header.Set("Content-Type", "application/json")
+	binReq.Header.Set("Accept", "application/octet-stream")
+	binResp, err := lanClient.Do(binReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binGot, _ := io.ReadAll(binResp.Body)
+	binResp.Body.Close()
+	if binResp.StatusCode != http.StatusOK || !bytes.Equal(binGot, wantFetchBytes) || binResp.Header.Get("X-Linzhuo-Sha256") != wantFetchHex {
+		t.Fatalf("binary /hub/v1/fetch-file mismatch: status=%d sha=%q body=%q", binResp.StatusCode, binResp.Header.Get("X-Linzhuo-Sha256"), string(binGot))
+	}
+
+	// 5. Read-only mode blocks send-file (403 readOnly) while still allowing fetch-file (200).
+	roResp := loopbackReq(http.MethodPost, "/api/hub/config", map[string]any{"readOnly": true})
+	roResp.Body.Close()
+	code, roSend := hubDoJSON(t, lanClient, http.MethodPost, lanBase+"/hub/v1/send-file", token, map[string]any{
+		"device":        "pc2",
+		"caller":        "eagle",
+		"filename":      "blocked.txt",
+		"contentBase64": base64.StdEncoding.EncodeToString([]byte("nope")),
+	})
+	if code != http.StatusForbidden || roSend["readOnly"] != true {
+		t.Fatalf("readOnly must block /hub/v1/send-file: status=%d body=%v", code, roSend)
+	}
+	code, _ = hubDoJSON(t, lanClient, http.MethodPost, lanBase+"/hub/v1/fetch-file", token, map[string]any{
+		"device": "pc2",
+		"caller": "eagle",
+		"path":   "latest-download",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("readOnly must still allow /hub/v1/fetch-file, got status=%d", code)
 	}
 }

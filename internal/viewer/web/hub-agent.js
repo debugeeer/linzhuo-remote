@@ -374,6 +374,8 @@ function formatOverlayActionLabel(action, params) {
   }
   if (action === "clipboard_read") return "读取剪贴板";
   if (action === "clipboard_write") return "写入剪贴板";
+  if (action === "send_file") return "发送文件到远端";
+  if (action === "fetch_file") return "获取远端文件";
   return "";
 }
 
@@ -413,6 +415,8 @@ export function createHubAgent(deps) {
   const deviceQueues = new Map(); // session.key -> Promise tail
   const pendingClipboardJobs = new Map(); // clipboard request id -> { resolve, reject, timer, resultChunk }
   const pendingHubTrustJobs = new Map(); // hub-trust request id -> { resolve, reject, timer }
+  const pendingForegroundJobs = new Map(); // foreground-check request id -> { resolve, reject, timer }
+  const pendingFetchJobs = new Map(); // mcp-fetch-file request id -> { resolve, reject, timer, chunks, expectedSeq, total, bytes }
   const bgVideoMirrors = new Map(); // session.key -> HTMLVideoElement
   const doubleEsc = createDoubleEscDetector(600);
 
@@ -777,6 +781,80 @@ export function createHubAgent(deps) {
       }
       return true;
     }
+    if (message.type === "foreground-check-result" && pendingForegroundJobs.has(message.id)) {
+      const job = pendingForegroundJobs.get(message.id);
+      clearTimeout(job.timer);
+      pendingForegroundJobs.delete(message.id);
+      job.resolve({
+        supported: true,
+        sensitive: Boolean(message.sensitive),
+        app: typeof message.app === "string" ? message.app : "",
+        category: typeof message.category === "string" ? message.category : "",
+      });
+      return true;
+    }
+    if ((message.type === "mcp-fetch-file-chunk" || message.type === "mcp-fetch-file-done") && pendingFetchJobs.has(message.id)) {
+      const job = pendingFetchJobs.get(message.id);
+      if (message.type === "mcp-fetch-file-chunk") {
+        clearTimeout(job.timer);
+        job.timer = setTimeout(() => {
+          if (pendingFetchJobs.get(message.id) === job) {
+            pendingFetchJobs.delete(message.id);
+            job.reject(new Error("接收远端文件分片超时"));
+          }
+        }, 15000);
+        const seq = Number(message.seq);
+        const total = Number(message.total);
+        if (!Number.isInteger(seq) || seq !== job.expectedSeq || !Number.isInteger(total) || total <= 0 || total > 1024 || (job.total && job.total !== total)) {
+          clearTimeout(job.timer);
+          pendingFetchJobs.delete(message.id);
+          job.reject(new Error("远端文件分片顺序异常"));
+          return true;
+        }
+        job.total = total;
+        job.expectedSeq = seq + 1;
+        let bytes;
+        try {
+          const binStr = atob(String(message.data || ""));
+          bytes = new Uint8Array(binStr.length);
+          for (let i = 0; i < binStr.length; i++) {
+            bytes[i] = binStr.charCodeAt(i);
+          }
+        } catch {
+          clearTimeout(job.timer);
+          pendingFetchJobs.delete(message.id);
+          job.reject(new Error("远端文件分片解码失败"));
+          return true;
+        }
+        job.bytes += bytes.byteLength;
+        if (job.bytes > 32 * 1024 * 1024) {
+          clearTimeout(job.timer);
+          pendingFetchJobs.delete(message.id);
+          job.reject(new Error("远端文件超过 32 MiB 限制"));
+          return true;
+        }
+        job.chunks.push(bytes);
+        return true;
+      }
+      clearTimeout(job.timer);
+      pendingFetchJobs.delete(message.id);
+      if (!message.ok) {
+        job.reject(new Error(typeof message.error === "string" && message.error ? message.error : "读取远端文件失败"));
+        return true;
+      }
+      if (job.total > 0 && job.expectedSeq !== job.total) {
+        job.reject(new Error("远端文件分片不完整"));
+        return true;
+      }
+      job.resolve({
+        blob: new Blob(job.chunks, { type: "application/octet-stream" }),
+        filename: typeof message.filename === "string" && message.filename ? message.filename : "fetched-file",
+        size: Number(message.size) || job.bytes,
+        sha256: typeof message.sha256 === "string" ? message.sha256 : "",
+        mimeType: typeof message.mimeType === "string" && message.mimeType ? message.mimeType : "application/octet-stream",
+      });
+      return true;
+    }
     if (!pendingClipboardJobs.has(message.id)) {
       return false;
     }
@@ -797,6 +875,134 @@ export function createHubAgent(deps) {
       job.resolve(message);
     }
     return true;
+  }
+
+  function sendForegroundCheckOverSession(session) {
+    if (!session?.control || session.control.readyState !== "open") {
+      return Promise.resolve({ supported: false, sensitive: false });
+    }
+    if (session.capabilitiesReceived && !session.foregroundGuardSupported) {
+      return Promise.resolve({ supported: false, sensitive: false });
+    }
+    const id = "fg-" + randomUUID();
+    return new Promise((resolve) => {
+      const job = { resolve, reject: () => resolve({ supported: false, sensitive: false }), timer: 0 };
+      job.timer = setTimeout(() => {
+        if (pendingForegroundJobs.get(id) === job) {
+          pendingForegroundJobs.delete(id);
+          resolve({ supported: false, sensitive: false });
+        }
+      }, 1800);
+      pendingForegroundJobs.set(id, job);
+      try {
+        session.control.send(JSON.stringify({ type: "foreground-check", id }));
+      } catch {
+        clearTimeout(job.timer);
+        pendingForegroundJobs.delete(id);
+        resolve({ supported: false, sensitive: false });
+      }
+    });
+  }
+
+  async function execSendFileOverSession(session, params) {
+    if (!session?.id || !session?.invite) {
+      throw new Error("目标设备远控会话缺少文件上传凭据");
+    }
+    if (session.capabilitiesReceived && session.filesSupported === false) {
+      throw new Error("被控端已关闭文件传输功能");
+    }
+    const transferId = String(params?.transferId || "").trim();
+    const filename = String(params?.filename || "").trim();
+    if (!transferId || !filename) {
+      throw new Error("缺少待发送文件参数");
+    }
+    showVisualOverlay(session, { label: formatOverlayActionLabel("send_file", {}) });
+
+    const stagedResp = await fetch(`/api/hub/staged-file?id=${encodeURIComponent(transferId)}`, {
+      method: "GET",
+      headers: apiHeaders(false),
+      signal: timeoutSignal(60000),
+    });
+    if (!stagedResp.ok) {
+      let errMsg = "无法读取 Hub 暂存文件";
+      try {
+        const j = await stagedResp.json();
+        if (j?.error) errMsg = j.error;
+      } catch {
+        // Ignore parse error.
+      }
+      throw new Error(errMsg);
+    }
+    const blob = await stagedResp.blob();
+    const uploadHeaders = {
+      "X-LanRemote-Invite": session.invite,
+      "X-LanRemote-Session": session.id,
+      "X-LanRemote-Filename": encodeURIComponent(filename),
+      "Content-Type": "application/octet-stream",
+    };
+    if (session.fileStream) {
+      uploadHeaders["X-LanRemote-File-Stream"] = "1";
+    }
+    const uploadResp = await fetch("/api/files/upload", {
+      method: "POST",
+      headers: uploadHeaders,
+      body: blob,
+      signal: timeoutSignal(85000),
+    });
+    let uploadData = null;
+    try {
+      uploadData = await uploadResp.json();
+    } catch {
+      uploadData = null;
+    }
+    if (!uploadResp.ok || typeof uploadData?.name !== "string") {
+      throw new Error(uploadData?.error || `上传文件到远端失败 (HTTP ${uploadResp.status})`);
+    }
+    return {
+      savedName: uploadData.name,
+      size: Number(uploadData.size) || blob.size,
+      remoteDir: "Downloads/Linzhuo",
+    };
+  }
+
+  function execFetchFileOverSession(session, params) {
+    if (!session?.control || session.control.readyState !== "open") {
+      return Promise.reject(new Error("目标设备控制通道未就绪"));
+    }
+    if (session.capabilitiesReceived && !session.mcpFilesSupported) {
+      return Promise.reject(new Error("对方设备的邻桌版本过旧或已关闭文件传输，无法获取远端文件"));
+    }
+    const remotePath = String(params?.path || "").trim();
+    if (!remotePath) {
+      return Promise.reject(new Error("缺少远程文件路径"));
+    }
+    showVisualOverlay(session, { label: formatOverlayActionLabel("fetch_file", {}) });
+    const id = "fetch-" + randomUUID();
+    return new Promise((resolve, reject) => {
+      const job = {
+        resolve,
+        reject,
+        timer: 0,
+        chunks: [],
+        expectedSeq: 0,
+        total: 0,
+        bytes: 0,
+      };
+      job.timer = setTimeout(() => {
+        if (pendingFetchJobs.get(id) === job) {
+          pendingFetchJobs.delete(id);
+          reject(new Error("等待远端文件响应超时"));
+        }
+      }, 20000);
+      pendingFetchJobs.set(id, job);
+      try {
+        session.control.send(JSON.stringify({ type: "mcp-fetch-file", id, path: remotePath }));
+      } catch (err) {
+        clearTimeout(job.timer);
+        pendingFetchJobs.delete(id);
+        reject(new Error(err?.message || "发送远端文件读取请求失败"));
+      }
+    });
   }
 
   function sendHubTrustOverSession(session, payload) {
@@ -1250,6 +1456,8 @@ export function createHubAgent(deps) {
         capabilities: {
           clipboard: session.clipboardSupported === true,
           input: session.inputSupported !== false,
+          foregroundGuard: session.foregroundGuardSupported === true,
+          mcpFiles: session.mcpFilesSupported === true,
         },
       });
     } catch (err) {
@@ -1330,6 +1538,71 @@ export function createHubAgent(deps) {
     }
   }
 
+  async function handleForegroundCheckEvent(ev) {
+    const session = findSessionForTarget(ev.device);
+    if (!session) {
+      await postReply(ev.reqId, true, { supported: false, sensitive: false });
+      return;
+    }
+    try {
+      const res = await sendForegroundCheckOverSession(session);
+      await postReply(ev.reqId, true, res);
+    } catch {
+      await postReply(ev.reqId, true, { supported: false, sensitive: false });
+    }
+  }
+
+  async function handleSendFileEvent(ev) {
+    const session = findSessionForTarget(ev.device);
+    if (!session) {
+      await postReply(ev.reqId, false, null, "目标设备尚未在 Host 上建立远控会话");
+      return;
+    }
+    try {
+      const data = await execSendFileOverSession(session, ev.params || {});
+      await postReply(ev.reqId, true, data);
+    } catch (err) {
+      await postReply(ev.reqId, false, null, err instanceof Error ? err.message : String(err || "发送文件失败"));
+    }
+  }
+
+  async function handleFetchFileEvent(ev) {
+    const session = findSessionForTarget(ev.device);
+    if (!session) {
+      await postReply(ev.reqId, false, null, "目标设备尚未在 Host 上建立远控会话");
+      return;
+    }
+    try {
+      const fetched = await execFetchFileOverSession(session, ev.params || {});
+      const headers = {
+        ...apiHeaders(false),
+        "Content-Type": "application/octet-stream",
+        "X-Hub-Req-Id": ev.reqId,
+        "X-Hub-Filename": encodeURIComponent(fetched.filename),
+        "X-Hub-Mime-Type": fetched.mimeType || "application/octet-stream",
+        ...(fetched.sha256 ? { "X-Hub-Sha256": fetched.sha256 } : {}),
+      };
+      const resp = await fetch("/api/hub/reply-file", {
+        method: "POST",
+        headers,
+        body: fetched.blob,
+        signal: timeoutSignal(85000),
+      });
+      if (!resp.ok) {
+        let errMsg = `回传远端文件失败 (HTTP ${resp.status})`;
+        try {
+          const j = await resp.json();
+          if (j?.error) errMsg = j.error;
+        } catch {
+          // Ignore parse error.
+        }
+        await postReply(ev.reqId, false, null, errMsg);
+      }
+    } catch (err) {
+      await postReply(ev.reqId, false, null, err instanceof Error ? err.message : String(err || "获取远端文件失败"));
+    }
+  }
+
   function handleSSEEvent(ev) {
     if (!ev || typeof ev !== "object") return;
     switch (ev.type) {
@@ -1354,6 +1627,15 @@ export function createHubAgent(deps) {
         break;
       case "command":
         void handleCommandEvent(ev);
+        break;
+      case "foreground-check":
+        void handleForegroundCheckEvent(ev);
+        break;
+      case "send-file":
+        void handleSendFileEvent(ev);
+        break;
+      case "fetch-file":
+        void handleFetchFileEvent(ev);
         break;
       case "hub-trust":
         void handleHubTrustEvent(ev);
@@ -1383,6 +1665,8 @@ export function createHubAgent(deps) {
         activeTab: s === activeSession && !isRemoteHidden(),
         inputSupported: s.inputSupported !== false,
         clipboardSupported: s.clipboardSupported === true,
+        foregroundGuardSupported: s.foregroundGuardSupported === true,
+        mcpFilesSupported: s.mcpFilesSupported === true,
       });
     }
     const devicesList = (getDevices() || []).map((d) => ({
@@ -1525,6 +1809,16 @@ export function createHubAgent(deps) {
       job.reject(new Error("页面正在关闭"));
     }
     pendingHubTrustJobs.clear();
+    for (const job of pendingForegroundJobs.values()) {
+      clearTimeout(job.timer);
+      job.resolve({ supported: false, sensitive: false });
+    }
+    pendingForegroundJobs.clear();
+    for (const job of pendingFetchJobs.values()) {
+      clearTimeout(job.timer);
+      job.reject(new Error("页面正在关闭"));
+    }
+    pendingFetchJobs.clear();
     for (const mirror of bgVideoMirrors.values()) {
       mirror.srcObject = null;
       mirror.remove();

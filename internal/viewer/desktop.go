@@ -143,6 +143,8 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 		routes.HandleFunc("GET /api/hub/events", d.authorized(origin, d.hub.handleLocalEvents))
 		routes.HandleFunc("POST /api/hub/state", d.authorized(origin, d.hub.handleLocalState))
 		routes.HandleFunc("POST /api/hub/reply", d.authorized(origin, d.hub.handleLocalReply))
+		routes.HandleFunc("GET /api/hub/staged-file", d.authorized(origin, d.hub.handleLocalStagedFile))
+		routes.HandleFunc("POST /api/hub/reply-file", d.authorized(origin, d.hub.handleLocalReplyFile))
 		routes.HandleFunc("POST /api/hub/intervene", d.authorized(origin, d.hub.handleLocalIntervene))
 	}
 	if !d.linuxDesktop || runtime.GOOS == "linux" {

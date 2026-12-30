@@ -60,6 +60,7 @@ type session struct {
 	lockOnEnd          func() error // protected by endLockMu, armed by the control channel
 	controlArmed       atomic.Bool
 	uploadMu           sync.Mutex
+	mcpFetchMu         sync.Mutex
 	shared             fileShare
 	clipFiles          clipboardFileStore
 	clipImages         clipboardImageStore
@@ -327,6 +328,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				MultiDisplay         bool   `json:"multiDisplay,omitempty"`
 				ResolutionSwitch     bool   `json:"resolutionSwitch,omitempty"`
 				HubTrust             bool   `json:"hubTrust,omitempty"`
+				ForegroundGuard      bool   `json:"foregroundGuard,omitempty"`
+				MCPFiles             bool   `json:"mcpFiles,omitempty"`
 			}{
 				CurtainSupport: canCurtain, CurtainAllowed: canCurtain && s.curtainAllowed(),
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
@@ -340,6 +343,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				BackgroundMode: backgroundMode(runtime.GOOS), LocalCursor: s.localCursor,
 				MultiDisplay: s.multiDisplaySupported(), ResolutionSwitch: s.resolutionSwitchSupported(),
 				HubTrust: !s.host.options.restrictedHost,
+				ForegroundGuard: !s.host.options.restrictedHost,
+				MCPFiles: !s.host.options.restrictedHost && s.host.allowFiles(),
 			}
 			payload, _ := json.Marshal(capabilities)
 			_ = channel.SendText(string(payload))
@@ -365,6 +370,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				(strings.HasPrefix(header.Type, "clipboard-") && s.pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected) ||
 				s.handleClipboard(channel, clipboard, header, message.Data) ||
 				s.handleHubTrust(channel, header.Type, message.Data) ||
+				s.handleForegroundCheck(channel, header.Type, message.Data) ||
+				s.handleMCPFetchFile(channel, header.Type, message.Data) ||
 				s.handleAudio(channel, header.Type, len(message.Data)) ||
 				s.handleMic(channel, header.Type, len(message.Data)) ||
 				s.handleDisplays(channel, header.Type, message.Data) ||

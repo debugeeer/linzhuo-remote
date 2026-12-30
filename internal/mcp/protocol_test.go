@@ -106,6 +106,8 @@ func TestMCPProtocolLifecycleAndStdioSeparation(t *testing.T) {
 		"keyboard_action",
 		"clipboard_read",
 		"clipboard_write",
+		"send_file",
+		"fetch_file",
 	}
 	if len(listRes.Tools) != len(wantTools) {
 		t.Fatalf("tools/list returned %d tools, want %d", len(listRes.Tools), len(wantTools))

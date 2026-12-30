@@ -137,7 +137,7 @@ func TestLocalMCPBridgeLifecycleSecurityAndStreamableHTTP(t *testing.T) {
 		t.Fatalf("notification status = %d, want 202", notifResp.StatusCode)
 	}
 
-	// 9. POST /mcp tools/list -> returns all 9 Linzhuo MCP tools with zero token leakage.
+	// 9. POST /mcp tools/list -> returns all 11 Linzhuo MCP tools with zero token leakage.
 	listReq, _ := http.NewRequest(http.MethodPost, mcpURL, strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
 	listReq.Header.Set("Content-Type", "application/json")
 	listReq.Header.Set("Mcp-Session-Id", sid)
@@ -160,8 +160,8 @@ func TestLocalMCPBridgeLifecycleSecurityAndStreamableHTTP(t *testing.T) {
 	if err := json.Unmarshal(rawList.Bytes(), &rpcList); err != nil {
 		t.Fatal(err)
 	}
-	if rpcList.Error != nil || len(rpcList.Result.Tools) != 9 {
-		t.Fatalf("expected 9 MCP tools, got %d (err=%+v)", len(rpcList.Result.Tools), rpcList.Error)
+	if rpcList.Error != nil || len(rpcList.Result.Tools) != 11 {
+		t.Fatalf("expected 11 MCP tools, got %d (err=%+v)", len(rpcList.Result.Tools), rpcList.Error)
 	}
 
 	// 10. Hot-swap Hub credentials keeps same listener URL and updates HubName.
