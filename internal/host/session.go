@@ -151,6 +151,7 @@ type session struct {
 	displayMode            string
 	restrictedInput        bool
 	browserShare           bool
+	auditStarted           atomic.Bool
 	extendedActive         atomic.Bool
 	extendedFallbackMu     sync.RWMutex
 	extendedFallbackReason string
@@ -1228,6 +1229,34 @@ func (s *session) run(config capture.Config) {
 	if s.host.options.onSession != nil {
 		s.host.options.onSession(true, "")
 	}
+	if s.host != nil {
+		s.auditStarted.Store(true)
+		kind := "screen"
+		detail := "远程桌面控制"
+		if s.browserShare {
+			kind = "web-share"
+			if s.displayMode == WebShareModeExtend {
+				detail = "无线扩展副屏"
+			} else if s.restrictedInput {
+				detail = "浏览器仅观看"
+			} else {
+				detail = "浏览器直连控制"
+			}
+		} else if s.restrictedInput {
+			detail = "仅观看模式"
+		}
+		peer := ""
+		if s.source.IsValid() {
+			peer = s.source.String()
+		}
+		s.host.recordSecurityAudit(SecurityAuditEntry{
+			Kind:    kind,
+			Peer:    peer,
+			Action:  "session_start",
+			Outcome: "ok",
+			Detail:  detail,
+		})
+	}
 	config.HideCursor = s.localCursor
 	if s.localCursor {
 		go s.watchCursor()
@@ -1975,6 +2004,22 @@ func (s *session) close() {
 	close(s.done)
 	s.host.active = nil
 	s.host.mu.Unlock()
+	if s.auditStarted.Swap(false) && s.host != nil {
+		kind := "screen"
+		if s.browserShare {
+			kind = "web-share"
+		}
+		peer := ""
+		if s.source.IsValid() {
+			peer = s.source.String()
+		}
+		s.host.recordSecurityAudit(SecurityAuditEntry{
+			Kind:    kind,
+			Peer:    peer,
+			Action:  "session_end",
+			Outcome: "ok",
+		})
+	}
 	if s.onClose != nil {
 		s.onClose(s.id)
 	}

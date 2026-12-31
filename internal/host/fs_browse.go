@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -141,30 +142,32 @@ func NewFSBrowseHandler(invite pairing.Invite, denyFiles bool, restricted bool) 
 	return mux
 }
 
-func (h *host) fsAuthorize(w http.ResponseWriter, r *http.Request) bool {
+func (h *host) fsAuthorize(w http.ResponseWriter, r *http.Request) (netip.Addr, bool) {
 	if h.options.restrictedHost {
 		signaling.Error(w, http.StatusForbidden, "当前被控模式不允许文件管理")
-		return false
+		return netip.Addr{}, false
 	}
-	if _, ok := h.trustedToolRequest(w, r); !ok {
-		return false
+	source, ok := h.trustedToolRequest(w, r)
+	if !ok {
+		return netip.Addr{}, false
 	}
 	if !h.allowFiles() {
 		signaling.Error(w, http.StatusForbidden, "机主已关闭文件传输权限")
-		return false
+		return netip.Addr{}, false
 	}
-	return true
+	return source, true
 }
 
 func (h *host) handleFSRoots(w http.ResponseWriter, r *http.Request) {
-	if !h.fsAuthorize(w, r) {
+	if _, ok := h.fsAuthorize(w, r); !ok {
 		return
 	}
 	signaling.JSON(w, http.StatusOK, FSListRoots(h.options.serviceMode))
 }
 
 func (h *host) handleFSList(w http.ResponseWriter, r *http.Request) {
-	if !h.fsAuthorize(w, r) {
+	source, ok := h.fsAuthorize(w, r)
+	if !ok {
 		return
 	}
 	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
@@ -179,11 +182,19 @@ func (h *host) handleFSList(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, FSErrorStatus(err), err.Error())
 		return
 	}
+	h.recordSecurityAudit(SecurityAuditEntry{
+		Kind:    "file",
+		Peer:    source.String(),
+		Action:  "file_browse",
+		Outcome: "ok",
+		Detail:  filepath.Base(resp.Path),
+	})
 	signaling.JSON(w, http.StatusOK, resp)
 }
 
 func (h *host) handleFSDownload(w http.ResponseWriter, r *http.Request) {
-	if !h.fsAuthorize(w, r) {
+	source, ok := h.fsAuthorize(w, r)
+	if !ok {
 		return
 	}
 	rawPath := r.URL.Query().Get("path")
@@ -198,6 +209,13 @@ func (h *host) handleFSDownload(w http.ResponseWriter, r *http.Request) {
 	defer stop()
 
 	filename := filepath.Base(resolved)
+	h.recordSecurityAudit(SecurityAuditEntry{
+		Kind:    "file",
+		Peer:    source.String(),
+		Action:  "file_download",
+		Outcome: "ok",
+		Detail:  filename,
+	})
 	contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(filename)))
 	if contentType == "" {
 		contentType = "application/octet-stream"
@@ -216,14 +234,24 @@ func (h *host) handleFSDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *host) handleFSPreview(w http.ResponseWriter, r *http.Request) {
-	if !h.fsAuthorize(w, r) {
+	source, ok := h.fsAuthorize(w, r)
+	if !ok {
 		return
 	}
-	FSServePreview(w, r, r.URL.Query().Get("path"))
+	rawPath := r.URL.Query().Get("path")
+	h.recordSecurityAudit(SecurityAuditEntry{
+		Kind:    "file",
+		Peer:    source.String(),
+		Action:  "file_preview",
+		Outcome: "ok",
+		Detail:  filepath.Base(strings.TrimSpace(rawPath)),
+	})
+	FSServePreview(w, r, rawPath)
 }
 
 func (h *host) handleFSUpload(w http.ResponseWriter, r *http.Request) {
-	if !h.fsAuthorize(w, r) {
+	source, ok := h.fsAuthorize(w, r)
+	if !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -244,11 +272,18 @@ func (h *host) handleFSUpload(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, FSErrorStatus(err), err.Error())
 		return
 	}
+	h.recordSecurityAudit(SecurityAuditEntry{
+		Kind:    "file",
+		Peer:    source.String(),
+		Action:  "file_upload",
+		Outcome: "ok",
+		Detail:  res.Name,
+	})
 	signaling.JSON(w, http.StatusOK, res)
 }
 
 func (h *host) handleFSMkdir(w http.ResponseWriter, r *http.Request) {
-	if !h.fsAuthorize(w, r) {
+	if _, ok := h.fsAuthorize(w, r); !ok {
 		return
 	}
 	var req struct {
@@ -268,7 +303,7 @@ func (h *host) handleFSMkdir(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *host) handleFSRename(w http.ResponseWriter, r *http.Request) {
-	if !h.fsAuthorize(w, r) {
+	if _, ok := h.fsAuthorize(w, r); !ok {
 		return
 	}
 	var req struct {
@@ -288,7 +323,8 @@ func (h *host) handleFSRename(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *host) handleFSDelete(w http.ResponseWriter, r *http.Request) {
-	if !h.fsAuthorize(w, r) {
+	source, ok := h.fsAuthorize(w, r)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -305,6 +341,13 @@ func (h *host) handleFSDelete(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, FSErrorStatus(err), err.Error())
 		return
 	}
+	h.recordSecurityAudit(SecurityAuditEntry{
+		Kind:    "file",
+		Peer:    source.String(),
+		Action:  "file_delete",
+		Outcome: "ok",
+		Detail:  filepath.Base(res.Path),
+	})
 	signaling.JSON(w, http.StatusOK, res)
 }
 

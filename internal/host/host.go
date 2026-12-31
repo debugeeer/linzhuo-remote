@@ -67,6 +67,8 @@ func parseBrowserShareHeader(raw string) bool {
 type Options struct {
 	policy             *policyStore
 	toolsPolicy        *toolsPolicyStore
+	securityAudit      *securityAuditRing
+	peerHints          *peerHintStore
 	terminalStart      func(terminal.StartOptions) (terminal.PTY, error)
 	tunnelBlockedPorts []uint16
 	Listen             netip.AddrPort
@@ -134,7 +136,15 @@ type host struct {
 	grant      *approvalGrant
 	kvmSeq          uint64
 	kvmCancel       context.CancelFunc
+	kvmConn         net.Conn
 	activeTerminals int
+	terminalSeq     uint64
+	terminalCancels map[uint64]func()
+	tunnelSeq       uint64
+	tunnelCancels   map[uint64]func()
+	auditMu         sync.Mutex
+	audit           *securityAuditRing
+	peerHints       *peerHintStore
 
 	interactive *interactiveRequest
 }
@@ -257,6 +267,7 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 		),
 		invite: invite, options: options, input: device, capture: runCapture, logger: logger,
 		link: netinfo.LinkOf(address.Addr()), rtx: rtxFactory, listeners: listeners, deviceName: options.deviceName,
+		audit: options.securityAudit, peerHints: options.peerHints,
 	}
 	h.audio = options.audio
 	h.routeAudio = options.routing
@@ -283,6 +294,8 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 			routes.HandleFunc("POST /local-audio-mute", h.localServiceAudioMute)
 			routes.HandleFunc("GET /local-tools-policy", h.localServiceToolsPolicy)
 			routes.HandleFunc("POST /local-tools-policy", h.localServiceToolsPolicy)
+			routes.HandleFunc("GET /local-security", h.localServiceSecurity)
+			routes.HandleFunc("POST /local-security/lockdown", h.localServiceLockdown)
 		}
 		routes.HandleFunc("GET /logs", h.logs)
 		h.registerTrialChecks(routes)

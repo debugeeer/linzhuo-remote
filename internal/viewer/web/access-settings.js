@@ -1,4 +1,5 @@
 import { timeoutSignal } from "./compat.js";
+import { mountSecurityCenter } from "./security-center.js";
 
 let mounted;
 export function mountAccess(request, platform) {
@@ -15,6 +16,7 @@ export function mountAccess(request, platform) {
       "或满 15 分钟会结束连接并请求锁屏。";
   const parent = document.querySelector('[data-settings-pane="host"]');
   if (!parent) return;
+  let securityCenter = null;
   if (linux) parent.dataset.accessOnly = "true";
   const pane = document.createElement("section");
   pane.className = "settings-block access-controls";
@@ -196,6 +198,7 @@ export function mountAccess(request, platform) {
           payload ? (payload.revoke ? "已撤销记住的授权。其他接入规则保持不变。" :
             report.activeSession ? "已保存权限设置。部分连接类设置将在下次重连后生效。" : "已保存权限设置。") : "";
       find("fieldset").disabled = false;
+      if (payload) securityCenter?.refresh();
     } catch (error) {
       feedback.textContent = error.message || "无法读取权限。请稍后重试。";
       if (report) {
@@ -234,6 +237,18 @@ export function mountAccess(request, platform) {
     if (report.canLock === true) change.lockOnDisconnect = field("lockOnDisconnect").checked;
     void sync(change);
   };
-  mounted = { load(tab) { if (tab === "host") void sync(null); } };
+  securityCenter = mountSecurityCenter({
+    onMutated() {
+      if (!busy) void sync(null);
+    },
+  });
+  mounted = {
+    load(tab) {
+      if (tab === "host") {
+        void sync(null);
+        securityCenter?.refresh();
+      }
+    },
+  };
   return mounted;
 }

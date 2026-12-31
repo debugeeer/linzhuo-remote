@@ -65,15 +65,30 @@ func (h *host) handleKVM(w http.ResponseWriter, r *http.Request) {
 		h.kvmCancel()
 	}
 	h.kvmCancel = cancel
+	h.kvmConn = conn
 	h.mu.Unlock()
+
+	h.recordSecurityAudit(SecurityAuditEntry{
+		Kind:    "kvm",
+		Peer:    source.String(),
+		Action:  "kvm_start",
+		Outcome: "ok",
+	})
 
 	defer func() {
 		cancel()
 		h.mu.Lock()
 		if h.kvmSeq == mySeq {
 			h.kvmCancel = nil
+			h.kvmConn = nil
 		}
 		h.mu.Unlock()
+		h.recordSecurityAudit(SecurityAuditEntry{
+			Kind:    "kvm",
+			Peer:    source.String(),
+			Action:  "kvm_end",
+			Outcome: "ok",
+		})
 	}()
 
 	if h.logger != nil {

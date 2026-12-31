@@ -106,5 +106,12 @@ func (h *host) upload(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	h.recordSecurityAudit(SecurityAuditEntry{
+		Kind:    "file",
+		Peer:    source.String(),
+		Action:  "file_upload",
+		Outcome: "ok",
+		Detail:  result.Name,
+	})
 	signaling.JSON(w, http.StatusOK, result)
 }

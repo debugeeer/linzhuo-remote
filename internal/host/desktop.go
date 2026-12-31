@@ -141,6 +141,10 @@ type Desktop struct {
 	lastSvcPeer      string
 	headlessBusy     bool
 	webShare         *webShareManager
+	auditMu          sync.Mutex
+	securityAudit    *securityAuditRing
+	peerHints        *peerHintStore
+	lockScreenFn     func(serviceMode bool) error
 }
 
 type desktopRun struct {
@@ -156,15 +160,17 @@ func NewDesktop(ctx context.Context) *Desktop {
 	defName := computerName()
 	custom := loadCustomDeviceName(false)
 	d := &Desktop{
-		policy:       newPolicyStore(false),
-		toolsPolicy:  newToolsPolicyStore(),
-		ctx:          ctx,
-		cancel:       cancel,
-		defaultName:  defName,
-		customName:   custom,
-		name:         effectiveDeviceName(custom, defName),
-		network:      loadDesktopNetwork(false),
-		overlayPeers: loadOverlayPeers(),
+		policy:        newPolicyStore(false),
+		toolsPolicy:   newToolsPolicyStore(),
+		securityAudit: newSecurityAuditRing(securityAuditCapacity),
+		peerHints:     newPeerHintStore(),
+		ctx:           ctx,
+		cancel:        cancel,
+		defaultName:   defName,
+		customName:    custom,
+		name:          effectiveDeviceName(custom, defName),
+		network:       loadDesktopNetwork(false),
+		overlayPeers:  loadOverlayPeers(),
 	}
 	if path, err := desktopPreferencePath("remembered-controllers"); err == nil {
 		d.remembered = rememberedDevices(path)
@@ -671,7 +677,18 @@ func (d *Desktop) ForgetControllers() error {
 			}
 		}
 	}
-	return remembered.clear()
+	if err := remembered.clear(); err != nil {
+		return err
+	}
+	d.hintStore().clear()
+	d.RecordSecurityAudit(SecurityAuditEntry{
+		Kind:    "trust",
+		Peer:    "local",
+		Action:  "peers_cleared",
+		Outcome: "ok",
+		Detail:  "已清除全部已记住免确认设备",
+	})
+	return nil
 }
 
 func (d *Desktop) Approve(id string, allow, remember bool) error {
@@ -1084,6 +1101,8 @@ func (d *Desktop) runHost(run *desktopRun) string {
 		remembered:      d.remembered,
 		policy:          d.policy,
 		toolsPolicy:     d.toolsPolicy,
+		securityAudit:   d.auditRing(),
+		peerHints:       d.hintStore(),
 		serviceMode:     serviceMode,
 		requireInvite:   elevatedDesktop(),
 		restrictedHost:  runtime.GOOS == "linux",

@@ -227,6 +227,44 @@ func (m *kvmManager) Close() {
 	m.ctrl.Close()
 }
 
+func (m *kvmManager) activeCount() int {
+	if m == nil || m.ctrl == nil {
+		return 0
+	}
+	st := m.ctrl.Status()
+	if st.ActiveDeviceID != "" {
+		return 1
+	}
+	return 0
+}
+
+func (m *kvmManager) emergencyStop() int {
+	if m == nil || m.ctrl == nil {
+		return 0
+	}
+	st := m.ctrl.Status()
+	stopped := 0
+	if st.ActiveDeviceID != "" {
+		stopped = 1
+	}
+	m.ctrl.ForceReturn("emergency_lockdown")
+
+	m.mu.Lock()
+	wasEnabled := m.config.Enabled
+	next := m.config.Clone()
+	next.Enabled = false
+	if wasEnabled {
+		_ = m.ctrl.ApplyConfig(next)
+		m.config = next
+		_ = m.saveConfigLocked()
+	}
+	m.mu.Unlock()
+	if wasEnabled && stopped == 0 {
+		stopped = 1
+	}
+	return stopped
+}
+
 func (m *kvmManager) localDeviceName() string {
 	if m.desktopHost != nil {
 		if name := strings.TrimSpace(m.desktopHost.DeviceName()); name != "" {

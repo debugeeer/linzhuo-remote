@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -85,7 +86,37 @@ func (h *host) handleTerminal(w http.ResponseWriter, r *http.Request) {
 	if h.logger != nil {
 		h.logger.Printf("[terminal] 已接受来自 %s 的远程终端连接", source)
 	}
-	if err := terminal.ServeStream(h.ctx, conn, rw, terminal.ServeOptions{
+	termCtx, termCancel := context.WithCancel(h.ctx)
+	h.mu.Lock()
+	h.terminalSeq++
+	termID := h.terminalSeq
+	if h.terminalCancels == nil {
+		h.terminalCancels = make(map[uint64]func())
+	}
+	h.terminalCancels[termID] = func() {
+		termCancel()
+		_ = conn.Close()
+	}
+	h.mu.Unlock()
+	defer func() {
+		termCancel()
+		h.mu.Lock()
+		delete(h.terminalCancels, termID)
+		h.mu.Unlock()
+		h.recordSecurityAudit(SecurityAuditEntry{
+			Kind:    "terminal",
+			Peer:    source.String(),
+			Action:  "terminal_end",
+			Outcome: "ok",
+		})
+	}()
+	h.recordSecurityAudit(SecurityAuditEntry{
+		Kind:    "terminal",
+		Peer:    source.String(),
+		Action:  "terminal_start",
+		Outcome: "ok",
+	})
+	if err := terminal.ServeStream(termCtx, conn, rw, terminal.ServeOptions{
 		StartPTY: h.options.terminalStart,
 		Logger:   h.logger,
 	}); err != nil && h.logger != nil {

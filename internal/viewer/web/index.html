@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="/session-controls.css">
   <link rel="stylesheet" href="/terminal-panel.css">
   <link rel="stylesheet" href="/capture-tools.css">
+  <link rel="stylesheet" href="/security-center.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -1057,6 +1058,63 @@
 
           <!-- 被控 -->
           <div id="settings-panel-host" class="settings-pane" data-settings-pane="host" role="tabpanel" hidden>
+            <section id="security-trust-card" class="settings-block security-trust-card" aria-labelledby="security-trust-title">
+              <div class="settings-block-head">
+                <div class="security-title-wrap">
+                  <svg class="security-title-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                  </svg>
+                  <h3 id="security-trust-title">安全与信任总览</h3>
+                </div>
+                <button id="security-refresh-btn" class="btn-subtle btn-xs" type="button">刷新</button>
+              </div>
+              <div id="security-status-pills" class="security-status-pills" aria-live="polite">
+                <span id="security-active-pill" class="perm-pill security-pill-primary" data-state="ok">当前无远端接入</span>
+                <span id="security-trusted-pill" class="perm-pill">已记住设备 0 台</span>
+                <div id="security-active-breakdown" class="security-breakdown-pills" hidden></div>
+              </div>
+              <div id="security-policy-tags" class="security-policy-tags" hidden></div>
+
+              <details id="security-trusted-details" class="security-drawer">
+                <summary class="security-drawer-summary">
+                  <span>已授权免确认设备</span>
+                  <span id="security-trusted-count" class="security-drawer-count">0</span>
+                </summary>
+                <div id="security-trusted-list" class="security-trusted-list">
+                  <p class="security-empty">暂无已记住的免确认设备</p>
+                </div>
+              </details>
+
+              <details id="security-audit-details" class="security-drawer">
+                <summary class="security-drawer-summary">
+                  <span>近期接入审计</span>
+                  <span id="security-audit-count" class="security-drawer-count">0</span>
+                </summary>
+                <div class="security-audit-toolbar">
+                  <span class="security-audit-hint">仅保留最近安全记录，已自动脱敏隐藏链接与密钥</span>
+                  <button id="security-audit-refresh-btn" class="btn-subtle btn-xs" type="button">刷新</button>
+                </div>
+                <div id="security-audit-list" class="security-audit-list">
+                  <p class="security-empty">暂无近期安全审计记录</p>
+                </div>
+              </details>
+
+              <div id="security-emergency-bar" class="security-emergency-bar">
+                <div id="security-emergency-idle" class="security-emergency-idle">
+                  <button id="security-lockdown-trigger" class="btn-danger-outline btn-sm" type="button">断开全部连接并锁屏</button>
+                </div>
+                <div id="security-lockdown-confirm" class="security-lockdown-confirm" role="region" aria-label="确认紧急断开与锁屏" hidden>
+                  <p id="security-lockdown-warn" class="security-lockdown-warn">将立即切断全部远端画面、终端、端口转发、无线副屏与 AI 委派，并锁定本机屏幕</p>
+                  <div class="security-lockdown-actions">
+                    <button id="security-lockdown-confirm-lock" class="btn-danger-solid btn-sm" type="button">确认断开并锁屏</button>
+                    <button id="security-lockdown-confirm-only" class="btn-danger-outline btn-sm" type="button">仅断开全部（不锁屏）</button>
+                    <button id="security-lockdown-cancel" class="btn-ghost btn-sm" type="button">取消</button>
+                  </div>
+                </div>
+                <p id="security-feedback" class="security-feedback" role="status" aria-live="polite" hidden></p>
+              </div>
+            </section>
+
             <section id="host-network-card" class="settings-block" aria-labelledby="host-network-title">
               <div class="settings-block-head">
                 <h3 id="host-network-title">允许接入的网络</h3>
