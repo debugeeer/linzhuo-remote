@@ -48,26 +48,46 @@ test("evaluatePowerHudState gates visibility, SAS service badge, and view-only s
   assert.equal(unsupported.showSas, false);
   assert.equal(unsupported.showPowerItems, false);
 
-  // Desktop user mode: system actions supported, SAS badge warns service is required.
+  // Desktop user mode (Windows): system actions supported, SAS badge warns service is required.
   const userDesktop = evaluatePowerHudState(makeSession({
+    hostOS: "windows",
     systemActionsSupported: true,
     sasSupported: false,
     serviceMode: false,
   }));
   assert.equal(userDesktop.visible, true);
   assert.equal(userDesktop.disabled, false);
+  assert.equal(userDesktop.isWindowsHost, true);
   assert.equal(userDesktop.showSas, true);
   assert.equal(userDesktop.showSasServiceBadge, true);
   assert.equal(userDesktop.showPowerItems, true);
 
+  // macOS & Linux hosts hide Windows-only SAS completely while keeping Lock/Reboot/Shutdown.
+  for (const hostOS of ["darwin", "linux"]) {
+    const unixHost = evaluatePowerHudState(makeSession({
+      hostOS,
+      systemActionsSupported: true,
+      sasSupported: false,
+      serviceMode: false,
+    }));
+    assert.equal(unixHost.visible, true, `${hostOS} should keep power menu visible`);
+    assert.equal(unixHost.disabled, false);
+    assert.equal(unixHost.isWindowsHost, false);
+    assert.equal(unixHost.showSas, false, `${hostOS} must hide Windows-only SAS option`);
+    assert.equal(unixHost.showSasServiceBadge, false, `${hostOS} must hide SAS service badge`);
+    assert.equal(unixHost.showPowerItems, true, `${hostOS} must show Lock/Reboot/Shutdown`);
+  }
+
   // Unattended service mode: SAS badge hidden, all items shown.
   const serviceDesktop = evaluatePowerHudState(makeSession({
+    hostOS: "windows",
     systemActionsSupported: true,
     sasSupported: true,
     serviceMode: true,
   }));
   assert.equal(serviceDesktop.visible, true);
   assert.equal(serviceDesktop.disabled, false);
+  assert.equal(serviceDesktop.showSas, true);
   assert.equal(serviceDesktop.showSasServiceBadge, false);
   assert.equal(serviceDesktop.showPowerItems, true);
 
@@ -137,11 +157,22 @@ test("canExecuteSystemAction blocks view-only, curtain, updating, and unsupporte
   }
 
   // SAS-only host allows SAS (host enforces exact policy) and blocks lock/reboot/shutdown.
-  const sasOnly = makeSession({ systemActionsSupported: false, sasSupported: true });
+  const sasOnly = makeSession({ hostOS: "windows", systemActionsSupported: false, sasSupported: true });
   assert.equal(canExecuteSystemAction(sasOnly, "sas").allowed, true);
   assert.equal(canExecuteSystemAction(sasOnly, "lock").allowed, false);
   assert.equal(canExecuteSystemAction(sasOnly, "reboot").allowed, false);
   assert.equal(canExecuteSystemAction(sasOnly, "shutdown").allowed, false);
+
+  // macOS & Linux hosts reject SAS with a clear Windows-only explanation while allowing Lock/Reboot/Shutdown.
+  for (const hostOS of ["darwin", "linux"]) {
+    const unixHost = makeSession({ hostOS, systemActionsSupported: true, sasSupported: false, serviceMode: false });
+    const sasRes = canExecuteSystemAction(unixHost, "sas");
+    assert.equal(sasRes.allowed, false, `${hostOS} must reject SAS`);
+    assert.equal(sasRes.reason, "唤醒登录界面（Ctrl+Alt+Del）仅支持 Windows 被控端");
+    assert.equal(canExecuteSystemAction(unixHost, "lock").allowed, true);
+    assert.equal(canExecuteSystemAction(unixHost, "reboot").allowed, true);
+    assert.equal(canExecuteSystemAction(unixHost, "shutdown").allowed, true);
+  }
 });
 
 test("2-step confirmation machine prevents 1-click and accidental double-click reboot/shutdown", () => {
@@ -283,10 +314,17 @@ test("index.html mounts #hud-power-btn and #hud-power-popover right after #hud-v
   assert.ok(curtainBtnIdx > powerPopIdx, "#hud-power-slot must appear right after #hud-viewonly-btn before #hud-curtain");
 
   assert.match(html, /id="hud-power-popover"[^>]*role="menu"/);
+  assert.match(html, /id="hud-power-sec-security"[^>]*>锁屏与安全</);
+  assert.match(html, /id="hud-power-sec-power"[^>]*>电源（需二次确认）</);
   assert.match(html, /data-sys-action="sas"/);
+  assert.match(html, /class="hud-power-opt-main">唤醒登录 \/ 安全界面</);
+  assert.match(html, /class="hud-power-opt-sub">发送 Windows Ctrl\+Alt\+Del 解锁输入密码或打开任务管理器（不会关机）</);
   assert.match(html, /data-sys-action="lock"/);
+  assert.match(html, /class="hud-power-opt-sub">立即锁屏保护隐私（支持 Win \/ macOS \/ Linux）</);
   assert.match(html, /data-sys-action="reboot"/);
+  assert.match(html, /class="hud-power-opt-sub">重启后上线自动重连</);
   assert.match(html, /data-sys-action="shutdown"/);
+  assert.match(html, /class="hud-power-opt-sub">安全关闭目标电脑电源</);
   assert.match(html, /data-sys-confirm="reboot"[^>]*>确认重启（上线后自动重连）</);
   assert.match(html, /data-sys-confirm="shutdown"[^>]*>确认关机</);
   assert.match(html, /data-sys-cancel="reboot"[^>]*>取消</);
@@ -305,12 +343,21 @@ test("i18n.js provides complete Chinese -> English translations for system & pow
   const staticKeys = [
     "系统与电源",
     "远程锁屏、重启、关机与安全注意键",
+    "远程锁屏、重启、关机与唤醒登录界面",
     "系统与电源操作",
+    "锁屏与安全",
+    "唤醒登录 / 安全界面",
+    "发送 Windows Ctrl+Alt+Del 解锁输入密码或打开任务管理器（不会关机）",
     "发送 Ctrl+Alt+Del",
     "需无人值守服务",
     "锁定屏幕",
+    "立即锁屏保护隐私（支持 Win / macOS / Linux）",
+    "电源（需二次确认）",
     "重启电脑",
+    "重启后上线自动重连",
     "关闭电脑",
+    "安全关闭目标电脑电源",
+    "唤醒登录界面（Ctrl+Alt+Del）仅支持 Windows 被控端",
     "确认重启（上线后自动重连）",
     "确认关机",
     "取消",
@@ -328,6 +375,18 @@ test("i18n.js provides complete Chinese -> English translations for system & pow
     const en = translateText(key, "en");
     assert.notEqual(en, key, `Expected English translation for: ${key}`);
   }
+
+  assert.equal(translateText("锁屏与安全", "en"), "Lock & Security");
+  assert.equal(translateText("唤醒登录 / 安全界面", "en"), "Unlock / Security Screen");
+  assert.equal(
+    translateText("发送 Windows Ctrl+Alt+Del 解锁输入密码或打开任务管理器（不会关机）", "en"),
+    "Sends Windows Ctrl+Alt+Del for sign-in or Task Manager (does not shut down)",
+  );
+  assert.equal(translateText("需无人值守服务", "en"), "Requires Service");
+  assert.equal(translateText("立即锁屏保护隐私（支持 Win / macOS / Linux）", "en"), "Lock remote desktop immediately (Win / macOS / Linux)");
+  assert.equal(translateText("电源（需二次确认）", "en"), "Power (Confirmation Required)");
+  assert.equal(translateText("重启后上线自动重连", "en"), "Auto-reconnects once back online");
+  assert.equal(translateText("安全关闭目标电脑电源", "en"), "Safely power off the remote computer");
 
   assert.equal(
     translateText("正在重启 Studio-PC，等待重新上线后自动重连…", "en"),

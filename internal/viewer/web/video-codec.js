@@ -7,8 +7,21 @@ export const HEVC_WATCHDOG_MS = 2000;
 
 export const CHROMA444_PREF_STORAGE_KEY = "linzhuo.prefer444.v1";
 export const CHROMA444_FALLBACK_STORAGE_KEY = "linzhuo.chroma444Fallback.v1";
+export const CHROMA444_NOTE_STORAGE_KEY = "linzhuo.chroma444Note.v1";
 export const CHROMA444_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
 export const CHROMA444_WATCHDOG_MS = 2000;
+
+export const CHROMA444_RECONNECT_STATUS_TEXT = "已切换编码/色彩设置，需重连当前会话后生效";
+export const CHROMA444_UNSUPPORTED_HINT =
+  "已尝试 4:4:4 原色，但当前浏览器内核或对方显卡不支持 4:4:4 硬件编解码，已自动保持 4:2:0（画面清晰度仍由高码率保障）。";
+export const CHROMA444_ACTIVE_TOOLTIP =
+  "4:4:4 原色模式已生效：保留全色度信息，代码与彩色小字更锐利";
+export const CHROMA444_OFF_PENDING_TOOLTIP =
+  "当前为 4:4:4：已关闭原色模式，请断开重连切回 4:2:0";
+export const CHROMA420_RECONNECT_TOOLTIP = "当前仍为 4:2:0：请断开重连生效";
+export const CHROMA420_UNSUPPORTED_TOOLTIP =
+  "当前浏览器内核或显卡不支持 4:4:4 解码，已保持 4:2:0";
+export const CODEC_STANDARD_TOOLTIP = "当前视频编码与色彩模式";
 
 export function normalizeCodecName(codec) {
   const low = String(codec || "").trim().toLowerCase();
@@ -190,11 +203,25 @@ export function prioritizeOfferCodec(transceiver, preferH265, capabilities) {
 
 /**
  * Formats an active video codec identifier (and optional chroma subsampling)
- * for the HUD stream telemetry badge.
+ * for the HUD stream telemetry badge. When 4:4:4 is active, always displays
+ * `4:4:4`; when the user prefers 4:4:4 or a fallback occurred, explicitly
+ * surfaces `4:2:0` so chroma state is never ambiguous.
  */
-export function formatCodecBadge(codec, chroma) {
+export function formatCodecBadge(codec, chroma, options = {}) {
   const base = normalizeCodecName(codec) === "h265" ? "H.265" : "H.264";
-  return normalizeChromaMode(chroma) === "444" ? `${base} 4:4:4` : base;
+  if (normalizeChromaMode(chroma) === "444") {
+    return `${base} 4:4:4`;
+  }
+  const show420 = Boolean(
+    options?.show420 ||
+    options?.prefer444 ||
+    options?.fallbackHappened ||
+    options?.fallbackReason,
+  );
+  if (show420) {
+    return `${base} 4:2:0`;
+  }
+  return base;
 }
 
 /**
@@ -323,6 +350,8 @@ export function loadPrefer444(storage = globalThis.localStorage) {
   }
 }
 
+export const get444Preference = loadPrefer444;
+
 export function savePrefer444(enabled, storage = globalThis.localStorage) {
   const next = Boolean(enabled);
   if (!storage) return next;
@@ -390,6 +419,213 @@ export function clear444Fallbacks(storage = globalThis.localStorage) {
   } catch {
     // Ignore storage removal errors.
   }
+}
+
+export function load444FallbackNotes(storage = globalThis.localStorage, now = Date.now()) {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(CHROMA444_NOTE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const active = {};
+    for (const [key, entry] of Object.entries(parsed)) {
+      if (!key || !entry || typeof entry !== "object") continue;
+      const at = Number(entry.at);
+      if (!Number.isFinite(at) || now - at >= CHROMA444_FALLBACK_TTL_MS || at > now + 60_000) {
+        continue;
+      }
+      active[key] = {
+        at,
+        reason: typeof entry.reason === "string" ? entry.reason : "unsupported",
+      };
+    }
+    return active;
+  } catch {
+    return {};
+  }
+}
+
+export function get444FallbackNote(deviceKey, storage = globalThis.localStorage, now = Date.now()) {
+  if (!deviceKey || typeof deviceKey !== "string") return null;
+  const map = load444FallbackNotes(storage, now);
+  return map[deviceKey] || null;
+}
+
+export function remember444FallbackNote(deviceKey, reason = "unsupported", storage = globalThis.localStorage, now = Date.now()) {
+  if (!deviceKey || typeof deviceKey !== "string" || !storage) return false;
+  try {
+    const map = load444FallbackNotes(storage, now);
+    map[deviceKey] = {
+      at: now,
+      reason: String(reason || "unsupported"),
+    };
+    const entries = Object.entries(map).sort((a, b) => b[1].at - a[1].at).slice(0, 64);
+    storage.setItem(CHROMA444_NOTE_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clear444FallbackNote(deviceKey = "", storage = globalThis.localStorage) {
+  if (!storage) return;
+  try {
+    if (!deviceKey) {
+      storage.removeItem(CHROMA444_NOTE_STORAGE_KEY);
+      return;
+    }
+    const raw = storage.getItem(CHROMA444_NOTE_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      storage.removeItem(CHROMA444_NOTE_STORAGE_KEY);
+      return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(parsed, deviceKey)) return;
+    delete parsed[deviceKey];
+    if (Object.keys(parsed).length === 0) {
+      storage.removeItem(CHROMA444_NOTE_STORAGE_KEY);
+    } else {
+      storage.setItem(CHROMA444_NOTE_STORAGE_KEY, JSON.stringify(parsed));
+    }
+  } catch {
+    // Ignore storage removal errors.
+  }
+}
+
+/**
+ * Computes the live HUD codec/chroma pill state and explanatory tooltip so
+ * users can always tell whether 4:4:4 is active, pending reconnect, or fell
+ * back to 4:2:0 due to encoder/decoder limits.
+ */
+export function evaluateCodecHudState(session, options = {}) {
+  const storage = options.storage !== undefined ? options.storage : globalThis.localStorage;
+  const now = typeof options.now === "number" ? options.now : Date.now();
+  const prefer444 = options.prefer444 !== undefined ? Boolean(options.prefer444) : loadPrefer444(storage);
+  if (!session) {
+    return {
+      visible: false,
+      badge: "",
+      chroma: "",
+      tone: "standard",
+      tooltip: "",
+      show420: false,
+      needsReconnect: false,
+      fallbackHappened: false,
+    };
+  }
+
+  const visible = Boolean(session.hasFrame || session.capabilitiesReceived || session.statsText);
+  const activeChroma = normalizeChromaMode(session.activeChroma);
+  const tripped = Boolean(session.key && is444Tripped(session.key, storage, now));
+  const fallbackHappened = activeChroma !== "444" && Boolean(
+    session.chroma444FallbackTriggered ||
+    session.chroma444Unavailable ||
+    session.force420 ||
+    session.chroma444FallbackReason ||
+    tripped ||
+    (session.chroma444Attempted && session.capabilitiesReceived),
+  );
+
+  if (activeChroma === "444") {
+    return {
+      visible,
+      badge: formatCodecBadge(session.activeCodec, "444"),
+      chroma: "444",
+      tone: "active-444",
+      tooltip: prefer444 ? CHROMA444_ACTIVE_TOOLTIP : CHROMA444_OFF_PENDING_TOOLTIP,
+      show420: false,
+      needsReconnect: !prefer444,
+      fallbackHappened: false,
+    };
+  }
+
+  if (fallbackHappened) {
+    return {
+      visible,
+      badge: formatCodecBadge(session.activeCodec, "420", { fallbackHappened: true }),
+      chroma: "420",
+      tone: "fallback-420",
+      tooltip: CHROMA420_UNSUPPORTED_TOOLTIP,
+      show420: true,
+      needsReconnect: false,
+      fallbackHappened: true,
+    };
+  }
+
+  if (prefer444) {
+    const negotiating = Boolean(session.chroma444Requested && !session.capabilitiesReceived);
+    return {
+      visible,
+      badge: formatCodecBadge(session.activeCodec, "420", { prefer444: true }),
+      chroma: "420",
+      tone: negotiating ? "standard" : "pending-reconnect",
+      tooltip: negotiating ? CODEC_STANDARD_TOOLTIP : CHROMA420_RECONNECT_TOOLTIP,
+      show420: true,
+      needsReconnect: !negotiating,
+      fallbackHappened: false,
+    };
+  }
+
+  return {
+    visible,
+    badge: formatCodecBadge(session.activeCodec, "420"),
+    chroma: "420",
+    tone: "standard",
+    tooltip: CODEC_STANDARD_TOOLTIP,
+    show420: false,
+    needsReconnect: false,
+    fallbackHappened: false,
+  };
+}
+
+/**
+ * Computes the Settings -> General `#prefer-444-hint` status note so users
+ * know immediately when 4:4:4 is active vs why 4:2:0 was kept.
+ */
+export function evaluate444HintState(session, options = {}) {
+  const storage = options.storage !== undefined ? options.storage : globalThis.localStorage;
+  const now = typeof options.now === "number" ? options.now : Date.now();
+  const prefer444 = options.prefer444 !== undefined ? Boolean(options.prefer444) : loadPrefer444(storage);
+
+  if (!prefer444) {
+    return { visible: false, tone: "", text: "" };
+  }
+
+  if (session) {
+    if (normalizeChromaMode(session.activeChroma) === "444") {
+      const badge = formatCodecBadge(session.activeCodec, "444");
+      return {
+        visible: true,
+        tone: "ok",
+        text: `当前会话已生效：${badge} 原色模式。`,
+      };
+    }
+    const hud = evaluateCodecHudState(session, { prefer444, storage, now });
+    const hasNote = Boolean(session.key && get444FallbackNote(session.key, storage, now));
+    if (hud.fallbackHappened || hasNote) {
+      return {
+        visible: true,
+        tone: "warn",
+        text: CHROMA444_UNSUPPORTED_HINT,
+      };
+    }
+    return { visible: false, tone: "", text: "" };
+  }
+
+  const hasSavedNote = Object.keys(load444FallbackNotes(storage, now)).length > 0;
+  const hasSavedFallback = Object.keys(load444Fallbacks(storage, now)).length > 0;
+  if (hasSavedNote || hasSavedFallback) {
+    return {
+      visible: true,
+      tone: "warn",
+      text: CHROMA444_UNSUPPORTED_HINT,
+    };
+  }
+  return { visible: false, tone: "", text: "" };
 }
 
 /**
@@ -469,29 +705,105 @@ export function createH265Watchdog(options = {}) {
   };
 }
 
-export function mountVideoCodecSettings(doc = globalThis.document, storage = globalThis.localStorage, capabilities) {
+export function mountVideoCodecSettings(
+  doc = globalThis.document,
+  storage = globalThis.localStorage,
+  capabilities,
+  hooks = {},
+) {
   if (!doc) return null;
   const toggle = doc.querySelector("#prefer-h265-toggle");
   const row = doc.querySelector("#prefer-h265-row");
   const hint = doc.querySelector("#prefer-h265-hint");
   const badge = doc.querySelector("#video-codec-badge");
   const toggle444 = doc.querySelector("#prefer-444-toggle");
+  const statusBar = doc.querySelector("#prefer-444-status-bar");
+  const statusText = doc.querySelector("#prefer-444-status-text");
+  const reconnectBtn = doc.querySelector("#video-codec-reconnect-btn");
+  const hint444 = doc.querySelector("#prefer-444-hint");
+
+  let pendingH265Reconnect = false;
+  let pending444Reconnect = false;
+
+  const getActiveSession = () => (
+    typeof hooks?.getActiveSession === "function" ? hooks.getActiveSession() : null
+  );
+
+  function syncStatus() {
+    const session = getActiveSession();
+    if (!session) {
+      pendingH265Reconnect = false;
+      pending444Reconnect = false;
+    }
+    const hudState = session ? evaluateCodecHudState(session, { storage }) : null;
+    const showReconnectBar = Boolean(
+      session && (pendingH265Reconnect || pending444Reconnect || hudState?.needsReconnect),
+    );
+    if (statusBar) {
+      statusBar.hidden = !showReconnectBar;
+    }
+    if (statusText && showReconnectBar) {
+      statusText.textContent = CHROMA444_RECONNECT_STATUS_TEXT;
+    }
+    if (hint444) {
+      const hintState = evaluate444HintState(session, { storage });
+      hint444.hidden = !hintState.visible;
+      hint444.textContent = hintState.text;
+      if (hint444.dataset) {
+        if (hintState.tone) {
+          hint444.dataset.tone = hintState.tone;
+        } else {
+          delete hint444.dataset.tone;
+        }
+      }
+    }
+  }
+
+  function clearPendingReconnect() {
+    pendingH265Reconnect = false;
+    pending444Reconnect = false;
+    syncStatus();
+  }
+
+  if (reconnectBtn) {
+    reconnectBtn.addEventListener("click", () => {
+      pendingH265Reconnect = false;
+      pending444Reconnect = false;
+      if (statusBar) {
+        statusBar.hidden = true;
+      }
+      hooks?.onReconnect?.();
+    });
+  }
 
   if (toggle444) {
     toggle444.disabled = false;
     toggle444.checked = loadPrefer444(storage);
     toggle444.addEventListener("change", () => {
       savePrefer444(toggle444.checked, storage);
+      clear444FallbackNote("", storage);
       if (toggle444.checked) {
         // Re-enabling 4:4:4 clears cached per-device 24h fallbacks so the
         // user can immediately retry after GPU driver or browser updates.
         clear444Fallbacks(storage);
       }
+      const session = getActiveSession();
+      if (session) {
+        const isCurrently444 = normalizeChromaMode(session.activeChroma) === "444";
+        pending444Reconnect = toggle444.checked !== isCurrently444;
+      } else {
+        pending444Reconnect = false;
+      }
+      syncStatus();
+      hooks?.onPreferenceChange?.({ codec: "444", enabled: toggle444.checked });
     });
   }
 
   if (!toggle) {
-    return toggle444 ? { supported: false, prefer444Mounted: true } : null;
+    syncStatus();
+    return toggle444
+      ? { supported: false, prefer444Mounted: true, syncStatus, clearPendingReconnect }
+      : null;
   }
 
   const supported = browserSupportsH265(capabilities);
@@ -501,7 +813,8 @@ export function mountVideoCodecSettings(doc = globalThis.document, storage = glo
     if (row) row.dataset.disabled = "true";
     if (hint) hint.hidden = false;
     if (badge) badge.hidden = true;
-    return { supported: false, prefer444Mounted: Boolean(toggle444) };
+    syncStatus();
+    return { supported: false, prefer444Mounted: Boolean(toggle444), syncStatus, clearPendingReconnect };
   }
 
   toggle.disabled = false;
@@ -517,6 +830,12 @@ export function mountVideoCodecSettings(doc = globalThis.document, storage = glo
       // user can cleanly re-test after driver or HEVC extension updates.
       clearH265Fallbacks(storage);
     }
+    if (getActiveSession()) {
+      pendingH265Reconnect = true;
+    }
+    syncStatus();
+    hooks?.onPreferenceChange?.({ codec: "h265", enabled: toggle.checked });
   });
-  return { supported: true, prefer444Mounted: Boolean(toggle444) };
+  syncStatus();
+  return { supported: true, prefer444Mounted: Boolean(toggle444), syncStatus, clearPendingReconnect };
 }
