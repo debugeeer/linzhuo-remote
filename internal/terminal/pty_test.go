@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -220,5 +221,20 @@ func TestStreamRoundTripOverPipe(t *testing.T) {
 	case <-srvDone:
 	case <-time.After(4 * time.Second):
 		t.Fatal("ServeStream hung after client disconnect")
+	}
+}
+
+func TestNormalizeStartOptionsFallsBackWhenHomeMissing(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	t.Setenv("HOME", missing)
+	t.Setenv("USERPROFILE", missing)
+	got := normalizeStartOptions(StartOptions{Cols: 80, Rows: 24, Dir: missing})
+	if got.Dir != "" {
+		t.Fatalf("expected empty Dir fallback for non-existent home/dir, got %q", got.Dir)
+	}
+	existing := t.TempDir()
+	got = normalizeStartOptions(StartOptions{Cols: 80, Rows: 24, Dir: existing})
+	if got.Dir != existing {
+		t.Fatalf("expected existing Dir %q to be preserved, got %q", existing, got.Dir)
 	}
 }

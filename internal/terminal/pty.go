@@ -29,9 +29,16 @@ func normalizeStartOptions(opts StartOptions) StartOptions {
 	cols, rows := ClampSize(int(opts.Cols), int(opts.Rows))
 	opts.Cols = cols
 	opts.Rows = rows
+	if opts.Dir != "" {
+		if info, err := os.Stat(opts.Dir); err != nil || !info.IsDir() {
+			opts.Dir = ""
+		}
+	}
 	if opts.Dir == "" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			opts.Dir = home
+			if info, err := os.Stat(home); err == nil && info.IsDir() {
+				opts.Dir = home
+			}
 		}
 	}
 	return opts
