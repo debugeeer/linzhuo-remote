@@ -1880,3 +1880,205 @@ body[data-platform="android"] #audio-toggle-state { padding-inline: 4px; }
     display: none;
   }
 }
+
+/* Borderless KVM settings */
+.kvm-topology-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: auto auto auto;
+  gap: 10px;
+  align-items: stretch;
+  margin-top: 6px;
+}
+.kvm-slot-top { grid-column: 2; grid-row: 1; }
+.kvm-slot-left { grid-column: 1; grid-row: 2; }
+.kvm-local-center { grid-column: 2; grid-row: 2; }
+.kvm-slot-right { grid-column: 3; grid-row: 2; }
+.kvm-slot-bottom { grid-column: 2; grid-row: 3; }
+
+.kvm-edge-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px dashed var(--line);
+  background: var(--surface);
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.kvm-edge-slot[data-assigned="true"] {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+.kvm-edge-slot[data-active="true"] {
+  border-style: solid;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.kvm-slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.kvm-edge-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.kvm-link-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 0;
+}
+.kvm-link-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--subtle-ink);
+  opacity: 0.45;
+}
+.kvm-link-dot[data-state="ready"] {
+  background: var(--success-dot);
+  opacity: 1;
+}
+.kvm-link-dot[data-state="connecting"] {
+  background: #d97706;
+  opacity: 1;
+}
+.kvm-link-dot[data-state="offline"] {
+  background: #dc2626;
+  opacity: 0.85;
+}
+.kvm-link-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kvm-edge-select {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+.kvm-edge-select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.kvm-local-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px 10px;
+  border-radius: 12px;
+  border: 1.5px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  text-align: center;
+  color: var(--ink);
+}
+.kvm-local-center[data-active="false"] {
+  border-color: var(--line);
+  background: var(--panel);
+  opacity: 0.85;
+}
+.kvm-local-center strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.kvm-local-name {
+  font-size: 11px;
+  color: var(--muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kvm-local-pill {
+  margin-top: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+}
+.kvm-delay-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 0 10px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+.kvm-delay-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.kvm-delay-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.kvm-delay-copy span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.kvm-delay-segmented {
+  flex: none;
+}
+.kvm-escape-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+}
+.kvm-escape-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.kvm-escape-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.kvm-escape-copy span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+@media (max-width: 600px) {
+  .kvm-topology-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+  }
+  .kvm-slot-top,
+  .kvm-slot-left,
+  .kvm-local-center,
+  .kvm-slot-right,
+  .kvm-slot-bottom {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}

@@ -26,6 +26,7 @@ import (
 	"lanremote/internal/capture"
 	"lanremote/internal/diag"
 	"lanremote/internal/input"
+	"lanremote/internal/kvm"
 	"lanremote/internal/netinfo"
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
@@ -99,6 +100,8 @@ type host struct {
 	active     *session
 	pending    *pendingApproval
 	grant      *approvalGrant
+	kvmSeq     uint64
+	kvmCancel  context.CancelFunc
 
 	interactive *interactiveRequest
 }
@@ -246,6 +249,7 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 		routes.HandleFunc("GET /update", h.getUpdate)
 		routes.HandleFunc("POST /update", h.postUpdate)
 		routes.HandleFunc("POST /hub-trust", h.handleHubTrust)
+		routes.HandleFunc("POST "+kvm.StreamPath, h.handleKVM)
 	}
 	if (!options.requireInvite && options.confirmRequests) || (options.approvals && !options.restrictedHost) {
 		routes.HandleFunc("POST /request", h.requestApproval)

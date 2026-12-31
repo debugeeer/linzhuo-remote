@@ -842,6 +842,16 @@
             <span>AI 枢纽</span>
             <span id="nav-aihub-dot" class="nav-dot nav-dot-ai" aria-hidden="true" hidden></span>
           </button>
+          <button class="settings-nav-item" type="button" role="tab" data-settings-tab="kvm" aria-selected="false">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="5" width="8" height="12" rx="1.5"></rect>
+              <rect x="14" y="5" width="8" height="12" rx="1.5"></rect>
+              <path d="M9 11h6"></path>
+              <polyline points="12.5 8.5 15 11 12.5 13.5"></polyline>
+            </svg>
+            <span>无界漫游</span>
+            <span id="nav-kvm-dot" class="nav-dot" aria-hidden="true" hidden></span>
+          </button>
           <button class="settings-nav-item" type="button" role="tab" data-settings-tab="about" aria-selected="false">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="23 4 23 10 17 10"></polyline>
@@ -1312,6 +1322,123 @@
                 </div>
               </div>
             </details>
+          </div>
+
+          <!-- 无界漫游 -->
+          <div class="settings-pane" data-settings-pane="kvm" role="tabpanel" hidden>
+            <section id="kvm-main-card" class="settings-block" aria-labelledby="kvm-main-title">
+              <div class="settings-block-head">
+                <h3 id="kvm-main-title">无界漫游</h3>
+                <span id="kvm-status-badge" class="perm-pill" data-state="checking">已关闭</span>
+              </div>
+              <p class="section-desc">无需开启视频画面，鼠标滑出屏幕边缘即可无缝跨屏控制其他已配对的局域网电脑，并共享文本剪贴板。</p>
+              <div id="kvm-unsupported-banner" class="alert-banner alert-warn" role="status" hidden>当前系统暂不支持作为无界漫游主控端；本机仍可保持开启被控，作为被控漫游目标接收来自 Windows 主控的跨屏键鼠。</div>
+              <fieldset id="kvm-fieldset" class="aihub-fieldset">
+                <label class="toggle-row aihub-primary-toggle">
+                  <span class="toggle-copy">
+                    <strong>开启无界漫游（纯键鼠跨屏）</strong>
+                    <span>关闭时不安装任何全局键鼠钩子；所有跨屏输入均走局域网 TLS 1.3 加密通道</span>
+                  </span>
+                  <input id="kvm-enabled" name="kvmEnabled" type="checkbox">
+                </label>
+              </fieldset>
+              <p id="kvm-msg" class="copy-feedback" role="status" hidden></p>
+            </section>
+
+            <section id="kvm-topology-card" class="settings-block" aria-labelledby="kvm-topology-title">
+              <div class="settings-block-head">
+                <h3 id="kvm-topology-title">屏幕位置布局</h3>
+                <button id="kvm-refresh" class="btn-subtle btn-xs" type="button">刷新设备</button>
+              </div>
+              <p class="section-desc">按物理摆放位置为本机的上、左、右、下四个边缘指定已配对设备；同一台设备不会重复绑定到多个边缘。</p>
+
+              <div class="kvm-topology-grid" role="group" aria-label="十字屏幕拓扑布局">
+                <div class="kvm-edge-slot kvm-slot-top" data-kvm-edge="top">
+                  <div class="kvm-slot-head">
+                    <span class="kvm-edge-label">上方</span>
+                    <span class="kvm-link-badge"><span class="kvm-link-dot" data-state="idle" aria-hidden="true"></span><span class="kvm-link-text">未绑定</span></span>
+                  </div>
+                  <select id="kvm-edge-top" class="kvm-edge-select" data-kvm-edge-select="top" aria-label="上方边缘设备">
+                    <option value="">未绑定</option>
+                  </select>
+                </div>
+
+                <div class="kvm-edge-slot kvm-slot-left" data-kvm-edge="left">
+                  <div class="kvm-slot-head">
+                    <span class="kvm-edge-label">左侧</span>
+                    <span class="kvm-link-badge"><span class="kvm-link-dot" data-state="idle" aria-hidden="true"></span><span class="kvm-link-text">未绑定</span></span>
+                  </div>
+                  <select id="kvm-edge-left" class="kvm-edge-select" data-kvm-edge-select="left" aria-label="左侧边缘设备">
+                    <option value="">未绑定</option>
+                  </select>
+                </div>
+
+                <div id="kvm-local-center" class="kvm-local-center" data-active="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                    <line x1="8" y1="21" x2="16" y2="21"></line>
+                    <line x1="12" y1="17" x2="12" y2="21"></line>
+                  </svg>
+                  <strong>本机</strong>
+                  <span id="kvm-local-name" class="kvm-local-name" data-i18n-ignore></span>
+                  <span id="kvm-local-pill" class="kvm-local-pill">当前焦点</span>
+                </div>
+
+                <div class="kvm-edge-slot kvm-slot-right" data-kvm-edge="right">
+                  <div class="kvm-slot-head">
+                    <span class="kvm-edge-label">右侧</span>
+                    <span class="kvm-link-badge"><span class="kvm-link-dot" data-state="idle" aria-hidden="true"></span><span class="kvm-link-text">未绑定</span></span>
+                  </div>
+                  <select id="kvm-edge-right" class="kvm-edge-select" data-kvm-edge-select="right" aria-label="右侧边缘设备">
+                    <option value="">未绑定</option>
+                  </select>
+                </div>
+
+                <div class="kvm-edge-slot kvm-slot-bottom" data-kvm-edge="bottom">
+                  <div class="kvm-slot-head">
+                    <span class="kvm-edge-label">下方</span>
+                    <span class="kvm-link-badge"><span class="kvm-link-dot" data-state="idle" aria-hidden="true"></span><span class="kvm-link-text">未绑定</span></span>
+                  </div>
+                  <select id="kvm-edge-bottom" class="kvm-edge-select" data-kvm-edge-select="bottom" aria-label="下方边缘设备">
+                    <option value="">未绑定</option>
+                  </select>
+                </div>
+              </div>
+
+              <p id="kvm-peers-empty" class="section-desc aihub-peers-empty" hidden>暂无已配对设备。请先在首页用配对链接连接目标电脑一次，即可在这里绑定边缘位置。</p>
+            </section>
+
+            <section id="kvm-options-card" class="settings-block" aria-labelledby="kvm-options-title">
+              <div class="settings-block-head">
+                <h3 id="kvm-options-title">跨屏体验</h3>
+              </div>
+              <div class="kvm-delay-row">
+                <div class="kvm-delay-copy">
+                  <strong id="kvm-delay-label">边缘防误触停留</strong>
+                  <span>鼠标贴边停留超过此时长后触发跨屏，防止误碰窗口关闭按钮或滚动条</span>
+                </div>
+                <div class="scope-segmented kvm-delay-segmented" role="radiogroup" aria-labelledby="kvm-delay-label">
+                  <button class="scope-seg-btn" type="button" role="radio" data-kvm-delay="0" aria-checked="false">0 ms</button>
+                  <button class="scope-seg-btn" type="button" role="radio" data-kvm-delay="50" aria-checked="true">50 ms 推荐</button>
+                  <button class="scope-seg-btn" type="button" role="radio" data-kvm-delay="120" aria-checked="false">120 ms</button>
+                </div>
+              </div>
+              <label class="toggle-row">
+                <span class="toggle-copy">
+                  <strong>跨屏同步文本剪贴板</strong>
+                  <span>跨屏切入与返回时自动同步纯文本剪贴板（自动过滤配对链接与密钥）</span>
+                </span>
+                <input id="kvm-sync-clipboard" name="kvmSyncClipboard" type="checkbox" checked>
+              </label>
+            </section>
+
+            <section id="kvm-escape-card" class="settings-block kvm-escape-card" aria-labelledby="kvm-escape-title">
+              <div class="kvm-escape-copy">
+                <strong id="kvm-escape-title">紧急返回快捷键：Ctrl + Alt + Home 或连按 3 次 Esc</strong>
+                <span>也可按 Pause 键立即收回控制权；网络断开或 1.5 秒无心跳时将自动释放远端按键并回到本机。</span>
+              </div>
+              <button id="kvm-return-btn" class="btn-subtle btn-sm" type="button">立即回到本机</button>
+            </section>
           </div>
 
           <!-- 更新与诊断 -->

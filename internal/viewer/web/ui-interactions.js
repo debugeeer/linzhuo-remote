@@ -1,6 +1,7 @@
 // Shared by the desktop viewer, browser and embedded mobile viewers.
 import { initializeI18n } from "./i18n.js";
 import { mountHubSettings } from "./hub-settings.js";
+import { mountKvmSettings } from "./kvm-settings.js";
 import { mountVideoCodecSettings } from "./video-codec.js";
 
 export function initializeInteractions() {
@@ -110,12 +111,14 @@ export function initializeInteractions() {
   });
 
   const hubSettings = mountHubSettings();
+  const kvmSettings = mountKvmSettings();
   const settingsBackdrop = document.querySelector("#settings-backdrop");
   const nav = document.querySelector("#settings-nav");
   if (nav) {
     const buttons = Array.from(nav.querySelectorAll("[data-settings-tab]"));
     const content = document.querySelector("#settings-modal .settings-content");
     let aiHubWasVisible = false;
+    let kvmWasVisible = false;
     function syncSelection() {
       const active = buttons.find(btn => btn.getAttribute("aria-selected") === "true");
       const aiHubVisible = Boolean(settingsBackdrop && !settingsBackdrop.hidden && active?.dataset.settingsTab === "ai-hub");
@@ -123,6 +126,11 @@ export function initializeInteractions() {
         hubSettings?.load();
       }
       aiHubWasVisible = aiHubVisible;
+      const kvmVisible = Boolean(settingsBackdrop && !settingsBackdrop.hidden && active?.dataset.settingsTab === "kvm");
+      if (kvmVisible !== kvmWasVisible) {
+        kvmSettings?.setVisible(kvmVisible);
+        kvmWasVisible = kvmVisible;
+      }
       if (!active) return;
       for (const btn of buttons) btn.tabIndex = btn === active ? 0 : -1;
       if (!visible(active)) return;
