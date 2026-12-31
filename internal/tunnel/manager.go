@@ -452,6 +452,56 @@ func (m *Manager) List() []RuleStatus {
 	return out
 }
 
+// StopAllForLockdown immediately stops all active listeners and proxy
+// connections and marks enabled rules disabled without permanently closing the
+// manager, returning the number of active tunnels/connections terminated.
+func (m *Manager) StopAllForLockdown() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return 0
+	}
+	entries := make([]*ruleEntry, 0, len(m.rules))
+	for _, e := range m.rules {
+		entries = append(entries, e)
+	}
+	m.mu.Unlock()
+
+	stopped := 0
+	changed := false
+	for _, e := range entries {
+		e.mu.Lock()
+		wasListening := e.listening
+		wasEnabled := e.rule.Enabled
+		e.mu.Unlock()
+		activeConns := int(e.activeConns.Load())
+		if wasListening || activeConns > 0 {
+			if activeConns > 0 {
+				stopped += activeConns
+			} else {
+				stopped++
+			}
+			m.stopEntry(e)
+		}
+		if wasEnabled {
+			e.mu.Lock()
+			e.rule.Enabled = false
+			e.lastError = ""
+			e.mu.Unlock()
+			changed = true
+		}
+	}
+	if changed {
+		m.mu.Lock()
+		_ = m.saveLocked()
+		m.mu.Unlock()
+	}
+	return stopped
+}
+
 // Close deterministically stops all local listeners and active proxy connections.
 func (m *Manager) Close() {
 	m.mu.Lock()

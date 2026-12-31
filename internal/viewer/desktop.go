@@ -240,6 +240,9 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 	routes.HandleFunc("GET /api/web-share/status", d.authorized(origin, d.handleWebShareStatus))
 	routes.HandleFunc("POST /api/web-share/start", d.authorized(origin, d.handleWebShareStart))
 	routes.HandleFunc("POST /api/web-share/stop", d.authorized(origin, d.handleWebShareStop))
+	routes.HandleFunc("GET /api/security/overview", d.authorized(origin, d.handleSecurityOverview))
+	routes.HandleFunc("POST /api/security/revoke-peer", d.authorized(origin, d.handleSecurityRevokePeer))
+	routes.HandleFunc("POST /api/security/emergency-lockdown", d.authorized(origin, d.handleSecurityEmergencyLockdown))
 	if !d.linuxDesktop || runtime.GOOS == "linux" {
 		d.registerRelay(routes, origin)
 	} else {

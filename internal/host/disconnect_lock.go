@@ -42,6 +42,17 @@ func (s *session) syncDisconnectLock(bind func(bool) (func() error, error)) {
 	}
 }
 
+// clearDisconnectLock disarms any pending disconnect-lock callback on this
+// session. Used by EmergencyLockdown so screen locking is controlled explicitly.
+func (s *session) clearDisconnectLock() {
+	if s == nil {
+		return
+	}
+	s.endLockMu.Lock()
+	s.lockOnEnd = nil
+	s.endLockMu.Unlock()
+}
+
 // The host reserves active until close returns from this call. Do not defer
 // this work to a goroutine that could lock a later controller's desktop.
 func (s *session) lockAfterDisconnect() {

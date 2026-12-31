@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -85,5 +86,31 @@ func (h *host) handleTunnel(w http.ResponseWriter, r *http.Request) {
 	if h.logger != nil {
 		h.logger.Printf("[tunnel] 已接受来自 %s 的端口转发 -> 127.0.0.1:%d", source, port)
 	}
-	tunnel.ProxyBidirectional(h.ctx, rw.Reader, conn, targetConn, nil, nil)
+	tunCtx, tunCancel := context.WithCancel(h.ctx)
+	h.mu.Lock()
+	h.tunnelSeq++
+	tunID := h.tunnelSeq
+	if h.tunnelCancels == nil {
+		h.tunnelCancels = make(map[uint64]func())
+	}
+	h.tunnelCancels[tunID] = func() {
+		tunCancel()
+		_ = conn.Close()
+		_ = targetConn.Close()
+	}
+	h.mu.Unlock()
+	defer func() {
+		tunCancel()
+		h.mu.Lock()
+		delete(h.tunnelCancels, tunID)
+		h.mu.Unlock()
+	}()
+	h.recordSecurityAudit(SecurityAuditEntry{
+		Kind:    "tunnel",
+		Peer:    source.String(),
+		Action:  "tunnel_start",
+		Outcome: "ok",
+		Detail:  fmt.Sprintf("127.0.0.1:%d", port),
+	})
+	tunnel.ProxyBidirectional(tunCtx, rw.Reader, conn, targetConn, nil, nil)
 }

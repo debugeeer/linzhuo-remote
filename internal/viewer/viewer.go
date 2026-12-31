@@ -150,7 +150,8 @@ func localServer(port uint16, desktop *desktopEndpoints) (*http.Server, *net.TCP
 			strings.HasPrefix(r.URL.Path, "/api/kvm/") ||
 			strings.HasPrefix(r.URL.Path, "/api/terminal/") ||
 			strings.HasPrefix(r.URL.Path, "/api/tunnels") ||
-			strings.HasPrefix(r.URL.Path, "/api/web-share/")) {
+			strings.HasPrefix(r.URL.Path, "/api/web-share/") ||
+			strings.HasPrefix(r.URL.Path, "/api/security/")) {
 			http.NotFound(w, r)
 			return
 		}

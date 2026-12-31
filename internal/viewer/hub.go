@@ -931,6 +931,69 @@ func (m *hubManager) stopServerLocked() {
 	}
 }
 
+func (m *hubManager) activeDelegationCount() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.delegations)
+}
+
+func (m *hubManager) emergencyStopAll() int {
+	if m == nil {
+		return 0
+	}
+	const reason = "紧急断开已终止 AI 委派"
+	m.mu.Lock()
+	if len(m.delegations) == 0 {
+		m.mu.Unlock()
+		return 0
+	}
+	released := make([]hubCommandDevice, 0, len(m.delegations))
+	now := time.Now().UTC()
+	for id, deleg := range m.delegations {
+		if deleg != nil {
+			released = append(released, hubCommandDevice{
+				ID:        deleg.DeviceID,
+				RawID:     deleg.RawID,
+				ViewerKey: deleg.ViewerKey,
+				Name:      deleg.DeviceName,
+			})
+		}
+		delete(m.delegations, id)
+		m.terminated[id] = hubTerminated{Reason: reason, At: now}
+	}
+	sessions := m.snapshotDelegationsLocked()
+	readOnly := m.config.ReadOnly
+	enabled := m.config.Enabled
+	m.mu.Unlock()
+
+	for _, dev := range released {
+		devCopy := dev
+		m.recordAudit(HubAuditEntry{
+			Caller:     "human",
+			DeviceID:   devCopy.ID,
+			DeviceName: devCopy.Name,
+			Action:     "emergency_lockdown",
+			Summary:    reason,
+			Outcome:    "ok",
+		})
+		m.broadcastEvent(hubSSEEvent{
+			Type:   "release",
+			Device: &devCopy,
+			Reason: reason,
+		})
+	}
+	m.broadcastEvent(hubSSEEvent{
+		Type:     "delegations",
+		Sessions: sessions,
+		ReadOnly: readOnly,
+		Enabled:  &enabled,
+	})
+	return len(released)
+}
+
 func (m *hubManager) Close() {
 	m.mu.Lock()
 	m.closed = true

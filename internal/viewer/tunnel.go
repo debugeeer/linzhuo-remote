@@ -97,6 +97,28 @@ func (t *tunnelEndpoints) Close() {
 	t.manager.Close()
 }
 
+func (t *tunnelEndpoints) activeCount() int {
+	if t == nil || t.manager == nil {
+		return 0
+	}
+	total := 0
+	for _, r := range t.manager.List() {
+		if r.ActiveConns > 0 {
+			total += int(r.ActiveConns)
+		} else if r.Listening {
+			total++
+		}
+	}
+	return total
+}
+
+func (t *tunnelEndpoints) stopAllForLockdown() int {
+	if t == nil || t.manager == nil {
+		return 0
+	}
+	return t.manager.StopAllForLockdown()
+}
+
 func (t *tunnelEndpoints) loadOwnerInvitesFromDisk() map[[32]byte]pairing.Invite {
 	if t.configDir == "" {
 		return nil

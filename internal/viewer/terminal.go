@@ -648,6 +648,33 @@ func (m *terminalManager) handleClose(w http.ResponseWriter, r *http.Request) {
 	}{OK: true})
 }
 
+func (m *terminalManager) activeCount() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sessions)
+}
+
+func (m *terminalManager) closeAllSessions() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	sessions := make([]*terminalSession, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		sessions = append(sessions, s)
+	}
+	m.sessions = make(map[string]*terminalSession)
+	m.mu.Unlock()
+
+	for _, s := range sessions {
+		s.close()
+	}
+	return len(sessions)
+}
+
 // Close terminates all open remote terminal sessions cleanly on desktop exit.
 func (m *terminalManager) Close() {
 	if m == nil {

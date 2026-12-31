@@ -145,6 +145,18 @@ func (h *host) approve(id string, allow, remember bool) error {
 				return fmt.Errorf("无法记住设备，可选择仅允许本次：%w", err)
 			}
 			h.grant.rememberedFingerprint = pending.fingerprint
+			h.recordPeerHint(pending.fingerprint, pending.info.Name, pending.source.String())
+			detail := shortFingerprint(pending.fingerprint)
+			if pending.info.Name != "" {
+				detail = pending.info.Name + " (" + detail + ")"
+			}
+			h.recordSecurityAudit(SecurityAuditEntry{
+				Kind:    "trust",
+				Peer:    pending.source.String(),
+				Action:  "peer_remembered",
+				Outcome: "ok",
+				Detail:  detail,
+			})
 		}
 	}
 	h.pending = nil
@@ -275,6 +287,10 @@ func (h *host) requestApproval(w http.ResponseWriter, r *http.Request) {
 	} else {
 		if needsConfirm {
 			mode = "remembered"
+			if fingerprint != "" {
+				h.options.remembered.touch(fingerprint)
+				h.recordPeerHint(fingerprint, request.Name, source.String())
+			}
 		}
 		var err error
 		token, err = h.issueGrant(requestID, source)

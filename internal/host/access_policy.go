@@ -365,6 +365,13 @@ func (h *host) managePolicy(change *AccessChange) (AccessReport, error) {
 	result.ActivePeer = activePeer
 	if change.Revoke != "" {
 		h.logAccess("已撤销记住的主控授权 (service=%v active=%v peer=%s target=%s)", result.Service, hasActive, activePeer, change.Revoke[:min(12, len(change.Revoke))])
+		h.recordSecurityAudit(SecurityAuditEntry{
+			Kind:    "trust",
+			Peer:    "local",
+			Action:  "peer_revoked",
+			Outcome: "ok",
+			Detail:  shortFingerprint(change.Revoke),
+		})
 	} else {
 		h.logAccess("已保存被控权限 (service=%v active=%v peer=%s mode=%s requireLANApproval=%v denyLogs=%v denyUpdates=%v denyFiles=%v proxyPort=%d lockOnDisconnect=%v curtain=%v)",
 			result.Service, hasActive, activePeer, result.Mode, result.RequireLANApproval, result.DenyLogs, result.DenyUpdates, result.DenyFiles, result.ProxyPort, result.LockOnDisconnect, result.CurtainFor != "")
