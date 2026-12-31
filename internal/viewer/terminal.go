@@ -3,6 +3,7 @@ package viewer
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,7 @@ type terminalManagerOptions struct {
 	resolveInvite func(deviceID string) (pairing.Invite, bool)
 	listPeers     func() []host.HubSyncPeerInfo
 	dialFn        func(ctx context.Context, inv pairing.Invite, opts terminal.ClientOptions) (*terminal.Client, error)
+	clientCert    func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 }
 
 type terminalSSEEvent struct {
@@ -268,6 +270,9 @@ func newTerminalManagerWithOptions(ctx context.Context, desktopHost *host.Deskto
 	if opts.dialFn == nil {
 		opts.dialFn = terminal.DialStream
 	}
+	if opts.clientCert == nil {
+		opts.clientCert = host.ClientCertificate
+	}
 	return &terminalManager{
 		parentCtx:   ctx,
 		desktopHost: desktopHost,
@@ -323,7 +328,7 @@ func (m *terminalManager) resolvePeerInvite(deviceID string) (pairing.Invite, st
 			}
 		}
 	} else if m.desktopHost != nil {
-		for _, p := range m.desktopHost.OwnerPairedPeers() {
+		for _, p := range m.desktopHost.ToolEligiblePeers() {
 			if strings.EqualFold(p.ID, id) || strings.EqualFold(p.FullID, id) || strings.HasPrefix(strings.ToLower(p.FullID), id) {
 				peerName = strings.TrimSpace(p.Name)
 				break
@@ -340,7 +345,7 @@ func (m *terminalManager) resolvePeerInvite(deviceID string) (pairing.Invite, st
 	}
 
 	if m.desktopHost != nil {
-		if inv, ok := m.desktopHost.OwnerInviteForPeer(id, ""); ok {
+		if inv, ok := m.desktopHost.ToolInviteForPeer(id, ""); ok {
 			if peerName == "" {
 				peerName = inv.Authority()
 			}
@@ -387,7 +392,7 @@ func (m *terminalManager) handleOpen(w http.ResponseWriter, r *http.Request) {
 
 	inv, peerName, ok := m.resolvePeerInvite(req.DeviceID)
 	if !ok {
-		signaling.Error(w, http.StatusForbidden, "该设备尚未完成机主配对，请先在首页用配对链接连接一次")
+		signaling.Error(w, http.StatusForbidden, "未找到该设备，请确认对方在线或先用配对链接连接一次")
 		return
 	}
 
@@ -413,8 +418,9 @@ func (m *terminalManager) handleOpen(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client, err := m.opts.dialFn(m.parentCtx, inv, terminal.ClientOptions{
-		Cols: cols,
-		Rows: rows,
+		Cols:                 cols,
+		Rows:                 rows,
+		GetClientCertificate: m.opts.clientCert,
 		OnStdout: func(chunk []byte) {
 			sess.pushStdout(chunk)
 		},

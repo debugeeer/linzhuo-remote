@@ -188,6 +188,7 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 		routes.HandleFunc("GET /api/kvm/status", d.authorized(origin, d.kvm.handleLocalStatus))
 		routes.HandleFunc("POST /api/kvm/config", d.authorized(origin, d.kvm.handleLocalConfig))
 		routes.HandleFunc("POST /api/kvm/return", d.authorized(origin, d.kvm.handleLocalReturn))
+		routes.HandleFunc("POST /api/kvm/pause", d.authorized(origin, d.kvm.handleLocalPause))
 	}
 	if d.files != nil {
 		routes.HandleFunc("GET /api/fs/local/roots", d.authorized(origin, d.files.handleLocalRoots))

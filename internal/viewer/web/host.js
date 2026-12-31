@@ -693,7 +693,8 @@ function updateDevices(next, forceRender = false) {
     renameBtn.setAttribute("aria-haspopup", "dialog");
     renameBtn.setAttribute("aria-label", device.displayName + " · " + renameBtn.title);
 
-    if (device.paired === true && (library || desktopKey)) {
+    const isDesktopPeer = Boolean(device.id) && device.os !== "android" && device.os !== "ios";
+    if (isDesktopPeer && (device.paired === true || Boolean(device.address)) && (library || desktopKey)) {
       const tools = document.createElement("div");
       tools.className = "device-item-tools";
       if (library) {

@@ -2,6 +2,7 @@ package viewer
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,41 +23,50 @@ import (
 
 const kvmConfigFileName = "kvm-config.json"
 
-// KVMPeerStatus describes one paired peer selectable in Borderless KVM settings.
+// KVMPeerStatus describes one eligible peer selectable in Borderless KVM settings.
 // Contains zero secrets, tokens, or pairing links.
 type KVMPeerStatus struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	OS        string `json:"os,omitempty"`
-	Address   string `json:"address,omitempty"`
-	Online    bool   `json:"online"`
-	LinkState string `json:"linkState"`
-	LastError string `json:"lastError,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	OS         string `json:"os,omitempty"`
+	Address    string `json:"address,omitempty"`
+	Online     bool   `json:"online"`
+	Paired     bool   `json:"paired"`
+	TrustedLAN bool   `json:"trustedLan,omitempty"`
+	LinkState  string `json:"linkState"`
+	LastError  string `json:"lastError,omitempty"`
 }
 
 // KVMStatusResponse is returned by GET /api/kvm/status, POST /api/kvm/config,
-// and POST /api/kvm/return over loopback only.
+// POST /api/kvm/pause, and POST /api/kvm/return over loopback only.
 type KVMStatusResponse struct {
-	Supported      bool              `json:"supported"`
-	Platform       string            `json:"platform"`
-	LocalName      string            `json:"localName"`
-	Enabled        bool              `json:"enabled"`
-	Mode           string            `json:"mode"`
-	ActiveDeviceID string            `json:"activeDeviceId,omitempty"`
-	ActiveName     string            `json:"activeName,omitempty"`
-	ActiveEdge     string            `json:"activeEdge,omitempty"`
-	Edges          map[string]string `json:"edges"`
-	EdgeDelayMs    int               `json:"edgeDelayMs"`
-	SyncClipboard  bool              `json:"syncClipboard"`
-	Peers          []KVMPeerStatus   `json:"peers"`
-	Error          string            `json:"error,omitempty"`
+	Supported          bool              `json:"supported"`
+	Platform           string            `json:"platform"`
+	LocalName          string            `json:"localName"`
+	Enabled            bool              `json:"enabled"`
+	Paused             bool              `json:"paused"`
+	Mode               string            `json:"mode"`
+	ActiveDeviceID     string            `json:"activeDeviceId,omitempty"`
+	ActiveName         string            `json:"activeName,omitempty"`
+	ActiveEdge         string            `json:"activeEdge,omitempty"`
+	Edges              map[string]string `json:"edges"`
+	EdgeDelayMs        int               `json:"edgeDelayMs"`
+	SyncClipboard      bool              `json:"syncClipboard"`
+	CornerDeadZone     bool              `json:"cornerDeadZone"`
+	BlockWhileDragging bool              `json:"blockWhileDragging"`
+	RequireModifier    string            `json:"requireModifier"`
+	Peers              []KVMPeerStatus   `json:"peers"`
+	Error              string            `json:"error,omitempty"`
 }
 
 type kvmConfigUpdateRequest struct {
-	Enabled       *bool             `json:"enabled,omitempty"`
-	Edges         map[string]string `json:"edges,omitempty"`
-	EdgeDelayMs   *int              `json:"edgeDelayMs,omitempty"`
-	SyncClipboard *bool             `json:"syncClipboard,omitempty"`
+	Enabled            *bool             `json:"enabled,omitempty"`
+	Edges              map[string]string `json:"edges,omitempty"`
+	EdgeDelayMs        *int              `json:"edgeDelayMs,omitempty"`
+	SyncClipboard      *bool             `json:"syncClipboard,omitempty"`
+	CornerDeadZone     *bool             `json:"cornerDeadZone,omitempty"`
+	BlockWhileDragging *bool             `json:"blockWhileDragging,omitempty"`
+	RequireModifier    *string           `json:"requireModifier,omitempty"`
 }
 
 type kvmManagerOptions struct {
@@ -68,6 +78,7 @@ type kvmManagerOptions struct {
 	clipboard     kvm.ClipboardProvider
 	resolveInvite func(deviceID string) (pairing.Invite, bool)
 	listPeers     func() []host.HubSyncPeerInfo
+	clientCert    func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 }
 
 type kvmManager struct {
@@ -103,16 +114,21 @@ func newKVMManagerWithOptions(ctx context.Context, desktopHost *host.Desktop, op
 	if clip == nil {
 		clip = newLocalKVMClipboard()
 	}
+	clientCert := opts.clientCert
+	if clientCert == nil {
+		clientCert = host.ClientCertificate
+	}
 	caller := m.localDeviceName()
 	m.ctrl = kvm.NewController(ctx, kvm.ControllerOptions{
-		CallerName:    caller,
-		ResolveInvite: m.resolvePeerInvite,
-		Clipboard:     clip,
-		StartHookFn:   opts.startHookFn,
-		DialPeerFn:    opts.dialPeerFn,
-		BoundsFn:      opts.boundsFn,
-		Supported:     opts.supported,
-		Logger:        log.Default(),
+		CallerName:           caller,
+		ResolveInvite:        m.resolvePeerInvite,
+		GetClientCertificate: clientCert,
+		Clipboard:            clip,
+		StartHookFn:          opts.startHookFn,
+		DialPeerFn:           opts.dialPeerFn,
+		BoundsFn:             opts.boundsFn,
+		Supported:            opts.supported,
+		Logger:               log.Default(),
 	})
 	return m
 }
@@ -254,7 +270,7 @@ func (m *kvmManager) resolvePeerInvite(deviceID string) (pairing.Invite, bool) {
 		return pairing.Invite{}, false
 	}
 	if m.desktopHost != nil {
-		if inv, ok := m.desktopHost.OwnerInviteForPeer(id, ""); ok {
+		if inv, ok := m.desktopHost.ToolInviteForPeer(id, ""); ok {
 			return inv, true
 		}
 	}
@@ -282,7 +298,7 @@ func (m *kvmManager) listPairedPeers() []host.HubSyncPeerInfo {
 		return m.opts.listPeers()
 	}
 	if m.desktopHost != nil {
-		return m.desktopHost.OwnerPairedPeers()
+		return m.desktopHost.ToolEligiblePeers()
 	}
 	invites := m.loadOwnerInvitesFromDisk()
 	if len(invites) == 0 {
@@ -313,7 +329,7 @@ func (m *kvmManager) statusSnapshot() KVMStatusResponse {
 
 	peerByID := make(map[string]KVMPeerStatus, len(paired)+len(cfg.Edges))
 	for _, p := range paired {
-		if !p.HasOwnerInvite {
+		if !p.HasOwnerInvite && !p.TrustedLAN {
 			continue
 		}
 		id := kvm.SanitizeDeviceID(p.ID)
@@ -336,13 +352,15 @@ func (m *kvmManager) statusSnapshot() KVMStatusResponse {
 			state = string(kvm.PeerStateOffline)
 		}
 		peerByID[id] = KVMPeerStatus{
-			ID:        id,
-			Name:      name,
-			OS:        p.OS,
-			Address:   p.Address,
-			Online:    p.Online,
-			LinkState: state,
-			LastError: lastErr,
+			ID:         id,
+			Name:       name,
+			OS:         p.OS,
+			Address:    p.Address,
+			Online:     p.Online,
+			Paired:     p.HasOwnerInvite,
+			TrustedLAN: p.TrustedLAN,
+			LinkState:  state,
+			LastError:  lastErr,
 		}
 	}
 
@@ -400,19 +418,23 @@ func (m *kvmManager) statusSnapshot() KVMStatusResponse {
 	}
 
 	return KVMStatusResponse{
-		Supported:      ctrlStatus.Supported,
-		Platform:       runtime.GOOS,
-		LocalName:      m.localDeviceName(),
-		Enabled:        cfg.Enabled && ctrlStatus.Supported,
-		Mode:           string(ctrlStatus.Mode),
-		ActiveDeviceID: ctrlStatus.ActiveDeviceID,
-		ActiveName:     activeName,
-		ActiveEdge:     string(ctrlStatus.ActiveEdge),
-		Edges:          edgesOut,
-		EdgeDelayMs:    cfg.EdgeDelayMs,
-		SyncClipboard:  cfg.SyncClipboard,
-		Peers:          peers,
-		Error:          ctrlStatus.Error,
+		Supported:          ctrlStatus.Supported,
+		Platform:           runtime.GOOS,
+		LocalName:          m.localDeviceName(),
+		Enabled:            cfg.Enabled && ctrlStatus.Supported,
+		Paused:             ctrlStatus.Paused,
+		Mode:               string(ctrlStatus.Mode),
+		ActiveDeviceID:     ctrlStatus.ActiveDeviceID,
+		ActiveName:         activeName,
+		ActiveEdge:         string(ctrlStatus.ActiveEdge),
+		Edges:              edgesOut,
+		EdgeDelayMs:        cfg.EdgeDelayMs,
+		SyncClipboard:      cfg.SyncClipboard,
+		CornerDeadZone:     cfg.CornerDeadZone,
+		BlockWhileDragging: cfg.BlockWhileDragging,
+		RequireModifier:    cfg.RequireModifier,
+		Peers:              peers,
+		Error:              ctrlStatus.Error,
 	}
 }
 
@@ -438,6 +460,15 @@ func (m *kvmManager) handleLocalConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.SyncClipboard != nil {
 		next.SyncClipboard = *req.SyncClipboard
+	}
+	if req.CornerDeadZone != nil {
+		next.CornerDeadZone = *req.CornerDeadZone
+	}
+	if req.BlockWhileDragging != nil {
+		next.BlockWhileDragging = *req.BlockWhileDragging
+	}
+	if req.RequireModifier != nil {
+		next.RequireModifier = *req.RequireModifier
 	}
 	if req.Edges != nil {
 		nextEdges := make(map[kvm.Edge]string, len(req.Edges))
@@ -484,5 +515,21 @@ func (m *kvmManager) handleLocalReturn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.ctrl.ForceReturn("ui_return")
+	signaling.JSON(w, http.StatusOK, m.statusSnapshot())
+}
+
+func (m *kvmManager) handleLocalPause(w http.ResponseWriter, r *http.Request) {
+	var req *struct {
+		Paused *bool `json:"paused,omitempty"`
+	}
+	if err := signaling.ReadJSON(w, r, &req); err != nil || req == nil {
+		signaling.Error(w, http.StatusBadRequest, "请求内容无效")
+		return
+	}
+	if req.Paused != nil {
+		m.ctrl.SetPaused(*req.Paused)
+	} else {
+		m.ctrl.TogglePaused()
+	}
 	signaling.JSON(w, http.StatusOK, m.statusSnapshot())
 }

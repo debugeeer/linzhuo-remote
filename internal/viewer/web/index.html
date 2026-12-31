@@ -1438,7 +1438,7 @@
                 <h3 id="kvm-topology-title">屏幕位置布局</h3>
                 <button id="kvm-refresh" class="btn-subtle btn-xs" type="button">刷新设备</button>
               </div>
-              <p class="section-desc">按物理摆放位置为本机的上、左、右、下四个边缘指定已配对设备；同一台设备不会重复绑定到多个边缘。</p>
+              <p class="section-desc">按物理摆放位置为本机的上、左、右、下四个边缘指定局域网或已配对设备；同一台设备不会重复绑定到多个边缘。</p>
 
               <div class="kvm-topology-grid" role="group" aria-label="十字屏幕拓扑布局">
                 <div class="kvm-edge-slot kvm-slot-top" data-kvm-edge="top">
@@ -1449,6 +1449,7 @@
                   <select id="kvm-edge-top" class="kvm-edge-select" data-kvm-edge-select="top" aria-label="上方边缘设备">
                     <option value="">未绑定</option>
                   </select>
+                  <p class="kvm-link-error" hidden></p>
                 </div>
 
                 <div class="kvm-edge-slot kvm-slot-left" data-kvm-edge="left">
@@ -1459,6 +1460,7 @@
                   <select id="kvm-edge-left" class="kvm-edge-select" data-kvm-edge-select="left" aria-label="左侧边缘设备">
                     <option value="">未绑定</option>
                   </select>
+                  <p class="kvm-link-error" hidden></p>
                 </div>
 
                 <div id="kvm-local-center" class="kvm-local-center" data-active="true">
@@ -1480,6 +1482,7 @@
                   <select id="kvm-edge-right" class="kvm-edge-select" data-kvm-edge-select="right" aria-label="右侧边缘设备">
                     <option value="">未绑定</option>
                   </select>
+                  <p class="kvm-link-error" hidden></p>
                 </div>
 
                 <div class="kvm-edge-slot kvm-slot-bottom" data-kvm-edge="bottom">
@@ -1490,10 +1493,11 @@
                   <select id="kvm-edge-bottom" class="kvm-edge-select" data-kvm-edge-select="bottom" aria-label="下方边缘设备">
                     <option value="">未绑定</option>
                   </select>
+                  <p class="kvm-link-error" hidden></p>
                 </div>
               </div>
 
-              <p id="kvm-peers-empty" class="section-desc aihub-peers-empty" hidden>暂无已配对设备。请先在首页用配对链接连接目标电脑一次，即可在这里绑定边缘位置。</p>
+              <p id="kvm-peers-empty" class="section-desc aihub-peers-empty" hidden>暂无可用的局域网或已配对设备。请确认目标电脑已开启被控并处于同一局域网，或用配对链接连接一次。</p>
             </section>
 
             <section id="kvm-options-card" class="settings-block" aria-labelledby="kvm-options-title">
@@ -1502,15 +1506,41 @@
               </div>
               <div class="kvm-delay-row">
                 <div class="kvm-delay-copy">
+                  <strong id="kvm-modifier-label">跨屏触发方式</strong>
+                  <span>屏幕侧边常驻窗口或侧边栏时，可改为按住修饰键再撞边，彻底杜绝误触发</span>
+                </div>
+                <div class="scope-segmented kvm-delay-segmented" role="radiogroup" aria-labelledby="kvm-modifier-label">
+                  <button class="scope-seg-btn" type="button" role="radio" data-kvm-modifier="none" aria-checked="true">直接撞边</button>
+                  <button class="scope-seg-btn" type="button" role="radio" data-kvm-modifier="ctrl" aria-checked="false">按住 Ctrl 撞边</button>
+                  <button class="scope-seg-btn" type="button" role="radio" data-kvm-modifier="alt" aria-checked="false">按住 Alt 撞边</button>
+                </div>
+              </div>
+              <div class="kvm-delay-row">
+                <div class="kvm-delay-copy">
                   <strong id="kvm-delay-label">边缘防误触停留</strong>
                   <span>鼠标贴边停留超过此时长后触发跨屏，防止误碰窗口关闭按钮或滚动条</span>
                 </div>
                 <div class="scope-segmented kvm-delay-segmented" role="radiogroup" aria-labelledby="kvm-delay-label">
                   <button class="scope-seg-btn" type="button" role="radio" data-kvm-delay="0" aria-checked="false">0 ms</button>
-                  <button class="scope-seg-btn" type="button" role="radio" data-kvm-delay="50" aria-checked="true">50 ms 推荐</button>
-                  <button class="scope-seg-btn" type="button" role="radio" data-kvm-delay="120" aria-checked="false">120 ms</button>
+                  <button class="scope-seg-btn" type="button" role="radio" data-kvm-delay="50" aria-checked="false">50 ms</button>
+                  <button class="scope-seg-btn" type="button" role="radio" data-kvm-delay="120" aria-checked="true">120 ms 推荐</button>
+                  <button class="scope-seg-btn" type="button" role="radio" data-kvm-delay="220" aria-checked="false">220 ms</button>
                 </div>
               </div>
+              <label class="toggle-row">
+                <span class="toggle-copy">
+                  <strong>四角防误触死区（避开开始菜单与关闭按钮）</strong>
+                  <span>忽略屏幕四边首尾 10% 角落区域，防止误触开始菜单、托盘或窗口关闭按钮</span>
+                </span>
+                <input id="kvm-corner-dead-zone" name="kvmCornerDeadZone" type="checkbox" checked>
+              </label>
+              <label class="toggle-row">
+                <span class="toggle-copy">
+                  <strong>拖拽窗口/选字时不跨屏</strong>
+                  <span>按住鼠标按键拖动窗口贴边、拉动滚动条或框选文字时禁止触发跨屏</span>
+                </span>
+                <input id="kvm-block-dragging" name="kvmBlockWhileDragging" type="checkbox" checked>
+              </label>
               <label class="toggle-row">
                 <span class="toggle-copy">
                   <strong>跨屏同步文本剪贴板</strong>
@@ -1523,9 +1553,12 @@
             <section id="kvm-escape-card" class="settings-block kvm-escape-card" aria-labelledby="kvm-escape-title">
               <div class="kvm-escape-copy">
                 <strong id="kvm-escape-title">紧急返回快捷键：Ctrl + Alt + Home 或连按 3 次 Esc</strong>
-                <span>也可按 Pause 键立即收回控制权；网络断开或 1.5 秒无心跳时将自动释放远端按键并回到本机。</span>
+                <span>按 Ctrl + Alt + P 可随时暂停或恢复漫游；也可按 Pause 键立即收回控制权；网络断开或 1.5 秒无心跳时将自动释放远端按键并回到本机。</span>
               </div>
-              <button id="kvm-return-btn" class="btn-subtle btn-sm" type="button">立即回到本机</button>
+              <div class="kvm-escape-actions">
+                <button id="kvm-pause-btn" class="btn-subtle btn-sm" type="button">暂停漫游 (Ctrl+Alt+P)</button>
+                <button id="kvm-return-btn" class="btn-subtle btn-sm" type="button">立即回到本机</button>
+              </div>
             </section>
           </div>
 
@@ -1555,8 +1588,8 @@
                 <div class="tunnel-form-row">
                   <label class="tunnel-field tunnel-field-device">
                     <span>目标设备</span>
-                    <select id="tunnel-device" required aria-label="目标已配对设备">
-                      <option value="">暂无已配对设备</option>
+                    <select id="tunnel-device" required aria-label="目标设备">
+                      <option value="">暂无可用设备</option>
                     </select>
                   </label>
                   <label class="tunnel-field tunnel-field-label">
@@ -1577,7 +1610,7 @@
                   <button id="tunnel-submit" class="btn-primary btn-sm tunnel-submit-btn" type="submit">添加并启用</button>
                 </div>
               </form>
-              <p id="tunnels-peers-empty" class="section-desc aihub-peers-empty" hidden>暂无已配对设备。请先在首页用配对链接连接目标电脑一次，即可创建加密端口转发。</p>
+              <p id="tunnels-peers-empty" class="section-desc aihub-peers-empty" hidden>暂无可用的局域网或已配对设备。请确认目标电脑已开启被控并处于同一局域网，或用配对链接连接一次。</p>
               <p id="tunnels-msg" class="copy-feedback" role="status" hidden></p>
             </section>
 

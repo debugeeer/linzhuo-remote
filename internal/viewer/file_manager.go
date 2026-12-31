@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -52,6 +53,7 @@ type FileTransferSnapshot struct {
 type fileManagerOptions struct {
 	configDir   string
 	resolvePeer func(deviceID string) (pairing.Invite, string, bool)
+	clientCert  func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 }
 
 type fileManager struct {
@@ -60,6 +62,7 @@ type fileManager struct {
 	desktopHost *host.Desktop
 	configDir   string
 	opts        fileManagerOptions
+	clientCert  func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 
 	mu    sync.Mutex
 	jobs  []*fileTransferJob
@@ -117,6 +120,10 @@ func newFileManagerWithOptions(parent context.Context, desktopHost *host.Desktop
 			dir = filepath.Join(base, "Linzhuo")
 		}
 	}
+	clientCert := opts.clientCert
+	if clientCert == nil {
+		clientCert = host.ClientCertificate
+	}
 	ctx, cancel := context.WithCancel(parent)
 	m := &fileManager{
 		ctx:         ctx,
@@ -124,6 +131,7 @@ func newFileManagerWithOptions(parent context.Context, desktopHost *host.Desktop
 		desktopHost: desktopHost,
 		configDir:   dir,
 		opts:        opts,
+		clientCert:  clientCert,
 		queue:       make(chan *fileTransferJob, 64),
 	}
 	m.wg.Add(1)
@@ -206,8 +214,8 @@ func (m *fileManager) resolvePeer(deviceID string) (pairing.Invite, string, erro
 	}
 	if m.opts.resolvePeer != nil {
 		inv, name, ok := m.opts.resolvePeer(id)
-		if !ok || strings.TrimSpace(inv.Token) == "" {
-			return pairing.Invite{}, "", &host.FSError{Status: http.StatusNotFound, Message: "未找到该设备的已配对凭据，请先用配对链接配对一次"}
+		if !ok || strings.TrimSpace(inv.Authority()) == "" {
+			return pairing.Invite{}, "", &host.FSError{Status: http.StatusNotFound, Message: "未找到该设备，请确认对方在线或先用配对链接连接一次"}
 		}
 		if name == "" {
 			name = inv.Authority()
@@ -218,7 +226,7 @@ func (m *fileManager) resolvePeer(deviceID string) (pairing.Invite, string, erro
 	var inv pairing.Invite
 	var ok bool
 	if m.desktopHost != nil {
-		inv, ok = m.desktopHost.OwnerInviteForPeer(id, "")
+		inv, ok = m.desktopHost.ToolInviteForPeer(id, "")
 	}
 	if !ok {
 		invites := m.loadOwnerInvitesFromDisk()
@@ -241,13 +249,13 @@ func (m *fileManager) resolvePeer(deviceID string) (pairing.Invite, string, erro
 			ok = true
 		}
 	}
-	if !ok || strings.TrimSpace(inv.Token) == "" {
-		return pairing.Invite{}, "", &host.FSError{Status: http.StatusNotFound, Message: "未找到该设备的已配对凭据，请先用配对链接配对一次"}
+	if !ok || strings.TrimSpace(inv.Authority()) == "" {
+		return pairing.Invite{}, "", &host.FSError{Status: http.StatusNotFound, Message: "未找到该设备，请确认对方在线或先用配对链接连接一次"}
 	}
 
 	name := inv.Authority()
 	if m.desktopHost != nil {
-		for _, peer := range m.desktopHost.OwnerPairedPeers() {
+		for _, peer := range m.desktopHost.ToolEligiblePeers() {
 			full := strings.ToLower(peer.FullID)
 			short := strings.ToLower(peer.ID)
 			if full == id || short == id || strings.HasPrefix(full, id) {
@@ -259,6 +267,30 @@ func (m *fileManager) resolvePeer(deviceID string) (pairing.Invite, string, erro
 		}
 	}
 	return inv, name, nil
+}
+
+func setOptionalBearer(req *http.Request, token string) {
+	if tok := strings.TrimSpace(token); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+}
+
+func (m *fileManager) newFSPeerClient(inv pairing.Invite, timeout time.Duration) *http.Client {
+	tlsCfg := inv.TLSConfig()
+	if m.clientCert != nil {
+		tlsCfg.GetClientCertificate = m.clientCert
+	}
+	transport := &http.Transport{
+		DialContext:         inv.DialContext,
+		TLSClientConfig:     tlsCfg,
+		TLSHandshakeTimeout: 4 * time.Second,
+		DisableKeepAlives:   true,
+	}
+	return &http.Client{
+		Transport:     transport,
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // --- Local pane handlers ---
@@ -402,11 +434,11 @@ func (m *fileManager) proxyRemoteJSON(w http.ResponseWriter, ctx context.Context
 		signaling.Error(w, http.StatusBadRequest, "被控端地址无效")
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+inv.Token)
+	setOptionalBearer(req, inv.Token)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := peerClient(inv, fsRemoteProxyTimeout).Do(req)
+	resp, err := m.newFSPeerClient(inv, fsRemoteProxyTimeout).Do(req)
 	if err != nil {
 		if errors.Is(err, pairing.ErrFingerprint) {
 			signaling.Error(w, http.StatusBadGateway, pairing.ErrFingerprint.Error())
@@ -660,10 +692,14 @@ func (p *transferProgressReader) Read(buf []byte) (int, error) {
 	return n, err
 }
 
-func newStreamingPeerClient(inv pairing.Invite) (*http.Client, func()) {
+func newStreamingPeerClient(inv pairing.Invite, clientCert func(*tls.CertificateRequestInfo) (*tls.Certificate, error)) (*http.Client, func()) {
+	tlsCfg := inv.TLSConfig()
+	if clientCert != nil {
+		tlsCfg.GetClientCertificate = clientCert
+	}
 	tr := &http.Transport{
 		DialContext:         inv.DialContext,
-		TLSClientConfig:     inv.TLSConfig(),
+		TLSClientConfig:     tlsCfg,
 		TLSHandshakeTimeout: 5 * time.Second,
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     30 * time.Second,
@@ -898,7 +934,7 @@ func (m *fileManager) runUpload(job *fileTransferJob) error {
 	job.bytesTotal = totalBytes
 	job.mu.Unlock()
 
-	client, closeIdle := newStreamingPeerClient(job.invite)
+	client, closeIdle := newStreamingPeerClient(job.invite, m.clientCert)
 	defer closeIdle()
 
 	// Create target remote directories first; treat 409 Conflict (already exists) as non-fatal.
@@ -941,7 +977,7 @@ func remoteMkdirIgnoreExist(ctx context.Context, client *http.Client, inv pairin
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+inv.Token)
+	setOptionalBearer(req, inv.Token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -976,7 +1012,7 @@ func streamUploadOneFile(job *fileTransferJob, client *http.Client, task uploadF
 		return err
 	}
 	req.ContentLength = task.size
-	req.Header.Set("Authorization", "Bearer "+job.invite.Token)
+	setOptionalBearer(req, job.invite.Token)
 	req.Header.Set("Content-Type", "application/octet-stream")
 
 	resp, err := client.Do(req)
@@ -1006,7 +1042,7 @@ type downloadFileTask struct {
 }
 
 func (m *fileManager) runDownload(job *fileTransferJob) error {
-	client, closeIdle := newStreamingPeerClient(job.invite)
+	client, closeIdle := newStreamingPeerClient(job.invite, m.clientCert)
 	defer closeIdle()
 
 	var localDirs []string
@@ -1020,7 +1056,7 @@ func (m *fileManager) runDownload(job *fileTransferJob) error {
 		if err != nil {
 			return host.FSListResponse{}, 0, err
 		}
-		req.Header.Set("Authorization", "Bearer "+job.invite.Token)
+		setOptionalBearer(req, job.invite.Token)
 		resp, err := client.Do(req)
 		if err != nil {
 			if job.ctx.Err() != nil {
@@ -1219,7 +1255,7 @@ func streamDownloadOneFile(job *fileTransferJob, client *http.Client, task downl
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+job.invite.Token)
+	setOptionalBearer(req, job.invite.Token)
 
 	resp, err := client.Do(req)
 	if err != nil {

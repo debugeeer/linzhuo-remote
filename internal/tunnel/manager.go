@@ -3,6 +3,7 @@ package tunnel
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -61,10 +62,11 @@ type CreateRequest struct {
 
 // ManagerOptions configures a local tunnel Manager.
 type ManagerOptions struct {
-	ConfigDir     string
-	ResolveInvite func(deviceID string) (pairing.Invite, bool)
-	DialFn        func(ctx context.Context, inv pairing.Invite, remotePort uint16) (net.Conn, error)
-	Logger        *log.Logger
+	ConfigDir            string
+	ResolveInvite        func(deviceID string) (pairing.Invite, bool)
+	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
+	DialFn               func(ctx context.Context, inv pairing.Invite, remotePort uint16) (net.Conn, error)
+	Logger               *log.Logger
 }
 
 type ruleEntry struct {
@@ -96,7 +98,10 @@ type Manager struct {
 // Call StartEnabled() after creation to bind listeners for enabled rules.
 func NewManager(ctx context.Context, opts ManagerOptions) *Manager {
 	if opts.DialFn == nil {
-		opts.DialFn = DialTunnel
+		clientCert := opts.GetClientCertificate
+		opts.DialFn = func(dctx context.Context, inv pairing.Invite, remotePort uint16) (net.Conn, error) {
+			return DialTunnelWithOptions(dctx, inv, remotePort, DialOptions{GetClientCertificate: clientCert})
+		}
 	}
 	if opts.ConfigDir == "" {
 		if base, err := os.UserConfigDir(); err == nil && base != "" {
@@ -278,7 +283,7 @@ func (m *Manager) StartEnabled() {
 func (m *Manager) Create(req CreateRequest) (RuleStatus, error) {
 	devID := sanitizeDeviceID(req.DeviceID)
 	if devID == "" {
-		return RuleStatus{}, errors.New("请选择有效的已配对目标设备")
+		return RuleStatus{}, errors.New("请选择有效的目标设备")
 	}
 	if req.LocalPort < 1024 || req.LocalPort > 65535 {
 		return RuleStatus{}, errors.New("本机端口必须在 1024 到 65535 之间")
@@ -606,7 +611,7 @@ func (m *Manager) handleLocalConn(ctx context.Context, e *ruleEntry, localConn *
 	}
 	inv, ok := m.opts.ResolveInvite(devID)
 	if !ok {
-		e.setError("未找到该设备的机主配对信息，请先在首页用配对链接连接一次")
+		e.setError("未找到该设备的连接信息，请确认设备在线或先用配对链接连接一次")
 		return
 	}
 

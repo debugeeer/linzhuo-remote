@@ -50,9 +50,187 @@ func TestConfigNormalizationAndDeduplication(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"enabled":false,"edges":{"left":"deadbeef1234"}}`), &fromDisk); err != nil {
 		t.Fatalf("UnmarshalJSON: %v", err)
 	}
-	if fromDisk.EdgeDelayMs != DefaultEdgeDelayMs || !fromDisk.SyncClipboard {
+	if fromDisk.EdgeDelayMs != DefaultEdgeDelayMs || !fromDisk.SyncClipboard ||
+		!fromDisk.CornerDeadZone || !fromDisk.BlockWhileDragging || fromDisk.RequireModifier != ModifierNone {
 		t.Fatalf("unexpected defaults after unmarshal: %+v", fromDisk)
 	}
+	if DefaultEdgeDelayMs != 120 {
+		t.Fatalf("DefaultEdgeDelayMs = %d, want 120", DefaultEdgeDelayMs)
+	}
+
+	// Backward compat: legacy saved 50ms config is preserved while enabling new guards by default.
+	var legacy Config
+	if err := json.Unmarshal([]byte(`{"enabled":true,"edgeDelayMs":50}`), &legacy); err != nil {
+		t.Fatalf("UnmarshalJSON legacy: %v", err)
+	}
+	if legacy.EdgeDelayMs != 50 || !legacy.CornerDeadZone || !legacy.BlockWhileDragging || legacy.RequireModifier != ModifierNone {
+		t.Fatalf("unexpected legacy unmarshal: %+v", legacy)
+	}
+
+	// Supported delay presets: 0, 50, 120, 220.
+	for _, tc := range [][2]int{{-5, 120}, {0, 0}, {20, 0}, {50, 50}, {120, 120}, {220, 220}, {500, 220}} {
+		if got := NormalizeEdgeDelayMs(tc[0]); got != tc[1] {
+			t.Fatalf("NormalizeEdgeDelayMs(%d) = %d, want %d", tc[0], got, tc[1])
+		}
+	}
+}
+
+func TestRouterAntiMisTriggerCornerDeadZoneDragGuardModifierAndPause(t *testing.T) {
+	bounds := ScreenBounds{Left: 0, Top: 0, Width: 1920, Height: 1080}
+	t0 := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+
+	// 1. Corner Dead-Zone ignores top/bottom 10% on left/right edges and left/right 10% on top/bottom edges.
+	t.Run("corner dead zone", func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.Enabled = true
+		cfg.EdgeDelayMs = 0
+		cfg.Edges = map[Edge]string{
+			EdgeLeft:  "peerleft1234",
+			EdgeRight: "peerright123",
+			EdgeTop:   "peertop12345",
+		}
+		r := NewRouter(cfg)
+		r.SetPeerReady("peerleft1234", true, t0)
+		r.SetPeerReady("peerright123", true, t0)
+		r.SetPeerReady("peertop12345", true, t0)
+
+		// Top-left menu (0, 20), bottom-left Start menu (0, 1060), top-right close X (1919, 12), bottom-right tray (1919, 1070) -> BLOCKED!
+		for _, pt := range [][2]int{{0, 0}, {0, 50}, {0, 107}, {0, 972}, {0, 1079}, {1919, 12}, {1919, 1060}, {100, 0}, {1800, 0}} {
+			if _, enter := r.OnLocalPointer(pt[0], pt[1], bounds, t0); enter {
+				t.Fatalf("corner dead zone failed to block (%d,%d)", pt[0], pt[1])
+			}
+		}
+		// Middle 80% of left edge crosses cleanly!
+		act, enter := r.OnLocalPointer(0, 540, bounds, t0)
+		if !enter || act.DeviceID != "peerleft1234" {
+			t.Fatalf("expected middle left edge to cross, got enter=%v act=%+v", enter, act)
+		}
+	})
+
+	// 2. Drag Guard blocks edge crossing while any mouse button is held down.
+	t.Run("drag guard", func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.Enabled = true
+		cfg.EdgeDelayMs = 0
+		cfg.Edges = map[Edge]string{EdgeLeft: "peerleft1234"}
+		r := NewRouter(cfg)
+		r.SetPeerReady("peerleft1234", true, t0)
+
+		// Hold left button (dragging window to Windows Snap left edge) -> blocked!
+		r.OnLocalMouseButton(MouseBtnLeft, true)
+		if _, enter := r.OnLocalPointer(0, 540, bounds, t0); enter {
+			t.Fatal("crossed while left mouse button was held")
+		}
+		// Also hold right button, release left -> still blocked while right is held!
+		r.OnLocalMouseButton(MouseBtnRight, true)
+		r.OnLocalMouseButton(MouseBtnLeft, false)
+		if _, enter := r.OnLocalPointer(0, 540, bounds, t0); enter {
+			t.Fatal("crossed while right mouse button was still held")
+		}
+		// Release right button -> crossing succeeds!
+		r.OnLocalMouseButton(MouseBtnRight, false)
+		if _, enter := r.OnLocalPointer(0, 540, bounds, t0); !enter {
+			t.Fatal("expected crossing once all mouse buttons released")
+		}
+	})
+
+	// 3. RequireModifier ("ctrl" / "alt") gates crossing without swallowing modifier keys.
+	t.Run("require modifier ctrl and alt", func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.Enabled = true
+		cfg.EdgeDelayMs = 0
+		cfg.RequireModifier = ModifierCtrl
+		cfg.Edges = map[Edge]string{EdgeLeft: "peerleft1234"}
+		r := NewRouter(cfg)
+		r.SetPeerReady("peerleft1234", true, t0)
+
+		// Without Ctrl -> blocked.
+		if _, enter := r.OnLocalPointer(0, 540, bounds, t0); enter {
+			t.Fatal("crossed without Ctrl when RequireModifier=ctrl")
+		}
+		// Holding Alt when Ctrl is required -> still blocked.
+		if sw, _, _ := r.OnLocalKey("AltLeft", true, t0); sw {
+			t.Fatal("AltLeft in ModeLocal must never be swallowed")
+		}
+		if _, enter := r.OnLocalPointer(0, 540, bounds, t0); enter {
+			t.Fatal("crossed with Alt instead of Ctrl")
+		}
+		r.OnLocalKey("AltLeft", false, t0)
+
+		// Holding ControlLeft (not swallowed!) -> crosses cleanly!
+		if sw, _, _ := r.OnLocalKey("ControlLeft", true, t0); sw {
+			t.Fatal("ControlLeft in ModeLocal must never be swallowed")
+		}
+		if _, enter := r.OnLocalPointer(0, 540, bounds, t0); !enter {
+			t.Fatal("expected crossing while ControlLeft held")
+		}
+		// Return to Local: localMods must have been cleared on enter so Ctrl is NOT stuck!
+		r.ReturnToLocal("test", t0)
+		if _, enter := r.OnLocalPointer(0, 540, bounds, t0.Add(time.Second)); enter {
+			t.Fatal("local Ctrl state leaked across Remote session")
+		}
+
+		// Switch to Alt requirement.
+		cfg.RequireModifier = ModifierAlt
+		r.UpdateConfig(cfg)
+		r.OnLocalKey("AltRight", true, t0.Add(2*time.Second))
+		if _, enter := r.OnLocalPointer(0, 540, bounds, t0.Add(2*time.Second)); !enter {
+			t.Fatal("expected crossing while AltRight held for RequireModifier=alt")
+		}
+	})
+
+	// 4. Global Ctrl+Alt+P toggles pause in ModeLocal AND returns + pauses from ModeRemote.
+	t.Run("ctrl+alt+p pause and resume", func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.Enabled = true
+		cfg.EdgeDelayMs = 0
+		cfg.Edges = map[Edge]string{EdgeLeft: "peerleft1234"}
+		r := NewRouter(cfg)
+		r.SetPeerReady("peerleft1234", true, t0)
+
+		// Local Ctrl+Alt+P -> pauses KVM and swallows KeyP.
+		r.OnLocalKey("ControlLeft", true, t0)
+		r.OnLocalKey("AltLeft", true, t0)
+		sw, toggled, paused := r.OnLocalKey("KeyP", true, t0)
+		if !sw || !toggled || !paused || !r.Paused() {
+			t.Fatalf("local Ctrl+Alt+P down = (sw=%v, toggled=%v, paused=%v), want (true, true, true)", sw, toggled, paused)
+		}
+		// Key auto-repeat while held must not unpause!
+		if _, repToggle, repPaused := r.OnLocalKey("KeyP", true, t0.Add(50*time.Millisecond)); repToggle || !repPaused {
+			t.Fatalf("auto-repeat toggled pause unexpectedly: repToggle=%v repPaused=%v", repToggle, repPaused)
+		}
+		r.OnLocalKey("KeyP", false, t0.Add(60*time.Millisecond))
+		r.OnLocalKey("AltLeft", false, t0.Add(70*time.Millisecond))
+		r.OnLocalKey("ControlLeft", false, t0.Add(80*time.Millisecond))
+
+		// While paused, edge crossing is blocked!
+		if _, enter := r.OnLocalPointer(0, 540, bounds, t0.Add(100*time.Millisecond)); enter {
+			t.Fatal("crossed while KVM was paused")
+		}
+
+		// Second Ctrl+Alt+P resumes KVM -> edge crossing succeeds!
+		r.OnLocalKey("ControlLeft", true, t0.Add(200*time.Millisecond))
+		r.OnLocalKey("AltLeft", true, t0.Add(200*time.Millisecond))
+		sw, toggled, paused = r.OnLocalKey("KeyP", true, t0.Add(200*time.Millisecond))
+		if !sw || !toggled || paused || r.Paused() {
+			t.Fatalf("resume Ctrl+Alt+P = (sw=%v, toggled=%v, paused=%v), want (true, true, false)", sw, toggled, paused)
+		}
+		r.OnLocalKey("KeyP", false, t0.Add(210*time.Millisecond))
+		r.OnLocalKey("AltLeft", false, t0.Add(210*time.Millisecond))
+		r.OnLocalKey("ControlLeft", false, t0.Add(210*time.Millisecond))
+
+		if _, enter := r.OnLocalPointer(0, 540, bounds, t0.Add(300*time.Millisecond)); !enter {
+			t.Fatal("expected crossing after resuming via Ctrl+Alt+P")
+		}
+
+		// Pressing Ctrl+Alt+P in ModeRemote returns to Local immediately AND pauses!
+		r.OnRemoteKey("ControlLeft", true, t0.Add(400*time.Millisecond))
+		r.OnRemoteKey("AltLeft", true, t0.Add(400*time.Millisecond))
+		dec := r.OnRemoteKey("KeyP", true, t0.Add(400*time.Millisecond))
+		if !dec.EmergencyReturn || dec.Reason != "hotkey_pause_toggle" || r.Mode() != ModeLocal || !r.Paused() {
+			t.Fatalf("remote Ctrl+Alt+P = %+v mode=%s paused=%v", dec, r.Mode(), r.Paused())
+		}
+	})
 }
 
 func TestRouterEdgeDwellAndCrossing(t *testing.T) {

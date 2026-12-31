@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   TUNNEL_PRESETS,
   formatTrafficBytes,
+  formatTunnelPeerOption,
   formatTunnelStatusSummary,
   formatTunnelUrl,
   validateTunnelForm,
@@ -85,6 +86,10 @@ test("formatTrafficBytes, formatTunnelUrl, and formatTunnelStatusSummary render 
     activeCount: 0,
   });
   assert.equal(TUNNEL_PRESETS.length, 4);
+
+  assert.equal(formatTunnelPeerOption({ id: "aabbccddeeff", name: "eagle", paired: true, online: true }), "eagle · 已配对（在线）");
+  assert.equal(formatTunnelPeerOption({ id: "aabbccddeeff", name: "eagle", paired: true, online: false }), "eagle · 已配对（离线）");
+  assert.equal(formatTunnelPeerOption({ id: "112233445566", name: "pc2", paired: false, trustedLan: true, online: true }), "pc2 · 局域网（在线）");
 });
 
 test("index.html wires host tools policy switches, tunnels tab, terminal modal, and i18n", () => {
@@ -132,4 +137,10 @@ test("index.html wires host tools policy switches, tunnels tab, terminal modal, 
     "Local port 8188 is already used by another rule.",
   );
   assert.equal(translateText("Lab-PC · 打开远程终端", "en"), "Lab-PC · Open Remote Terminal");
+  assert.equal(translateText("pc2 · 局域网（在线）", "en"), "pc2 · LAN (Online)");
+  assert.equal(translateText("eagle · 已配对（离线）", "en"), "eagle · Paired (Offline)");
+
+  const deviceLibraryJS = readFileSync(join(here, "web", "device-library.js"), "utf8");
+  assert.match(deviceLibraryJS, /\.device-terminal-btn/);
+  assert.match(deviceLibraryJS, /打开远程终端/);
 });

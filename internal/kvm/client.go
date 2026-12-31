@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,13 +23,14 @@ var ErrHeartbeatTimeout = errors.New("kvm peer heartbeat timed out")
 
 // StreamOptions configures a Borderless KVM StreamClient session.
 type StreamOptions struct {
-	Caller            string
-	HelloTimeout      time.Duration
-	HeartbeatInterval time.Duration
-	HeartbeatTimeout  time.Duration
-	OnReturn          func(Message)
-	OnClipboard       func(text string)
-	OnDisconnect      func(error)
+	Caller               string
+	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
+	HelloTimeout         time.Duration
+	HeartbeatInterval    time.Duration
+	HeartbeatTimeout     time.Duration
+	OnReturn             func(Message)
+	OnClipboard          func(text string)
+	OnDisconnect         func(error)
 }
 
 // StreamClient manages a single upgraded TLS 1.3 NDJSON stream to a KVM receiver.
@@ -53,11 +55,9 @@ type StreamClient struct {
 }
 
 // DialStream establishes a pinned TLS 1.3 HTTP/1.1 Upgrade connection to POST /kvm/stream
-// using the peer's live owner pairing invite. Never logs invite tokens.
+// using a pinned pairing invite (with optional owner Bearer token and client identity cert).
+// Never logs invite tokens.
 func DialStream(ctx context.Context, inv pairing.Invite, opts StreamOptions) (*StreamClient, error) {
-	if strings.TrimSpace(inv.Token) == "" {
-		return nil, errors.New("missing owner pairing token for peer")
-	}
 	authority := strings.TrimSpace(inv.Authority())
 	if authority == "" {
 		return nil, errors.New("invalid peer endpoint address")
@@ -82,6 +82,9 @@ func DialStream(ctx context.Context, inv pairing.Invite, opts StreamOptions) (*S
 	tlsCfg.MinVersion = tls.VersionTLS13
 	// Force HTTP/1.1 ALPN so net/http on the host can hijack the connection.
 	tlsCfg.NextProtos = []string{"http/1.1"}
+	if opts.GetClientCertificate != nil {
+		tlsCfg.GetClientCertificate = opts.GetClientCertificate
+	}
 
 	tlsConn := tls.Client(rawConn, tlsCfg)
 	if err := tlsConn.HandshakeContext(dialCtx); err != nil {
@@ -96,11 +99,17 @@ func DialStream(ctx context.Context, inv pairing.Invite, opts StreamOptions) (*S
 	bw := bufio.NewWriterSize(tlsConn, 16<<10)
 
 	_ = tlsConn.SetDeadline(time.Now().Add(4 * time.Second))
-	reqText := fmt.Sprintf(
-		"POST %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nConnection: Upgrade\r\nUpgrade: %s\r\nContent-Type: %s\r\nX-Linzhuo-KVM-Version: %d\r\n\r\n",
-		StreamPath, authority, inv.Token, UpgradeHeaderValue, ContentTypeNDJSON, ProtocolVersion,
+	var reqBuilder strings.Builder
+	fmt.Fprintf(&reqBuilder, "POST %s HTTP/1.1\r\nHost: %s\r\n", StreamPath, authority)
+	if token := strings.TrimSpace(inv.Token); token != "" {
+		fmt.Fprintf(&reqBuilder, "Authorization: Bearer %s\r\n", token)
+	}
+	fmt.Fprintf(
+		&reqBuilder,
+		"Connection: Upgrade\r\nUpgrade: %s\r\nContent-Type: %s\r\nX-Linzhuo-KVM-Version: %d\r\n\r\n",
+		UpgradeHeaderValue, ContentTypeNDJSON, ProtocolVersion,
 	)
-	if _, err := bw.WriteString(reqText); err != nil {
+	if _, err := bw.WriteString(reqBuilder.String()); err != nil {
 		_ = tlsConn.Close()
 		return nil, fmt.Errorf("write kvm upgrade request: %w", err)
 	}
@@ -116,12 +125,18 @@ func DialStream(ctx context.Context, inv pairing.Invite, opts StreamOptions) (*S
 		return nil, fmt.Errorf("read kvm upgrade response: %w", err)
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
-		_, _ = io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		_ = resp.Body.Close()
 		_ = tlsConn.Close()
+		var errPayload struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(rawBody, &errPayload) == nil && strings.TrimSpace(errPayload.Error) != "" {
+			return nil, errors.New(strings.TrimSpace(errPayload.Error))
+		}
 		switch resp.StatusCode {
 		case http.StatusUnauthorized:
-			return nil, errors.New("peer pairing authorization expired")
+			return nil, errors.New("此操作需要机主配对链接，或在目标设备上先通过「允许并记住」授权")
 		case http.StatusForbidden:
 			return nil, errors.New("peer rejected kvm stream")
 		case http.StatusNotFound:

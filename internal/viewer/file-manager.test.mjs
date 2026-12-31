@@ -132,9 +132,12 @@ test("index.html mounts dual-pane file manager controls and i18n covers all labe
     assert.match(html, new RegExp(`id="${id}"`), `Missing element #${id} in index.html`);
   }
 
-  // Verify host.js renders the compact "文件" secondary action button for paired devices.
+  // Verify host.js renders quick "文件" / "终端" buttons for online desktop peers (paired OR LAN discovered)
+  // while excluding mobile-only devices (android / ios).
   const hostJS = readFileSync(join(here, "web", "host.js"), "utf8");
   assert.match(hostJS, /device-files-btn/);
+  assert.match(hostJS, /device-terminal-btn/);
+  assert.match(hostJS, /device\.os !== "android" && device\.os !== "ios"/);
   assert.match(hostJS, /device\.paired === true/);
 
   // Verify static dictionary entries.

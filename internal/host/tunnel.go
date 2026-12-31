@@ -18,7 +18,7 @@ func (h *host) handleTunnel(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusForbidden, "当前设备模式不支持加密端口转发")
 		return
 	}
-	source, ok := h.ownerRequest(w, r)
+	source, ok := h.trustedToolRequest(w, r)
 	if !ok {
 		return
 	}
