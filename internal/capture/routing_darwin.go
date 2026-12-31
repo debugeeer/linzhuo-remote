@@ -69,6 +69,78 @@ func SessionAudioActive() bool {
 	return macSessionActive.Load()
 }
 
+// HostSpeakerMuteSupported reports whether this OS supports muting the host's
+// local physical speaker while streaming system audio to a remote viewer.
+func HostSpeakerMuteSupported() bool { return true }
+
+func muteMacDefaultOutput(state *macAudioRoutingState) {
+	if !AudioAvailable() {
+		return
+	}
+	outID := caGetDefaultOutputDevice()
+	if outID == 0 {
+		return
+	}
+	if muted, supported := caGetOutputMute(outID); supported {
+		state.MutedOutputID = outID
+		state.WasMuted = muted
+		if !muted {
+			if caSetOutputMute(outID, true) {
+				slog.Info("macOS local speaker muted for remote session", "deviceID", outID)
+			} else {
+				state.MutedOutputID = 0
+			}
+		}
+	} else if vol, ok := caGetOutputVolume(outID); ok && vol > 0.001 {
+		state.MutedOutputID = outID
+		state.UsedVolume = true
+		state.PrevVolume = vol
+		if caSetOutputVolume(outID, 0.0) {
+			slog.Info("macOS local speaker volume zeroed for remote session", "deviceID", outID)
+		} else {
+			state.MutedOutputID = 0
+		}
+	}
+}
+
+// ApplyLiveSpeakerMute immediately mutes or unmutes the local Mac speaker
+// during an active remote session without disturbing virtual cable routing.
+func ApplyLiveSpeakerMute(mute bool) {
+	macRoutingMu.Lock()
+	defer macRoutingMu.Unlock()
+	if macRoutingRefs == 0 || macSavedRouting == nil {
+		return
+	}
+	if !mute {
+		if macSavedRouting.MutedOutputID == 0 {
+			return
+		}
+		if macSavedRouting.UsedVolume {
+			caSetOutputVolume(macSavedRouting.MutedOutputID, macSavedRouting.PrevVolume)
+		} else if !macSavedRouting.WasMuted {
+			caSetOutputMute(macSavedRouting.MutedOutputID, false)
+		}
+		macSavedRouting.MutedOutputID = 0
+		macSavedRouting.WasMuted = false
+		macSavedRouting.UsedVolume = false
+		macSavedRouting.PrevVolume = 0
+		if macSavedRouting.PrevOutputID != 0 {
+			saveMacAudioRoutingState(*macSavedRouting)
+		} else {
+			clearMacAudioRoutingState()
+		}
+		slog.Info("macOS local speaker unmuted live by host setting")
+		return
+	}
+	if macSavedRouting.MutedOutputID != 0 {
+		return
+	}
+	muteMacDefaultOutput(macSavedRouting)
+	if macSavedRouting.MutedOutputID != 0 || macSavedRouting.PrevOutputID != 0 {
+		saveMacAudioRoutingState(*macSavedRouting)
+	}
+}
+
 // EnsurePlaybackOffCable moves macOS default output off a virtual loopback cable
 // onto a physical speaker/headphone output when available so system audio never
 // feeds back into the virtual microphone.
@@ -102,31 +174,10 @@ func PrepareSessionAudio() func() {
 			}
 		}
 
-		// Mute local speakers only when ScreenCaptureKit system audio is active.
-		if AudioAvailable() {
-			outID := caGetDefaultOutputDevice()
-			if outID != 0 {
-				if muted, supported := caGetOutputMute(outID); supported {
-					state.MutedOutputID = outID
-					state.WasMuted = muted
-					if !muted {
-						if caSetOutputMute(outID, true) {
-							slog.Info("macOS local speaker muted for remote session", "deviceID", outID)
-						} else {
-							state.MutedOutputID = 0
-						}
-					}
-				} else if vol, ok := caGetOutputVolume(outID); ok && vol > 0.001 {
-					state.MutedOutputID = outID
-					state.UsedVolume = true
-					state.PrevVolume = vol
-					if caSetOutputVolume(outID, 0.0) {
-						slog.Info("macOS local speaker volume zeroed for remote session", "deviceID", outID)
-					} else {
-						state.MutedOutputID = 0
-					}
-				}
-			}
+		// Mute local speakers only when ScreenCaptureKit system audio is active
+		// and the host auto-mute preference is enabled.
+		if MuteLocalSpeakerEnabled() {
+			muteMacDefaultOutput(&state)
 		}
 
 		macSavedRouting = &state

@@ -66,6 +66,7 @@ type Options struct {
 	keepAwake            func() func()
 	hevcAvailable        func() bool
 	highRefreshAvailable func() bool
+	chroma444Available   func(codec string) bool
 	onSession            func(connected bool, problem string)
 	onRename        func(custom string) string
 }
@@ -109,6 +110,7 @@ type host struct {
 func Serve(ctx context.Context, options Options, output io.Writer, logger *log.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	InitAudioMutePref()
 	ffmpeg, err := exec.LookPath(options.FFmpeg)
 	if err != nil && !usesPortal() {
 		return fmt.Errorf("找不到 FFmpeg。请安装后重试，或用 --ffmpeg 指定可执行文件：%w", err)
@@ -243,6 +245,8 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 		if options.serviceMode {
 			routes.HandleFunc("GET /local-access", h.localServicePolicy)
 			routes.HandleFunc("POST /local-access", h.localServicePolicy)
+			routes.HandleFunc("GET /local-audio-mute", h.localServiceAudioMute)
+			routes.HandleFunc("POST /local-audio-mute", h.localServiceAudioMute)
 		}
 		routes.HandleFunc("GET /logs", h.logs)
 		h.registerTrialChecks(routes)
@@ -410,12 +414,13 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 	viewerW, viewerH := parseScreenHeader(r.Header.Get("X-Linzhuo-Screen"))
 	wantLocalCursor := strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Linzhuo-Cursor")), "local") && h.cursorSupported()
 	preferCodec := parsePreferredCodecHeader(r.Header.Get(codecHeader))
+	preferChroma := parsePreferredChromaHeader(r.Header.Get(chromaHeader))
 	config.HideCursor = wantLocalCursor
 	ctx, cancel := context.WithCancel(h.ctx)
 	s := &session{host: h, id: rand.Text(), ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		connected: make(chan struct{}), control: make(chan *webrtc.DataChannel, 1), bgWake: make(chan struct{}, 1),
 		keyFrameReq: make(chan struct{}, 1), localCursor: wantLocalCursor, cursorWake: make(chan struct{}, 1),
-		source: source, token: token, preset: request.Preset, preferCodec: preferCodec, viewerW: viewerW, viewerH: viewerH, link: link}
+		source: source, token: token, preset: request.Preset, preferCodec: preferCodec, preferChroma: preferChroma, viewerW: viewerW, viewerH: viewerH, link: link}
 	h.mu.Lock()
 	if h.ctx.Err() != nil {
 		h.mu.Unlock()

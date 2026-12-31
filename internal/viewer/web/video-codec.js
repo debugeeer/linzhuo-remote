@@ -1,9 +1,14 @@
-// Video codec capability detection, smart H.265 preference, and 2s first-frame circuit breaker.
+// Video codec capability detection, smart H.265 preference, optional 4:4:4 chroma mode, and 2s first-frame circuit breakers.
 
 export const HEVC_PREF_STORAGE_KEY = "linzhuo.preferH265.v1";
 export const HEVC_FALLBACK_STORAGE_KEY = "linzhuo.h265Fallback.v1";
 export const HEVC_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
 export const HEVC_WATCHDOG_MS = 2000;
+
+export const CHROMA444_PREF_STORAGE_KEY = "linzhuo.prefer444.v1";
+export const CHROMA444_FALLBACK_STORAGE_KEY = "linzhuo.chroma444Fallback.v1";
+export const CHROMA444_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
+export const CHROMA444_WATCHDOG_MS = 2000;
 
 export function normalizeCodecName(codec) {
   const low = String(codec || "").trim().toLowerCase();
@@ -13,6 +18,17 @@ export function normalizeCodecName(codec) {
   }
   if (low === "h264" || low === "avc" || low === "video/h264") {
     return "h264";
+  }
+  return "";
+}
+
+export function normalizeChromaMode(chroma) {
+  const low = String(chroma || "").trim().toLowerCase();
+  if (low === "444" || low === "yuv444" || low === "yuv444p") {
+    return "444";
+  }
+  if (low === "420" || low === "yuv420" || low === "yuv420p") {
+    return "420";
   }
   return "";
 }
@@ -173,10 +189,12 @@ export function prioritizeOfferCodec(transceiver, preferH265, capabilities) {
 }
 
 /**
- * Formats an active video codec identifier for the HUD stream telemetry badge.
+ * Formats an active video codec identifier (and optional chroma subsampling)
+ * for the HUD stream telemetry badge.
  */
-export function formatCodecBadge(codec) {
-  return normalizeCodecName(codec) === "h265" ? "H.265" : "H.264";
+export function formatCodecBadge(codec, chroma) {
+  const base = normalizeCodecName(codec) === "h265" ? "H.265" : "H.264";
+  return normalizeChromaMode(chroma) === "444" ? `${base} 4:4:4` : base;
 }
 
 /**
@@ -292,6 +310,121 @@ export function shouldRequestH265(options = {}) {
 }
 
 /**
+ * Sharp Text 4:4:4 chroma mode defaults to OFF (false) so standard 4:2:0
+ * zero-copy streaming stays untouched unless the user explicitly opts in.
+ */
+export function loadPrefer444(storage = globalThis.localStorage) {
+  if (!storage) return false;
+  try {
+    const val = storage.getItem(CHROMA444_PREF_STORAGE_KEY);
+    return val === "1" || val === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function savePrefer444(enabled, storage = globalThis.localStorage) {
+  const next = Boolean(enabled);
+  if (!storage) return next;
+  try {
+    storage.setItem(CHROMA444_PREF_STORAGE_KEY, next ? "1" : "0");
+  } catch {
+    // Ignore storage write errors.
+  }
+  return next;
+}
+
+export function load444Fallbacks(storage = globalThis.localStorage, now = Date.now()) {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(CHROMA444_FALLBACK_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const active = {};
+    for (const [key, entry] of Object.entries(parsed)) {
+      if (!key || !entry || typeof entry !== "object") continue;
+      const at = Number(entry.at);
+      if (!Number.isFinite(at) || now - at >= CHROMA444_FALLBACK_TTL_MS || at > now + 60_000) {
+        continue;
+      }
+      active[key] = {
+        at,
+        reason: typeof entry.reason === "string" ? entry.reason : "fallback",
+      };
+    }
+    return active;
+  } catch {
+    return {};
+  }
+}
+
+export function is444Tripped(deviceKey, storage = globalThis.localStorage, now = Date.now()) {
+  if (!deviceKey || typeof deviceKey !== "string") return false;
+  const map = load444Fallbacks(storage, now);
+  return Boolean(map[deviceKey]);
+}
+
+export function trip444Fallback(deviceKey, reason = "first-frame-timeout", storage = globalThis.localStorage, now = Date.now()) {
+  if (!deviceKey || typeof deviceKey !== "string" || !storage) return false;
+  try {
+    const map = load444Fallbacks(storage, now);
+    map[deviceKey] = {
+      at: now,
+      reason: String(reason || "first-frame-timeout"),
+    };
+    const entries = Object.entries(map).sort((a, b) => b[1].at - a[1].at).slice(0, 64);
+    storage.setItem(CHROMA444_FALLBACK_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clear444Fallbacks(storage = globalThis.localStorage) {
+  if (!storage) return;
+  try {
+    storage.removeItem(CHROMA444_FALLBACK_STORAGE_KEY);
+  } catch {
+    // Ignore storage removal errors.
+  }
+}
+
+/**
+ * Decides whether a new connection attempt should request 4:4:4 chroma mode:
+ * requires no force420 override, explicit user opt-in (default OFF), and no
+ * active 24h per-device 4:4:4 fallback circuit breaker trip.
+ */
+export function shouldRequest444(options = {}) {
+  const {
+    deviceKey = "",
+    force420 = false,
+    storage = globalThis.localStorage,
+    now = Date.now(),
+  } = options;
+  if (force420) return false;
+  if (!loadPrefer444(storage)) return false;
+  if (deviceKey && is444Tripped(deviceKey, storage, now)) return false;
+  return true;
+}
+
+/**
+ * First-frame watchdog for 4:4:4 chroma sessions. Once armed after ICE
+ * connects, if no decoded frame arrives within `timeoutMs` (default 2000ms),
+ * trips once so the caller seamlessly reconnects in 4:2:0 while keeping H.265.
+ */
+export function create444Watchdog(options = {}) {
+  return createH265Watchdog({
+    ...options,
+    timeoutMs: Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+      ? Math.round(options.timeoutMs)
+      : CHROMA444_WATCHDOG_MS,
+  });
+}
+
+/**
  * First-frame watchdog for H.265 sessions. Once armed after ICE connects, if no
  * decoded frame arrives within `timeoutMs` (default 2000ms), trips the circuit
  * breaker once so the caller can seamlessly reconnect using H.264.
@@ -342,7 +475,24 @@ export function mountVideoCodecSettings(doc = globalThis.document, storage = glo
   const row = doc.querySelector("#prefer-h265-row");
   const hint = doc.querySelector("#prefer-h265-hint");
   const badge = doc.querySelector("#video-codec-badge");
-  if (!toggle) return null;
+  const toggle444 = doc.querySelector("#prefer-444-toggle");
+
+  if (toggle444) {
+    toggle444.disabled = false;
+    toggle444.checked = loadPrefer444(storage);
+    toggle444.addEventListener("change", () => {
+      savePrefer444(toggle444.checked, storage);
+      if (toggle444.checked) {
+        // Re-enabling 4:4:4 clears cached per-device 24h fallbacks so the
+        // user can immediately retry after GPU driver or browser updates.
+        clear444Fallbacks(storage);
+      }
+    });
+  }
+
+  if (!toggle) {
+    return toggle444 ? { supported: false, prefer444Mounted: true } : null;
+  }
 
   const supported = browserSupportsH265(capabilities);
   if (!supported) {
@@ -351,7 +501,7 @@ export function mountVideoCodecSettings(doc = globalThis.document, storage = glo
     if (row) row.dataset.disabled = "true";
     if (hint) hint.hidden = false;
     if (badge) badge.hidden = true;
-    return { supported: false };
+    return { supported: false, prefer444Mounted: Boolean(toggle444) };
   }
 
   toggle.disabled = false;
@@ -368,5 +518,5 @@ export function mountVideoCodecSettings(doc = globalThis.document, storage = glo
       clearH265Fallbacks(storage);
     }
   });
-  return { supported: true };
+  return { supported: true, prefer444Mounted: Boolean(toggle444) };
 }

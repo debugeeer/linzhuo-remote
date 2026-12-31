@@ -489,3 +489,241 @@ func TestSmooth120PresetAndAdaptiveFallback(t *testing.T) {
 		t.Fatalf("expected smooth120 to recover 30 -> 60 -> 120 when clean (rec60=%v rec120=%v final=%+v)", rec60, rec120, cfg)
 	}
 }
+
+func TestChroma444HeaderAndNegotiation(t *testing.T) {
+	if got := parsePreferredChromaHeader("444"); got != capture.Chroma444 {
+		t.Fatalf("parsePreferredChromaHeader(444) = %q, want 444", got)
+	}
+	if got := parsePreferredChromaHeader("yuv444p"); got != capture.Chroma444 {
+		t.Fatalf("parsePreferredChromaHeader(yuv444p) = %q, want 444", got)
+	}
+	if got := parsePreferredChromaHeader("420"); got != "" {
+		t.Fatalf("parsePreferredChromaHeader(420) = %q, want empty", got)
+	}
+	if !selectNegotiatedChroma(capture.Chroma444, true) {
+		t.Fatal("expected 444 when viewer opted in and host supports hardware 4:4:4")
+	}
+	if selectNegotiatedChroma(capture.Chroma444, false) {
+		t.Fatal("must not enable 444 when host lacks hardware 4:4:4")
+	}
+	if selectNegotiatedChroma("", true) {
+		t.Fatal("must not enable 444 when viewer did not opt in")
+	}
+
+	cases := []struct {
+		name           string
+		chromaHeader   string
+		host444        bool
+		failRuntime444 bool
+		wantCfg444     bool
+		wantCapChroma  string
+		wantCapSupport bool
+		wantFallback   bool
+	}{
+		{
+			name:           "opt-in 444 with hardware support negotiates 444",
+			chromaHeader:   "444",
+			host444:        true,
+			wantCfg444:     true,
+			wantCapChroma:  "444",
+			wantCapSupport: true,
+		},
+		{
+			name:           "opt-in 444 without hardware support stays 420",
+			chromaHeader:   "444",
+			host444:        false,
+			wantCfg444:     false,
+			wantCapChroma:  "420",
+			wantCapSupport: false,
+		},
+		{
+			name:           "runtime ErrChroma444Unavailable sends 444->420 codec-fallback",
+			chromaHeader:   "444",
+			host444:        true,
+			failRuntime444: true,
+			wantCfg444:     true,
+			wantCapChroma:  "444",
+			wantCapSupport: true,
+			wantFallback:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+
+			ready := make(chan pairing.Invite, 1)
+			stopped := make(chan error, 1)
+			captured444 := make(chan bool, 1)
+			device := &testInput{events: make(chan input.Event, 4), released: make(chan struct{}, 1)}
+
+			runCapture := func(cctx context.Context, cfg capture.Config, write func([]byte) error) error {
+				select {
+				case captured444 <- cfg.Chroma444:
+				default:
+				}
+				if tc.failRuntime444 && cfg.Chroma444 {
+					// Give control DataChannel a moment to open before signaling fallback.
+					select {
+					case <-time.After(150 * time.Millisecond):
+					case <-cctx.Done():
+						return cctx.Err()
+					}
+					return capture.ErrChroma444Unavailable
+				}
+				return testVideo(cctx, cfg, write)
+			}
+
+			opts := Options{
+				Listen:             netip.MustParseAddrPort("127.0.0.1:0"),
+				restrictedHost:     true,
+				routing:            func() func() { return func() {} },
+				hevcAvailable:      func() bool { return false },
+				chroma444Available: func(string) bool { return tc.host444 },
+			}
+			go func() {
+				stopped <- serve(ctx, opts, device, runCapture, log.New(io.Discard, "", 0), func(invite pairing.Invite, _ *host) {
+					ready <- invite
+				})
+			}()
+			t.Cleanup(func() {
+				cancel()
+				select {
+				case err := <-stopped:
+					if err != nil {
+						t.Error(err)
+					}
+				case <-time.After(4 * time.Second):
+					t.Error("host did not shut down")
+				}
+			})
+
+			var invite pairing.Invite
+			select {
+			case invite = <-ready:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+
+			clientME := &webrtc.MediaEngine{}
+			if err := clientME.RegisterDefaultCodecs(); err != nil {
+				t.Fatal(err)
+			}
+			settings := webrtc.SettingEngine{}
+			settings.SetIncludeLoopbackCandidate(true)
+			settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+			settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
+			clientAPI := webrtc.NewAPI(webrtc.WithMediaEngine(clientME), webrtc.WithSettingEngine(settings))
+			peer, err := clientAPI.NewPeerConnection(webrtc.Configuration{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+
+			if _, err := peer.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+				t.Fatal(err)
+			}
+			control, err := peer.CreateDataChannel("control", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			capsCh := make(chan map[string]any, 1)
+			fallbackCh := make(chan map[string]any, 1)
+			control.OnMessage(func(msg webrtc.DataChannelMessage) {
+				var m map[string]any
+				if json.Unmarshal(msg.Data, &m) != nil {
+					return
+				}
+				switch m["type"] {
+				case "capabilities":
+					select {
+					case capsCh <- m:
+					default:
+					}
+				case "codec-fallback":
+					select {
+					case fallbackCh <- m:
+					default:
+					}
+				}
+			})
+
+			offer, err := peer.CreateOffer(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gathered := webrtc.GatheringCompletePromise(peer)
+			if err := peer.SetLocalDescription(offer); err != nil {
+				t.Fatal(err)
+			}
+			<-gathered
+
+			bodyBytes, err := json.Marshal(signaling.Offer{Preset: "wired", Offer: *peer.LocalDescription()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+invite.Address.String()+"/connect", strings.NewReader(string(bodyBytes)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+invite.Token)
+			req.Header.Set("Content-Type", "application/json")
+			if tc.chromaHeader != "" {
+				req.Header.Set(chromaHeader, tc.chromaHeader)
+			}
+			client := &http.Client{Transport: &http.Transport{TLSClientConfig: invite.TLSConfig()}}
+			defer client.CloseIdleConnections()
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ans signaling.Answer
+			if resp.StatusCode != http.StatusOK {
+				raw, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				t.Fatalf("/connect returned %s: %s", resp.Status, raw)
+			}
+			err = json.NewDecoder(resp.Body).Decode(&ans)
+			_ = resp.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := peer.SetRemoteDescription(ans.Answer); err != nil {
+				t.Fatal(err)
+			}
+
+			select {
+			case got444 := <-captured444:
+				if got444 != tc.wantCfg444 {
+					t.Fatalf("capture config Chroma444 = %v, want %v", got444, tc.wantCfg444)
+				}
+			case <-ctx.Done():
+				t.Fatal("timed out waiting for capture config")
+			}
+
+			select {
+			case caps := <-capsCh:
+				if got, _ := caps["activeChroma"].(string); got != tc.wantCapChroma {
+					t.Fatalf("capabilities.activeChroma = %q, want %q", got, tc.wantCapChroma)
+				}
+				if got, _ := caps["chroma444Supported"].(bool); got != tc.wantCapSupport {
+					t.Fatalf("capabilities.chroma444Supported = %v, want %v", got, tc.wantCapSupport)
+				}
+			case <-ctx.Done():
+				t.Fatal("timed out waiting for capabilities")
+			}
+
+			if tc.wantFallback {
+				select {
+				case fb := <-fallbackCh:
+					if fb["from"] != "444" || fb["to"] != "420" {
+						t.Fatalf("unexpected codec-fallback payload: %+v", fb)
+					}
+				case <-ctx.Done():
+					t.Fatal("timed out waiting for 4:4:4 codec-fallback message")
+				}
+			}
+		})
+	}
+}

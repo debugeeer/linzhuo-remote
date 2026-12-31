@@ -111,6 +111,15 @@ func ffmpegHEVCAnnexBArgs(platform string, config Config, encoder encoderSetting
 }
 
 func ffmpegBaseArgs(platform string, config Config, encoder encoderSettings) []string {
+	if config.Chroma444 {
+		// 4:4:4 full-chroma text needs ~1.35x bitrate budget and explicit
+		// yuv444p frames rather than NV12-only zero-copy D3D11/CUDA paths.
+		config.BitrateKbps = Chroma444BitrateKbps(config.BitrateKbps)
+		encoder.gpuFrames = false
+		encoder.cudaScale = false
+		encoder.useSCK = false
+		encoder.useCGDS = false
+	}
 	fps := strconv.Itoa(config.FPS)
 	bitrate := strconv.Itoa(config.BitrateKbps) + "k"
 	bufsize := strconv.Itoa(max(config.BitrateKbps/2, 500)) + "k"
@@ -236,7 +245,7 @@ func ffmpegBaseArgs(platform string, config Config, encoder encoderSettings) []s
 		// decoders can start or recover immediately after PLI/FIR.
 		args = append(args, "-bsf:v", "dump_extra=freq=keyframe")
 	}
-	return append(args, encoder.options...)
+	return ApplyChroma444Args(append(args, encoder.options...), config, encoder.name)
 }
 
 func formatH264Level(encoderName string, level int) string {

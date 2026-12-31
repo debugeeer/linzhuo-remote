@@ -5,22 +5,33 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
+  CHROMA444_FALLBACK_TTL_MS,
+  CHROMA444_PREF_STORAGE_KEY,
+  CHROMA444_WATCHDOG_MS,
   HEVC_FALLBACK_TTL_MS,
   HEVC_PREF_STORAGE_KEY,
   HEVC_WATCHDOG_MS,
   answerSupportsH265,
   browserSupportsH265,
+  clear444Fallbacks,
   clearH265Fallbacks,
+  create444Watchdog,
   createH265Watchdog,
   formatCodecBadge,
+  is444Tripped,
   isH265Tripped,
+  loadPrefer444,
   loadPreferH265,
   mountVideoCodecSettings,
+  normalizeChromaMode,
   normalizeCodecName,
   prioritizeOfferCodec,
+  savePrefer444,
   savePreferH265,
   selectOfferCodecs,
+  shouldRequest444,
   shouldRequestH265,
+  trip444Fallback,
   tripH265Fallback,
 } from "./web/video-codec.js";
 import { ZH_TO_EN, translateText } from "./web/i18n.js";
@@ -338,5 +349,157 @@ test("index.html and i18n.js wire smart H.265 toggle and 120 FPS HUD preset", ()
   assert.equal(
     translateText("pc2：H.265 首帧超时，已自动切换为 H.264", "en"),
     "pc2: H.265 playback issue detected; switched to H.264 automatically",
+  );
+});
+
+test("Sharp Text 4:4:4 defaults OFF, formats codec badges, and honors 24h circuit breaker", () => {
+  assert.equal(normalizeChromaMode("444"), "444");
+  assert.equal(normalizeChromaMode("yuv444p"), "444");
+  assert.equal(normalizeChromaMode("420"), "420");
+  assert.equal(normalizeChromaMode("unknown"), "");
+
+  assert.equal(formatCodecBadge("h265", "444"), "H.265 4:4:4");
+  assert.equal(formatCodecBadge("h264", "444"), "H.264 4:4:4");
+  assert.equal(formatCodecBadge("h265", "420"), "H.265");
+  assert.equal(formatCodecBadge("h264", "420"), "H.264");
+  assert.equal(formatCodecBadge("h265"), "H.265");
+  assert.equal(formatCodecBadge("h264"), "H.264");
+
+  const storage = createMemoryStorage();
+  // Default OFF when storage is unset
+  assert.equal(loadPrefer444(storage), false);
+  assert.equal(shouldRequest444({ deviceKey: "pc2", storage, now: 1000 }), false);
+
+  // Explicit opt-in persists as "1"
+  savePrefer444(true, storage);
+  assert.equal(storage.store.get(CHROMA444_PREF_STORAGE_KEY), "1");
+  assert.equal(loadPrefer444(storage), true);
+  assert.equal(shouldRequest444({ deviceKey: "pc2", storage, now: 1000 }), true);
+  assert.equal(shouldRequest444({ deviceKey: "pc2", force420: true, storage, now: 1000 }), false);
+
+  // 24h per-device circuit breaker isolates tripped devices cleanly
+  trip444Fallback("pc2", "first-frame-timeout", storage, 10_000);
+  assert.equal(is444Tripped("pc2", storage, 20_000), true);
+  assert.equal(is444Tripped("eagle", storage, 20_000), false);
+  assert.equal(shouldRequest444({ deviceKey: "pc2", storage, now: 20_000 }), false);
+  assert.equal(shouldRequest444({ deviceKey: "eagle", storage, now: 20_000 }), true);
+
+  // Expires cleanly after 24h TTL
+  assert.equal(is444Tripped("pc2", storage, 10_000 + CHROMA444_FALLBACK_TTL_MS + 1), false);
+  assert.equal(shouldRequest444({ deviceKey: "pc2", storage, now: 10_000 + CHROMA444_FALLBACK_TTL_MS + 1 }), true);
+
+  // Manual clear resets immediately
+  trip444Fallback("pc2", "chroma444-decode-stalled", storage, 50_000);
+  clear444Fallbacks(storage);
+  assert.equal(is444Tripped("pc2", storage, 51_000), false);
+});
+
+test("create444Watchdog trips after 2s without frame and cancels when frame arrives", () => {
+  assert.equal(CHROMA444_WATCHDOG_MS, 2000);
+
+  let scheduledFn = null;
+  let scheduledMs = 0;
+  let cleared = 0;
+  const trips = [];
+  const wd = create444Watchdog({
+    onTrip: (reason) => trips.push(reason),
+    setTimer: (fn, ms) => {
+      scheduledFn = fn;
+      scheduledMs = ms;
+      return 7;
+    },
+    clearTimer: () => {
+      cleared += 1;
+      scheduledFn = null;
+    },
+  });
+
+  assert.equal(wd.arm(), true);
+  assert.equal(scheduledMs, 2000);
+  scheduledFn();
+  assert.deepEqual(trips, ["first-frame-timeout"]);
+  assert.equal(wd.isTripped(), true);
+
+  const trips2 = [];
+  const wd2 = create444Watchdog({
+    onTrip: (reason) => trips2.push(reason),
+    setTimer: (fn) => {
+      scheduledFn = fn;
+      return 8;
+    },
+    clearTimer: () => {
+      cleared += 1;
+      scheduledFn = null;
+    },
+  });
+  assert.equal(wd2.arm(), true);
+  wd2.markFrame();
+  assert.equal(wd2.isArmed(), false);
+  assert.equal(trips2.length, 0);
+  assert.ok(cleared >= 1);
+});
+
+test("mountVideoCodecSettings wires #prefer-444-toggle default OFF and clears fallbacks on re-enable", () => {
+  let listener444 = null;
+  const toggle444 = {
+    checked: true,
+    disabled: true,
+    addEventListener(ev, fn) {
+      if (ev === "change") listener444 = fn;
+    },
+    triggerChange(val) {
+      this.checked = val;
+      listener444?.();
+    },
+  };
+  const toggleH265 = { checked: false, disabled: false, addEventListener() {} };
+  const doc = {
+    querySelector(sel) {
+      if (sel === "#prefer-h265-toggle") return toggleH265;
+      if (sel === "#prefer-444-toggle") return toggle444;
+      return null;
+    },
+  };
+  const storage = createMemoryStorage();
+  trip444Fallback("pc2", "first-frame-timeout", storage);
+
+  // Even on H.264-only browser, 4:4:4 toggle mounts cleanly and defaults OFF.
+  const res = mountVideoCodecSettings(doc, storage, { codecs: [H264_HIGH] });
+  assert.equal(res.supported, false);
+  assert.equal(res.prefer444Mounted, true);
+  assert.equal(toggle444.disabled, false);
+  assert.equal(toggle444.checked, false);
+
+  toggle444.triggerChange(true);
+  assert.equal(loadPrefer444(storage), true);
+  assert.equal(is444Tripped("pc2", storage), false);
+
+  toggle444.triggerChange(false);
+  assert.equal(loadPrefer444(storage), false);
+});
+
+test("index.html and i18n.js mount #prefer-444-toggle (OFF) and #host-mute-speaker-toggle (ON)", () => {
+  const html = readFileSync(join(here, "web", "index.html"), "utf8");
+  assert.match(html, /id="prefer-444-toggle"[^>]*type="checkbox"/);
+  assert.doesNotMatch(html, /id="prefer-444-toggle"[^>]*\bchecked\b/);
+  assert.match(html, /id="settings-panel-host"/);
+  assert.match(html, /id="host-mute-speaker-toggle"[^>]*type="checkbox"[^>]*\bchecked\b/);
+
+  for (const key of [
+    "锐利文字 · 4:4:4 原色模式",
+    "保留全色度信息，显著提升代码编辑器与设计稿彩色小字清晰度；开启后需较高带宽，若 2 秒内解码异常将自动回退 4:2:0（重连后生效）",
+    "被控端 4:4:4 原色硬件编码不可用，已自动回退 4:2:0…",
+    "本机声音外放",
+    "被控传声时自动静音本机扬声器",
+    "默认开启，防止同屋多机同时外放产生回音；远程协助对方需听声音时可关闭（断连始终自动恢复原状态）",
+    "已开启：被控传声时将自动静音本机扬声器（断连自动恢复）。",
+    "已关闭：被控传声时将保留本机扬声器外放。",
+    "无法保存本机扬声器静音设置",
+  ]) {
+    assert.ok(Object.prototype.hasOwnProperty.call(ZH_TO_EN, key), `Missing i18n key: ${key}`);
+  }
+  assert.equal(
+    translateText("pc2：当前设备不支持 4:4:4 原色解码，已自动回退为 4:2:0", "en"),
+    "pc2: 4:4:4 chroma decoding is unsupported on this device; switched to 4:2:0 automatically",
   );
 });

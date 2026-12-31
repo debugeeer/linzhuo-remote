@@ -900,6 +900,13 @@
                 <input id="prefer-h265-toggle" type="checkbox" checked>
               </label>
               <p id="prefer-h265-hint" class="section-desc section-desc-tight" hidden>当前浏览器未报告 WebRTC H.265 解码能力，将自动使用 H.264。</p>
+              <label id="prefer-444-row" class="toggle-row">
+                <span class="toggle-copy">
+                  <strong>锐利文字 · 4:4:4 原色模式</strong>
+                  <span id="prefer-444-desc">保留全色度信息，显著提升代码编辑器与设计稿彩色小字清晰度；开启后需较高带宽，若 2 秒内解码异常将自动回退 4:2:0（重连后生效）</span>
+                </span>
+                <input id="prefer-444-toggle" type="checkbox">
+              </label>
             </section>
 
             <section id="device-name-settings" class="settings-block" aria-labelledby="device-name-title">
@@ -937,7 +944,7 @@
           </div>
 
           <!-- 被控 -->
-          <div class="settings-pane" data-settings-pane="host" role="tabpanel" hidden>
+          <div id="settings-panel-host" class="settings-pane" data-settings-pane="host" role="tabpanel" hidden>
             <section id="host-network-card" class="settings-block" aria-labelledby="host-network-title">
               <div class="settings-block-head">
                 <h3 id="host-network-title">允许接入的网络</h3>
@@ -1021,6 +1028,20 @@
                 <button id="headless-install-vdd" class="btn-subtle btn-sm" type="button" hidden>安装虚拟显示器</button>
                 <button id="headless-uninstall-svc" class="btn-danger-subtle btn-sm" type="button" hidden>关闭服务</button>
               </div>
+            </section>
+
+            <section id="host-audio-settings" class="settings-block" aria-labelledby="host-audio-title">
+              <div class="settings-block-head">
+                <h3 id="host-audio-title">本机声音外放</h3>
+              </div>
+              <label id="host-mute-speaker-row" class="toggle-row">
+                <span class="toggle-copy">
+                  <strong>被控传声时自动静音本机扬声器</strong>
+                  <span id="host-mute-speaker-desc">默认开启，防止同屋多机同时外放产生回音；远程协助对方需听声音时可关闭（断连始终自动恢复原状态）</span>
+                </span>
+                <input id="host-mute-speaker-toggle" type="checkbox" checked>
+              </label>
+              <p id="host-mute-speaker-msg" class="copy-feedback" role="status" hidden></p>
             </section>
 
             <section id="mic-settings" class="settings-block" aria-labelledby="mic-title">

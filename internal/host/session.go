@@ -91,6 +91,8 @@ type session struct {
 	preset             string
 	preferCodec        string
 	activeCodec        string
+	preferChroma       string
+	activeChroma444    bool
 	h264Profile        string
 	qualityMu          sync.Mutex
 	qualityReq         string
@@ -222,6 +224,13 @@ func (s *session) resolvedCodec() string {
 	return capture.CodecH264
 }
 
+func (s *session) resolvedChroma() string {
+	if s != nil && s.activeChroma444 {
+		return capture.Chroma444
+	}
+	return capture.Chroma420
+}
+
 func (s *session) negotiate(parent context.Context, offer webrtc.SessionDescription, config *capture.Config) (webrtc.SessionDescription, error) {
 	chosen := selectNegotiatedCodec(s.preferCodec, offer, s.host.hevcAvailable())
 	answer, err := s.negotiateWithCodec(parent, offer, config, chosen)
@@ -281,6 +290,10 @@ func (s *session) negotiateWithCodec(parent context.Context, offer webrtc.Sessio
 			ClockRate:   90000,
 			SDPFmtpLine: h264CodecLine(profilePrefix, level),
 		}
+	}
+	s.activeChroma444 = selectNegotiatedChroma(s.preferChroma, s.host.chroma444Available(s.activeCodec))
+	if config != nil {
+		config.Chroma444 = s.activeChroma444
 	}
 	s.track, err = webrtc.NewTrackLocalStaticRTP(codec, "desktop", "lanremote")
 	if err != nil {
@@ -372,9 +385,11 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				ResolutionSwitch     bool   `json:"resolutionSwitch,omitempty"`
 				HubTrust             bool   `json:"hubTrust,omitempty"`
 				WallMode             bool   `json:"wallMode,omitempty"`
-				HEVCSupported        bool   `json:"hevcSupported"`
-				ActiveCodec          string `json:"activeCodec"`
-				HighRefresh120       bool   `json:"highRefresh120"`
+				HEVCSupported          bool   `json:"hevcSupported"`
+				ActiveCodec            string `json:"activeCodec"`
+				Chroma444Supported     bool   `json:"chroma444Supported"`
+				ActiveChroma           string `json:"activeChroma"`
+				HighRefresh120         bool   `json:"highRefresh120"`
 				ForegroundGuard        bool   `json:"foregroundGuard,omitempty"`
 				MCPFiles               bool   `json:"mcpFiles,omitempty"`
 				SystemActionsSupported bool   `json:"systemActionsSupported"`
@@ -392,7 +407,9 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				BackgroundMode: backgroundMode(runtime.GOOS), LocalCursor: s.localCursor,
 				MultiDisplay: s.multiDisplaySupported(), ResolutionSwitch: s.resolutionSwitchSupported(),
 				HubTrust: !s.host.options.restrictedHost, WallMode: true,
-				HEVCSupported: s.host.hevcAvailable(), ActiveCodec: s.resolvedCodec(), HighRefresh120: s.host.highRefreshAvailable(),
+				HEVCSupported: s.host.hevcAvailable(), ActiveCodec: s.resolvedCodec(),
+				Chroma444Supported: s.host.chroma444Available(s.resolvedCodec()), ActiveChroma: s.resolvedChroma(),
+				HighRefresh120:         s.host.highRefreshAvailable(),
 				ForegroundGuard:        !s.host.options.restrictedHost,
 				MCPFiles:               !s.host.options.restrictedHost && s.host.allowFiles(),
 				SystemActionsSupported: s.systemActionsSupported(),
@@ -573,7 +590,7 @@ func (s *session) logNegotiatedVideo(desc webrtc.SessionDescription) {
 				}
 			}
 		}
-		s.host.logger.Printf("[video-sdp] from=%s codec=%s profile=%s h264=%d h265=%d rtx=%d playoutDelayExt=%d fb=[%s]", s.source, s.resolvedCodec(), s.h264Profile, len(h264), len(h265), len(rtx), s.playoutDelayExt, strings.Join(fb, ","))
+		s.host.logger.Printf("[video-sdp] from=%s codec=%s chroma=%s profile=%s h264=%d h265=%d rtx=%d playoutDelayExt=%d fb=[%s]", s.source, s.resolvedCodec(), s.resolvedChroma(), s.h264Profile, len(h264), len(h265), len(rtx), s.playoutDelayExt, strings.Join(fb, ","))
 		return
 	}
 }
@@ -703,6 +720,7 @@ func (s *session) profile(preset string) (capture.Config, error) {
 	cfg.HideCursor = s.localCursor
 	cfg.Display = s.currentDisplayID()
 	cfg.Codec = s.resolvedCodec()
+	cfg.Chroma444 = s.activeChroma444
 	if s.h264Profile != "" {
 		cfg.H264Profile = s.h264Profile
 	}
@@ -824,22 +842,24 @@ func (s *session) notifyStream(cfg capture.Config, maxKbps int, preset string, a
 		return
 	}
 	payload, _ := json.Marshal(struct {
-		Type           string `json:"type"`
-		Preset         string `json:"preset,omitempty"`
-		AutoMode       bool   `json:"autoMode"`
-		Width          int    `json:"width,omitempty"`
-		Height         int    `json:"height,omitempty"`
-		FPS            int    `json:"fps,omitempty"`
-		Kbps           int    `json:"kbps"`
-		MaxKbps        int    `json:"maxKbps"`
-		BitrateLevel   int    `json:"bitrateLevel"`
-		PerfLevel      int    `json:"perfLevel"`
-		HostLink       string `json:"hostLink"`
-		ActiveCodec    string `json:"activeCodec,omitempty"`
-		HEVCSupported  bool   `json:"hevcSupported"`
-		HighRefresh120 bool   `json:"highRefresh120"`
-		Reason         string `json:"reason,omitempty"`
-	}{"stream", preset, autoMode, cfg.Width, cfg.Height, cfg.FPS, cfg.BitrateKbps, maxKbps, bitrateLevel, perfLevel, string(s.effectiveLink()), s.resolvedCodec(), s.host.hevcAvailable(), s.host.highRefreshAvailable(), reason})
+		Type               string `json:"type"`
+		Preset             string `json:"preset,omitempty"`
+		AutoMode           bool   `json:"autoMode"`
+		Width              int    `json:"width,omitempty"`
+		Height             int    `json:"height,omitempty"`
+		FPS                int    `json:"fps,omitempty"`
+		Kbps               int    `json:"kbps"`
+		MaxKbps            int    `json:"maxKbps"`
+		BitrateLevel       int    `json:"bitrateLevel"`
+		PerfLevel          int    `json:"perfLevel"`
+		HostLink           string `json:"hostLink"`
+		ActiveCodec        string `json:"activeCodec,omitempty"`
+		HEVCSupported      bool   `json:"hevcSupported"`
+		Chroma444Supported bool   `json:"chroma444Supported"`
+		ActiveChroma       string `json:"activeChroma,omitempty"`
+		HighRefresh120     bool   `json:"highRefresh120"`
+		Reason             string `json:"reason,omitempty"`
+	}{"stream", preset, autoMode, cfg.Width, cfg.Height, cfg.FPS, cfg.BitrateKbps, maxKbps, bitrateLevel, perfLevel, string(s.effectiveLink()), s.resolvedCodec(), s.host.hevcAvailable(), s.host.chroma444Available(s.resolvedCodec()), s.resolvedChroma(), s.host.highRefreshAvailable(), reason})
 	_ = channel.SendText(string(payload))
 }
 
@@ -1143,8 +1163,8 @@ func (s *session) run(config capture.Config) {
 			}
 		}()
 	}
-	s.host.logger.Printf("远控已连接，来源 %s，本机网络 %s，编码 %s，画质档位 %s（%d×%d %d fps），码率 %d/%d kbps",
-		s.source, s.effectiveLink(), strings.ToUpper(s.resolvedCodec()), currentPreset, config.Width, config.Height, config.FPS, config.BitrateKbps, baseConfig.BitrateKbps)
+	s.host.logger.Printf("远控已连接，来源 %s，本机网络 %s，编码 %s(%s)，画质档位 %s（%d×%d %d fps），码率 %d/%d kbps",
+		s.source, s.effectiveLink(), strings.ToUpper(s.resolvedCodec()), s.resolvedChroma(), currentPreset, config.Width, config.Height, config.FPS, config.BitrateKbps, baseConfig.BitrateKbps)
 	s.notifyStream(config, baseConfig.BitrateKbps, currentPreset, autoMode, controller.level, controller.perfLevel, "")
 	pacer := newBurstPacer(s.effectiveLink() == netinfo.Wired)
 	defer pacer.close()
@@ -1561,9 +1581,14 @@ func (s *session) run(config capture.Config) {
 		}
 	}
 	if err != nil && s.ctx.Err() == nil {
+		if s.activeChroma444 && errors.Is(err, capture.ErrChroma444Unavailable) {
+			s.host.logger.Printf("[video] 硬件 4:4:4 原色编码启动失败，通知主控端回退至 4:2:0: %v", err)
+			s.sendCodecFallback(capture.Chroma444, capture.Chroma420, "被控端 4:4:4 原色硬件编码不可用，已自动回退 4:2:0…")
+			return
+		}
 		if s.resolvedCodec() == capture.CodecH265 && errors.Is(err, capture.ErrHEVCUnavailable) {
 			s.host.logger.Printf("[video] 硬件 H.265 编码器启动失败，通知主控端回退至 H.264: %v", err)
-			s.sendCodecFallback("被控端硬件 H.265 编码不可用，正在自动回退至 H.264…")
+			s.sendCodecFallback(capture.CodecH265, capture.CodecH264, "被控端硬件 H.265 编码不可用，正在自动回退至 H.264…")
 			return
 		}
 		diagSummary := capture.DesktopDiagnostics().Format()
@@ -1573,7 +1598,7 @@ func (s *session) run(config capture.Config) {
 	}
 }
 
-func (s *session) sendCodecFallback(message string) {
+func (s *session) sendCodecFallback(from, to, message string) {
 	channel := s.controlDC.Load()
 	if channel == nil || channel.ReadyState() != webrtc.DataChannelStateOpen {
 		return
@@ -1583,7 +1608,7 @@ func (s *session) sendCodecFallback(message string) {
 		From    string `json:"from"`
 		To      string `json:"to"`
 		Message string `json:"message"`
-	}{"codec-fallback", capture.CodecH265, capture.CodecH264, message})
+	}{"codec-fallback", from, to, message})
 	if channel.SendText(string(payload)) == nil {
 		select {
 		case <-s.ctx.Done():
