@@ -507,3 +507,327 @@ func runWebShareSignalingTest(t *testing.T, attachSucceeds bool) {
 		t.Fatalf("host serve returned error: %v", err)
 	}
 }
+
+func TestWebShareClientHTMLMobileFeatures(t *testing.T) {
+	required := []string{
+		"100dvh",
+		"env(safe-area-inset-top)",
+		"env(safe-area-inset-bottom)",
+		"requestFullscreen",
+		"screen.orientation",
+		"immersiveMode",
+		"已进入沉浸模式；iOS Safari 点底部分享 →「添加到主屏幕」可实现无地址栏真全屏",
+		"rotate(90deg)",
+		"manualLandscape",
+		"btn-rotate",
+		"btn-touch-mode",
+		"trackpad",
+		"vcursor",
+		"zoom-layer",
+		"zoom-reset-fab",
+		"applyPinchPan",
+		"resetZoom",
+		"ime-input",
+		"btn-kb",
+		"compositionend",
+		"browser-text",
+		"quick-keys",
+		"qk-rclick",
+		"qk-esc",
+		"qk-bksp",
+		"qk-enter",
+		"qk-tab",
+		"qk-meta",
+		"qk-zoom1x",
+		"pill-handle",
+	}
+	for _, needle := range required {
+		if !strings.Contains(webShareClientHTML, needle) {
+			t.Errorf("webShareClientHTML missing required mobile feature token %q", needle)
+		}
+	}
+
+	forbidden := []string{
+		"webkitEnterFullscreen",
+		"https://",
+		"http://",
+	}
+	for _, bad := range forbidden {
+		if strings.Contains(webShareClientHTML, bad) {
+			t.Errorf("webShareClientHTML must not contain %q", bad)
+		}
+	}
+}
+
+type testBrowserShareClipboard struct {
+	*testInput
+	pasted    chan string
+	readCalls atomic.Int32
+	copyCalls atomic.Int32
+}
+
+func (*testBrowserShareClipboard) ClipboardAvailable() bool { return true }
+func (d *testBrowserShareClipboard) ClipboardPaste(_ context.Context, text string) error {
+	d.pasted <- text
+	return nil
+}
+func (d *testBrowserShareClipboard) ClipboardCopy(context.Context) (string, error) {
+	d.copyCalls.Add(1)
+	return "host-secret", nil
+}
+func (d *testBrowserShareClipboard) ClipboardRead(context.Context) (string, error) {
+	d.readCalls.Add(1)
+	return "host-secret", nil
+}
+
+func TestBrowserTextSanitizationAndGuards(t *testing.T) {
+	// Valid text with Chinese, newline, tab, and stripped control chars.
+	got, ok := sanitizeBrowserText("你好\r\n世界\t123\x00\x07\x1b\x7f!")
+	if !ok || got != "你好\n世界\t123!" {
+		t.Fatalf("sanitizeBrowserText = (%q, %v), want (%q, true)", got, ok, "你好\n世界\t123!")
+	}
+	// Exact 256 UTF-8 runes allowed.
+	exact256 := strings.Repeat("中", 256)
+	if got, ok := sanitizeBrowserText(exact256); !ok || got != exact256 {
+		t.Fatalf("expected 256 runes to pass, got ok=%v len=%d", ok, len([]rune(got)))
+	}
+	// >256 runes rejected (both ASCII and multi-byte UTF-8).
+	if _, ok := sanitizeBrowserText(strings.Repeat("a", 257)); ok {
+		t.Fatal("expected 257 ASCII chars to be rejected")
+	}
+	if _, ok := sanitizeBrowserText(strings.Repeat("中", 257)); ok {
+		t.Fatal("expected 257 Chinese runes to be rejected")
+	}
+	// Control-only text rejected.
+	if _, ok := sanitizeBrowserText("\x00\x01\x1b\x7f"); ok {
+		t.Fatal("expected control-only text to be rejected")
+	}
+	// Invalid UTF-8 rejected.
+	if _, ok := sanitizeBrowserText(string([]byte{0xff, 0xfe})); ok {
+		t.Fatal("expected invalid UTF-8 to be rejected")
+	}
+
+	dev := &testBrowserShareClipboard{
+		testInput: &testInput{events: make(chan input.Event, 8)},
+		pasted:    make(chan string, 8),
+	}
+
+	// Display-only (restrictedInput=true) must reject browser-text.
+	restricted := &session{ctx: context.Background(), browserShare: true, restrictedInput: true}
+	if !restricted.handleBrowserText(dev, "browser-text", []byte(`{"type":"browser-text","text":"denied"}`)) {
+		t.Fatal("expected handleBrowserText to claim browser-text message")
+	}
+	select {
+	case txt := <-dev.pasted:
+		t.Fatalf("restrictedInput session pasted text: %q", txt)
+	default:
+	}
+
+	// Non-browserShare session must reject browser-text.
+	regular := &session{ctx: context.Background(), browserShare: false, restrictedInput: false}
+	if !regular.handleBrowserText(dev, "browser-text", []byte(`{"type":"browser-text","text":"denied"}`)) {
+		t.Fatal("expected handleBrowserText to claim browser-text message")
+	}
+	select {
+	case txt := <-dev.pasted:
+		t.Fatalf("non-browserShare session pasted text: %q", txt)
+	default:
+	}
+
+	// Interactive browserShare session accepts valid text and rejects >256 runes.
+	interactive := &session{ctx: context.Background(), browserShare: true, restrictedInput: false}
+	overPayload, _ := json.Marshal(map[string]string{"type": "browser-text", "text": strings.Repeat("字", 257)})
+	interactive.handleBrowserText(dev, "browser-text", overPayload)
+	select {
+	case txt := <-dev.pasted:
+		t.Fatalf(">256 char browser-text should be rejected, got %q", txt)
+	default:
+	}
+
+	interactive.handleBrowserText(dev, "browser-text", []byte(`{"type":"browser-text","text":"hello\t邻桌\n\u0000\u001b"}`))
+	select {
+	case txt := <-dev.pasted:
+		if txt != "hello\t邻桌\n" {
+			t.Fatalf("pasted = %q, want %q", txt, "hello\t邻桌\n")
+		}
+	default:
+		t.Fatal("expected interactive browserShare session to paste sanitized text")
+	}
+
+	if dev.readCalls.Load() != 0 || dev.copyCalls.Load() != 0 {
+		t.Fatalf("browser-text must never read or copy host clipboard (read=%d copy=%d)", dev.readCalls.Load(), dev.copyCalls.Load())
+	}
+}
+
+func TestWebShareBrowserTextAndSecurityOverDataChannel(t *testing.T) {
+	t.Run("interactive_allows_browser_text_and_blocks_clipboard_read", func(t *testing.T) {
+		runBrowserTextDataChannelTest(t, true)
+	})
+	t.Run("display_only_rejects_browser_text", func(t *testing.T) {
+		runBrowserTextDataChannelTest(t, false)
+	})
+}
+
+func runBrowserTextDataChannelTest(t *testing.T, allowInput bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	device := &testBrowserShareClipboard{
+		testInput: &testInput{events: make(chan input.Event, 16), released: make(chan struct{}, 2)},
+		pasted:    make(chan string, 8),
+	}
+	hostReady := make(chan *host, 1)
+	runCapture := func(cctx context.Context, _ capture.Config, _ func([]byte) error) error {
+		<-cctx.Done()
+		return cctx.Err()
+	}
+
+	opts := Options{
+		Listen:         netip.MustParseAddrPort("127.0.0.1:0"),
+		restrictedHost: true,
+		routing:        func() func() { return func() {} },
+		keepAwake:      func() func() { return func() {} },
+	}
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- serve(ctx, opts, device, runCapture, log.New(io.Discard, "", 0), func(_ pairing.Invite, h *host) {
+			hostReady <- h
+		})
+	}()
+	h := <-hostReady
+
+	peerPC := newLoopbackTestPeerConnection(t)
+	defer peerPC.Close()
+	if _, err := peerPC.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+		t.Fatal(err)
+	}
+	ordered := true
+	ctrl, err := peerPC.CreateDataChannel("control", &webrtc.DataChannelInit{Ordered: &ordered})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	capsReady := make(chan struct{}, 1)
+	clipReply := make(chan string, 4)
+	ctrl.OnMessage(func(msg webrtc.DataChannelMessage) {
+		var hdr struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(msg.Data, &hdr) != nil {
+			return
+		}
+		if hdr.Type == "capabilities" {
+			select {
+			case capsReady <- struct{}{}:
+			default:
+			}
+		}
+		if strings.HasPrefix(hdr.Type, "clipboard-") {
+			select {
+			case clipReply <- string(msg.Data):
+			default:
+			}
+		}
+	})
+
+	offer, err := peerPC.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gatherDone := webrtc.GatheringCompletePromise(peerPC)
+	if err := peerPC.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	<-gatherDone
+
+	ans, code, errMsg := h.connectBrowserShare(ctx, browserShareOffer{
+		Source:      netip.MustParseAddr("127.0.0.1"),
+		Preset:      "auto",
+		Offer:       *peerPC.LocalDescription(),
+		DisplayMode: WebShareModeMirror,
+		AllowInput:  allowInput,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("connectBrowserShare code=%d msg=%q", code, errMsg)
+	}
+	if err := peerPC.SetRemoteDescription(ans.Answer); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-capsReady:
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for control DataChannel capabilities")
+	}
+
+	// Attempt clipboard-read / clipboard-copy / clipboard-paste: always blocked for browserShare!
+	_ = ctrl.SendText(`{"type":"clipboard-read","id":"r1"}`)
+	_ = ctrl.SendText(`{"type":"clipboard-copy","id":"c1"}`)
+	_ = ctrl.SendText(`{"type":"clipboard-paste","id":"p1","text":"forbidden-clip"}`)
+
+	// Attempt oversized >256 char browser-text: always rejected!
+	tooLong, _ := json.Marshal(map[string]string{"type": "browser-text", "text": strings.Repeat("测", 257)})
+	_ = ctrl.SendText(string(tooLong))
+
+	// Attempt valid browser-text with Chinese + tab + newline + stripped NUL/ESC.
+	_ = ctrl.SendText(`{"type":"browser-text","text":"中文输入\tOK\n\u0000\u001b"}`)
+
+	if allowInput {
+		select {
+		case pasted := <-device.pasted:
+			if pasted != "中文输入\tOK\n" {
+				t.Fatalf("pasted = %q, want %q", pasted, "中文输入\tOK\n")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for browser-text paste on interactive session")
+		}
+		// Ensure a normal key event still passes after browser-text.
+		_ = ctrl.SendText(`{"type":"key","code":"Enter","down":true}`)
+		select {
+		case ev := <-device.events:
+			if ev.Type != "key" || ev.Code != "Enter" || !ev.Down {
+				t.Fatalf("unexpected input event: %+v", ev)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for key event")
+		}
+	} else {
+		time.Sleep(150 * time.Millisecond)
+		select {
+		case pasted := <-device.pasted:
+			t.Fatalf("display-only session must reject browser-text, got %q", pasted)
+		default:
+		}
+	}
+
+	// Verify no extra paste (e.g. from >256 chars or clipboard-paste) and zero clipboard reads/copies.
+	select {
+	case extra := <-device.pasted:
+		t.Fatalf("unexpected extra paste: %q", extra)
+	default:
+	}
+	select {
+	case reply := <-clipReply:
+		t.Fatalf("browserShare must never emit clipboard-* replies, got %s", reply)
+	default:
+	}
+	if device.readCalls.Load() != 0 || device.copyCalls.Load() != 0 {
+		t.Fatalf("clipboard-read/copy leaked on browserShare: read=%d copy=%d", device.readCalls.Load(), device.copyCalls.Load())
+	}
+
+	h.disconnectBrowserShare(ctx, ans.Session)
+	cancel()
+	if err := <-stopped; err != nil {
+		t.Fatalf("host serve returned error: %v", err)
+	}
+}
+
+func TestParseBrowserShareHeader(t *testing.T) {
+	if !parseBrowserShareHeader("1") || !parseBrowserShareHeader("true") || !parseBrowserShareHeader(" TRUE ") {
+		t.Fatal("expected 1/true to enable browserShare")
+	}
+	if parseBrowserShareHeader("") || parseBrowserShareHeader("0") || parseBrowserShareHeader("false") {
+		t.Fatal("expected empty/0/false to keep browserShare disabled")
+	}
+}
