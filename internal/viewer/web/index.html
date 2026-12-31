@@ -101,6 +101,10 @@
           </span>
           <button id="host-start" class="btn-subtle btn-xs" type="button">开启被控</button>
           <button id="host-stop" class="btn-ghost btn-xs" type="button" hidden>暂停被控</button>
+          <button id="open-browser-share" class="btn-subtle btn-xs browser-share-entry" type="button" title="将 iPad、平板或局域网浏览器变成无线扩展副屏或免装远控" hidden>
+            <span id="browser-share-entry-dot" class="browser-share-dot" aria-hidden="true" hidden></span>
+            <span id="open-browser-share-label">无线副屏</span>
+          </button>
         </div>
         <div class="quality-control">
           <span class="quality-label" id="preset-label">画质</span>
@@ -1863,6 +1867,79 @@
       </div>
       <div class="terminal-footer">
         <span class="terminal-hint">Ctrl+C 中断 · Ctrl+L 清屏 · 选中复制 · Ctrl+Shift+V 或右键粘贴</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- 无线副屏 / 浏览器直连弹窗 -->
+  <div id="browser-share-backdrop" class="modal-backdrop" hidden>
+    <section id="browser-share-modal" class="modal browser-share-modal" role="dialog" aria-modal="true" aria-labelledby="browser-share-title">
+      <div class="modal-header">
+        <h2 id="browser-share-title">无线副屏 / 浏览器直连</h2>
+        <button id="close-browser-share" class="icon-btn" type="button" aria-label="关闭">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body browser-share-body">
+        <div class="browser-share-controls">
+          <div class="scope-segmented browser-share-segmented" role="radiogroup" aria-label="浏览器直连模式">
+            <button class="scope-seg-btn" type="button" role="radio" data-browser-share-mode="extend" aria-checked="true">无线扩展副屏</button>
+            <button class="scope-seg-btn" type="button" role="radio" data-browser-share-mode="mirror" aria-checked="false">浏览器远控</button>
+          </div>
+          <p id="browser-share-mode-desc" class="section-desc">把局域网内的 iPad、平板或电脑浏览器变成第二块独立扩展屏幕，断开自动还原。</p>
+          <label class="toggle-row browser-share-input-toggle">
+            <span class="toggle-copy">
+              <strong>允许浏览器键鼠 / 触控操作</strong>
+              <span>关闭时仅作为纯显示画面，防止平板误触操控本机</span>
+            </span>
+            <input id="browser-share-allow-input" type="checkbox">
+          </label>
+          <div id="browser-share-vdd-tip" class="alert-banner alert-warn browser-share-vdd-tip" role="status" hidden>
+            <span id="browser-share-vdd-tip-text"></span>
+            <button id="browser-share-open-vdd" class="link-btn browser-share-vdd-link" type="button" hidden>前往安装虚拟屏</button>
+          </div>
+          <div class="browser-share-action-row">
+            <button id="browser-share-toggle" class="btn-primary btn-sm browser-share-cta" type="button">开启无线副屏</button>
+          </div>
+          <p id="browser-share-error" class="alert-banner alert-error" role="alert" hidden></p>
+          <p id="browser-share-feedback" class="copy-feedback" role="status" hidden></p>
+        </div>
+
+        <div id="browser-share-active" class="browser-share-active" hidden>
+          <div class="browser-share-status-row">
+            <span id="browser-share-status-pill" class="perm-pill" data-state="info">等待扫码连接…</span>
+            <span id="browser-share-client" class="browser-share-client" data-i18n-ignore hidden></span>
+          </div>
+          <div class="browser-share-qr-layout">
+            <div class="browser-share-qr-box">
+              <img id="browser-share-qr-img" class="browser-share-qr-img" alt="局域网扫码连接二维码" width="188" height="188">
+            </div>
+            <div class="browser-share-details">
+              <div id="browser-share-iface-row" class="browser-share-field" hidden>
+                <label for="browser-share-iface">局域网网卡地址</label>
+                <select id="browser-share-iface" class="browser-share-select"></select>
+              </div>
+              <div class="browser-share-field">
+                <label for="browser-share-url">直连链接（同局域网打开）</label>
+                <div class="link-row">
+                  <input id="browser-share-url" type="text" readonly spellcheck="false" data-i18n-ignore>
+                  <button id="browser-share-copy-url" class="btn-subtle btn-sm" type="button">复制链接</button>
+                </div>
+              </div>
+              <div class="browser-share-pin-card">
+                <div class="browser-share-pin-head">
+                  <span class="browser-share-pin-label">6 位访问码</span>
+                  <span id="browser-share-pin-url" class="browser-share-pin-url" data-i18n-ignore></span>
+                </div>
+                <strong id="browser-share-pin" class="browser-share-pin-code" data-i18n-ignore>------</strong>
+              </div>
+            </div>
+          </div>
+          <p class="browser-share-security-note">仅限当前局域网访问 · 画面与操控全程 WebRTC 端到端加密 · 停止或退出自动失效。</p>
+        </div>
       </div>
     </section>
   </div>

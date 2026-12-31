@@ -2924,3 +2924,176 @@ body[data-platform="android"] #audio-toggle-state { padding-inline: 4px; }
   font-size: 11.5px;
   color: var(--muted);
 }
+
+/* --- Zero-Install LAN Browser Share & Wireless Extended Display --- */
+.browser-share-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.browser-share-entry.is-active {
+  background: var(--accent-wash);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  color: var(--accent-text);
+}
+.browser-share-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success-dot);
+  flex: none;
+}
+.browser-share-modal {
+  width: min(560px, calc(100vw - 32px));
+}
+.browser-share-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.browser-share-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.browser-share-segmented {
+  width: 100%;
+}
+.browser-share-input-toggle {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.browser-share-vdd-tip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.browser-share-vdd-link {
+  flex: none;
+  font-weight: 600;
+}
+.browser-share-action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.browser-share-cta {
+  min-width: 132px;
+}
+.browser-share-active {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.browser-share-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.browser-share-client {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.browser-share-qr-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.browser-share-qr-box {
+  flex: none;
+  padding: 8px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-xs);
+}
+.browser-share-qr-img {
+  display: block;
+  width: 172px;
+  height: 172px;
+  image-rendering: pixelated;
+}
+.browser-share-details {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.browser-share-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.browser-share-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.browser-share-select {
+  height: 32px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.browser-share-pin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.browser-share-pin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.browser-share-pin-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.browser-share-pin-url {
+  font-size: 11px;
+  color: var(--subtle-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.browser-share-pin-code {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.browser-share-security-note {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+@media (max-width: 540px) {
+  .browser-share-qr-layout {
+    flex-direction: column;
+    align-items: center;
+  }
+  .browser-share-details {
+    width: 100%;
+  }
+}

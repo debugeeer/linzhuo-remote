@@ -232,6 +232,9 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 		routes.HandleFunc("POST /api/tunnels/toggle", d.authorized(origin, d.tunnels.handleToggle))
 		routes.HandleFunc("DELETE /api/tunnels", d.authorized(origin, d.tunnels.handleDelete))
 	}
+	routes.HandleFunc("GET /api/web-share/status", d.authorized(origin, d.handleWebShareStatus))
+	routes.HandleFunc("POST /api/web-share/start", d.authorized(origin, d.handleWebShareStart))
+	routes.HandleFunc("POST /api/web-share/stop", d.authorized(origin, d.handleWebShareStop))
 	if !d.linuxDesktop || runtime.GOOS == "linux" {
 		d.registerRelay(routes, origin)
 	} else {

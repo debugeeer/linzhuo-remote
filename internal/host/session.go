@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +23,37 @@ import (
 	"lanremote/internal/netinfo"
 	"lanremote/internal/transfer"
 )
+
+type extendedDisplayLease interface {
+	Close()
+}
+
+type extendedDisplayResult struct {
+	lease  extendedDisplayLease
+	index  int
+	width  int
+	height int
+	hz     int
+}
+
+type attachExtendedFunc func(context.Context, capture.DisplayModeSpec) (extendedDisplayResult, error)
+
+func defaultAttachExtended(ctx context.Context, target capture.DisplayModeSpec) (extendedDisplayResult, error) {
+	lease, idx, err := capture.AttachExtendedDisplay(ctx, target)
+	if err != nil {
+		return extendedDisplayResult{}, err
+	}
+	if lease == nil {
+		return extendedDisplayResult{index: idx}, nil
+	}
+	return extendedDisplayResult{
+		lease:  lease,
+		index:  idx,
+		width:  lease.Width,
+		height: lease.Height,
+		hz:     lease.Hz,
+	}, nil
+}
 
 type session struct {
 	host               *host
@@ -111,9 +143,17 @@ type session struct {
 	keyFrameReq        chan struct{}
 	localCursor        bool
 	cursorWake         chan struct{}
-	captureCancel      context.CancelFunc
-	playoutDelayExt    uint8
-	rtpBuf             []byte
+	captureCancel          context.CancelFunc
+	playoutDelayExt        uint8
+	rtpBuf                 []byte
+	displayMode            string
+	restrictedInput        bool
+	browserShare           bool
+	extendedActive         atomic.Bool
+	extendedFallbackMu     sync.RWMutex
+	extendedFallbackReason string
+	attachExtendedFn       attachExtendedFunc
+	onClose                func(string)
 }
 
 const playoutDelayURI = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay"
@@ -349,42 +389,42 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 			s.armDisconnectLock(bindDisconnectLock)
 			s.prepareAudioRouting()
 			micAvailable, micDevice, micProblem := s.host.micInfo()
-			clipboardEnabled := clipboard != nil && clipboard.ClipboardAvailable()
-			clipboardFilesEnabled := clipboardEnabled && s.host.options.approvals && s.host.allowFiles() && hasFileClipboard
-			clipboardImagesEnabled := clipboardEnabled && s.host.options.approvals && s.host.allowFiles() && hasImageClipboard
-			filesEnabled := s.host.options.approvals && !s.host.options.restrictedHost && s.host.allowFiles()
-			canCurtain := curtainSupported() && s.host.curtainIdentityAllowed()
+			clipboardEnabled := clipboard != nil && clipboard.ClipboardAvailable() && !s.restrictedInput
+			clipboardFilesEnabled := clipboardEnabled && !s.browserShare && s.host.options.approvals && s.host.allowFiles() && hasFileClipboard
+			clipboardImagesEnabled := clipboardEnabled && !s.browserShare && s.host.options.approvals && s.host.allowFiles() && hasImageClipboard
+			filesEnabled := !s.restrictedInput && !s.browserShare && s.host.options.approvals && !s.host.options.restrictedHost && s.host.allowFiles()
+			canCurtain := !s.restrictedInput && !s.browserShare && curtainSupported() && s.host.curtainIdentityAllowed()
 			capabilities := struct {
-				CurtainSupport       bool   `json:"curtainSupport,omitempty"`
-				CurtainAllowed       bool   `json:"curtainAllowed,omitempty"`
-				Type                 string `json:"type"`
-				Clipboard            bool   `json:"clipboard"`
-				ClipboardFiles       bool   `json:"clipboardFiles"`
-				ClipboardImages      bool   `json:"clipboardImages,omitempty"`
-				ClipboardFileBatches bool   `json:"clipboardFileBatches,omitempty"`
-				ClipboardFolders     bool   `json:"clipboardFolders,omitempty"`
-				ClipboardDirect      bool   `json:"clipboardDirect,omitempty"`
-				ClipboardAnchor      bool   `json:"clipboardAnchor,omitempty"`
-				PositionedWheel      bool   `json:"positionedWheel"`
-				Files                bool   `json:"files"`
-				FileReceive          bool   `json:"fileReceive"`
-				FileInboxEvents      bool   `json:"fileInboxEvents,omitempty"`
-				FileStream           bool   `json:"fileStream,omitempty"`
-				Audio                bool   `json:"audio"`
-				Mic                  bool   `json:"mic"`
-				MicDevice            string `json:"micDevice,omitempty"`
-				MicProblem           string `json:"micProblem,omitempty"`
-				HostLink             string `json:"hostLink"`
-				HostOS               string `json:"hostOS,omitempty"`
-				LiveQuality          bool   `json:"liveQuality"`
-				ServiceMode          bool   `json:"serviceMode,omitempty"`
-				BackgroundPause      bool   `json:"backgroundPause,omitempty"`
-				BackgroundMode       string `json:"backgroundMode,omitempty"`
-				LocalCursor          bool   `json:"localCursor,omitempty"`
-				MultiDisplay         bool   `json:"multiDisplay,omitempty"`
-				ResolutionSwitch     bool   `json:"resolutionSwitch,omitempty"`
-				HubTrust             bool   `json:"hubTrust,omitempty"`
-				WallMode             bool   `json:"wallMode,omitempty"`
+				CurtainSupport         bool   `json:"curtainSupport,omitempty"`
+				CurtainAllowed         bool   `json:"curtainAllowed,omitempty"`
+				Type                   string `json:"type"`
+				Clipboard              bool   `json:"clipboard"`
+				ClipboardFiles         bool   `json:"clipboardFiles"`
+				ClipboardImages        bool   `json:"clipboardImages,omitempty"`
+				ClipboardFileBatches   bool   `json:"clipboardFileBatches,omitempty"`
+				ClipboardFolders       bool   `json:"clipboardFolders,omitempty"`
+				ClipboardDirect        bool   `json:"clipboardDirect,omitempty"`
+				ClipboardAnchor        bool   `json:"clipboardAnchor,omitempty"`
+				PositionedWheel        bool   `json:"positionedWheel"`
+				Files                  bool   `json:"files"`
+				FileReceive            bool   `json:"fileReceive"`
+				FileInboxEvents        bool   `json:"fileInboxEvents,omitempty"`
+				FileStream             bool   `json:"fileStream,omitempty"`
+				Audio                  bool   `json:"audio"`
+				Mic                    bool   `json:"mic"`
+				MicDevice              string `json:"micDevice,omitempty"`
+				MicProblem             string `json:"micProblem,omitempty"`
+				HostLink               string `json:"hostLink"`
+				HostOS                 string `json:"hostOS,omitempty"`
+				LiveQuality            bool   `json:"liveQuality"`
+				ServiceMode            bool   `json:"serviceMode,omitempty"`
+				BackgroundPause        bool   `json:"backgroundPause,omitempty"`
+				BackgroundMode         string `json:"backgroundMode,omitempty"`
+				LocalCursor            bool   `json:"localCursor,omitempty"`
+				MultiDisplay           bool   `json:"multiDisplay,omitempty"`
+				ResolutionSwitch       bool   `json:"resolutionSwitch,omitempty"`
+				HubTrust               bool   `json:"hubTrust,omitempty"`
+				WallMode               bool   `json:"wallMode,omitempty"`
 				HEVCSupported          bool   `json:"hevcSupported"`
 				ActiveCodec            string `json:"activeCodec"`
 				Chroma444Supported     bool   `json:"chroma444Supported"`
@@ -394,26 +434,38 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				MCPFiles               bool   `json:"mcpFiles,omitempty"`
 				SystemActionsSupported bool   `json:"systemActionsSupported"`
 				SASSupported           bool   `json:"sasSupported"`
+				InputAllowed           bool   `json:"inputAllowed"`
+				DisplayMode            string `json:"displayMode,omitempty"`
+				ExtendedActive         bool   `json:"extendedActive,omitempty"`
+				ExtendedFallbackReason string `json:"extendedFallbackReason,omitempty"`
 			}{
 				CurtainSupport: canCurtain, CurtainAllowed: canCurtain && s.curtainAllowed(),
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
 				ClipboardFiles: clipboardFilesEnabled, ClipboardImages: clipboardImagesEnabled,
 				ClipboardFileBatches: clipboardFilesEnabled, ClipboardFolders: clipboardFilesEnabled,
 				ClipboardDirect: clipboardFilesEnabled && !s.host.options.restrictedHost,
-				PositionedWheel: true, Files: filesEnabled, FileReceive: filesEnabled,
+				PositionedWheel: !s.restrictedInput, Files: filesEnabled, FileReceive: filesEnabled,
 				FileInboxEvents: filesEnabled, FileStream: filesEnabled,
-				Audio: s.audioTrack != nil, Mic: micAvailable, MicDevice: micDevice, MicProblem: micProblem,
+				Audio: s.audioTrack != nil, Mic: micAvailable && !s.restrictedInput && !s.browserShare, MicDevice: micDevice, MicProblem: micProblem,
 				HostLink: string(s.effectiveLink()), HostOS: runtime.GOOS, LiveQuality: true, ServiceMode: capture.IsRunningAsSystem(), BackgroundPause: true,
 				BackgroundMode: backgroundMode(runtime.GOOS), LocalCursor: s.localCursor,
-				MultiDisplay: s.multiDisplaySupported(), ResolutionSwitch: s.resolutionSwitchSupported(),
-				HubTrust: !s.host.options.restrictedHost, WallMode: true,
-				HEVCSupported: s.host.hevcAvailable(), ActiveCodec: s.resolvedCodec(),
-				Chroma444Supported: s.host.chroma444Available(s.resolvedCodec()), ActiveChroma: s.resolvedChroma(),
+				MultiDisplay:           s.multiDisplaySupported() && !s.restrictedInput && !s.extendedActive.Load(),
+				ResolutionSwitch:       s.resolutionSwitchSupported() && !s.restrictedInput,
+				HubTrust:               !s.restrictedInput && !s.browserShare && !s.host.options.restrictedHost,
+				WallMode:               !s.browserShare,
+				HEVCSupported:          s.host.hevcAvailable(),
+				ActiveCodec:            s.resolvedCodec(),
+				Chroma444Supported:     s.host.chroma444Available(s.resolvedCodec()),
+				ActiveChroma:           s.resolvedChroma(),
 				HighRefresh120:         s.host.highRefreshAvailable(),
-				ForegroundGuard:        !s.host.options.restrictedHost,
-				MCPFiles:               !s.host.options.restrictedHost && s.host.allowFiles(),
-				SystemActionsSupported: s.systemActionsSupported(),
-				SASSupported:           s.sasSupported(),
+				ForegroundGuard:        !s.restrictedInput && !s.browserShare && !s.host.options.restrictedHost,
+				MCPFiles:               !s.restrictedInput && !s.browserShare && !s.host.options.restrictedHost && s.host.allowFiles(),
+				SystemActionsSupported: !s.restrictedInput && !s.browserShare && s.systemActionsSupported(),
+				SASSupported:           !s.restrictedInput && !s.browserShare && s.sasSupported(),
+				InputAllowed:           !s.restrictedInput,
+				DisplayMode:            s.displayMode,
+				ExtendedActive:         s.extendedActive.Load(),
+				ExtendedFallbackReason: s.getExtendedFallbackReason(),
 			}
 			payload, _ := json.Marshal(capabilities)
 			_ = channel.SendText(string(payload))
@@ -433,8 +485,33 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 		pointer := channel.Label() == "pointer"
 		if !pointer {
 			var header controlMessage
-			if json.Unmarshal(message.Data, &header) != nil ||
-				s.handleCurtain(channel, header.Type, len(message.Data)) ||
+			if json.Unmarshal(message.Data, &header) != nil {
+				return
+			}
+			if s.restrictedInput || s.browserShare {
+				if s.handleAudio(channel, header.Type, len(message.Data)) ||
+					s.handleDisplays(channel, header.Type, message.Data) ||
+					s.handleQuality(header.Type, message.Data) ||
+					s.handleVisibility(header.Type, message.Data) ||
+					s.handleTelemetry(header.Type, message.Data) {
+					return
+				}
+				if s.restrictedInput {
+					// View-only / display-only sessions ignore all control-mutating and input messages.
+					return
+				}
+				// Browser share with input enabled still blocks privileged desktop management actions.
+				if strings.HasPrefix(header.Type, "clipboard-") ||
+					strings.HasPrefix(header.Type, "curtain-") ||
+					strings.HasPrefix(header.Type, "system-") ||
+					strings.HasPrefix(header.Type, "hub-") ||
+					strings.HasPrefix(header.Type, "mcp-") ||
+					strings.HasPrefix(header.Type, "mic-") ||
+					header.Type == "foreground-check" ||
+					header.Type == "wall-mode" {
+					return
+				}
+			} else if s.handleCurtain(channel, header.Type, len(message.Data)) ||
 				(s.curtainPending() && strings.HasPrefix(header.Type, "clipboard-")) ||
 				(strings.HasPrefix(header.Type, "clipboard-") && s.pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected) ||
 				s.handleClipboard(channel, clipboard, header, message.Data) ||
@@ -452,6 +529,9 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				return
 			}
 		}
+		if s.restrictedInput {
+			return
+		}
 		if len(message.Data) > 1024 {
 			return
 		}
@@ -460,6 +540,9 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 			return
 		}
 		if event.Type == "sas" {
+			if s.browserShare {
+				return
+			}
 			result := s.requestSAS(capture.IsRunningAsSystem())
 			payload, _ := json.Marshal(result)
 			_ = channel.SendText(string(payload))
@@ -907,6 +990,9 @@ type positionedEvent struct {
 }
 
 func (s *session) handleInput(event positionedEvent, pointer bool) {
+	if s.restrictedInput {
+		return
+	}
 	if pointer {
 		// Hover is transient. Discard packets while a clipboard operation or a
 		// positioned control is applying, so delayed cursor moves cannot queue.
@@ -1095,6 +1181,8 @@ func (s *session) run(config capture.Config) {
 	}
 	autoMode := isAutoPreset(currentPreset)
 
+	// On extended display sessions, attach an additional virtual monitor matching
+	// the connecting viewer's resolution and lock capture strictly to that display.
 	// On headless hosts without a physical display (Parsec VDD on Windows,
 	// driverless CGVirtualDisplay on macOS 12+), automatically attach a virtual
 	// display at the optimal resolution matching the controller's screen, then
@@ -1102,7 +1190,65 @@ func (s *session) run(config capture.Config) {
 	var virtualTarget capture.DisplayModeSpec
 	vddAttached := false
 	vddManaged := false
-	if s.host.options.FFmpeg != "" {
+	if s.displayMode == "extend" && (s.host.options.FFmpeg != "" || s.attachExtendedFn != nil) {
+		_, _, gpu := capture.PrimaryDisplayInfo()
+		viewerLink := netinfo.Unknown
+		if currentPreset == "auto-wifi" {
+			viewerLink = netinfo.WiFi
+		}
+		virtualTarget = capture.NormalizeExtendedDisplayTarget(capture.DisplayModeSpec{
+			Width:  s.viewerW,
+			Height: s.viewerH,
+			Hz:     60,
+		})
+		attachFn := s.attachExtendedFn
+		if attachFn == nil {
+			attachFn = defaultAttachExtended
+		}
+		extRes, extErr := attachFn(s.ctx, virtualTarget)
+		if s.ctx.Err() != nil {
+			if extRes.lease != nil {
+				extRes.lease.Close()
+			}
+			return
+		}
+		if extErr != nil {
+			if s.host.logger != nil {
+				s.host.logger.Printf("[vdd-extend] 无线扩展副屏挂载失败，已自动回退镜像模式: %v", extErr)
+			}
+			s.setExtendedFallbackReason(extErr.Error())
+			s.notifyDisplayMode(s.currentDisplayID(), 0, 0)
+		} else if extRes.lease != nil {
+			defer extRes.lease.Close()
+			vddAttached = true
+			if extRes.index >= 0 {
+				extID := strconv.Itoa(extRes.index)
+				s.qualityMu.Lock()
+				s.displayID = extID
+				s.qualityMu.Unlock()
+				s.extendedActive.Store(true)
+				if s.host.logger != nil {
+					s.host.logger.Printf("[vdd-extend] 会话已启用无线扩展副屏 display=%s (%dx%d@%dHz)",
+						extID, extRes.width, extRes.height, extRes.hz)
+				}
+				if autoMode && extRes.width > 0 && extRes.height > 0 {
+					refreshed := chooseAutoProfile(s.effectiveLink(), viewerLink, extRes.width, extRes.height, gpu)
+					refreshed.FFmpeg = s.host.options.FFmpeg
+					refreshed.Encoder = s.host.options.Encoder
+					refreshed.Codec = s.resolvedCodec()
+					refreshed.H264Profile = s.h264Profile
+					refreshed.HideCursor = s.localCursor
+					config = refreshed
+				}
+				s.sendDisplays(nil)
+				s.notifyDisplayMode(extID, extRes.width, extRes.height)
+			} else {
+				s.setExtendedFallbackReason("虚拟显示器已挂载，但未能定位独立副屏编号，当前以主屏镜像显示")
+				s.notifyDisplayMode(s.currentDisplayID(), extRes.width, extRes.height)
+			}
+		}
+	}
+	if !vddAttached && s.host.options.FFmpeg != "" {
 		_, _, gpu := capture.PrimaryDisplayInfo()
 		viewerLink := ""
 		if currentPreset == "auto-wifi" {
@@ -1743,4 +1889,46 @@ func (s *session) close() {
 	close(s.done)
 	s.host.active = nil
 	s.host.mu.Unlock()
+	if s.onClose != nil {
+		s.onClose(s.id)
+	}
+}
+
+func (s *session) setExtendedFallbackReason(reason string) {
+	s.extendedFallbackMu.Lock()
+	s.extendedFallbackReason = reason
+	s.extendedFallbackMu.Unlock()
+}
+
+func (s *session) getExtendedFallbackReason() string {
+	s.extendedFallbackMu.RLock()
+	defer s.extendedFallbackMu.RUnlock()
+	return s.extendedFallbackReason
+}
+
+func (s *session) notifyDisplayMode(displayID string, width, height int) {
+	channel := s.controlDC.Load()
+	if channel == nil || channel.ReadyState() != webrtc.DataChannelStateOpen {
+		return
+	}
+	payload, _ := json.Marshal(struct {
+		Type                   string `json:"type"`
+		Mode                   string `json:"mode"`
+		ExtendedActive         bool   `json:"extendedActive"`
+		DisplayID              string `json:"displayId,omitempty"`
+		Width                  int    `json:"width,omitempty"`
+		Height                 int    `json:"height,omitempty"`
+		InputAllowed           bool   `json:"inputAllowed"`
+		ExtendedFallbackReason string `json:"extendedFallbackReason,omitempty"`
+	}{
+		Type:                   "display-mode",
+		Mode:                   s.displayMode,
+		ExtendedActive:         s.extendedActive.Load(),
+		DisplayID:              displayID,
+		Width:                  width,
+		Height:                 height,
+		InputAllowed:           !s.restrictedInput,
+		ExtendedFallbackReason: s.getExtendedFallbackReason(),
+	})
+	_ = channel.SendText(string(payload))
 }
