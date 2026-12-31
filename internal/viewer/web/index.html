@@ -849,7 +849,7 @@
 
   <!-- 兜底：配对链接连接弹窗（仅保留连接与本机链接分享） -->
   <div id="manual-backdrop" class="modal-backdrop" hidden>
-    <section id="manual-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="manual-title">
+    <section id="manual-modal" class="modal modal-manual" role="dialog" aria-modal="true" aria-labelledby="manual-title">
       <div class="modal-header">
         <h2 id="manual-title">手动连接</h2>
         <button id="close-manual" class="icon-btn" type="button" aria-label="关闭">
@@ -859,40 +859,43 @@
           </svg>
         </button>
       </div>
-      <div id="manual-content" class="modal-body">
-        <div class="settings-block">
+      <div id="manual-content" class="modal-body manual-modal-body">
+        <div class="settings-block manual-card">
           <div class="settings-block-head">
             <h3>连接到对方电脑</h3>
           </div>
           <p class="section-desc">跨网段或无法自动发现时，粘贴对方配对链接即可加密直连。</p>
-          <form id="connection-form">
+          <form id="connection-form" class="manual-connect-form">
             <label class="sr-only" for="invite">对方的配对链接</label>
             <div class="link-row">
-              <input id="invite" name="invite" type="password" required
+              <input id="invite" name="invite" type="password" required data-autofocus
                      autocomplete="off" autocapitalize="off" spellcheck="false"
                      placeholder="粘贴 lanremote:// 配对链接…" aria-describedby="manual-connect-error">
               <button id="connect" class="btn-primary" type="submit">连接</button>
             </div>
-            <details id="pairing-address-options" class="network-options" hidden>
+            <details id="pairing-address-options" class="network-options manual-subdrawer" hidden>
               <summary>使用其他地址</summary>
-              <label for="pairing-address">被控端 IP 或主机名与端口</label>
-              <input id="pairing-address" maxlength="320" autocomplete="off" spellcheck="false"
-                     placeholder="mac.tailnet.ts.net:48731 或 [fd00::2]:48731">
+              <div class="manual-subdrawer-body">
+                <label for="pairing-address">被控端 IP 或主机名与端口</label>
+                <input id="pairing-address" maxlength="320" autocomplete="off" spellcheck="false"
+                       placeholder="mac.tailnet.ts.net:48731 或 [fd00::2]:48731">
+              </div>
             </details>
             <p id="manual-connect-error" class="alert-banner alert-error" role="alert" hidden></p>
           </form>
         </div>
 
-        <div id="host-settings" class="settings-block" hidden>
+        <div id="host-settings" class="settings-block manual-card" hidden>
           <div class="settings-block-head">
             <h3>本机配对链接</h3>
             <button id="open-network-settings" class="link-btn" type="button" hidden>网络范围设置 →</button>
           </div>
           <p id="host-settings-desc" class="section-desc">复制给信任的设备即可连接，重启后证书指纹不变。</p>
-          <p id="host-listen-address" class="section-desc" hidden></p>
+          <p id="host-listen-address" class="section-desc manual-listen-addr" hidden></p>
           <div id="host-share-controls-slot" hidden></div>
-          <div id="host-link" hidden>
-            <label id="host-pairing-address-row" class="network-options" for="host-pairing-address" hidden>配对链接地址
+          <div id="host-link" class="manual-host-link" hidden>
+            <label id="host-pairing-address-row" class="network-options manual-addr-row" for="host-pairing-address" hidden>
+              <span class="manual-addr-label">配对链接地址</span>
               <select id="host-pairing-address"></select>
             </label>
             <label class="sr-only" for="host-invite">本机配对链接</label>
@@ -1054,69 +1057,73 @@
         </nav>
 
         <div class="settings-content">
-          <!-- 通用 -->
+          <!-- 通用：4 个逻辑分组（外观与语言 / 远控画面与显示 / 音频设备 / 本机身份与启动） -->
           <div class="settings-pane" data-settings-pane="general" role="tabpanel">
-            <section id="theme-settings" class="settings-block" aria-labelledby="theme-title">
-              <div class="settings-block-head">
-                <h3 id="theme-title">外观</h3>
-              </div>
-              <div class="scope-segmented theme-segmented" role="radiogroup" aria-labelledby="theme-title">
-                <button class="scope-seg-btn" type="button" role="radio" data-theme-value="system" aria-checked="true">跟随系统</button>
-                <button class="scope-seg-btn" type="button" role="radio" data-theme-value="light" aria-checked="false">浅色</button>
-                <button class="scope-seg-btn" type="button" role="radio" data-theme-value="dark" aria-checked="false">深色</button>
-              </div>
-            </section>
+            <div class="settings-group-card">
+              <section id="theme-settings" class="settings-subsection settings-inline-row" aria-labelledby="theme-title">
+                <div class="settings-inline-copy">
+                  <h3 id="theme-title">外观</h3>
+                </div>
+                <div class="scope-segmented theme-segmented settings-inline-seg" role="radiogroup" aria-labelledby="theme-title">
+                  <button class="scope-seg-btn" type="button" role="radio" data-theme-value="system" aria-checked="true">跟随系统</button>
+                  <button class="scope-seg-btn" type="button" role="radio" data-theme-value="light" aria-checked="false">浅色</button>
+                  <button class="scope-seg-btn" type="button" role="radio" data-theme-value="dark" aria-checked="false">深色</button>
+                </div>
+              </section>
+              <div class="settings-divider" role="separator"></div>
+              <section id="lang-settings" class="settings-subsection settings-inline-row" aria-labelledby="lang-title">
+                <div class="settings-inline-copy">
+                  <h3 id="lang-title">语言 / Language</h3>
+                </div>
+                <div class="scope-segmented lang-segmented settings-inline-seg" role="radiogroup" aria-labelledby="lang-title">
+                  <button class="scope-seg-btn" type="button" role="radio" data-lang-value="system" aria-checked="true">跟随系统</button>
+                  <button class="scope-seg-btn" type="button" role="radio" data-lang-value="zh-CN" aria-checked="false" data-i18n-ignore>简体中文</button>
+                  <button class="scope-seg-btn" type="button" role="radio" data-lang-value="en" aria-checked="false" data-i18n-ignore>English</button>
+                </div>
+              </section>
+            </div>
 
-            <section id="lang-settings" class="settings-block" aria-labelledby="lang-title">
-              <div class="settings-block-head">
-                <h3 id="lang-title">语言 / Language</h3>
-              </div>
-              <div class="scope-segmented lang-segmented" role="radiogroup" aria-labelledby="lang-title">
-                <button class="scope-seg-btn" type="button" role="radio" data-lang-value="system" aria-checked="true">跟随系统</button>
-                <button class="scope-seg-btn" type="button" role="radio" data-lang-value="zh-CN" aria-checked="false" data-i18n-ignore>简体中文</button>
-                <button class="scope-seg-btn" type="button" role="radio" data-lang-value="en" aria-checked="false" data-i18n-ignore>English</button>
-              </div>
-            </section>
-
-            <section id="video-codec-settings" class="settings-block" aria-labelledby="video-codec-title" data-viewer-setting>
-              <div class="settings-block-head">
-                <h3 id="video-codec-title">视频编解码</h3>
-                <span id="video-codec-badge" class="version-tag" hidden>智能优选</span>
-              </div>
-              <label id="prefer-h265-row" class="toggle-row">
-                <span class="toggle-copy">
-                  <strong>智能优选 H.265 硬件编码</strong>
-                  <span id="prefer-h265-desc">默认在两端均支持硬件 HEVC 时自动启用；若首帧超时或解码异常，2 秒内自动熔断回退 H.264（重连后生效）</span>
-                </span>
-                <input id="prefer-h265-toggle" type="checkbox" checked>
-              </label>
-              <p id="prefer-h265-hint" class="section-desc section-desc-tight" hidden>当前浏览器未报告 WebRTC H.265 解码能力，将自动使用 H.264。</p>
-              <label id="prefer-444-row" class="toggle-row">
-                <span class="toggle-copy">
-                  <strong>锐利文字 · 4:4:4 原色模式</strong>
-                  <span id="prefer-444-desc">保留全色度信息，显著提升代码编辑器与设计稿彩色小字清晰度；开启后需较高带宽，若 2 秒内解码异常将自动回退 4:2:0（重连后生效）</span>
-                </span>
-                <input id="prefer-444-toggle" type="checkbox">
-              </label>
-              <div id="prefer-444-status-bar" class="codec-status-bar" role="status" hidden>
-                <span id="prefer-444-status-text" class="codec-status-text">已切换编码/色彩设置，需重连当前会话后生效</span>
-                <button id="video-codec-reconnect-btn" class="btn-primary btn-xs" type="button">立即重连当前设备</button>
-              </div>
-              <p id="prefer-444-hint" class="section-desc section-desc-tight codec-444-hint" role="status" hidden></p>
-            </section>
-
-            <section id="display-scale-settings" class="settings-block" aria-labelledby="display-scale-title" data-viewer-setting>
-              <div class="settings-block-head">
-                <h3 id="display-scale-title">显示与分辨率</h3>
-              </div>
-              <label id="auto-match-res-row" class="toggle-row">
-                <span class="toggle-copy">
-                  <strong>连接时自动匹配本机分辨率</strong>
-                  <span id="auto-match-res-desc">支持切换分辨率的被控端将自动适配当前窗口比例，断开后自动还原（默认关闭）</span>
-                </span>
-                <input id="auto-match-res-toggle" type="checkbox">
-              </label>
-            </section>
+            <div class="settings-group-card" data-viewer-setting>
+              <section id="video-codec-settings" class="settings-subsection" aria-labelledby="video-codec-title" data-viewer-setting>
+                <div class="settings-block-head">
+                  <h3 id="video-codec-title">远控画面与编解码</h3>
+                  <span id="video-codec-badge" class="version-tag" hidden>智能优选</span>
+                </div>
+                <label id="prefer-h265-row" class="toggle-row">
+                  <span class="toggle-copy">
+                    <strong>智能优选 H.265 硬件编码</strong>
+                    <span id="prefer-h265-desc">默认在两端均支持硬件 HEVC 时自动启用；若首帧超时或解码异常，2 秒内自动熔断回退 H.264（重连后生效）</span>
+                  </span>
+                  <input id="prefer-h265-toggle" type="checkbox" checked>
+                </label>
+                <p id="prefer-h265-hint" class="section-desc section-desc-tight settings-inline-hint" hidden>当前浏览器未报告 WebRTC H.265 解码能力，将自动使用 H.264。</p>
+                <label id="prefer-444-row" class="toggle-row">
+                  <span class="toggle-copy">
+                    <strong>锐利文字 · 4:4:4 原色模式</strong>
+                    <span id="prefer-444-desc">保留全色度信息，显著提升代码编辑器与设计稿彩色小字清晰度；开启后需较高带宽，若 2 秒内解码异常将自动回退 4:2:0（重连后生效）</span>
+                  </span>
+                  <input id="prefer-444-toggle" type="checkbox">
+                </label>
+                <div id="prefer-444-status-bar" class="codec-status-bar" role="status" hidden>
+                  <span id="prefer-444-status-text" class="codec-status-text">已切换编码/色彩设置，需重连当前会话后生效</span>
+                  <button id="video-codec-reconnect-btn" class="btn-primary btn-xs" type="button">立即重连当前设备</button>
+                </div>
+                <p id="prefer-444-hint" class="section-desc section-desc-tight codec-444-hint" role="status" hidden></p>
+              </section>
+              <div class="settings-divider" role="separator"></div>
+              <section id="display-scale-settings" class="settings-subsection" aria-labelledby="display-scale-title" data-viewer-setting>
+                <div class="settings-block-head">
+                  <h3 id="display-scale-title">显示与分辨率</h3>
+                </div>
+                <label id="auto-match-res-row" class="toggle-row">
+                  <span class="toggle-copy">
+                    <strong>连接时自动匹配本机分辨率</strong>
+                    <span id="auto-match-res-desc">支持切换分辨率的被控端将自动适配当前窗口比例，断开后自动还原（默认关闭）</span>
+                  </span>
+                  <input id="auto-match-res-toggle" type="checkbox">
+                </label>
+              </section>
+            </div>
 
             <section id="audio-device-settings" class="settings-block" aria-labelledby="audio-device-title" data-viewer-setting>
               <div class="settings-block-head">
@@ -1141,41 +1148,43 @@
               <p id="audio-devices-hint" class="section-desc section-desc-tight audio-device-hint">默认跟随系统音频设置；如设备名称未显示，开启一次麦克风授权后即可识别完整名称。</p>
             </section>
 
-            <section id="device-name-settings" class="settings-block" aria-labelledby="device-name-title">
-              <div class="settings-block-head">
-                <h3 id="device-name-title">本机设备名称</h3>
-                <span id="device-name-default-tag" class="version-tag" hidden></span>
-              </div>
-              <p class="section-desc">广播给局域网和组网设备显示的名称，留空恢复系统默认。</p>
-              <form id="settings-name-form" class="link-row">
-                <label class="sr-only" for="settings-name-input">本机设备名称</label>
-                <input id="settings-name-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="输入便于辨认的设备名称…">
-                <button id="settings-name-save" class="btn-primary btn-sm" type="submit">保存</button>
-                <button id="settings-name-reset" class="btn-subtle btn-sm" type="button" hidden>恢复默认</button>
-              </form>
-              <p id="settings-name-msg" class="copy-feedback" role="status" hidden></p>
-            </section>
-
-            <section id="tray-settings" class="settings-block" aria-labelledby="tray-title">
-              <div class="settings-block-head">
-                <h3 id="tray-title">启动与运行</h3>
-              </div>
-              <label id="autostart-row" class="toggle-row" hidden>
-                <span class="toggle-copy">
-                  <strong>开机自动启动</strong>
-                  <span id="autostart-desc">登录 Windows 时自动运行并最小化到托盘</span>
-                </span>
-                <input id="autostart-toggle" type="checkbox">
-              </label>
-              <p id="autostart-error" class="alert-banner alert-error" role="alert" hidden></p>
-              <p id="tray-desc" class="section-desc section-desc-tight">关闭窗口时将最小化到系统托盘继续待命。</p>
-              <div class="settings-footer-row">
-                <button id="app-quit" class="btn-danger-subtle btn-sm" type="button">完全退出邻桌</button>
-              </div>
-            </section>
+            <div class="settings-group-card">
+              <section id="device-name-settings" class="settings-subsection" aria-labelledby="device-name-title">
+                <div class="settings-block-head">
+                  <h3 id="device-name-title">本机设备名称</h3>
+                  <span id="device-name-default-tag" class="version-tag" hidden></span>
+                </div>
+                <p class="section-desc">广播给局域网和组网设备显示的名称，留空恢复系统默认。</p>
+                <form id="settings-name-form" class="link-row">
+                  <label class="sr-only" for="settings-name-input">本机设备名称</label>
+                  <input id="settings-name-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="输入便于辨认的设备名称…">
+                  <button id="settings-name-save" class="btn-primary btn-sm" type="submit">保存</button>
+                  <button id="settings-name-reset" class="btn-subtle btn-sm" type="button" hidden>恢复默认</button>
+                </form>
+                <p id="settings-name-msg" class="copy-feedback" role="status" hidden></p>
+              </section>
+              <div class="settings-divider" role="separator"></div>
+              <section id="tray-settings" class="settings-subsection" aria-labelledby="tray-title">
+                <div class="settings-block-head">
+                  <h3 id="tray-title">启动与运行</h3>
+                </div>
+                <label id="autostart-row" class="toggle-row" hidden>
+                  <span class="toggle-copy">
+                    <strong>开机自动启动</strong>
+                    <span id="autostart-desc">登录 Windows 时自动运行并最小化到托盘</span>
+                  </span>
+                  <input id="autostart-toggle" type="checkbox">
+                </label>
+                <p id="autostart-error" class="alert-banner alert-error" role="alert" hidden></p>
+                <div class="settings-quit-row">
+                  <p id="tray-desc" class="section-desc section-desc-tight">关闭窗口时将最小化到系统托盘继续待命。</p>
+                  <button id="app-quit" class="btn-danger-subtle btn-sm" type="button">完全退出邻桌</button>
+                </div>
+              </section>
+            </div>
           </div>
 
-          <!-- 被控 -->
+          <!-- 被控：安全总览 -> 网络范围 -> 被控权限(动态插入) -> 高级通道 -> 系统与声音 -->
           <div id="settings-panel-host" class="settings-pane" data-settings-pane="host" role="tabpanel" hidden>
             <section id="security-trust-card" class="settings-block security-trust-card" aria-labelledby="security-trust-title">
               <div class="settings-block-head">
@@ -1194,29 +1203,36 @@
               </div>
               <div id="security-policy-tags" class="security-policy-tags" hidden></div>
 
-              <details id="security-trusted-details" class="security-drawer">
-                <summary class="security-drawer-summary">
-                  <span>已授权免确认设备</span>
-                  <span id="security-trusted-count" class="security-drawer-count">0</span>
-                </summary>
-                <div id="security-trusted-list" class="security-trusted-list">
-                  <p class="security-empty">暂无已记住的免确认设备</p>
-                </div>
-              </details>
+              <div id="remembered-controllers-row" class="compact-status-row security-remembered-bar" hidden>
+                <span id="remembered-controllers-label" class="compact-status-copy">已记住 0 台已信任设备</span>
+                <button id="forget-controllers" class="btn-subtle btn-xs" type="button" hidden>清除已记住设备</button>
+              </div>
 
-              <details id="security-audit-details" class="security-drawer">
-                <summary class="security-drawer-summary">
-                  <span>近期接入审计</span>
-                  <span id="security-audit-count" class="security-drawer-count">0</span>
-                </summary>
-                <div class="security-audit-toolbar">
-                  <span class="security-audit-hint">仅保留最近安全记录，已自动脱敏隐藏链接与密钥</span>
-                  <button id="security-audit-refresh-btn" class="btn-subtle btn-xs" type="button">刷新</button>
-                </div>
-                <div id="security-audit-list" class="security-audit-list">
-                  <p class="security-empty">暂无近期安全审计记录</p>
-                </div>
-              </details>
+              <div class="security-drawers-stack">
+                <details id="security-trusted-details" class="security-drawer">
+                  <summary class="security-drawer-summary">
+                    <span>已授权免确认设备</span>
+                    <span id="security-trusted-count" class="security-drawer-count">0</span>
+                  </summary>
+                  <div id="security-trusted-list" class="security-trusted-list">
+                    <p class="security-empty">暂无已记住的免确认设备</p>
+                  </div>
+                </details>
+
+                <details id="security-audit-details" class="security-drawer">
+                  <summary class="security-drawer-summary">
+                    <span>近期接入审计</span>
+                    <span id="security-audit-count" class="security-drawer-count">0</span>
+                  </summary>
+                  <div class="security-audit-toolbar">
+                    <span class="security-audit-hint">仅保留最近安全记录，已自动脱敏隐藏链接与密钥</span>
+                    <button id="security-audit-refresh-btn" class="btn-subtle btn-xs" type="button">刷新</button>
+                  </div>
+                  <div id="security-audit-list" class="security-audit-list">
+                    <p class="security-empty">暂无近期安全审计记录</p>
+                  </div>
+                </details>
+              </div>
 
               <div id="security-emergency-bar" class="security-emergency-bar">
                 <div id="security-emergency-idle" class="security-emergency-idle">
@@ -1239,7 +1255,7 @@
                 <h3 id="host-network-title">允许接入的网络</h3>
                 <span id="host-network-badge" class="perm-pill" data-state="ok">局域网与组网</span>
               </div>
-              <p class="section-desc">选择允许接入的网络范围。连接时还会检查本机设置的被控权限。</p>
+              <p class="section-desc">限定可访问本机的网络范围，连接时同时校验下方被控权限。</p>
               <form id="host-network-form" class="network-options-compact" hidden>
                 <div class="scope-segmented" role="radiogroup" aria-label="允许接入的网络范围">
                   <button class="scope-seg-btn" type="button" role="radio" data-scope-value="private" aria-checked="true">局域网与组网</button>
@@ -1262,15 +1278,11 @@
                 </div>
                 <p id="host-network-feedback" class="copy-feedback" role="status" hidden></p>
               </form>
-              <div id="remembered-controllers-row" class="compact-status-row" hidden>
-                <span id="remembered-controllers-label" class="compact-status-copy">已记住 0 台已信任设备</span>
-                <button id="forget-controllers" class="btn-subtle btn-sm" type="button" hidden>清除已记住设备</button>
-              </div>
-              <label id="host-port-row" class="compact-field-row" for="host-port" hidden>
+              <label id="host-port-row" class="compact-field-row host-extra-row" for="host-port" hidden>
                 <span>被控端口（TCP / UDP）</span>
                 <input id="host-port" type="number" min="1" max="65535" required inputmode="numeric" autocomplete="off">
               </label>
-              <label id="share-on-launch-row" class="toggle-row" hidden>
+              <label id="share-on-launch-row" class="toggle-row host-extra-row" hidden>
                 <span class="toggle-copy">
                   <strong>启动邻桌时开启被控</strong>
                   <span>从下次启动生效</span>
@@ -1282,19 +1294,20 @@
             <section id="host-tools-policy-card" class="settings-block" aria-labelledby="host-tools-policy-title">
               <div class="settings-block-head">
                 <h3 id="host-tools-policy-title">远程终端与端口转发</h3>
+                <span class="version-tag">即时生效</span>
               </div>
-              <p class="section-desc">以下能力仅面向持有本机机主配对链接的设备开放，策略独立保存在本机安全配置中。</p>
+              <p class="section-desc">仅面向持有本机配对链接或受信任的局域网设备开放，策略独立保存。</p>
               <label class="toggle-row">
                 <span class="toggle-copy">
                   <strong>允许远程终端（免 SSH 命令行）</strong>
-                  <span>默认关闭。开启后，已配对机主可通过加密通道直接打开本机交互式终端，请仅在个人信任设备上开启。</span>
+                  <span>默认关闭。开启后，已授权主控可通过加密通道直接打开本机交互式终端，请仅在个人信任设备上开启。</span>
                 </span>
                 <input id="host-allow-terminal" type="checkbox">
               </label>
               <label class="toggle-row">
                 <span class="toggle-copy">
                   <strong>允许加密端口转发</strong>
-                  <span>默认开启。仅允许已配对机主转发本机 127.0.0.1 服务，自动屏蔽邻桌敏感端口且禁止跨网段跳转。</span>
+                  <span>默认开启。仅允许转发本机 127.0.0.1 服务，自动屏蔽邻桌敏感端口且禁止跨网段跳转。</span>
                 </span>
                 <input id="host-allow-tunnel" type="checkbox" checked>
               </label>
@@ -1341,32 +1354,34 @@
               </div>
             </section>
 
-            <section id="host-audio-settings" class="settings-block" aria-labelledby="host-audio-title">
-              <div class="settings-block-head">
-                <h3 id="host-audio-title">本机声音外放</h3>
-              </div>
-              <label id="host-mute-speaker-row" class="toggle-row">
-                <span class="toggle-copy">
-                  <strong>被控传声时自动静音本机扬声器</strong>
-                  <span id="host-mute-speaker-desc">默认开启，防止同屋多机同时外放产生回音；远程协助对方需听声音时可关闭（断连始终自动恢复原状态）</span>
-                </span>
-                <input id="host-mute-speaker-toggle" type="checkbox" checked>
-              </label>
-              <p id="host-mute-speaker-msg" class="copy-feedback" role="status" hidden></p>
-            </section>
-
-            <section id="mic-settings" class="settings-block" aria-labelledby="mic-title">
-              <div class="settings-block-head">
-                <h3 id="mic-title">远程语音接收</h3>
-                <span id="mic-badge" class="perm-pill" data-state="checking">检测中…</span>
-              </div>
-              <p id="mic-status" class="section-desc">主控无需驱动；被控端接收语音时需安装免费虚拟声卡驱动。</p>
-              <p id="mic-install-msg" class="copy-feedback" role="status" hidden></p>
-              <div id="mic-actions" class="update-actions" hidden>
-                <button id="install-vbcable" class="btn-primary btn-sm" type="button">一键安装虚拟麦克风</button>
-                <button id="open-vbcable" class="btn-ghost btn-sm" type="button">官网手动下载</button>
-              </div>
-            </section>
+            <div class="settings-group-card">
+              <section id="host-audio-settings" class="settings-subsection" aria-labelledby="host-audio-title">
+                <div class="settings-block-head">
+                  <h3 id="host-audio-title">被控声音与语音</h3>
+                </div>
+                <label id="host-mute-speaker-row" class="toggle-row">
+                  <span class="toggle-copy">
+                    <strong>被控传声时自动静音本机扬声器</strong>
+                    <span id="host-mute-speaker-desc">默认开启，防止同屋多机同时外放产生回音；远程协助对方需听声音时可关闭（断连始终自动恢复原状态）</span>
+                  </span>
+                  <input id="host-mute-speaker-toggle" type="checkbox" checked>
+                </label>
+                <p id="host-mute-speaker-msg" class="copy-feedback" role="status" hidden></p>
+              </section>
+              <div class="settings-divider" role="separator"></div>
+              <section id="mic-settings" class="settings-subsection" aria-labelledby="mic-title">
+                <div class="settings-block-head">
+                  <h3 id="mic-title">远程语音接收</h3>
+                  <span id="mic-badge" class="perm-pill" data-state="checking">检测中…</span>
+                </div>
+                <p id="mic-status" class="section-desc">主控无需驱动；被控端接收语音时需安装免费虚拟声卡驱动。</p>
+                <p id="mic-install-msg" class="copy-feedback" role="status" hidden></p>
+                <div id="mic-actions" class="update-actions" hidden>
+                  <button id="install-vbcable" class="btn-primary btn-sm" type="button">一键安装虚拟麦克风</button>
+                  <button id="open-vbcable" class="btn-ghost btn-sm" type="button">官网手动下载</button>
+                </div>
+              </section>
+            </div>
           </div>
 
           <!-- 键鼠与快捷 -->
@@ -1638,7 +1653,7 @@
 
             <section id="aihub-switch-card" class="settings-block aihub-card" aria-labelledby="aihub-switch-title">
               <div class="settings-block-head">
-                <h3 id="aihub-switch-title">AI 跨机枢纽</h3>
+                <h3 id="aihub-switch-title">服务状态与安全护栏</h3>
                 <span id="aihub-status-badge" class="perm-pill" data-state="checking">未开启</span>
               </div>
               <p class="section-desc">开启后，本机或已授权的局域网 AI 助手可通过主控统一操控你的多台设备；你可以随时切屏观摩、暂停或终止。</p>
@@ -1767,10 +1782,10 @@
           <div class="settings-pane" data-settings-pane="kvm" data-tool-pane="kvm" hidden>
             <section id="kvm-main-card" class="settings-block" aria-labelledby="kvm-main-title">
               <div class="settings-block-head">
-                <h3 id="kvm-main-title">无界漫游</h3>
+                <h3 id="kvm-main-title">跨屏漫游开关</h3>
                 <span id="kvm-status-badge" class="perm-pill" data-state="checking">已关闭</span>
               </div>
-              <p class="section-desc">无需开启视频画面，鼠标滑出屏幕边缘即可无缝跨屏控制其他已配对的局域网电脑，并共享文本剪贴板。</p>
+              <p class="section-desc">无需开启视频画面，鼠标滑出屏幕边缘即可无缝跨屏控制局域网电脑，并双向同步文本与 PNG 图片剪贴板。</p>
               <div id="kvm-unsupported-banner" class="alert-banner alert-warn" role="status" hidden>当前系统暂不支持作为无界漫游主控端；本机仍可保持开启被控，作为被控漫游目标接收来自 Windows / macOS 主控的跨屏键鼠。</div>
               <fieldset id="kvm-fieldset" class="aihub-fieldset">
                 <label class="toggle-row aihub-primary-toggle">
@@ -1894,8 +1909,8 @@
               </label>
               <label class="toggle-row">
                 <span class="toggle-copy">
-                  <strong>跨屏同步文本剪贴板</strong>
-                  <span>跨屏切入与返回时自动同步纯文本剪贴板（自动过滤配对链接与密钥）</span>
+                  <strong>跨屏同步文本与图片剪贴板</strong>
+                  <span>跨屏切入与返回时异步同步纯文本与 PNG 截图剪贴板（自动过滤配对链接与密钥）</span>
                 </span>
                 <input id="kvm-sync-clipboard" name="kvmSyncClipboard" type="checkbox" checked>
               </label>
@@ -1917,7 +1932,7 @@
           <div class="settings-pane" data-settings-pane="tunnels" data-tool-pane="tunnels" hidden>
             <section id="tunnels-header-card" class="settings-block" aria-labelledby="tunnels-title">
               <div class="settings-block-head">
-                <h3 id="tunnels-title">加密端口转发</h3>
+                <h3 id="tunnels-title">转发状态</h3>
                 <span id="tunnels-status-badge" class="perm-pill" data-state="checking">暂无规则</span>
               </div>
               <p class="section-desc">通过邻桌 TLS 1.3 加密通道将远端电脑的 127.0.0.1 服务映射到本机端口，免 SSH、免改防火墙，本机仅监听 127.0.0.1。</p>

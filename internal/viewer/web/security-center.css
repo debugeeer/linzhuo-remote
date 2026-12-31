@@ -87,6 +87,24 @@
   color: var(--accent-text);
 }
 
+.security-remembered-bar {
+  margin-top: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.security-remembered-bar[hidden] {
+  display: none !important;
+}
+
+.security-drawers-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .security-drawer {
   border: 1px solid var(--line);
   border-radius: 8px;

@@ -95,7 +95,12 @@ export function initializeInteractions(options = {}) {
     const dialog = activeDialog();
     if (dialog) {
       if (!dialog.contains(document.activeElement)) {
-        Array.from(dialog.querySelectorAll(focusable)).find(visible)?.focus();
+        const preferred = dialog.querySelector("[data-autofocus]");
+        const target = visible(preferred)
+          ? preferred
+          : Array.from(dialog.querySelectorAll(focusable)).find(el => visible(el) && !el.closest(".modal-header"))
+            || Array.from(dialog.querySelectorAll(focusable)).find(visible);
+        target?.focus();
       }
       return;
     }

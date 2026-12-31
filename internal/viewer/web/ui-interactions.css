@@ -19,13 +19,34 @@
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
+.has-visibility {
+  gap: 6px;
+}
 .has-visibility .code-visibility {
-  padding-inline: 8px;
-  min-width: 44px;
-  color: var(--accent-text);
+  height: 36px;
+  min-height: 36px;
+  padding-inline: 10px;
+  min-width: 48px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.has-visibility .code-visibility:hover {
+  color: var(--ink);
+}
+.has-visibility #connect,
+.has-visibility #host-copy {
+  height: 36px;
+  min-height: 36px;
+  padding-inline: 14px;
 }
 .has-visibility input::-ms-reveal { display: none; }
-.has-visibility input { flex: 1 1 0; }
+.has-visibility input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 36px;
+  font-size: 13px;
+}
 .modal-backdrop { grid-template-columns: minmax(0, 1fr); }
 .modal { min-width: 0; }
 .modal-header { flex: none; }
@@ -138,7 +159,34 @@
     text-align: left;
   }
 }
-@media (max-width: 640px), (pointer: coarse) {
+@media (max-width: 560px) {
+  .settings-inline-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .settings-inline-seg {
+    flex: none;
+    min-width: 0;
+    width: 100%;
+  }
+  .settings-quit-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .manual-addr-row,
+  label.network-options {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .manual-addr-row select,
+  .network-options select {
+    max-width: none;
+    width: 100%;
+  }
+}
+@media (pointer: coarse) {
   #alias-modal button, #alias-modal input:not([type=checkbox]), .has-visibility button,
   .has-visibility input, #settings-nav button, .modal-header .icon-btn { min-height: 44px; }
   .modal-header .icon-btn { min-width: 44px; }

@@ -809,122 +809,215 @@
 .access-controls {
   margin-block: 0;
 }
-.access-controls .access-option {
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: 9px;
-  padding: 9px 12px 10px;
-  margin-block: 8px 0;
-}
-.access-controls .access-choice {
-  display: grid;
-  grid-template-columns: auto 1fr;
+.access-controls .access-head-title {
+  display: inline-flex;
   align-items: center;
-  gap: 9px;
-  min-height: 28px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-  cursor: pointer;
-  margin: 0 0 4px;
+  gap: 8px;
+  min-width: 0;
 }
-.access-controls input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--accent);
-  flex: none;
-}
-.access-controls .access-option p {
-  margin: 0;
-  padding-left: 25px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--subtle-ink);
-}
-.access-controls .access-option p + p {
-  margin-top: 3px;
-}
-.access-controls #curtain-target {
-  padding-left: 25px;
-  margin-top: 6px;
-}
-.access-controls #curtain-target p {
-  padding-left: 0;
-}
-.access-controls #curtain-target select {
-  flex: 1;
-  min-width: min(180px, 100%);
-  max-width: 100%;
-}
-.access-controls .access-option [hidden],
-.access-controls .access-option[hidden] {
-  display: none;
-}
-.access-controls [data-curtain-route] {
-  overflow-wrap: anywhere;
-}
-.access-controls details {
-  padding-block: 10px 6px;
-}
-.access-controls details summary {
-  color: var(--accent-text);
-  font-size: 12.5px;
-  font-weight: 600;
-  padding-block: 4px;
-  cursor: pointer;
-}
-.access-controls [data-message]:empty {
-  display: none;
-}
-.access-controls [data-message] {
-  margin-top: 8px;
+.access-controls .access-head-title .version-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
 }
 .access-controls fieldset {
   padding: 0;
   border: none;
   min-width: 0;
   margin: 0;
-}
-.access-controls label:not(.access-choice) {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--ink);
-  margin: 8px 0;
-  cursor: pointer;
+  flex-direction: column;
+  gap: 10px;
 }
-.access-controls [data-scope] > p {
-  margin: 10px 0 6px;
+.access-controls .access-primary-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.access-controls .access-option {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.access-controls .access-option[hidden],
+.access-controls .access-option [hidden] {
+  display: none !important;
+}
+.access-controls .access-option > .toggle-row {
+  margin-bottom: 0;
+}
+.access-controls .access-subpanel {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.access-controls .access-subpanel p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--subtle-ink);
+}
+.access-controls [data-curtain-route] {
+  overflow-wrap: anywhere;
+}
+.access-controls .access-subdrawer {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.access-controls .access-subdrawer > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  color: var(--ink);
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
-.access-controls [data-scope] label {
+.access-controls .access-subdrawer > summary::-webkit-details-marker {
+  display: none;
+}
+.access-controls .access-subdrawer > summary::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-right: 1.6px solid var(--subtle-ink);
+  border-bottom: 1.6px solid var(--subtle-ink);
+  transform: rotate(-45deg);
+  transition: transform 0.14s ease;
+  flex: none;
+}
+.access-controls .access-subdrawer[open] > summary::before {
+  transform: rotate(45deg);
+}
+.access-controls .access-subdrawer > summary:hover {
+  background: var(--surface);
+}
+.access-controls .access-subdrawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line);
+}
+.access-controls .access-subgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.access-controls .access-subgroup + .access-subgroup {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.access-controls .access-subgroup-title {
+  margin: 0 0 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--subtle-ink);
+  letter-spacing: 0.02em;
+}
+.access-controls .access-subgroup .section-desc {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--subtle-ink);
+}
+.access-controls .access-field-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 6px 0;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink);
+  margin: 0;
 }
-.access-controls select,
-.access-controls input[type="number"] {
+.access-controls .access-field-row > span {
+  flex: none;
+  white-space: nowrap;
+}
+.access-controls .access-field-row[hidden] {
+  display: none !important;
+}
+.access-controls .access-field-row select,
+.access-controls .access-field-row input[type="number"] {
+  flex: 0 1 250px;
+  min-width: 0;
+  max-width: 100%;
   height: 32px;
   min-height: 32px;
   font-size: 12.5px;
 }
-.access-controls input[type="number"] {
-  max-width: 125px;
+.access-controls .access-field-row input[type="number"] {
+  flex: 0 1 140px;
 }
-.access-controls [data-save] {
-  margin-top: 10px;
+.access-controls [data-scope] .toggle-row {
+  background: var(--panel);
 }
 .access-controls [data-trusted] {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-block: 8px 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.access-controls [data-trusted][hidden] {
+  display: none !important;
+}
+.access-controls .access-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.access-controls [data-message] {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.access-controls [data-message]:empty {
+  visibility: hidden;
+}
+.access-controls [data-save] {
+  margin: 0;
+  flex: none;
+}
+@media (max-width: 560px) {
+  .access-controls .access-field-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
+  .access-controls .access-field-row select,
+  .access-controls .access-field-row input[type="number"] {
+    flex: none;
+    width: 100%;
+  }
 }
 .stream-telemetry {
   white-space: pre-line;

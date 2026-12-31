@@ -22,60 +22,102 @@ export function mountAccess(request, platform) {
   pane.className = "settings-block access-controls";
   pane.innerHTML = `
     <div class="settings-block-head">
-      <h3>被控权限</h3>
-      <button type="button" data-refresh class="btn-subtle btn-sm">重新读取</button>
+      <div class="access-head-title">
+        <h3>被控权限与安全策略</h3>
+        <span class="version-tag">需保存生效</span>
+      </div>
+      <button type="button" data-refresh class="btn-subtle btn-xs">重新读取</button>
     </div>
     <p class="section-desc" data-source></p>
     <fieldset disabled>
-      <div class="access-option" data-lan hidden>
-        <label class="access-choice"><input name="allowLAN" type="checkbox" aria-describedby="lan-approval-hint">允许局域网设备免确认控制</label>
-        <p id="lan-approval-hint" class="section-desc" aria-live="polite"></p>
-      </div>
-      <div class="access-option" data-curtain hidden>
-        <label class="access-choice">
-          <input name="allowCurtain" type="checkbox" aria-describedby="curtain-policy-hint" aria-controls="curtain-target">
-          <span>允许主控开启保密屏（试用）</span>
-        </label>
-        <p id="curtain-policy-hint" class="section-desc" aria-live="polite"></p>
-        <p class="section-desc" data-platform-note>${requirements}</p>
-        <div id="curtain-target" hidden>
-          <label>授权对象 <select name="curtainFor"></select></label>
-          <p class="section-desc" data-curtain-route></p>
-          <p class="section-desc">${privacyNote}</p>
+      <div class="access-primary-group">
+        <div class="access-option" data-lan hidden>
+          <label class="toggle-row access-choice">
+            <span class="toggle-copy">
+              <strong>允许局域网设备免确认控制</strong>
+              <span id="lan-approval-hint" aria-live="polite"></span>
+            </span>
+            <input name="allowLAN" type="checkbox" aria-describedby="lan-approval-hint">
+          </label>
+        </div>
+        <div class="access-option" data-lock hidden>
+          <label class="toggle-row access-choice">
+            <span class="toggle-copy">
+              <strong>被控结束后自动锁定本机</strong>
+              <span>会话结束时请求系统锁屏，短暂掉线后原会话恢复则不锁屏。${linux ? "需要 login1 和支持锁屏的本地图形桌面。" : "仅适用于本机当前物理控制台的登录用户。"}</span>
+            </span>
+            <input name="lockOnDisconnect" type="checkbox">
+          </label>
+        </div>
+        <div class="access-option" data-curtain hidden>
+          <label class="toggle-row access-choice">
+            <span class="toggle-copy">
+              <strong>允许主控开启保密屏（试用）</strong>
+              <span id="curtain-policy-hint" aria-live="polite"></span>
+            </span>
+            <input name="allowCurtain" type="checkbox" aria-describedby="curtain-policy-hint" aria-controls="curtain-target">
+          </label>
+          <div id="curtain-target" class="access-subpanel" hidden>
+            <label class="access-field-row">
+              <span>授权对象</span>
+              <select name="curtainFor"></select>
+            </label>
+            <p class="section-desc" data-curtain-route></p>
+            <p class="section-desc" data-platform-note>${requirements}</p>
+            <p class="section-desc">${privacyNote}</p>
+          </div>
         </div>
       </div>
-      <div class="access-option" data-lock hidden>
-        <label class="access-choice"><input name="lockOnDisconnect" type="checkbox"> 被控结束后自动锁定本机</label>
-        <p class="section-desc">会话结束时请求系统锁屏，短暂掉线后原会话恢复则不锁屏。${linux ? "需要 login1 和支持锁屏的本地图形桌面。" : "仅适用于本机当前物理控制台的登录用户。"}</p>
-      </div>
-      <details>
-      <summary>其他接入规则、操作权限与代理端口</summary>
-      <label>附近设备接入方式
-        <select name="mode">
-          <option value="lan">沿用平台默认</option>
-          <option value="known">仅已记住的设备免确认</option>
-          <option value="strict">每次确认或使用配对链接</option>
-        </select>
-      </label>
-      <p data-reason class="section-desc"></p>
-      <div data-scope>
-        <p>限制其他设备的操作</p>
-        <label><input name="denyLogs" type="checkbox"> 禁止拉取本机诊断日志</label>
-        <label><input name="denyUpdates" type="checkbox"> 禁止远程检查和触发更新</label>
-        <label><input name="denyFiles" type="checkbox"> 禁止文件和剪贴板图片传输</label>
-      </div>
-        <label>公布代理端口
-        <input type="number" name="proxyPort" min="1" max="65535" placeholder="留空关闭">
-      </label>
-        <label data-network hidden>允许公布的局域网
-          <select name="proxyNetwork"></select>
-        </label>
-        <p class="section-desc">只在所选局域网公布已有的 HTTP 或混合代理端口。换网后暂停公布，回到原网络后恢复。不会开启代理服务。</p>
-      <div data-trusted></div>
+      <details class="access-subdrawer">
+        <summary>高级接入规则、操作限制与代理公布</summary>
+        <div class="access-subdrawer-body">
+          <div class="access-subgroup">
+            <p class="access-subgroup-title">接入校验规则</p>
+            <label class="access-field-row">
+              <span>附近设备接入方式</span>
+              <select name="mode">
+                <option value="lan">沿用平台默认</option>
+                <option value="known">仅已记住的设备免确认</option>
+                <option value="strict">每次确认或使用配对链接</option>
+              </select>
+            </label>
+            <p data-reason class="section-desc"></p>
+          </div>
+          <div class="access-subgroup" data-scope>
+            <p class="access-subgroup-title">限制其他设备的操作</p>
+            <label class="toggle-row toggle-row-compact">
+              <span class="toggle-copy"><strong>禁止拉取本机诊断日志</strong></span>
+              <input name="denyLogs" type="checkbox">
+            </label>
+            <label class="toggle-row toggle-row-compact">
+              <span class="toggle-copy"><strong>禁止远程检查和触发更新</strong></span>
+              <input name="denyUpdates" type="checkbox">
+            </label>
+            <label class="toggle-row toggle-row-compact">
+              <span class="toggle-copy"><strong>禁止文件和剪贴板图片传输</strong></span>
+              <input name="denyFiles" type="checkbox">
+            </label>
+          </div>
+          <div class="access-subgroup access-proxy-group">
+            <p class="access-subgroup-title">局域网代理公布</p>
+            <label class="access-field-row">
+              <span>公布代理端口</span>
+              <input type="number" name="proxyPort" min="1" max="65535" placeholder="留空关闭">
+            </label>
+            <label class="access-field-row" data-network hidden>
+              <span>允许公布的局域网</span>
+              <select name="proxyNetwork"></select>
+            </label>
+            <p class="section-desc">只在所选局域网公布已有的 HTTP 或混合代理端口。换网后暂停公布，回到原网络后恢复。不会开启代理服务。</p>
+          </div>
+          <div data-trusted></div>
+        </div>
       </details>
-      <button type="button" class="btn-primary btn-sm" data-save>保存权限</button>
-    </fieldset>
-    <p role="status" data-message></p>`;
+      <div class="access-footer">
+        <p role="status" data-message></p>
+        <button type="button" class="btn-primary btn-sm" data-save>保存权限</button>
+      </div>
+    </fieldset>`;
   const networkCard = parent.querySelector("#host-network-card");
   if (networkCard) networkCard.after(pane);
   else parent.append(pane);
@@ -185,14 +227,18 @@ export function mountAccess(request, platform) {
       hint();
       const list = find("[data-trusted]");
       list.replaceChildren();
-      for (const id of report.trusted || []) {
-        const btn = document.createElement("button");
-        btn.className = "btn-subtle btn-sm";
-        btn.type = "button";
-        btn.textContent = "撤销记住的主控 " + id.slice(0,12) + "…";
-        btn.title = id;
+      const hasSecurityCard = !linux && Boolean(document.querySelector("#security-trust-card"));
+      list.hidden = hasSecurityCard || !(report.trusted && report.trusted.length);
+      if (!hasSecurityCard) {
+        for (const id of report.trusted || []) {
+          const btn = document.createElement("button");
+          btn.className = "btn-subtle btn-sm";
+          btn.type = "button";
+          btn.textContent = "撤销记住的主控 " + id.slice(0,12) + "…";
+          btn.title = id;
           btn.onclick = () => sync({ service: report.service, revoke: id });
-        list.append(btn);
+          list.append(btn);
+        }
       }
         feedback.textContent = report.invalid ? "原设置不可读，已限制访问，请重新保存。" :
           payload ? (payload.revoke ? "已撤销记住的授权。其他接入规则保持不变。" :
