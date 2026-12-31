@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -26,11 +28,16 @@ import (
 const (
 	// MaxFSListEntries caps the number of directory entries returned by /fs/list.
 	MaxFSListEntries = 2000
+	// MaxFSPreviewImageBytes caps raster image previews served by /fs/preview.
+	MaxFSPreviewImageBytes = 4 << 20
+	// MaxFSPreviewTextBytes caps UTF-8 text/code/log previews served by /fs/preview.
+	MaxFSPreviewTextBytes = 512 << 10
 	// maxFSReadDirScan bounds directory reads in huge directories while still
 	// discovering subdirectories before sorting and truncating to MaxFSListEntries.
-	maxFSReadDirScan = 10000
-	maxFSPathLen     = 4096
-	fsCopyBufSize    = 256 << 10
+	maxFSReadDirScan    = 10000
+	maxFSPathLen        = 4096
+	fsCopyBufSize       = 256 << 10
+	fsPreviewSniffBytes = 8 << 10
 )
 
 // FSRoot describes a quick-access folder or logical volume root.
@@ -110,6 +117,7 @@ func (h *host) registerFSBrowseRoutes(routes *http.ServeMux) {
 	routes.HandleFunc("GET /fs/roots", h.handleFSRoots)
 	routes.HandleFunc("GET /fs/list", h.handleFSList)
 	routes.HandleFunc("GET /fs/download", h.handleFSDownload)
+	routes.HandleFunc("GET /fs/preview", h.handleFSPreview)
 	routes.HandleFunc("POST /fs/upload", h.handleFSUpload)
 	routes.HandleFunc("POST /fs/mkdir", h.handleFSMkdir)
 	routes.HandleFunc("POST /fs/rename", h.handleFSRename)
@@ -205,6 +213,13 @@ func (h *host) handleFSDownload(w http.ResponseWriter, r *http.Request) {
 		ctx:    streamCtx,
 	}
 	http.ServeContent(w, r.WithContext(streamCtx), filename, info.ModTime(), rs)
+}
+
+func (h *host) handleFSPreview(w http.ResponseWriter, r *http.Request) {
+	if !h.fsAuthorize(w, r) {
+		return
+	}
+	FSServePreview(w, r, r.URL.Query().Get("path"))
 }
 
 func (h *host) handleFSUpload(w http.ResponseWriter, r *http.Request) {
@@ -673,6 +688,10 @@ func FSListDir(rawPath string) (FSListResponse, error) {
 // FSOpenDownload validates rawPath against the security blocklist and opens the
 // target regular file for streaming download without a small file size cap.
 func FSOpenDownload(rawPath string) (*os.File, os.FileInfo, string, error) {
+	return fsOpenRegularFile(rawPath, "下载")
+}
+
+func fsOpenRegularFile(rawPath, verb string) (*os.File, os.FileInfo, string, error) {
 	trimmed := strings.TrimSpace(rawPath)
 	if trimmed == "" || len(trimmed) > maxFSPathLen || strings.ContainsRune(trimmed, 0) {
 		return nil, nil, "", fsErr(http.StatusBadRequest, "文件路径无效")
@@ -681,11 +700,11 @@ func FSOpenDownload(rawPath string) (*os.File, os.FileInfo, string, error) {
 		return nil, nil, "", fsErr(http.StatusBadRequest, "请提供文件的绝对路径")
 	}
 	if blocked, reason := IsBlockedFSPath(trimmed); blocked {
-		return nil, nil, "", fsErr(http.StatusForbidden, fmt.Sprintf("安全策略禁止下载敏感文件（%s）", reason))
+		return nil, nil, "", fsErr(http.StatusForbidden, fmt.Sprintf("安全策略禁止%s敏感文件（%s）", verb, reason))
 	}
 	cleaned := filepath.Clean(trimmed)
 	if blocked, reason := IsBlockedFSPath(cleaned); blocked {
-		return nil, nil, "", fsErr(http.StatusForbidden, fmt.Sprintf("安全策略禁止下载敏感文件（%s）", reason))
+		return nil, nil, "", fsErr(http.StatusForbidden, fmt.Sprintf("安全策略禁止%s敏感文件（%s）", verb, reason))
 	}
 	resolved, err := evalMCPSymlinksFunc(cleaned)
 	if err != nil {
@@ -698,7 +717,7 @@ func FSOpenDownload(rawPath string) (*os.File, os.FileInfo, string, error) {
 		return nil, nil, "", fsErr(http.StatusBadRequest, "无法访问目标文件")
 	}
 	if blocked, reason := IsBlockedFSPath(resolved); blocked {
-		return nil, nil, "", fsErr(http.StatusForbidden, fmt.Sprintf("安全策略禁止下载敏感文件（%s）", reason))
+		return nil, nil, "", fsErr(http.StatusForbidden, fmt.Sprintf("安全策略禁止%s敏感文件（%s）", verb, reason))
 	}
 	linfo, err := os.Lstat(resolved)
 	if err != nil {
@@ -708,7 +727,7 @@ func FSOpenDownload(rawPath string) (*os.File, os.FileInfo, string, error) {
 		return nil, nil, "", fsErr(http.StatusBadRequest, "无法读取文件属性")
 	}
 	if !linfo.Mode().IsRegular() {
-		return nil, nil, "", fsErr(http.StatusBadRequest, "仅支持下载普通文件，不支持直接下载目录或特殊文件")
+		return nil, nil, "", fsErr(http.StatusBadRequest, fmt.Sprintf("仅支持%s普通文件，不支持直接%s目录或特殊文件", verb, verb))
 	}
 	f, err := os.Open(resolved)
 	if err != nil {
@@ -720,9 +739,155 @@ func FSOpenDownload(rawPath string) (*os.File, os.FileInfo, string, error) {
 	finfo, err := f.Stat()
 	if err != nil || !finfo.Mode().IsRegular() {
 		_ = f.Close()
-		return nil, nil, "", fsErr(http.StatusBadRequest, "仅支持下载普通文件")
+		return nil, nil, "", fsErr(http.StatusBadRequest, fmt.Sprintf("仅支持%s普通文件", verb))
 	}
 	return f, finfo, resolved, nil
+}
+
+var safeFSPreviewImageExt = map[string]string{
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif":  "image/gif",
+	".bmp":  "image/bmp",
+	".ico":  "image/x-icon",
+}
+
+var safeFSPreviewTextExt = map[string]struct{}{
+	".txt": {}, ".log": {}, ".md": {}, ".markdown": {},
+	".json": {}, ".jsonl": {}, ".yaml": {}, ".yml": {},
+	".toml": {}, ".ini": {}, ".conf": {}, ".cfg": {},
+	".env": {}, ".csv": {}, ".tsv": {}, ".go": {},
+	".js": {}, ".mjs": {}, ".cjs": {}, ".ts": {},
+	".tsx": {}, ".jsx": {}, ".py": {}, ".sh": {},
+	".bash": {}, ".zsh": {}, ".ps1": {}, ".bat": {},
+	".cmd": {}, ".css": {}, ".scss": {}, ".less": {},
+	".html": {}, ".htm": {}, ".xml": {}, ".svg": {},
+	".sql": {}, ".c": {}, ".h": {}, ".cc": {},
+	".cpp": {}, ".hpp": {}, ".rs": {}, ".java": {},
+	".kt": {}, ".swift": {}, ".rb": {}, ".php": {},
+	".lua": {}, ".vue": {}, ".svelte": {}, ".diff": {},
+	".patch": {}, ".properties": {}, ".mod": {}, ".sum": {},
+	".lock": {}, ".gitignore": {}, ".gitattributes": {}, ".editorconfig": {},
+}
+
+var nonPreviewableFSBinaryExt = map[string]struct{}{
+	".pdf": {}, ".zip": {}, ".gz": {}, ".tgz": {}, ".tar": {},
+	".7z": {}, ".rar": {}, ".bz2": {}, ".xz": {}, ".zst": {},
+	".exe": {}, ".dll": {}, ".so": {}, ".dylib": {}, ".msi": {},
+	".dmg": {}, ".iso": {}, ".apk": {}, ".ipa": {}, ".deb": {}, ".rpm": {},
+	".mp3": {}, ".mp4": {}, ".mkv": {}, ".avi": {}, ".mov": {},
+	".webm": {}, ".wav": {}, ".flac": {}, ".ogg": {}, ".m4a": {},
+	".woff": {}, ".woff2": {}, ".ttf": {}, ".otf": {}, ".eot": {},
+	".doc": {}, ".docx": {}, ".xls": {}, ".xlsx": {}, ".ppt": {}, ".pptx": {},
+	".psd": {}, ".ai": {}, ".blend": {}, ".obj": {}, ".fbx": {},
+	".wasm": {}, ".pyc": {}, ".class": {}, ".jar": {}, ".sqlite": {}, ".db": {}, ".bin": {},
+}
+
+func sniffSafeFSImageMIME(sample []byte) string {
+	if len(sample) == 0 {
+		return ""
+	}
+	detected := http.DetectContentType(sample)
+	switch detected {
+	case "image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp", "image/x-icon":
+		return detected
+	case "image/vnd.microsoft.icon":
+		return "image/x-icon"
+	default:
+		return ""
+	}
+}
+
+func isValidFSPreviewUTF8(sample []byte, truncated bool) bool {
+	if bytes.IndexByte(sample, 0) >= 0 {
+		return false
+	}
+	check := sample
+	if truncated && len(check) > 0 {
+		for trim := 0; trim < 3 && len(check) > 0 && !utf8.Valid(check); trim++ {
+			check = check[:len(check)-1]
+		}
+	}
+	return utf8.Valid(check)
+}
+
+func classifyFSPreview(filename string, size int64, sniff []byte) (string, string, error) {
+	ext := strings.ToLower(filepath.Ext(filename))
+	if mimeType, ok := safeFSPreviewImageExt[ext]; ok {
+		if size > MaxFSPreviewImageBytes {
+			return "", "", fsErr(http.StatusRequestEntityTooLarge, "文件过大，暂不支持预览，请直接下载")
+		}
+		return "image", mimeType, nil
+	}
+	if _, isBinaryExt := nonPreviewableFSBinaryExt[ext]; isBinaryExt {
+		return "", "", fsErr(http.StatusUnsupportedMediaType, "暂不支持预览此文件类型")
+	}
+	if _, isTextExt := safeFSPreviewTextExt[ext]; isTextExt {
+		if bytes.IndexByte(sniff, 0) >= 0 {
+			return "", "", fsErr(http.StatusUnsupportedMediaType, "暂不支持预览此文件类型")
+		}
+		if size > MaxFSPreviewTextBytes {
+			return "", "", fsErr(http.StatusRequestEntityTooLarge, "文件过大，暂不支持预览，请直接下载")
+		}
+		return "text", "text/plain; charset=utf-8", nil
+	}
+	if mimeType := sniffSafeFSImageMIME(sniff); mimeType != "" {
+		if size > MaxFSPreviewImageBytes {
+			return "", "", fsErr(http.StatusRequestEntityTooLarge, "文件过大，暂不支持预览，请直接下载")
+		}
+		return "image", mimeType, nil
+	}
+	if isValidFSPreviewUTF8(sniff, size > int64(len(sniff))) {
+		if size > MaxFSPreviewTextBytes {
+			return "", "", fsErr(http.StatusRequestEntityTooLarge, "文件过大，暂不支持预览，请直接下载")
+		}
+		return "text", "text/plain; charset=utf-8", nil
+	}
+	return "", "", fsErr(http.StatusUnsupportedMediaType, "暂不支持预览此文件类型")
+}
+
+// FSServePreview validates rawPath with the same security checks as FSOpenDownload
+// and writes a safe, size-bounded raster image or UTF-8 text preview response.
+func FSServePreview(w http.ResponseWriter, r *http.Request, rawPath string) {
+	file, info, resolved, err := fsOpenRegularFile(rawPath, "预览")
+	if err != nil {
+		signaling.Error(w, FSErrorStatus(err), err.Error())
+		return
+	}
+	defer file.Close()
+
+	var sniffBuf [fsPreviewSniffBytes]byte
+	n, readErr := io.ReadFull(file, sniffBuf[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		signaling.Error(w, http.StatusInternalServerError, "无法读取预览文件")
+		return
+	}
+	sniff := sniffBuf[:n]
+
+	kind, contentType, err := classifyFSPreview(filepath.Base(resolved), info.Size(), sniff)
+	if err != nil {
+		signaling.Error(w, FSErrorStatus(err), err.Error())
+		return
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		signaling.Error(w, http.StatusInternalServerError, "无法读取预览文件")
+		return
+	}
+
+	filename := filepath.Base(resolved)
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", "inline; filename*=UTF-8''"+url.PathEscape(filename))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Linzhuo-Preview-Kind", kind)
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead && info.Size() > 0 {
+		_, _ = io.CopyN(w, file, info.Size())
+	}
 }
 
 // FSReceiveUpload streams body to a temporary file inside dir and atomically
