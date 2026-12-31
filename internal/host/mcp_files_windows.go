@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"lanremote/internal/capture"
 	"lanremote/internal/transfer"
 )
 
@@ -34,7 +35,7 @@ func activeConsoleUserKnownFolder(folderID *windows.KNOWNFOLDERID) (string, erro
 }
 
 func platformMCPDownloadsDir(serviceMode bool) (string, error) {
-	if serviceMode {
+	if serviceMode || capture.IsRunningAsSystem() {
 		if dir, err := activeConsoleUserKnownFolder(windows.FOLDERID_Downloads); err == nil && dir != "" {
 			return dir, nil
 		}
@@ -43,7 +44,7 @@ func platformMCPDownloadsDir(serviceMode bool) (string, error) {
 }
 
 func platformMCPHomeDir(serviceMode bool) (string, error) {
-	if serviceMode {
+	if serviceMode || capture.IsRunningAsSystem() {
 		if dir, err := activeConsoleUserKnownFolder(windows.FOLDERID_Profile); err == nil && dir != "" {
 			return dir, nil
 		}

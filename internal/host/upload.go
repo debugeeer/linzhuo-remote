@@ -81,7 +81,7 @@ func (h *host) upload(w http.ResponseWriter, r *http.Request) {
 
 	downloads := h.options.downloads
 	if downloads == "" {
-		downloads, err = transfer.Downloads()
+		downloads, err = resolveMCPDownloadsDirFunc(h.options.serviceMode)
 		if err != nil {
 			signaling.Error(w, http.StatusInternalServerError, "无法打开被控设备的下载文件夹")
 			return
