@@ -2,6 +2,7 @@ package viewer
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"log"
@@ -18,14 +19,16 @@ import (
 	"lanremote/internal/tunnel"
 )
 
-// TunnelPeerInfo summarizes one paired device selectable in Port Forwarding settings.
+// TunnelPeerInfo summarizes one eligible device selectable in Port Forwarding settings.
 // Contains zero secrets or pairing tokens.
 type TunnelPeerInfo struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	OS      string `json:"os,omitempty"`
-	Address string `json:"address,omitempty"`
-	Online  bool   `json:"online"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	OS         string `json:"os,omitempty"`
+	Address    string `json:"address,omitempty"`
+	Online     bool   `json:"online"`
+	Paired     bool   `json:"paired"`
+	TrustedLAN bool   `json:"trustedLan,omitempty"`
 }
 
 // TunnelsResponse is returned by GET/POST/DELETE /api/tunnels endpoints.
@@ -40,6 +43,7 @@ type tunnelEndpointsOptions struct {
 	resolveInvite func(deviceID string) (pairing.Invite, bool)
 	listPeers     func() []host.HubSyncPeerInfo
 	dialFn        func(ctx context.Context, inv pairing.Invite, remotePort uint16) (net.Conn, error)
+	clientCert    func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 }
 
 type tunnelEndpoints struct {
@@ -60,16 +64,21 @@ func newTunnelEndpointsWithOptions(ctx context.Context, desktopHost *host.Deskto
 			dir = filepath.Join(base, "Linzhuo")
 		}
 	}
+	clientCert := opts.clientCert
+	if clientCert == nil {
+		clientCert = host.ClientCertificate
+	}
 	t := &tunnelEndpoints{
 		desktopHost: desktopHost,
 		configDir:   dir,
 		opts:        opts,
 	}
 	t.manager = tunnel.NewManager(ctx, tunnel.ManagerOptions{
-		ConfigDir:     dir,
-		ResolveInvite: t.resolvePeerInvite,
-		DialFn:        opts.dialFn,
-		Logger:        log.Default(),
+		ConfigDir:            dir,
+		ResolveInvite:        t.resolvePeerInvite,
+		GetClientCertificate: clientCert,
+		DialFn:               opts.dialFn,
+		Logger:               log.Default(),
 	})
 	return t
 }
@@ -122,7 +131,7 @@ func (t *tunnelEndpoints) resolvePeerInvite(deviceID string) (pairing.Invite, bo
 		return pairing.Invite{}, false
 	}
 	if t.desktopHost != nil {
-		if inv, ok := t.desktopHost.OwnerInviteForPeer(id, ""); ok {
+		if inv, ok := t.desktopHost.ToolInviteForPeer(id, ""); ok {
 			return inv, true
 		}
 	}
@@ -150,7 +159,7 @@ func (t *tunnelEndpoints) listPairedPeers() []TunnelPeerInfo {
 	if t.opts.listPeers != nil {
 		rawPeers = t.opts.listPeers()
 	} else if t.desktopHost != nil {
-		rawPeers = t.desktopHost.OwnerPairedPeers()
+		rawPeers = t.desktopHost.ToolEligiblePeers()
 	} else {
 		for fp, inv := range t.loadOwnerInvitesFromDisk() {
 			fpHex := hex.EncodeToString(fp[:])
@@ -167,7 +176,7 @@ func (t *tunnelEndpoints) listPairedPeers() []TunnelPeerInfo {
 	out := make([]TunnelPeerInfo, 0, len(rawPeers))
 	seen := make(map[string]bool, len(rawPeers))
 	for _, p := range rawPeers {
-		if !p.HasOwnerInvite {
+		if !p.HasOwnerInvite && !p.TrustedLAN {
 			continue
 		}
 		id := strings.ToLower(strings.TrimSpace(p.ID))
@@ -183,11 +192,13 @@ func (t *tunnelEndpoints) listPairedPeers() []TunnelPeerInfo {
 			name = id
 		}
 		out = append(out, TunnelPeerInfo{
-			ID:      id,
-			Name:    name,
-			OS:      p.OS,
-			Address: p.Address,
-			Online:  p.Online,
+			ID:         id,
+			Name:       name,
+			OS:         p.OS,
+			Address:    p.Address,
+			Online:     p.Online,
+			Paired:     p.HasOwnerInvite,
+			TrustedLAN: p.TrustedLAN,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

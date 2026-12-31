@@ -62,7 +62,7 @@ func TestKVMManagerPersistenceSecretSafetyAndAPI(t *testing.T) {
 		listPeers: func() []host.HubSyncPeerInfo {
 			return []host.HubSyncPeerInfo{
 				{ID: "aabbccddeeff", FullID: "aabbccddeeff00112233445566778899", Name: "Workstation", OS: "windows", Address: "192.168.1.50:48731", Online: true, HasOwnerInvite: true},
-				{ID: "112233445566", FullID: "11223344556600112233445566778899", Name: "MacMini", OS: "darwin", Address: "192.168.1.51:48731", Online: true, HasOwnerInvite: true},
+				{ID: "112233445566", FullID: "11223344556600112233445566778899", Name: "MacMini", OS: "darwin", Address: "192.168.1.51:48731", Online: true, HasOwnerInvite: false, TrustedLAN: true},
 			}
 		},
 	})
@@ -88,8 +88,17 @@ func TestKVMManagerPersistenceSecretSafetyAndAPI(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatalf("unmarshal status: %v", err)
 	}
-	if st.Enabled || !st.Supported || len(st.Peers) != 2 {
+	if st.Enabled || !st.Supported || len(st.Peers) != 2 || st.EdgeDelayMs != kvm.DefaultEdgeDelayMs || !st.CornerDeadZone || !st.BlockWhileDragging || st.RequireModifier != kvm.ModifierNone {
 		t.Fatalf("unexpected initial status: %+v", st)
+	}
+	foundLAN := false
+	for _, p := range st.Peers {
+		if p.ID == "112233445566" && !p.Paired && p.TrustedLAN {
+			foundLAN = true
+		}
+	}
+	if !foundLAN {
+		t.Fatalf("expected TrustedLAN peer 112233445566 in KVMStatusResponse.Peers: %+v", st.Peers)
 	}
 
 	// POST /api/kvm/config enables KVM, deduplicates edges, and persists kvm-config.json cleanly.
@@ -132,6 +141,45 @@ func TestKVMManagerPersistenceSecretSafetyAndAPI(t *testing.T) {
 	mgr.handleLocalReturn(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST return = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// POST /api/kvm/pause toggles and explicitly sets paused state; anti-mis-trigger config persists.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/kvm/config", bytes.NewBufferString(`{"edgeDelayMs":220,"cornerDeadZone":false,"blockWhileDragging":false,"requireModifier":"ctrl"}`))
+	req.Header.Set("Content-Type", "application/json")
+	mgr.handleLocalConfig(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST anti-mistrigger config = %d: %s", rec.Code, rec.Body.String())
+	}
+	var antiCfg KVMStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &antiCfg); err != nil {
+		t.Fatalf("unmarshal antiCfg: %v", err)
+	}
+	if antiCfg.EdgeDelayMs != 220 || antiCfg.CornerDeadZone || antiCfg.BlockWhileDragging || antiCfg.RequireModifier != "ctrl" {
+		t.Fatalf("unexpected anti-mistrigger status: %+v", antiCfg)
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/kvm/pause", bytes.NewBufferString(`{"paused":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	mgr.handleLocalPause(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST pause = %d: %s", rec.Code, rec.Body.String())
+	}
+	var pausedResp KVMStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &pausedResp); err != nil || !pausedResp.Paused {
+		t.Fatalf("expected paused=true, got %+v err=%v", pausedResp, err)
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/kvm/pause", bytes.NewBufferString(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	mgr.handleLocalPause(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST toggle pause = %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &pausedResp); err != nil || pausedResp.Paused {
+		t.Fatalf("expected toggled paused=false, got %+v err=%v", pausedResp, err)
 	}
 
 	// Disabling KVM uninstalls hooks cleanly.

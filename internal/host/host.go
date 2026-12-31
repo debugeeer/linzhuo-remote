@@ -407,6 +407,52 @@ func (h *host) ownerRequest(w http.ResponseWriter, r *http.Request) (netip.Addr,
 	return source, ok
 }
 
+const errTrustedToolAuthRequired = "此操作需要机主配对链接，或在目标设备上先通过「允许并记住」授权"
+
+// trustedToolRequest authorizes local tool endpoints (/kvm/stream, /fs/*,
+// /terminal/stream, /tunnel/connect) while preserving strict security boundaries:
+//   - Path A: Owner pairing link Bearer token (works on LAN and VPN/overlay).
+//   - Path B: Remembered controller TLS client certificate (mode != strict and
+//     RequireLANApproval disabled).
+//   - Path C: Verified direct physical LAN peer on open/unattended LAN hosts
+//     (mode == lan, !RequireLANApproval, approvals enabled, !confirmRequests,
+//     !restrictedHost, and !requireInvite || serviceMode), rejecting loopback,
+//     local == source, and any proxy forwarding headers.
+func (h *host) trustedToolRequest(w http.ResponseWriter, r *http.Request) (netip.Addr, bool) {
+	if h.options.restrictedHost {
+		signaling.Error(w, http.StatusForbidden, "当前设备模式不支持此操作")
+		return netip.Addr{}, false
+	}
+	source, ok := localRequester(w, r)
+	if !ok {
+		return netip.Addr{}, false
+	}
+	if tokenEqual(bearer(r), h.invite.Token) {
+		return source, true
+	}
+	policy := h.options.policy.read()
+	if !policy.Invalid && !policy.RequireLANApproval {
+		if policy.Mode != "strict" && h.options.remembered != "" && h.options.remembered.contains(requestDeviceFingerprint(r)) {
+			return source, true
+		}
+		if policy.Mode == "lan" && h.options.approvals && (!h.options.requireInvite || h.options.serviceMode) && !h.options.confirmRequests {
+			local, directLAN := h.approvalRoute(r, source)
+			if local.Addr().IsLoopback() || source.IsLoopback() ||
+				local.Addr().Unmap() == source.Unmap() ||
+				r.Header.Get("Forwarded") != "" ||
+				r.Header.Get("X-Forwarded-For") != "" ||
+				r.Header.Get("X-Real-IP") != "" {
+				directLAN = false
+			}
+			if directLAN {
+				return source, true
+			}
+		}
+	}
+	signaling.Error(w, http.StatusUnauthorized, errTrustedToolAuthRequired)
+	return netip.Addr{}, false
+}
+
 func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 	source, ok := localRequester(w, r)
 	if !ok {

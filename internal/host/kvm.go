@@ -16,7 +16,7 @@ func (h *host) handleKVM(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusForbidden, "当前设备模式不支持无界漫游接收")
 		return
 	}
-	source, ok := h.ownerRequest(w, r)
+	source, ok := h.trustedToolRequest(w, r)
 	if !ok {
 		return
 	}

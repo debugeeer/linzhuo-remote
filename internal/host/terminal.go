@@ -18,7 +18,7 @@ func (h *host) handleTerminal(w http.ResponseWriter, r *http.Request) {
 		signaling.Error(w, http.StatusForbidden, "当前设备模式不支持远程终端")
 		return
 	}
-	source, ok := h.ownerRequest(w, r)
+	source, ok := h.trustedToolRequest(w, r)
 	if !ok {
 		return
 	}

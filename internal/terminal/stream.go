@@ -186,12 +186,13 @@ func ServeStream(ctx context.Context, conn net.Conn, rw *bufio.ReadWriter, opts 
 
 // ClientOptions configures a viewer-side terminal stream connection.
 type ClientOptions struct {
-	Cols              uint16
-	Rows              uint16
-	HeartbeatInterval time.Duration
-	HeartbeatTimeout  time.Duration
-	OnStdout          func([]byte)
-	OnExit            func(code int, errMsg string)
+	Cols                 uint16
+	Rows                 uint16
+	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
+	HeartbeatInterval    time.Duration
+	HeartbeatTimeout     time.Duration
+	OnStdout             func([]byte)
+	OnExit               func(code int, errMsg string)
 }
 
 // Client manages a single upgraded TLS 1.3 NDJSON remote terminal stream.
@@ -213,11 +214,9 @@ type Client struct {
 }
 
 // DialStream establishes a pinned TLS 1.3 HTTP/1.1 Upgrade connection to
-// POST /terminal/stream using the peer's owner pairing invite.
+// POST /terminal/stream using a pinned pairing invite (with optional Bearer
+// token and mutual TLS client identity certificate).
 func DialStream(ctx context.Context, inv pairing.Invite, opts ClientOptions) (*Client, error) {
-	if strings.TrimSpace(inv.Token) == "" {
-		return nil, &DialError{Status: http.StatusUnauthorized, Message: "缺少机主配对凭据，请先用配对链接连接该设备"}
-	}
 	authority := strings.TrimSpace(inv.Authority())
 	if authority == "" {
 		return nil, &DialError{Status: http.StatusBadRequest, Message: "被控端地址无效"}
@@ -241,6 +240,9 @@ func DialStream(ctx context.Context, inv pairing.Invite, opts ClientOptions) (*C
 	tlsCfg := inv.TLSConfig()
 	tlsCfg.MinVersion = tls.VersionTLS13
 	tlsCfg.NextProtos = []string{"http/1.1"}
+	if opts.GetClientCertificate != nil {
+		tlsCfg.GetClientCertificate = opts.GetClientCertificate
+	}
 
 	tlsConn := tls.Client(rawConn, tlsCfg)
 	if err := tlsConn.HandshakeContext(dialCtx); err != nil {
@@ -255,11 +257,17 @@ func DialStream(ctx context.Context, inv pairing.Invite, opts ClientOptions) (*C
 	bw := bufio.NewWriterSize(tlsConn, 16<<10)
 
 	_ = tlsConn.SetDeadline(time.Now().Add(5 * time.Second))
-	reqText := fmt.Sprintf(
-		"POST %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nConnection: Upgrade\r\nUpgrade: %s\r\nContent-Type: %s\r\nX-Linzhuo-Terminal-Version: %d\r\n\r\n",
-		StreamPath, authority, inv.Token, UpgradeHeaderValue, ContentTypeNDJSON, ProtocolVersion,
+	var reqBuilder strings.Builder
+	fmt.Fprintf(&reqBuilder, "POST %s HTTP/1.1\r\nHost: %s\r\n", StreamPath, authority)
+	if token := strings.TrimSpace(inv.Token); token != "" {
+		fmt.Fprintf(&reqBuilder, "Authorization: Bearer %s\r\n", token)
+	}
+	fmt.Fprintf(
+		&reqBuilder,
+		"Connection: Upgrade\r\nUpgrade: %s\r\nContent-Type: %s\r\nX-Linzhuo-Terminal-Version: %d\r\n\r\n",
+		UpgradeHeaderValue, ContentTypeNDJSON, ProtocolVersion,
 	)
-	if _, err := bw.WriteString(reqText); err != nil {
+	if _, err := bw.WriteString(reqBuilder.String()); err != nil {
 		_ = tlsConn.Close()
 		return nil, fmt.Errorf("发送终端升级请求失败：%w", err)
 	}
@@ -288,7 +296,7 @@ func DialStream(ctx context.Context, inv pairing.Invite, opts ClientOptions) (*C
 		if msg == "" {
 			switch resp.StatusCode {
 			case http.StatusUnauthorized:
-				msg = "机主配对授权已失效，请重新用配对链接连接该设备"
+				msg = "此操作需要机主配对链接，或在目标设备上先通过「允许并记住」授权"
 			case http.StatusForbidden:
 				msg = "被控端拒绝了远程终端连接"
 			case http.StatusNotFound:

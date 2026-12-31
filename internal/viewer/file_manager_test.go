@@ -521,3 +521,62 @@ func TestFileManagerCloseCancelsActiveTransfer(t *testing.T) {
 		t.Fatal("fileManager.Close hung on active transfer")
 	}
 }
+
+func TestFileManagerTokenlessMutualTLSForTrustedLANPeer(t *testing.T) {
+	inv, cert, err := pairing.New(netip.MustParseAddrPort("127.0.0.1:48731"))
+	if err != nil {
+		t.Fatalf("pairing.New: %v", err)
+	}
+	var gotAuthHeader string
+	var gotClientCert bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /fs/roots", func(w http.ResponseWriter, r *http.Request) {
+		gotAuthHeader = r.Header.Get("Authorization")
+		gotClientCert = r.TLS != nil && len(r.TLS.PeerCertificates) > 0
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"os":"windows","separator":"\\","roots":[{"id":"home","label":"主目录","kind":"quick","path":"C:\\Users\\Test"}]}`))
+	})
+	ts := httptest.NewUnstartedServer(mux)
+	ts.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert},
+		ClientAuth:   tls.RequestClientCert,
+	}
+	ts.StartTLS()
+	defer ts.Close()
+
+	liveInv, err := inv.WithEndpoint(ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("WithEndpoint: %v", err)
+	}
+	lanInv := liveInv
+	lanInv.Token = "" // Tokenless pinned LAN peer
+	fpHex := hex.EncodeToString(lanInv.Fingerprint[:])
+	shortID := fpHex[:12]
+
+	fm := newFileManagerWithOptions(context.Background(), nil, fileManagerOptions{
+		configDir: t.TempDir(),
+		resolvePeer: func(deviceID string) (pairing.Invite, string, bool) {
+			if deviceID == shortID {
+				return lanInv, "pc2-lan", true
+			}
+			return pairing.Invite{}, "", false
+		},
+		clientCert: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			return &cert, nil
+		},
+	})
+	defer fm.Close()
+
+	rec := httptest.NewRecorder()
+	fm.handleRemoteRoots(rec, httptest.NewRequest(http.MethodGet, "/api/fs/remote/roots?deviceId="+shortID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tokenless LAN remote roots = %d: %s", rec.Code, rec.Body.String())
+	}
+	if gotAuthHeader != "" {
+		t.Fatalf("expected no Authorization header for empty token, got %q", gotAuthHeader)
+	}
+	if !gotClientCert {
+		t.Fatal("expected mutual TLS client certificate to be sent on /fs/* request")
+	}
+}

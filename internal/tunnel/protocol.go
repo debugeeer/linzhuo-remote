@@ -139,14 +139,23 @@ func EnableTCPNoDelay(conn net.Conn) {
 	}
 }
 
+// DialOptions configures optional mutual-TLS identity for DialTunnelWithOptions.
+type DialOptions struct {
+	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
+}
+
 // DialTunnel establishes a pinned TLS 1.3 HTTP/1.1 Upgrade connection to
 // POST /tunnel/connect for remotePort on the peer's loopback interface.
 func DialTunnel(ctx context.Context, inv pairing.Invite, remotePort uint16) (net.Conn, error) {
+	return DialTunnelWithOptions(ctx, inv, remotePort, DialOptions{})
+}
+
+// DialTunnelWithOptions establishes a pinned TLS 1.3 HTTP/1.1 Upgrade connection
+// to POST /tunnel/connect with optional mutual-TLS client identity and optional
+// owner Bearer token.
+func DialTunnelWithOptions(ctx context.Context, inv pairing.Invite, remotePort uint16, opts DialOptions) (net.Conn, error) {
 	if remotePort == 0 {
 		return nil, &DialError{Status: http.StatusBadRequest, Message: "目标端口无效"}
-	}
-	if strings.TrimSpace(inv.Token) == "" {
-		return nil, &DialError{Status: http.StatusUnauthorized, Message: "缺少机主配对凭据，请先用配对链接连接该设备"}
 	}
 	authority := strings.TrimSpace(inv.Authority())
 	if authority == "" {
@@ -169,6 +178,9 @@ func DialTunnel(ctx context.Context, inv pairing.Invite, remotePort uint16) (net
 	tlsCfg := inv.TLSConfig()
 	tlsCfg.MinVersion = tls.VersionTLS13
 	tlsCfg.NextProtos = []string{"http/1.1"}
+	if opts.GetClientCertificate != nil {
+		tlsCfg.GetClientCertificate = opts.GetClientCertificate
+	}
 
 	tlsConn := tls.Client(rawConn, tlsCfg)
 	if err := tlsConn.HandshakeContext(dialCtx); err != nil {
@@ -183,11 +195,17 @@ func DialTunnel(ctx context.Context, inv pairing.Invite, remotePort uint16) (net
 	bw := bufio.NewWriterSize(tlsConn, 16<<10)
 
 	_ = tlsConn.SetDeadline(time.Now().Add(6 * time.Second))
-	reqText := fmt.Sprintf(
-		"POST %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nConnection: Upgrade\r\nUpgrade: %s\r\n%s: %d\r\n\r\n",
-		ConnectPath, authority, inv.Token, UpgradeHeaderValue, PortHeader, remotePort,
+	var reqBuilder strings.Builder
+	fmt.Fprintf(&reqBuilder, "POST %s HTTP/1.1\r\nHost: %s\r\n", ConnectPath, authority)
+	if token := strings.TrimSpace(inv.Token); token != "" {
+		fmt.Fprintf(&reqBuilder, "Authorization: Bearer %s\r\n", token)
+	}
+	fmt.Fprintf(
+		&reqBuilder,
+		"Connection: Upgrade\r\nUpgrade: %s\r\n%s: %d\r\n\r\n",
+		UpgradeHeaderValue, PortHeader, remotePort,
 	)
-	if _, err := bw.WriteString(reqText); err != nil {
+	if _, err := bw.WriteString(reqBuilder.String()); err != nil {
 		_ = tlsConn.Close()
 		return nil, fmt.Errorf("发送端口转发握手请求失败：%w", err)
 	}
@@ -216,7 +234,7 @@ func DialTunnel(ctx context.Context, inv pairing.Invite, remotePort uint16) (net
 		if msg == "" {
 			switch resp.StatusCode {
 			case http.StatusUnauthorized:
-				msg = "机主配对授权已失效，请重新用配对链接连接该设备"
+				msg = "此操作需要机主配对链接，或在目标设备上先通过「允许并记住」授权"
 			case http.StatusForbidden:
 				msg = "被控端已禁止端口转发或该目标端口受限"
 			case http.StatusBadGateway:

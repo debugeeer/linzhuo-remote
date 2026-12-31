@@ -2,6 +2,7 @@ package kvm
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"log"
 	"sync"
@@ -37,29 +38,34 @@ type PeerLinkInfo struct {
 
 // ControllerStatus is a snapshot of the KVM controller's live state.
 type ControllerStatus struct {
-	Supported      bool                    `json:"supported"`
-	Enabled        bool                    `json:"enabled"`
-	Mode           Mode                    `json:"mode"`
-	ActiveDeviceID string                  `json:"activeDeviceId,omitempty"`
-	ActiveEdge     Edge                    `json:"activeEdge,omitempty"`
-	Edges          map[Edge]string         `json:"edges"`
-	EdgeDelayMs    int                     `json:"edgeDelayMs"`
-	SyncClipboard  bool                    `json:"syncClipboard"`
-	PeerStates     map[string]PeerLinkInfo `json:"peerStates"`
-	HookActive     bool                    `json:"hookActive"`
-	Error          string                  `json:"error,omitempty"`
+	Supported          bool                    `json:"supported"`
+	Enabled            bool                    `json:"enabled"`
+	Paused             bool                    `json:"paused"`
+	Mode               Mode                    `json:"mode"`
+	ActiveDeviceID     string                  `json:"activeDeviceId,omitempty"`
+	ActiveEdge         Edge                    `json:"activeEdge,omitempty"`
+	Edges              map[Edge]string         `json:"edges"`
+	EdgeDelayMs        int                     `json:"edgeDelayMs"`
+	SyncClipboard      bool                    `json:"syncClipboard"`
+	CornerDeadZone     bool                    `json:"cornerDeadZone"`
+	BlockWhileDragging bool                    `json:"blockWhileDragging"`
+	RequireModifier    string                  `json:"requireModifier"`
+	PeerStates         map[string]PeerLinkInfo `json:"peerStates"`
+	HookActive         bool                    `json:"hookActive"`
+	Error              string                  `json:"error,omitempty"`
 }
 
 // ControllerOptions configures a KVM Controller.
 type ControllerOptions struct {
-	CallerName    string
-	ResolveInvite func(deviceID string) (pairing.Invite, bool)
-	Clipboard     ClipboardProvider
-	StartHookFn   func(HookCallbacks) (InputHook, error)
-	DialPeerFn    func(ctx context.Context, deviceID string, inv pairing.Invite, opts StreamOptions) (*StreamClient, error)
-	BoundsFn      func() ScreenBounds
-	Supported     *bool
-	Logger        *log.Logger
+	CallerName           string
+	ResolveInvite        func(deviceID string) (pairing.Invite, bool)
+	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
+	Clipboard            ClipboardProvider
+	StartHookFn          func(HookCallbacks) (InputHook, error)
+	DialPeerFn           func(ctx context.Context, deviceID string, inv pairing.Invite, opts StreamOptions) (*StreamClient, error)
+	BoundsFn             func() ScreenBounds
+	Supported            *bool
+	Logger               *log.Logger
 }
 
 type outboundKind uint8
@@ -303,11 +309,48 @@ func (c *Controller) ForceReturn(reason string) bool {
 	return left
 }
 
+// SetPaused pauses or resumes edge crossing at runtime without uninstalling
+// peer links. Pausing while Remote immediately returns control to Local.
+func (c *Controller) SetPaused(paused bool) bool {
+	c.routerMu.Lock()
+	leaveAct, left := c.router.SetPaused(paused, time.Now())
+	curPaused := c.router.Paused()
+	c.routerMu.Unlock()
+
+	if left {
+		if holder := c.activeHook.Load(); holder != nil {
+			bounds := c.opts.BoundsFn()
+			cx, cy := bounds.Center()
+			holder.hook.WarpAndRelease(cx, cy)
+		}
+		c.enqueue(outboundOp{kind: opLeave, deviceID: leaveAct.DeviceID, reason: leaveAct.Reason})
+	}
+	return curPaused
+}
+
+// TogglePaused flips the runtime pause state and returns the new state.
+func (c *Controller) TogglePaused() bool {
+	c.routerMu.Lock()
+	curPaused, leaveAct, left := c.router.TogglePaused(time.Now())
+	c.routerMu.Unlock()
+
+	if left {
+		if holder := c.activeHook.Load(); holder != nil {
+			bounds := c.opts.BoundsFn()
+			cx, cy := bounds.Center()
+			holder.hook.WarpAndRelease(cx, cy)
+		}
+		c.enqueue(outboundOp{kind: opLeave, deviceID: leaveAct.DeviceID, reason: leaveAct.Reason})
+	}
+	return curPaused
+}
+
 // Status returns a consistent, secret-free status snapshot.
 func (c *Controller) Status() ControllerStatus {
 	c.routerMu.Lock()
 	cfg := c.router.Config()
 	mode := c.router.Mode()
+	paused := c.router.Paused()
 	activeDev, activeEdge := c.router.ActivePeer()
 	c.routerMu.Unlock()
 
@@ -321,17 +364,21 @@ func (c *Controller) Status() ControllerStatus {
 	c.ctrlMu.Unlock()
 
 	return ControllerStatus{
-		Supported:      c.supported,
-		Enabled:        cfg.Enabled,
-		Mode:           mode,
-		ActiveDeviceID: activeDev,
-		ActiveEdge:     activeEdge,
-		Edges:          cfg.Edges,
-		EdgeDelayMs:    cfg.EdgeDelayMs,
-		SyncClipboard:  cfg.SyncClipboard,
-		PeerStates:     peerStates,
-		HookActive:     hookActive,
-		Error:          lastErr,
+		Supported:          c.supported,
+		Enabled:            cfg.Enabled,
+		Paused:             paused,
+		Mode:               mode,
+		ActiveDeviceID:     activeDev,
+		ActiveEdge:         activeEdge,
+		Edges:              cfg.Edges,
+		EdgeDelayMs:        cfg.EdgeDelayMs,
+		SyncClipboard:      cfg.SyncClipboard,
+		CornerDeadZone:     cfg.CornerDeadZone,
+		BlockWhileDragging: cfg.BlockWhileDragging,
+		RequireModifier:    cfg.RequireModifier,
+		PeerStates:         peerStates,
+		HookActive:         hookActive,
+		Error:              lastErr,
 	}
 }
 
@@ -401,6 +448,24 @@ func (c *Controller) hookCallbacks() HookCallbacks {
 				ratio:      act.Ratio,
 			})
 			return true, ax, ay
+		},
+		OnLocalMouseButton: func(button uint8, down bool) {
+			c.routerMu.Lock()
+			c.router.OnLocalMouseButton(button, down)
+			c.routerMu.Unlock()
+		},
+		OnLocalKey: func(code string, down bool) bool {
+			c.routerMu.Lock()
+			swallow, toggled, paused := c.router.OnLocalKey(code, down, time.Now())
+			c.routerMu.Unlock()
+			if toggled && c.opts.Logger != nil {
+				if paused {
+					c.opts.Logger.Printf("[kvm] 已通过 Ctrl+Alt+P 暂停无界漫游")
+				} else {
+					c.opts.Logger.Printf("[kvm] 已通过 Ctrl+Alt+P 恢复无界漫游")
+				}
+			}
+			return swallow
 		},
 		OnRemoteMoveRel: func(dx, dy int) {
 			c.routerMu.Lock()
@@ -590,7 +655,8 @@ func (c *Controller) runPeer(runner *peerRunner) {
 
 		c.setPeerInfo(runner, PeerLinkInfo{State: PeerStateConnecting})
 		streamOpts := StreamOptions{
-			Caller: c.opts.CallerName,
+			Caller:               c.opts.CallerName,
+			GetClientCertificate: c.opts.GetClientCertificate,
 			OnReturn: func(msg Message) {
 				c.handlePeerReturn(runner.deviceID, msg)
 			},

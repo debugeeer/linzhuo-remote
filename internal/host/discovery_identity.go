@@ -32,6 +32,12 @@ func requestDeviceFingerprint(r *http.Request) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// ClientCertificate returns the local device's persistent discovery/controller
+// TLS client certificate for mutually authenticated LAN requests.
+func ClientCertificate(request *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+	return discoveryClientCertificate(request)
+}
+
 // Called only when a pinned nearby host asks for a client certificate. If
 // this profile cannot save or read its identity, fall back to local approval.
 func discoveryClientCertificate(request *tls.CertificateRequestInfo) (*tls.Certificate, error) {

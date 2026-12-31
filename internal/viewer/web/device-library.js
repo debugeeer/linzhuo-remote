@@ -525,6 +525,10 @@ function openContextMenu(event, card, source) {
     if (filesBtn) {
       addItem("文件管理（无画面）", () => filesBtn.click());
     }
+    const termBtn = card.querySelector(".device-terminal-btn");
+    if (termBtn) {
+      addItem("打开远程终端", () => termBtn.click());
+    }
     addSep();
   } else if (isWake) {
     const wakeBtn = card.querySelector('button[data-wake-action="wake"]');

@@ -138,7 +138,7 @@ func (h *host) fsAuthorize(w http.ResponseWriter, r *http.Request) bool {
 		signaling.Error(w, http.StatusForbidden, "当前被控模式不允许文件管理")
 		return false
 	}
-	if _, ok := h.ownerRequest(w, r); !ok {
+	if _, ok := h.trustedToolRequest(w, r); !ok {
 		return false
 	}
 	if !h.allowFiles() {

@@ -1,16 +1,40 @@
 import { timeoutSignal } from "./compat.js";
 
 export const KVM_EDGES = Object.freeze(["top", "left", "right", "bottom"]);
-export const KVM_EDGE_DELAYS = Object.freeze([0, 50, 120]);
+export const KVM_EDGE_DELAYS = Object.freeze([0, 50, 120, 220]);
+export const KVM_MODIFIERS = Object.freeze(["none", "ctrl", "alt"]);
 
-const POLL_INTERVAL_MS = 2000;
+const POLL_INTERVAL_MS = 1800;
 
 export function normalizeEdgeDelayMs(value) {
   const n = Number(value);
-  if (!Number.isFinite(n) || n < 0) return 50;
+  if (!Number.isFinite(n) || n < 0) return 120;
   if (n <= 25) return 0;
   if (n <= 85) return 50;
-  return 120;
+  if (n <= 170) return 120;
+  return 220;
+}
+
+export function normalizeRequireModifier(value) {
+  const v = String(value || "").trim().toLowerCase();
+  if (v === "ctrl" || v === "alt") return v;
+  return "none";
+}
+
+/**
+ * Formats a peer dropdown label distinguishing owner-paired peers from live
+ * LAN-discovered peers.
+ */
+export function formatKvmPeerOption(peer) {
+  const name = String(peer?.name || peer?.id || "").trim();
+  if (!name) return "";
+  if (peer?.paired) {
+    return peer.online === false ? `${name} · 已配对（离线）` : `${name} · 已配对`;
+  }
+  if (peer?.trustedLan) {
+    return `${name} · 局域网`;
+  }
+  return name;
 }
 
 /**
@@ -40,6 +64,9 @@ export function formatKvmStatusLabel(status) {
   if (!status || !status.enabled) {
     return { text: "已关闭", state: "checking" };
   }
+  if (status.paused) {
+    return { text: "已暂停 (Ctrl+Alt+P 恢复)", state: "checking" };
+  }
   if (status.mode === "remote") {
     const target = status.activeName || status.activeDeviceId || "远端设备";
     return { text: `漫游中 → ${target}`, state: "ok" };
@@ -52,9 +79,13 @@ export function formatPeerLinkState(peer, enabled) {
     return { text: "未绑定", state: "idle" };
   }
   if (!enabled) {
-    return peer.online
-      ? { text: "已配对 · 在线", state: "idle" }
-      : { text: "离线", state: "offline" };
+    if (peer.online) {
+      if (peer.trustedLan && !peer.paired) {
+        return { text: "局域网 · 在线", state: "idle" };
+      }
+      return { text: "已配对 · 在线", state: "idle" };
+    }
+    return { text: "离线", state: "offline" };
   }
   switch (peer.linkState) {
     case "ready":
@@ -62,12 +93,42 @@ export function formatPeerLinkState(peer, enabled) {
     case "connecting":
       return { text: "连接中", state: "connecting" };
     case "offline":
+      if (peer.lastError && /允许并记住|配对链接|授权/.test(peer.lastError)) {
+        return { text: "需授权", state: "offline" };
+      }
       return { text: "离线", state: "offline" };
     default:
       return peer.online
         ? { text: "连接中", state: "connecting" }
         : { text: "离线", state: "offline" };
   }
+}
+
+/**
+ * Checks whether an active Borderless KVM remote session targets the same peer
+ * currently displayed in a visible Linzhuo remote desktop tab so input capture
+ * can be released cleanly without double-input conflict.
+ */
+export function matchKvmRemoteConflict(kvmStatus, activeSession, remoteVisible) {
+  if (!remoteVisible || !activeSession || !kvmStatus?.enabled || kvmStatus?.paused || kvmStatus?.mode !== "remote") {
+    return { conflict: false };
+  }
+  const kvmId = String(kvmStatus.activeDeviceId || "").trim().toLowerCase();
+  if (kvmId.length < 8) {
+    return { conflict: false };
+  }
+  const candidates = [activeSession.deviceId, activeSession.fingerprint]
+    .map((v) => String(v || "").trim().toLowerCase())
+    .filter((v) => v.length >= 8);
+  const matched = candidates.some((c) => c === kvmId || c.startsWith(kvmId) || kvmId.startsWith(c));
+  if (!matched) {
+    return { conflict: false };
+  }
+  return {
+    conflict: true,
+    deviceId: kvmId,
+    name: String(kvmStatus.activeName || activeSession.name || kvmId),
+  };
 }
 
 function kvmAuthKey() {
@@ -130,9 +191,13 @@ export function mountKvmSettings() {
   const localNameEl = pane.querySelector("#kvm-local-name");
   const localPillEl = pane.querySelector("#kvm-local-pill");
   const peersEmptyEl = pane.querySelector("#kvm-peers-empty");
+  const cornerDeadZoneInput = pane.querySelector("#kvm-corner-dead-zone");
+  const blockDraggingInput = pane.querySelector("#kvm-block-dragging");
   const syncClipboardInput = pane.querySelector("#kvm-sync-clipboard");
+  const pauseBtn = pane.querySelector("#kvm-pause-btn");
   const returnBtn = pane.querySelector("#kvm-return-btn");
   const delayButtons = Array.from(pane.querySelectorAll("[data-kvm-delay]"));
+  const modifierButtons = Array.from(pane.querySelectorAll("[data-kvm-modifier]"));
 
   const edgeSlots = {};
   for (const edge of KVM_EDGES) {
@@ -140,7 +205,8 @@ export function mountKvmSettings() {
     const select = pane.querySelector(`[data-kvm-edge-select="${edge}"]`);
     const dot = slot?.querySelector(".kvm-link-dot") || null;
     const text = slot?.querySelector(".kvm-link-text") || null;
-    edgeSlots[edge] = { slot, select, dot, text };
+    const errorEl = slot?.querySelector(".kvm-link-error") || null;
+    edgeSlots[edge] = { slot, select, dot, text, errorEl };
   }
 
   let currentStatus = null;
@@ -159,13 +225,33 @@ export function mountKvmSettings() {
     if (!navDot) return;
     const active = Boolean(status?.enabled);
     navDot.hidden = !active;
-    navDot.dataset.active = String(status?.mode === "remote");
+    navDot.dataset.active = String(status?.mode === "remote" && !status?.paused);
+    navDot.dataset.paused = String(Boolean(status?.paused));
+  }
+
+  function syncPolling() {
+    const shouldPoll = visible || Boolean(currentStatus?.enabled);
+    if (shouldPoll && !pollTimer) {
+      pollTimer = setInterval(() => {
+        if (busy) return;
+        if (!visible && typeof document !== "undefined" && document.hidden) return;
+        void fetchStatus({ quiet: true });
+      }, POLL_INTERVAL_MS);
+    } else if (!shouldPoll && pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = 0;
+    }
   }
 
   function renderStatus(status) {
     if (!status) return;
     currentStatus = status;
     updateNavDot(status);
+    syncPolling();
+
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent("linzhuo:kvm-status", { detail: status }));
+    }
 
     const supported = status.supported !== false;
     if (unsupportedBanner) unsupportedBanner.hidden = supported;
@@ -183,12 +269,16 @@ export function mountKvmSettings() {
     if (localNameEl) {
       localNameEl.textContent = status.localName || "本机";
     }
-    const isRemote = status.enabled && status.mode === "remote";
+    const isRemote = status.enabled && !status.paused && status.mode === "remote";
     if (localCenter) {
       localCenter.dataset.active = String(!isRemote);
     }
     if (localPillEl) {
-      localPillEl.textContent = isRemote ? "跨屏控制中" : "当前焦点";
+      if (status.enabled && status.paused) {
+        localPillEl.textContent = "已暂停";
+      } else {
+        localPillEl.textContent = isRemote ? "跨屏控制中" : "当前焦点";
+      }
     }
 
     const peers = Array.isArray(status.peers) ? status.peers : [];
@@ -219,8 +309,7 @@ export function mountKvmSettings() {
         for (const peer of peers) {
           const opt = document.createElement("option");
           opt.value = peer.id;
-          opt.setAttribute("data-i18n-ignore", "");
-          opt.textContent = peer.name || peer.id;
+          opt.textContent = formatKvmPeerOption(peer);
           frag.append(opt);
         }
         ui.select.replaceChildren(frag);
@@ -236,6 +325,20 @@ export function mountKvmSettings() {
         ui.text.textContent = link.text;
         ui.text.title = assignedPeer?.lastError || "";
       }
+      if (ui.errorEl) {
+        const errText = Boolean(status.enabled && assignedPeer?.linkState === "offline" && assignedPeer?.lastError)
+          ? assignedPeer.lastError
+          : "";
+        ui.errorEl.textContent = errText;
+        ui.errorEl.hidden = !errText;
+      }
+    }
+
+    const requireModifier = normalizeRequireModifier(status.requireModifier);
+    for (const btn of modifierButtons) {
+      const btnVal = normalizeRequireModifier(btn.dataset.kvmModifier);
+      btn.setAttribute("aria-checked", String(btnVal === requireModifier));
+      btn.disabled = busy || !supported;
     }
 
     const delayMs = normalizeEdgeDelayMs(status.edgeDelayMs);
@@ -245,9 +348,24 @@ export function mountKvmSettings() {
       btn.disabled = busy || !supported;
     }
 
+    if (cornerDeadZoneInput) {
+      cornerDeadZoneInput.checked = status.cornerDeadZone !== false;
+      cornerDeadZoneInput.disabled = busy || !supported;
+    }
+
+    if (blockDraggingInput) {
+      blockDraggingInput.checked = status.blockWhileDragging !== false;
+      blockDraggingInput.disabled = busy || !supported;
+    }
+
     if (syncClipboardInput) {
       syncClipboardInput.checked = status.syncClipboard !== false;
       syncClipboardInput.disabled = busy || !supported;
+    }
+
+    if (pauseBtn) {
+      pauseBtn.textContent = status.paused ? "恢复漫游 (Ctrl+Alt+P)" : "暂停漫游 (Ctrl+Alt+P)";
+      pauseBtn.disabled = busy || !supported || !status.enabled;
     }
 
     if (returnBtn) {
@@ -314,12 +432,36 @@ export function mountKvmSettings() {
     });
   }
 
+  for (const btn of modifierButtons) {
+    btn.addEventListener("click", () => {
+      const mod = normalizeRequireModifier(btn.dataset.kvmModifier);
+      const label = mod === "ctrl" ? "按住 Ctrl 撞边" : mod === "alt" ? "按住 Alt 撞边" : "直接撞边";
+      void updateConfig({ requireModifier: mod }, `已切换跨屏触发方式为「${label}」。`);
+    });
+  }
+
   for (const btn of delayButtons) {
     btn.addEventListener("click", () => {
       const delayMs = normalizeEdgeDelayMs(btn.dataset.kvmDelay);
       void updateConfig({ edgeDelayMs: delayMs }, `已设置边缘防误触停留为 ${delayMs} ms。`);
     });
   }
+
+  cornerDeadZoneInput?.addEventListener("change", () => {
+    const cornerDeadZone = cornerDeadZoneInput.checked;
+    void updateConfig(
+      { cornerDeadZone },
+      cornerDeadZone ? "已开启四角防误触死区。" : "已关闭四角防误触死区。",
+    );
+  });
+
+  blockDraggingInput?.addEventListener("change", () => {
+    const blockWhileDragging = blockDraggingInput.checked;
+    void updateConfig(
+      { blockWhileDragging },
+      blockWhileDragging ? "已开启拖拽防误触保护。" : "已关闭拖拽防误触保护。",
+    );
+  });
 
   syncClipboardInput?.addEventListener("change", () => {
     const syncClipboard = syncClipboardInput.checked;
@@ -332,9 +474,30 @@ export function mountKvmSettings() {
   refreshBtn?.addEventListener("click", () => {
     void fetchStatus({ quiet: false }).then(() => {
       if (!msgEl?.dataset.error || msgEl.dataset.error === "false") {
-        showMsg("已刷新已配对设备列表。", false);
+        showMsg("已刷新可用设备列表。", false);
       }
     });
+  });
+
+  pauseBtn?.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    const nextPaused = !Boolean(currentStatus?.paused);
+    try {
+      const snap = await kvmRequest("pause", { paused: nextPaused }, timeoutSignal(5000));
+      renderStatus(snap);
+      showMsg(
+        snap.paused
+          ? "已暂停无界漫游，按 Ctrl + Alt + P 可随时恢复。"
+          : "已恢复无界漫游。",
+        false,
+      );
+    } catch (err) {
+      showMsg(err?.message || "切换暂停状态失败。", true);
+    } finally {
+      busy = false;
+      if (currentStatus) renderStatus(currentStatus);
+    }
   });
 
   returnBtn?.addEventListener("click", async () => {
@@ -352,22 +515,7 @@ export function mountKvmSettings() {
     }
   });
 
-  function stopPolling() {
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = 0;
-    }
-  }
-
-  function startPolling() {
-    stopPolling();
-    pollTimer = setInterval(() => {
-      if (!visible || busy) return;
-      void fetchStatus({ quiet: true });
-    }, POLL_INTERVAL_MS);
-  }
-
-  // Initial quiet load to hydrate the nav indicator dot.
+  // Initial quiet load to hydrate the nav indicator dot and background conflict monitor.
   void fetchStatus({ quiet: true });
 
   mountedKvm = {
@@ -380,10 +528,8 @@ export function mountKvmSettings() {
       visible = next;
       if (visible) {
         void fetchStatus({ quiet: true });
-        startPolling();
-      } else {
-        stopPolling();
       }
+      syncPolling();
     },
   };
   return mountedKvm;

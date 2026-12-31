@@ -225,11 +225,48 @@ func winMouseHookProc(nCode int32, wParam uintptr, lParam uintptr) uintptr {
 	}
 
 	if !h.remote.Load() {
-		if wParam == wmMouseMove && h.cb.OnLocalMove != nil {
-			bounds := VirtualScreenBounds()
-			if enter, ax, ay := h.cb.OnLocalMove(int(info.Pt.X), int(info.Pt.Y), bounds); enter {
-				h.SetRemote(true, ax, ay)
-				return 1
+		switch wParam {
+		case wmMouseMove:
+			if h.cb.OnLocalMove != nil {
+				bounds := VirtualScreenBounds()
+				if enter, ax, ay := h.cb.OnLocalMove(int(info.Pt.X), int(info.Pt.Y), bounds); enter {
+					h.SetRemote(true, ax, ay)
+					return 1
+				}
+			}
+		case wmLButtonDown:
+			if h.cb.OnLocalMouseButton != nil {
+				h.cb.OnLocalMouseButton(MouseBtnLeft, true)
+			}
+		case wmLButtonUp:
+			if h.cb.OnLocalMouseButton != nil {
+				h.cb.OnLocalMouseButton(MouseBtnLeft, false)
+			}
+		case wmRButtonDown:
+			if h.cb.OnLocalMouseButton != nil {
+				h.cb.OnLocalMouseButton(MouseBtnRight, true)
+			}
+		case wmRButtonUp:
+			if h.cb.OnLocalMouseButton != nil {
+				h.cb.OnLocalMouseButton(MouseBtnRight, false)
+			}
+		case wmMButtonDown:
+			if h.cb.OnLocalMouseButton != nil {
+				h.cb.OnLocalMouseButton(MouseBtnMiddle, true)
+			}
+		case wmMButtonUp:
+			if h.cb.OnLocalMouseButton != nil {
+				h.cb.OnLocalMouseButton(MouseBtnMiddle, false)
+			}
+		case wmXButtonDown, wmXButtonUp:
+			if h.cb.OnLocalMouseButton != nil {
+				down := wParam == wmXButtonDown
+				switch uint16(info.MouseData >> 16) {
+				case 1:
+					h.cb.OnLocalMouseButton(MouseBtnX1, down)
+				case 2:
+					h.cb.OnLocalMouseButton(MouseBtnX2, down)
+				}
 			}
 		}
 		r, _, _ := procCallNextHookEx.Call(0, uintptr(nCode), wParam, lParam)
@@ -314,7 +351,7 @@ func winKeyboardHookProc(nCode int32, wParam uintptr, lParam uintptr) uintptr {
 		return r
 	}
 	h := activeWinHook.Load()
-	if h == nil || lParam == 0 || !h.remote.Load() {
+	if h == nil || lParam == 0 {
 		r, _, _ := procCallNextHookEx.Call(0, uintptr(nCode), wParam, lParam)
 		return r
 	}
@@ -337,6 +374,14 @@ func winKeyboardHookProc(nCode int32, wParam uintptr, lParam uintptr) uintptr {
 	}
 
 	code := WinKeyToDOMCode(info.VkCode, info.ScanCode, info.Flags)
+	if !h.remote.Load() {
+		if code != "" && h.cb.OnLocalKey != nil && h.cb.OnLocalKey(code, down) {
+			return 1
+		}
+		r, _, _ := procCallNextHookEx.Call(0, uintptr(nCode), wParam, lParam)
+		return r
+	}
+
 	if code == "" {
 		return 1
 	}

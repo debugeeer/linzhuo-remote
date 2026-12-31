@@ -23,6 +23,8 @@ import (
 
 	"github.com/pion/webrtc/v4"
 
+	"lanremote/internal/diag"
+	"lanremote/internal/discovery"
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
 )
@@ -221,8 +223,8 @@ func DismissHubSetupPrompt(configDir string) {
 	}
 }
 
-// HubSyncPeerInfo describes an owner-paired LAN peer eligible for encrypted
-// Hub credential synchronization. Never contains pairing secrets or tokens.
+// HubSyncPeerInfo describes a LAN/paired peer eligible for encrypted
+// Hub credential synchronization or local desktop tools. Never contains pairing secrets or tokens.
 type HubSyncPeerInfo struct {
 	ID             string
 	FullID         string
@@ -231,6 +233,7 @@ type HubSyncPeerInfo struct {
 	Address        string
 	Online         bool
 	HasOwnerInvite bool
+	TrustedLAN     bool
 }
 
 type savedHubTrustFile struct {
@@ -711,4 +714,110 @@ func (d *Desktop) OwnerPairedPeers() []HubSyncPeerInfo {
 		})
 	}
 	return out
+}
+
+// ToolEligiblePeers returns all owner-paired peers merged with live discovered
+// LAN desktop peers (valid local address + 64-hex TLS fingerprint), allowing
+// KVM, File Manager, Remote Terminal, and Port Forwarding to target trusted LAN
+// peers seamlessly without requiring manual owner link pasting.
+func (d *Desktop) ToolEligiblePeers() []HubSyncPeerInfo {
+	return mergeToolEligiblePeers(d.OwnerPairedPeers(), d.discoveredDevices())
+}
+
+func mergeToolEligiblePeers(ownerPeers []HubSyncPeerInfo, discovered []discovery.Device) []HubSyncPeerInfo {
+	seen := make(map[string]bool, len(ownerPeers)+len(discovered))
+	out := make([]HubSyncPeerInfo, 0, len(ownerPeers)+len(discovered))
+	for _, p := range ownerPeers {
+		full := strings.ToLower(strings.TrimSpace(p.FullID))
+		if full != "" {
+			seen[full] = true
+		}
+		out = append(out, p)
+	}
+
+	for _, dev := range discovered {
+		osLower := strings.ToLower(strings.TrimSpace(dev.OS))
+		if osLower == "android" || osLower == "ios" {
+			continue
+		}
+		fp := strings.ToLower(strings.TrimSpace(dev.Fingerprint))
+		if fp == "" {
+			fp = strings.ToLower(strings.TrimSpace(dev.ID))
+		}
+		if len(fp) != 64 || seen[fp] {
+			continue
+		}
+		if _, err := diag.PeerInvite(dev.Address, fp); err != nil {
+			continue
+		}
+		seen[fp] = true
+		name := strings.TrimSpace(dev.Name)
+		if name == "" {
+			name = strings.TrimSpace(dev.Address)
+		}
+		out = append(out, HubSyncPeerInfo{
+			ID:             fp[:12],
+			FullID:         fp,
+			Name:           name,
+			OS:             dev.OS,
+			Address:        strings.TrimSpace(dev.Address),
+			Online:         true,
+			HasOwnerInvite: false,
+			TrustedLAN:     true,
+		})
+	}
+	return out
+}
+
+// ToolInviteForPeer resolves a pinned pairing.Invite for idPrefix (full 64-hex
+// fingerprint or >=8-hex prefix). It prefers a saved owner link (with Bearer
+// token) and falls back to constructing a fingerprint-pinned LAN invite without
+// token from live LAN discovery.
+func (d *Desktop) ToolInviteForPeer(idPrefix, liveAddress string) (pairing.Invite, bool) {
+	if inv, ok := d.OwnerInviteForPeer(idPrefix, liveAddress); ok {
+		return inv, true
+	}
+	return resolveDiscoveredToolInvite(d.discoveredDevices(), idPrefix, liveAddress)
+}
+
+func resolveDiscoveredToolInvite(discovered []discovery.Device, idPrefix, liveAddress string) (pairing.Invite, bool) {
+	prefix := strings.ToLower(strings.TrimSpace(idPrefix))
+	if len(prefix) < 8 {
+		return pairing.Invite{}, false
+	}
+	var matchedFP, matchedAddr string
+	count := 0
+	for _, dev := range discovered {
+		fp := strings.ToLower(strings.TrimSpace(dev.Fingerprint))
+		if fp == "" {
+			fp = strings.ToLower(strings.TrimSpace(dev.ID))
+		}
+		if len(fp) != 64 {
+			continue
+		}
+		addr := strings.TrimSpace(liveAddress)
+		if addr == "" {
+			addr = strings.TrimSpace(dev.Address)
+		}
+		if fp == prefix {
+			inv, err := diag.PeerInvite(addr, fp)
+			if err != nil {
+				return pairing.Invite{}, false
+			}
+			return inv, true
+		}
+		if strings.HasPrefix(fp, prefix) {
+			matchedFP = fp
+			matchedAddr = addr
+			count++
+		}
+	}
+	if count == 1 {
+		inv, err := diag.PeerInvite(matchedAddr, matchedFP)
+		if err != nil {
+			return pairing.Invite{}, false
+		}
+		return inv, true
+	}
+	return pairing.Invite{}, false
 }

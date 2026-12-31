@@ -8,8 +8,12 @@ import (
 )
 
 const (
-	// DefaultEdgeDelayMs prevents accidental crossings when bumping screen corners.
-	DefaultEdgeDelayMs = 50
+	// DefaultEdgeDelayMs prevents accidental crossings when bumping screen edges.
+	DefaultEdgeDelayMs = 120
+
+	// CornerDeadZoneRatio ignores the top/bottom 10% of vertical edges and
+	// left/right 10% of horizontal edges when CornerDeadZone is enabled.
+	CornerDeadZoneRatio = 0.10
 
 	// TripleEscWindow is the maximum span for 3 Escape presses to trigger emergency return.
 	TripleEscWindow = 900 * time.Millisecond
@@ -27,6 +31,22 @@ const (
 	RecrossCooldown = 180 * time.Millisecond
 )
 
+// Local mouse button bitmask values used for drag-guard tracking.
+const (
+	MouseBtnLeft   uint8 = 1 << 0
+	MouseBtnRight  uint8 = 1 << 1
+	MouseBtnMiddle uint8 = 1 << 2
+	MouseBtnX1     uint8 = 1 << 3
+	MouseBtnX2     uint8 = 1 << 4
+)
+
+// RequireModifier modes gate edge crossing behind a held modifier key.
+const (
+	ModifierNone = "none"
+	ModifierCtrl = "ctrl"
+	ModifierAlt  = "alt"
+)
+
 // Mode represents whether local input stays on this PC or routes to a remote peer.
 type Mode string
 
@@ -38,29 +58,38 @@ const (
 // Config holds the user-configurable Borderless KVM preferences.
 // It stores ONLY safe device identifiers — never tokens, invites, or secrets.
 type Config struct {
-	Enabled       bool            `json:"enabled"`
-	Edges         map[Edge]string `json:"edges"`
-	EdgeDelayMs   int             `json:"edgeDelayMs"`
-	SyncClipboard bool            `json:"syncClipboard"`
+	Enabled            bool            `json:"enabled"`
+	Edges              map[Edge]string `json:"edges"`
+	EdgeDelayMs        int             `json:"edgeDelayMs"`
+	SyncClipboard      bool            `json:"syncClipboard"`
+	CornerDeadZone     bool            `json:"cornerDeadZone"`
+	BlockWhileDragging bool            `json:"blockWhileDragging"`
+	RequireModifier    string          `json:"requireModifier"`
 }
 
 // DefaultConfig returns the safe initial configuration (disabled by default).
 func DefaultConfig() Config {
 	return Config{
-		Enabled:       false,
-		Edges:         map[Edge]string{},
-		EdgeDelayMs:   DefaultEdgeDelayMs,
-		SyncClipboard: true,
+		Enabled:            false,
+		Edges:              map[Edge]string{},
+		EdgeDelayMs:        DefaultEdgeDelayMs,
+		SyncClipboard:      true,
+		CornerDeadZone:     true,
+		BlockWhileDragging: true,
+		RequireModifier:    ModifierNone,
 	}
 }
 
-// UnmarshalJSON defaults EdgeDelayMs to 50 and SyncClipboard to true when absent.
+// UnmarshalJSON defaults optional anti-mis-trigger fields safely when absent.
 func (c *Config) UnmarshalJSON(data []byte) error {
 	type alias Config
 	aux := struct {
 		*alias
-		EdgeDelayMs   *int  `json:"edgeDelayMs"`
-		SyncClipboard *bool `json:"syncClipboard"`
+		EdgeDelayMs        *int    `json:"edgeDelayMs"`
+		SyncClipboard      *bool   `json:"syncClipboard"`
+		CornerDeadZone     *bool   `json:"cornerDeadZone"`
+		BlockWhileDragging *bool   `json:"blockWhileDragging"`
+		RequireModifier    *string `json:"requireModifier"`
 	}{alias: (*alias)(c)}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -75,6 +104,21 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	} else {
 		c.SyncClipboard = *aux.SyncClipboard
 	}
+	if aux.CornerDeadZone == nil {
+		c.CornerDeadZone = true
+	} else {
+		c.CornerDeadZone = *aux.CornerDeadZone
+	}
+	if aux.BlockWhileDragging == nil {
+		c.BlockWhileDragging = true
+	} else {
+		c.BlockWhileDragging = *aux.BlockWhileDragging
+	}
+	if aux.RequireModifier == nil {
+		c.RequireModifier = ModifierNone
+	} else {
+		c.RequireModifier = *aux.RequireModifier
+	}
 	*c = NormalizeConfig(*c)
 	return nil
 }
@@ -86,21 +130,28 @@ func (c Config) Clone() Config {
 		edges[k] = v
 	}
 	return Config{
-		Enabled:       c.Enabled,
-		Edges:         edges,
-		EdgeDelayMs:   c.EdgeDelayMs,
-		SyncClipboard: c.SyncClipboard,
+		Enabled:            c.Enabled,
+		Edges:              edges,
+		EdgeDelayMs:        c.EdgeDelayMs,
+		SyncClipboard:      c.SyncClipboard,
+		CornerDeadZone:     c.CornerDeadZone,
+		BlockWhileDragging: c.BlockWhileDragging,
+		RequireModifier:    c.RequireModifier,
 	}
 }
 
 // NormalizeConfig validates edges, sanitizes device IDs, clamps EdgeDelayMs,
-// and deduplicates so one device ID cannot occupy two edges simultaneously.
+// normalizes RequireModifier, and deduplicates so one device ID cannot occupy
+// two edges simultaneously.
 func NormalizeConfig(cfg Config) Config {
 	out := Config{
-		Enabled:       cfg.Enabled,
-		Edges:         make(map[Edge]string, len(cfg.Edges)),
-		EdgeDelayMs:   NormalizeEdgeDelayMs(cfg.EdgeDelayMs),
-		SyncClipboard: cfg.SyncClipboard,
+		Enabled:            cfg.Enabled,
+		Edges:              make(map[Edge]string, len(cfg.Edges)),
+		EdgeDelayMs:        NormalizeEdgeDelayMs(cfg.EdgeDelayMs),
+		SyncClipboard:      cfg.SyncClipboard,
+		CornerDeadZone:     cfg.CornerDeadZone,
+		BlockWhileDragging: cfg.BlockWhileDragging,
+		RequireModifier:    NormalizeRequireModifier(cfg.RequireModifier),
 	}
 	seenDevice := make(map[string]bool, len(cfg.Edges))
 	for _, edge := range AllEdges {
@@ -134,7 +185,8 @@ func AssignEdge(cfg Config, edge Edge, deviceID string) Config {
 	return out
 }
 
-// NormalizeEdgeDelayMs snaps/clamps the dwell delay to supported safe bounds.
+// NormalizeEdgeDelayMs snaps/clamps the dwell delay to supported safe presets
+// (0, 50, 120, 220 ms) while preserving backward compatibility for saved configs.
 func NormalizeEdgeDelayMs(ms int) int {
 	switch {
 	case ms < 0:
@@ -145,8 +197,22 @@ func NormalizeEdgeDelayMs(ms int) int {
 		return 0
 	case ms <= 85:
 		return 50
-	default:
+	case ms <= 170:
 		return 120
+	default:
+		return 220
+	}
+}
+
+// NormalizeRequireModifier normalizes the optional edge-crossing modifier gate.
+func NormalizeRequireModifier(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case ModifierCtrl:
+		return ModifierCtrl
+	case ModifierAlt:
+		return ModifierAlt
+	default:
+		return ModifierNone
 	}
 }
 
@@ -195,12 +261,17 @@ type KeyDecision struct {
 type Router struct {
 	cfg            Config
 	mode           Mode
+	paused         bool
 	activeEdge     Edge
 	activeDeviceID string
 	dwellEdge      Edge
 	dwellStart     time.Time
 	cooldownUntil  time.Time
 	readyPeers     map[string]bool
+
+	pressedButtons uint8
+	localMods      map[string]bool
+	pauseKeyDown   bool
 
 	heldMods map[string]bool
 	escDown  bool
@@ -213,12 +284,16 @@ func NewRouter(cfg Config) *Router {
 		cfg:        NormalizeConfig(cfg),
 		mode:       ModeLocal,
 		readyPeers: make(map[string]bool),
+		localMods:  make(map[string]bool),
 		heldMods:   make(map[string]bool),
 	}
 }
 
 // Mode returns ModeLocal or ModeRemote.
 func (r *Router) Mode() Mode { return r.mode }
+
+// Paused reports whether edge crossing is temporarily paused via Ctrl+Alt+P or UI.
+func (r *Router) Paused() bool { return r.paused }
 
 // ActivePeer returns the currently controlled remote device ID and edge.
 func (r *Router) ActivePeer() (deviceID string, edge Edge) {
@@ -228,6 +303,76 @@ func (r *Router) ActivePeer() (deviceID string, edge Edge) {
 // Config returns a copy of the active normalized configuration.
 func (r *Router) Config() Config { return r.cfg.Clone() }
 
+// SetPaused sets the runtime pause state. Pausing while in ModeRemote snaps
+// control back to Local immediately and returns the LeaveAction.
+func (r *Router) SetPaused(paused bool, now time.Time) (LeaveAction, bool) {
+	r.paused = paused
+	r.dwellEdge = ""
+	r.dwellStart = time.Time{}
+	if paused && r.mode == ModeRemote {
+		return r.ReturnToLocal("manual_pause", now)
+	}
+	return LeaveAction{}, false
+}
+
+// TogglePaused flips the runtime pause state, snapping back to Local if Remote.
+func (r *Router) TogglePaused(now time.Time) (paused bool, leave LeaveAction, left bool) {
+	leave, left = r.SetPaused(!r.paused, now)
+	return r.paused, leave, left
+}
+
+// OnLocalMouseButton records local mouse button state in ModeLocal so drag-guard
+// can block accidental edge crossings while dragging windows or selecting text.
+func (r *Router) OnLocalMouseButton(button uint8, down bool) {
+	if button == 0 {
+		button = MouseBtnLeft
+	}
+	if down {
+		r.pressedButtons |= button
+		if r.cfg.BlockWhileDragging {
+			r.dwellEdge = ""
+			r.dwellStart = time.Time{}
+		}
+		return
+	}
+	r.pressedButtons &^= button
+}
+
+// OnLocalKey tracks local modifier state for RequireModifier without swallowing
+// keys, and handles the global Ctrl+Alt+P quick pause/resume hotkey.
+func (r *Router) OnLocalKey(code string, down bool, _ time.Time) (swallow bool, toggled bool, paused bool) {
+	switch code {
+	case "ControlLeft", "ControlRight", "AltLeft", "AltRight":
+		if down {
+			r.localMods[code] = true
+		} else {
+			delete(r.localMods, code)
+		}
+		return false, false, r.paused
+	case "KeyP":
+		if !down {
+			if r.pauseKeyDown {
+				r.pauseKeyDown = false
+				return true, false, r.paused
+			}
+			return false, false, r.paused
+		}
+		ctrlHeld := r.localMods["ControlLeft"] || r.localMods["ControlRight"]
+		altHeld := r.localMods["AltLeft"] || r.localMods["AltRight"]
+		if r.cfg.Enabled && ctrlHeld && altHeld {
+			if !r.pauseKeyDown {
+				r.pauseKeyDown = true
+				r.paused = !r.paused
+				r.dwellEdge = ""
+				r.dwellStart = time.Time{}
+				return true, true, r.paused
+			}
+			return true, false, r.paused
+		}
+	}
+	return false, false, r.paused
+}
+
 // UpdateConfig updates the router configuration. If KVM was disabled or the
 // currently active remote peer was unassigned, it immediately snaps back to
 // ModeLocal and returns the LeaveAction.
@@ -235,6 +380,12 @@ func (r *Router) UpdateConfig(cfg Config) (LeaveAction, bool) {
 	r.cfg = NormalizeConfig(cfg)
 	r.dwellEdge = ""
 	r.dwellStart = time.Time{}
+	if !r.cfg.Enabled {
+		r.paused = false
+		r.pressedButtons = 0
+		r.pauseKeyDown = false
+		clear(r.localMods)
+	}
 
 	if r.mode == ModeRemote {
 		if !r.cfg.Enabled || r.cfg.Edges[r.activeEdge] != r.activeDeviceID {
@@ -270,7 +421,17 @@ func (r *Router) IsPeerReady(deviceID string) bool {
 // OnLocalPointer evaluates a local cursor position against configured ready edges.
 // When dwell reaches EdgeDelayMs, it transitions to ModeRemote and returns EnterAction.
 func (r *Router) OnLocalPointer(x, y int, bounds ScreenBounds, now time.Time) (EnterAction, bool) {
-	if r.mode != ModeLocal || !r.cfg.Enabled || !bounds.Valid() {
+	if r.mode != ModeLocal || !r.cfg.Enabled || r.paused || !bounds.Valid() {
+		r.dwellEdge = ""
+		r.dwellStart = time.Time{}
+		return EnterAction{}, false
+	}
+	if r.cfg.BlockWhileDragging && r.pressedButtons != 0 {
+		r.dwellEdge = ""
+		r.dwellStart = time.Time{}
+		return EnterAction{}, false
+	}
+	if !r.requiredModifierHeld() {
 		r.dwellEdge = ""
 		r.dwellStart = time.Time{}
 		return EnterAction{}, false
@@ -312,6 +473,15 @@ func (r *Router) OnLocalPointer(x, y int, bounds ScreenBounds, now time.Time) (E
 	r.dwellEdge = ""
 	r.dwellStart = time.Time{}
 	r.clearEscapeTracking()
+	// Transfer any modifier keys held across the boundary into heldMods and
+	// reset local tracking because their key-up events will arrive in ModeRemote.
+	for k, v := range r.localMods {
+		if v {
+			r.heldMods[k] = true
+		}
+	}
+	clear(r.localMods)
+	r.pressedButtons = 0
 
 	return EnterAction{
 		DeviceID:   devID,
@@ -321,20 +491,42 @@ func (r *Router) OnLocalPointer(x, y int, bounds ScreenBounds, now time.Time) (E
 	}, true
 }
 
+func (r *Router) requiredModifierHeld() bool {
+	switch r.cfg.RequireModifier {
+	case ModifierCtrl:
+		return r.localMods["ControlLeft"] || r.localMods["ControlRight"]
+	case ModifierAlt:
+		return r.localMods["AltLeft"] || r.localMods["AltRight"]
+	default:
+		return true
+	}
+}
+
 func (r *Router) detectBoundaryEdge(x, y int, bounds ScreenBounds) Edge {
 	touches := func(e Edge) bool {
+		var onEdge bool
 		switch e {
 		case EdgeLeft:
-			return x <= bounds.Left
+			onEdge = x <= bounds.Left
 		case EdgeRight:
-			return x >= bounds.Right()
+			onEdge = x >= bounds.Right()
 		case EdgeTop:
-			return y <= bounds.Top
+			onEdge = y <= bounds.Top
 		case EdgeBottom:
-			return y >= bounds.Bottom()
+			onEdge = y >= bounds.Bottom()
 		default:
 			return false
 		}
+		if !onEdge {
+			return false
+		}
+		if r.cfg.CornerDeadZone {
+			ratio := bounds.EdgeRatio(e, x, y)
+			if ratio < CornerDeadZoneRatio || ratio > 1.0-CornerDeadZoneRatio {
+				return false
+			}
+		}
+		return true
 	}
 	// Preserve current dwelling edge at screen corners while still touching it.
 	if r.dwellEdge != "" && touches(r.dwellEdge) {
@@ -432,6 +624,27 @@ func (r *Router) OnRemoteKey(code string, down bool, now time.Time) KeyDecision 
 			SwallowLocal:    true,
 			EmergencyReturn: true,
 			Reason:          "hotkey_ctrl_alt_home",
+		}
+	}
+
+	if code == "KeyP" {
+		if !down && r.pauseKeyDown {
+			r.pauseKeyDown = false
+			return KeyDecision{Forward: false, SwallowLocal: true}
+		}
+		if down && ctrlHeld && altHeld {
+			if !r.pauseKeyDown {
+				r.pauseKeyDown = true
+				r.paused = true
+				r.ReturnToLocal("hotkey_pause_toggle", now)
+				return KeyDecision{
+					Forward:         false,
+					SwallowLocal:    true,
+					EmergencyReturn: true,
+					Reason:          "hotkey_pause_toggle",
+				}
+			}
+			return KeyDecision{Forward: false, SwallowLocal: true}
 		}
 	}
 

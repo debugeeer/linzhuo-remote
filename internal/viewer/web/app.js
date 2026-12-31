@@ -42,6 +42,7 @@ import {
 import { createHubAgent } from "./hub-agent.js";
 import { createDeskWall } from "./desk-wall.js";
 import { createFileManager } from "./file-manager.js";
+import { matchKvmRemoteConflict } from "./kvm-settings.js";
 import {
   CHROMA444_WATCHDOG_MS, HEVC_WATCHDOG_MS, answerSupportsH265, create444Watchdog,
   createH265Watchdog, formatCodecBadge, normalizeChromaMode, normalizeCodecName,
@@ -3753,6 +3754,27 @@ hubAgent = createHubAgent({
 });
 
 window.addEventListener("linzhuo:library-changed", () => hubAgent?.onSessionsChanged());
+
+let lastKvmConflictKey = "";
+window.addEventListener("linzhuo:kvm-status", (event) => {
+  const hit = matchKvmRemoteConflict(event?.detail, active, !remote.hidden);
+  if (!hit.conflict) {
+    lastKvmConflictKey = "";
+    return;
+  }
+  if (captured) {
+    clearInputCapture();
+  }
+  const conflictKey = `${hit.deviceId}:${active?.key || active?.deviceId || ""}`;
+  if (conflictKey !== lastKvmConflictKey) {
+    lastKvmConflictKey = conflictKey;
+    showSwitchToast(
+      `无界漫游已将键鼠切至 ${hit.name}，避免与当前远控窗口冲突；按 Ctrl+Alt+Home 或连按 3 次 Esc 立即回到本机`,
+      false,
+      5500,
+    );
+  }
+});
 
 navHomeBtn?.addEventListener("click", () => showHome());
 

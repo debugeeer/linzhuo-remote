@@ -61,6 +61,18 @@ export function validateTunnelForm({ deviceId, localPort, remotePort, label = ""
   };
 }
 
+export function formatTunnelPeerOption(peer) {
+  const name = String(peer?.name || peer?.id || "").trim();
+  if (!name) return "";
+  if (peer?.paired) {
+    return peer.online ? `${name} · 已配对（在线）` : `${name} · 已配对（离线）`;
+  }
+  if (peer?.trustedLan) {
+    return `${name} · 局域网（在线）`;
+  }
+  return peer?.online ? `${name}（在线）` : `${name}（离线）`;
+}
+
 export function formatTunnelStatusSummary(rules) {
   const list = Array.isArray(rules) ? rules : [];
   if (list.length === 0) {
@@ -269,14 +281,13 @@ export function mountTunnelSettings() {
     if (peers.length === 0) {
       const opt = document.createElement("option");
       opt.value = "";
-      opt.textContent = "暂无已配对设备";
+      opt.textContent = "暂无可用设备";
       frag.append(opt);
     } else {
       for (const p of peers) {
         const opt = document.createElement("option");
         opt.value = p.id;
-        opt.setAttribute("data-i18n-ignore", "");
-        opt.textContent = p.online ? `${p.name}（在线）` : `${p.name}（离线）`;
+        opt.textContent = formatTunnelPeerOption(p);
         frag.append(opt);
       }
     }
