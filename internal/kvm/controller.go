@@ -121,7 +121,7 @@ type hookHolder struct {
 	hook InputHook
 }
 
-// Controller coordinates the edge-crossing Router, Windows low-level input hooks,
+// Controller coordinates the edge-crossing Router, OS low-level input hooks,
 // per-peer TLS 1.3 streams, and clipboard synchronization.
 type Controller struct {
 	opts      ControllerOptions
@@ -194,7 +194,7 @@ func (c *Controller) Supported() bool { return c.supported }
 func (c *Controller) ApplyConfig(cfg Config) error {
 	clean := NormalizeConfig(cfg)
 	if clean.Enabled && !c.supported {
-		return errors.New("borderless kvm controller is only supported on Windows")
+		return errors.New("borderless kvm controller is only supported on Windows and macOS")
 	}
 
 	c.ctrlMu.Lock()

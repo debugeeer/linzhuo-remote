@@ -212,6 +212,9 @@ func (m *kvmManager) StartIfEnabled() {
 		return
 	}
 	if err := m.ctrl.ApplyConfig(cfg); err != nil {
+		m.mu.Lock()
+		m.config.Enabled = false
+		m.mu.Unlock()
 		log.Printf("[kvm] 自动启动无界漫游失败: %v", err)
 	}
 }
@@ -488,13 +491,21 @@ func (m *kvmManager) handleLocalConfig(w http.ResponseWriter, r *http.Request) {
 
 	if next.Enabled && !m.ctrl.Supported() {
 		m.mu.Unlock()
-		signaling.Error(w, http.StatusConflict, "当前系统暂不支持作为无界漫游主控端，本机仍可作为被控目标接收来自 Windows 的跨屏漫游")
+		signaling.Error(w, http.StatusConflict, "当前系统暂不支持作为无界漫游主控端，本机仍可作为被控目标接收来自 Windows / macOS 主控的跨屏漫游")
 		return
 	}
 
 	if err := m.ctrl.ApplyConfig(next); err != nil {
 		m.mu.Unlock()
-		signaling.Error(w, http.StatusConflict, "应用无界漫游设置失败："+err.Error())
+		snap := m.statusSnapshot()
+		msg := strings.TrimSpace(err.Error())
+		if msg == "" {
+			msg = "应用无界漫游设置失败"
+		} else if !strings.HasPrefix(msg, "需要") && !strings.HasPrefix(msg, "无法") && !strings.HasPrefix(msg, "当前") && !strings.HasPrefix(msg, "请") {
+			msg = "应用无界漫游设置失败：" + msg
+		}
+		snap.Error = msg
+		signaling.JSON(w, http.StatusConflict, snap)
 		return
 	}
 	m.config = next
