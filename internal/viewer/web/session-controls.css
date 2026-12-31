@@ -1063,50 +1063,7 @@ body[data-platform="android"] #audio-toggle-state { padding-inline: 4px; }
   }
 }
 
-/* --- DeskHub Wall (桌面墙): Topbar Trigger, Live Multi-Machine Grid & Batch Dispatch --- */
-.desk-wall-topbar-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  min-height: 26px;
-  margin-inline: 2px 6px;
-  padding: 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-}
-.desk-wall-topbar-btn:hover {
-  background: var(--surface-hover);
-  border-color: var(--line-strong);
-}
-.desk-wall-topbar-btn[aria-pressed="true"] {
-  background: var(--accent-wash);
-  border-color: var(--accent);
-  color: var(--accent-text);
-  font-weight: 600;
-}
-body[data-remote="true"] .desk-wall-topbar-btn {
-  background: var(--hud-surface);
-  border-color: var(--hud-line);
-  color: var(--hud-muted);
-}
-body[data-remote="true"] .desk-wall-topbar-btn:hover {
-  background: var(--hud-surface-hover);
-  border-color: var(--hud-line-strong);
-  color: #ffffff;
-}
-.desk-wall-topbar-btn:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
+/* --- DeskHub Wall (桌面墙): Count Pill, Live Multi-Machine Grid, Card Sizing & Batch Dispatch --- */
 .desk-wall-count-pill {
   display: inline-flex;
   align-items: center;
@@ -1121,6 +1078,44 @@ body[data-remote="true"] .desk-wall-topbar-btn:hover {
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
+}
+.desk-wall-density-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.desk-wall-density-btn {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.desk-wall-density-btn:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+.desk-wall-density-btn[aria-checked="true"] {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.desk-wall-density-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .desk-wall-view {
@@ -1200,9 +1195,38 @@ body[data-remote="true"] .desk-wall-topbar-btn:hover {
 }
 .desk-wall-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 14px;
   align-content: start;
+}
+.desk-wall-grid[data-density="large"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 480px), 1fr));
+  gap: 16px;
+}
+.desk-wall-grid[data-density="medium"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 14px;
+}
+.desk-wall-grid[data-density="compact"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: 10px;
+}
+@media (min-width: 860px) {
+  .desk-wall-grid[data-density="auto"][data-auto-cols="1"],
+  .desk-wall-grid[data-density="auto"][data-auto-cols="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .desk-wall-grid[data-density="auto"][data-auto-cols="3"] {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  }
+  .desk-wall-grid[data-density="auto"][data-auto-cols="4"] {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+    gap: 12px;
+  }
+}
+.desk-wall-card[data-offscreen="true"] .desk-wall-video {
+  opacity: 0.72;
 }
 
 .desk-wall-card {
@@ -1513,7 +1537,10 @@ body[data-remote="true"] .desk-wall-topbar-btn:hover {
 }
 
 @media (max-width: 720px) {
-  .desk-wall-grid {
+  .desk-wall-grid,
+  .desk-wall-grid[data-density="large"],
+  .desk-wall-grid[data-density="medium"],
+  .desk-wall-grid[data-density="compact"] {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   }
   .desk-wall-toolbar {
@@ -1524,7 +1551,8 @@ body[data-remote="true"] .desk-wall-topbar-btn:hover {
   }
 }
 @media (max-width: 540px) {
-  .desk-wall-btn-label {
+  .desk-wall-btn-label,
+  .view-switch-label {
     display: none;
   }
 }

@@ -7,11 +7,17 @@ import { dirname, join } from "node:path";
 import {
   BATCH_UPLOAD_CONCURRENCY,
   DEFAULT_WALL_TOTAL_BUDGET_KBPS,
+  WALL_DENSITY_PRESETS,
+  WALL_DENSITY_STORAGE_KEY,
   buildBatchFileQueue,
+  computeAutoWallColumns,
   computeWallBandwidthBudget,
   formatBatchTaskBadge,
   formatWallBudgetLabel,
+  loadWallDensity,
+  normalizeWallDensity,
   runBatchFileQueue,
+  saveWallDensity,
   selectConnectableDiscoveredDevices,
   selectConnectablePairedDevices,
   summarizeBatchQueue,
@@ -252,13 +258,71 @@ test("selectConnectablePairedDevices and discovered filter exclude already-conne
   );
 });
 
+test("DeskHub Wall density presets, auto-columns, and density-coupled bandwidth budgets", () => {
+  assert.deepEqual(WALL_DENSITY_PRESETS, ["auto", "large", "medium", "compact"]);
+  assert.equal(normalizeWallDensity("COMPACT"), "compact");
+  assert.equal(normalizeWallDensity("unknown"), "auto");
+
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+  assert.equal(loadWallDensity(storage), "auto");
+  saveWallDensity("large", storage);
+  assert.equal(store.get(WALL_DENSITY_STORAGE_KEY), "large");
+  assert.equal(loadWallDensity(storage), "large");
+  saveWallDensity("compact", storage);
+  assert.equal(loadWallDensity(storage), "compact");
+
+  assert.equal(computeAutoWallColumns(1), 1);
+  assert.equal(computeAutoWallColumns(2), 2);
+  assert.equal(computeAutoWallColumns(4), 2);
+  assert.equal(computeAutoWallColumns(5), 3);
+  assert.equal(computeAutoWallColumns(6), 3);
+  assert.equal(computeAutoWallColumns(7), 4);
+  assert.equal(computeAutoWallColumns(12), 4);
+
+  // Compact density caps width/FPS even for small counts to save GPU decode & LAN
+  const compact2 = computeWallBandwidthBudget(2, DEFAULT_WALL_TOTAL_BUDGET_KBPS, "compact");
+  assert.equal(compact2.fps, 10);
+  assert.equal(compact2.maxWidth, 640);
+  assert.ok(compact2.perSessionKbps <= 900);
+
+  const compact8 = computeWallBandwidthBudget(8, DEFAULT_WALL_TOTAL_BUDGET_KBPS, "compact");
+  assert.equal(compact8.fps, 8);
+  assert.equal(compact8.maxWidth, 480);
+  assert.ok(compact8.perSessionKbps * 8 <= DEFAULT_WALL_TOTAL_BUDGET_KBPS);
+
+  // Large density keeps higher sharpness for 1-4 visible cards while honoring total budget
+  const large2 = computeWallBandwidthBudget(2, DEFAULT_WALL_TOTAL_BUDGET_KBPS, "large");
+  assert.equal(large2.fps, 15);
+  assert.equal(large2.maxWidth, 1280);
+  assert.ok(large2.perSessionKbps * 2 <= DEFAULT_WALL_TOTAL_BUDGET_KBPS);
+
+  for (const density of WALL_DENSITY_PRESETS) {
+    for (const count of [1, 2, 4, 6, 9, 16]) {
+      const b = computeWallBandwidthBudget(count, DEFAULT_WALL_TOTAL_BUDGET_KBPS, density);
+      assert.ok(b.perSessionKbps * count <= b.totalBudgetKbps);
+    }
+  }
+});
+
 test("DeskHub Wall labels and templates have complete English i18n translations and DOM mounts", () => {
   const html = readFileSync(join(here, "web", "index.html"), "utf8");
+  assert.match(html, /id="view-switcher"/);
+  assert.match(html, /id="nav-home-btn"/);
+  assert.match(html, /id="topbar-session-divider"/);
   assert.match(html, /id="desk-wall-toggle"/);
   assert.match(html, /id="desk-wall-view"/);
 
   for (const key of [
+    "主视图切换",
     "桌面墙",
+    "画面尺寸",
+    "大图",
+    "标准",
+    "紧凑",
     "全选已连接",
     "取消全选",
     "批量发送文件…",
@@ -280,6 +344,7 @@ test("DeskHub Wall labels and templates have complete English i18n translations 
   assert.equal(translateText("总预算 6 Mbps · 15 FPS", "en"), "Budget 6 Mbps · 15 FPS");
   assert.equal(translateText("发送中 1/2", "en"), "Sending 1/2");
   assert.equal(translateText("3 台已连接", "en"), "3 Connected");
+  assert.equal(translateText("8 台已连接 · 视口 4 台", "en"), "8 Connected · 4 Visible");
   assert.equal(translateText("批量发送文件 (3)…", "en"), "Batch Send Files (3)…");
   assert.equal(translateText("批量发送：已送达 2/3 · 发送中 1", "en"), "Batch send: 2/3 delivered · 1 sending");
   assert.equal(translateText("批量发送完成：已送达 3 台", "en"), "Batch complete: 3 delivered");

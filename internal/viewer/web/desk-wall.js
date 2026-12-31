@@ -4,17 +4,70 @@
 export const DEFAULT_WALL_TOTAL_BUDGET_KBPS = 6000;
 export const BATCH_UPLOAD_CONCURRENCY = 2;
 export const LEGACY_FILE_LIMIT_BYTES = 512 * 1024 * 1024;
+export const WALL_DENSITY_STORAGE_KEY = "linzhuo.deskWallDensity.v1";
+export const WALL_DENSITY_PRESETS = Object.freeze(["auto", "large", "medium", "compact"]);
+
+const WALL_DENSITY_OPTIONS = Object.freeze([
+  { id: "auto", label: "自动", title: "按已连接设备数量自动适配网格列数与清晰度" },
+  { id: "large", label: "大图", title: "大卡片视图（高清晰度，适合 2~4 台精看细节）" },
+  { id: "medium", label: "标准", title: "标准网格（均衡清晰度与视野）" },
+  { id: "compact", label: "紧凑", title: "小卡片紧凑网格（降低分辨率与帧率，适合多台同时巡检）" },
+]);
+
+export function normalizeWallDensity(raw) {
+  const v = String(raw || "").trim().toLowerCase();
+  return WALL_DENSITY_PRESETS.includes(v) ? v : "auto";
+}
+
+export function loadWallDensity(storage = globalThis.localStorage) {
+  if (!storage) return "auto";
+  try {
+    return normalizeWallDensity(storage.getItem(WALL_DENSITY_STORAGE_KEY));
+  } catch {
+    return "auto";
+  }
+}
+
+export function saveWallDensity(density, storage = globalThis.localStorage) {
+  const normalized = normalizeWallDensity(density);
+  if (!storage) return normalized;
+  try {
+    storage.setItem(WALL_DENSITY_STORAGE_KEY, normalized);
+  } catch {
+    // Ignore storage write errors.
+  }
+  return normalized;
+}
+
+/**
+ * Picks optimal column count for "auto" grid density so 1-2 machines fill the
+ * canvas comfortably while larger fleets stay compact without endless scroll.
+ */
+export function computeAutoWallColumns(cardCount) {
+  const count = Number.isFinite(cardCount) && cardCount > 0 ? Math.floor(cardCount) : 1;
+  if (count <= 1) return 1;
+  if (count <= 4) return 2;
+  if (count <= 6) return 3;
+  return 4;
+}
 
 /**
  * Compute per-session wall thumbnail streaming budget so simultaneous wall
  * cards stay responsive without saturating Wi-Fi or CPU/GPU decoding.
+ * Card density also caps resolution and frame rate (e.g., compact cards never
+ * waste GPU decode bandwidth on high-res streams).
  * Guaranteed invariant: for sessionCount >= 1, perSessionKbps * sessionCount <= totalBudgetKbps.
  */
-export function computeWallBandwidthBudget(sessionCount, totalBudgetKbps = DEFAULT_WALL_TOTAL_BUDGET_KBPS) {
+export function computeWallBandwidthBudget(
+  sessionCount,
+  totalBudgetKbps = DEFAULT_WALL_TOTAL_BUDGET_KBPS,
+  density = "auto",
+) {
   const budget = Number.isFinite(totalBudgetKbps) && totalBudgetKbps > 0
     ? Math.max(100, Math.round(totalBudgetKbps))
     : DEFAULT_WALL_TOTAL_BUDGET_KBPS;
   const count = Number.isFinite(sessionCount) && sessionCount > 0 ? Math.floor(sessionCount) : 0;
+  const mode = normalizeWallDensity(density);
 
   let fps = 15;
   let tierKbps = 1500;
@@ -35,6 +88,18 @@ export function computeWallBandwidthBudget(sessionCount, totalBudgetKbps = DEFAU
     fps = 15;
     tierKbps = 1500;
     maxWidth = 960;
+  }
+
+  if (mode === "compact") {
+    fps = Math.min(fps, count >= 7 ? 8 : 10);
+    tierKbps = Math.min(tierKbps, count >= 7 ? 500 : 900);
+    maxWidth = Math.min(maxWidth, count >= 7 ? 480 : 640);
+  } else if (mode === "medium") {
+    maxWidth = Math.min(maxWidth, 960);
+  } else if (mode === "large" && count <= 4) {
+    maxWidth = 1280;
+    fps = 15;
+    tierKbps = 1800;
   }
 
   const divisor = Math.max(1, count);
@@ -458,11 +523,15 @@ export function createDeskWall(deps) {
   let open = false;
   let previousActive = null;
   let connectingPaired = false;
+  let density = loadWallDensity();
   const connectingDeviceIds = new Set();
   const selectedKeys = new Set();
   const sentWallState = new Map(); // session.key -> signature
   const cardRecords = new Map(); // session.key -> DOM handles
+  const visibleCardKeys = new Set(); // session.key currently inside scroll viewport
+  const cardKeyByElement = new WeakMap();
   const taskByKey = new Map(); // session.key -> latest batch task
+  let viewportObserver = null;
   let activeBatch = null; // { controller, tasks }
   let batchSummaryTimer = 0;
 
@@ -492,6 +561,27 @@ export function createDeskWall(deps) {
 
   const actionsGroup = document.createElement("div");
   actionsGroup.className = "desk-wall-actions";
+
+  const densityGroup = document.createElement("div");
+  densityGroup.className = "desk-wall-density-group";
+  densityGroup.id = "desk-wall-density";
+  densityGroup.setAttribute("role", "radiogroup");
+  densityGroup.setAttribute("aria-label", "画面尺寸");
+
+  const densityButtons = new Map();
+  for (const opt of WALL_DENSITY_OPTIONS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "desk-wall-density-btn";
+    btn.setAttribute("role", "radio");
+    btn.dataset.density = opt.id;
+    btn.setAttribute("aria-checked", String(opt.id === density));
+    btn.textContent = opt.label;
+    btn.title = opt.title;
+    btn.addEventListener("click", () => setDensity(opt.id));
+    densityButtons.set(opt.id, btn);
+    densityGroup.append(btn);
+  }
 
   const connectPairedBtn = document.createElement("button");
   connectPairedBtn.type = "button";
@@ -534,6 +624,7 @@ export function createDeskWall(deps) {
   exitBtn.textContent = "退出桌面墙";
 
   actionsGroup.append(
+    densityGroup,
     connectPairedBtn,
     selectAllBtn,
     batchSendBtn,
@@ -548,6 +639,7 @@ export function createDeskWall(deps) {
 
   const gridEl = document.createElement("div");
   gridEl.className = "desk-wall-grid";
+  gridEl.dataset.density = density;
   gridEl.setAttribute("aria-label", "多机实时画面网格");
 
   const emptyEl = document.createElement("div");
@@ -571,13 +663,95 @@ export function createDeskWall(deps) {
     return devices.find((d) => d && (d.id === session.deviceId || d.id === session.key)) || null;
   }
 
+  function isCardInViewport(sessionKey) {
+    if (!viewportObserver) return true;
+    return visibleCardKeys.has(sessionKey);
+  }
+
   function isSessionDisplayed(session) {
     if (!open || !session) return false;
     if (typeof document !== "undefined" && document.visibilityState === "hidden") {
       return false;
     }
     const map = getSessions?.();
-    return Boolean(map && map.get(session.key) === session);
+    if (!map || map.get(session.key) !== session) {
+      return false;
+    }
+    return isCardInViewport(session.key);
+  }
+
+  function updateConnectedPill(sessions) {
+    const total = sessions.length;
+    if (!viewportObserver || total === 0) {
+      connectedPill.textContent = `${total} 台已连接`;
+      connectedPill.title = "";
+      return;
+    }
+    const visibleCount = sessions.filter((s) => isCardInViewport(s.key)).length;
+    if (visibleCount < total) {
+      connectedPill.textContent = `${total} 台已连接 · 视口 ${visibleCount} 台`;
+      connectedPill.title = "滚出视口外的卡片已自动暂停推流，滚回画面即刻恢复";
+    } else {
+      connectedPill.textContent = `${total} 台已连接`;
+      connectedPill.title = "";
+    }
+  }
+
+  function ensureViewportObserver() {
+    if (viewportObserver || typeof globalThis.IntersectionObserver !== "function") {
+      return;
+    }
+    viewportObserver = new globalThis.IntersectionObserver(
+      (entries) => {
+        if (!open) return;
+        let changed = false;
+        for (const entry of entries) {
+          const key = cardKeyByElement.get(entry.target);
+          if (!key || !cardRecords.has(key)) continue;
+          const wasVisible = visibleCardKeys.has(key);
+          const nowVisible = Boolean(entry.isIntersecting);
+          if (nowVisible) {
+            visibleCardKeys.add(key);
+          } else {
+            visibleCardKeys.delete(key);
+          }
+          const rec = cardRecords.get(key);
+          if (rec) {
+            rec.card.dataset.offscreen = String(!nowVisible);
+          }
+          if (wasVisible !== nowVisible) {
+            changed = true;
+          }
+        }
+        if (changed) {
+          const sessions = sessionList();
+          updateConnectedPill(sessions);
+          syncWallMode();
+          onSyncVisibility?.();
+        }
+      },
+      {
+        root: bodyEl,
+        rootMargin: "120px 0px",
+        threshold: 0.01,
+      },
+    );
+  }
+
+  function setDensity(nextDensity) {
+    const normalized = saveWallDensity(nextDensity);
+    if (normalized === density && gridEl.dataset.density === normalized) {
+      return;
+    }
+    density = normalized;
+    for (const [id, btn] of densityButtons.entries()) {
+      btn.setAttribute("aria-checked", String(id === density));
+    }
+    gridEl.dataset.density = density;
+    if (open) {
+      render();
+      syncWallMode();
+    }
   }
 
   function updateToggleButton() {
@@ -587,10 +761,9 @@ export function createDeskWall(deps) {
       return;
     }
     const sessions = sessionList();
-    const discovered = getDevices?.() || [];
-    const show = open || sessions.length > 0 || discovered.length > 0;
-    toggleButton.hidden = !show;
+    toggleButton.hidden = false;
     toggleButton.setAttribute("aria-pressed", String(open));
+    toggleButton.setAttribute("aria-selected", String(open));
     toggleButton.dataset.active = String(open);
     if (countBadge) {
       countBadge.textContent = String(sessions.length);
@@ -618,7 +791,11 @@ export function createDeskWall(deps) {
     }
 
     const visibleNow = open && document.visibilityState !== "hidden";
-    const budget = computeWallBandwidthBudget(sessions.length);
+    const visibleSessions = visibleNow
+      ? sessions.filter((s) => isCardInViewport(s.key))
+      : [];
+    const budgetCount = visibleSessions.length > 0 ? visibleSessions.length : sessions.length;
+    const budget = computeWallBandwidthBudget(budgetCount, DEFAULT_WALL_TOTAL_BUDGET_KBPS, density);
     budgetPill.textContent = formatWallBudgetLabel(budget);
     budgetPill.title = `单卡上限 ${budget.perSessionKbps} kbps · 最大宽度 ${budget.maxWidth}px`;
 
@@ -630,6 +807,10 @@ export function createDeskWall(deps) {
     }
 
     for (const s of sessions) {
+      if (!isCardInViewport(s.key)) {
+        sendWallModeOff(s);
+        continue;
+      }
       if (!s.wallModeSupported || s.control?.readyState !== "open" || s.recoveryTimer != null) {
         continue;
       }
@@ -1071,12 +1252,23 @@ export function createDeskWall(deps) {
     updateToggleButton();
     if (!open) return;
 
+    ensureViewportObserver();
     const sessions = sessionList();
-    const budget = computeWallBandwidthBudget(sessions.length);
+    const visibleCount = viewportObserver
+      ? sessions.filter((s) => visibleCardKeys.has(s.key) || !cardRecords.has(s.key)).length
+      : sessions.length;
+    const budget = computeWallBandwidthBudget(
+      visibleCount > 0 ? visibleCount : sessions.length,
+      DEFAULT_WALL_TOTAL_BUDGET_KBPS,
+      density,
+    );
     const discovered = selectConnectableDiscoveredDevices(getDevices?.() || [], getSessions?.());
     const paired = selectConnectablePairedDevices(getDevices?.() || [], getSessions?.());
 
-    connectedPill.textContent = `${sessions.length} 台已连接`;
+    gridEl.dataset.density = density;
+    const totalCards = sessions.length === 1 ? 2 : sessions.length;
+    gridEl.dataset.autoCols = String(computeAutoWallColumns(totalCards));
+
     budgetPill.textContent = formatWallBudgetLabel(budget);
     budgetPill.title = `单卡上限 ${budget.perSessionKbps} kbps · 最大宽度 ${budget.maxWidth}px`;
 
@@ -1089,6 +1281,8 @@ export function createDeskWall(deps) {
     const liveKeys = new Set(sessions.map((s) => s.key));
     for (const [key, record] of [...cardRecords.entries()]) {
       if (!liveKeys.has(key)) {
+        viewportObserver?.unobserve(record.card);
+        visibleCardKeys.delete(key);
         record.video.srcObject = null;
         record.card.remove();
         cardRecords.delete(key);
@@ -1100,11 +1294,15 @@ export function createDeskWall(deps) {
       if (!record) {
         record = createCardRecord(session);
         cardRecords.set(session.key, record);
+        cardKeyByElement.set(record.card, session.key);
+        visibleCardKeys.add(session.key); // optimistic until IntersectionObserver reports
         gridEl.append(record.card);
+        viewportObserver?.observe(record.card);
       }
       updateCardRecord(record, session, budget);
     }
 
+    updateConnectedPill(sessions);
     renderEmptyAndAddStates(sessions, discovered, paired);
     syncSelectionControls();
   }
@@ -1226,7 +1424,10 @@ export function createDeskWall(deps) {
       sendWallModeOff(session);
     }
 
-    // Release wall preview video bindings cleanly.
+    // Release wall preview video bindings and viewport observer cleanly.
+    viewportObserver?.disconnect();
+    viewportObserver = null;
+    visibleCardKeys.clear();
     for (const record of cardRecords.values()) {
       record.video.srcObject = null;
       record.card.remove();

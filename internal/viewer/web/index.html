@@ -25,17 +25,27 @@
         <span class="brand-en" lang="en">Linzhuo</span>
       </div>
     </div>
+    <div id="view-switcher" class="view-switcher" role="tablist" aria-label="主视图切换" data-viewer-ui>
+      <button id="nav-home-btn" class="view-switch-btn" type="button" role="tab" aria-selected="true" title="设备列表（发现与管理局域网电脑）">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5"/>
+          <path d="M5.5 13.5h5M8 11v2.5"/>
+        </svg>
+        <span class="view-switch-label">设备</span>
+      </button>
+      <button id="desk-wall-toggle" class="view-switch-btn" type="button" role="tab" aria-selected="false" aria-pressed="false" title="多机实时缩略图监控与批量发文件" hidden>
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="5" height="5" rx="1"/>
+          <rect x="9.5" y="1.5" width="5" height="5" rx="1"/>
+          <rect x="1.5" y="9.5" width="5" height="5" rx="1"/>
+          <rect x="9.5" y="9.5" width="5" height="5" rx="1"/>
+        </svg>
+        <span class="desk-wall-btn-label">桌面墙</span>
+        <span id="desk-wall-count" class="desk-wall-count-pill" hidden>0</span>
+      </button>
+    </div>
+    <span id="topbar-session-divider" class="topbar-session-divider" aria-hidden="true" data-viewer-ui hidden></span>
     <nav id="session-tabs" class="session-tabs" data-viewer-ui aria-label="已连接的电脑" hidden></nav>
-    <button id="desk-wall-toggle" class="desk-wall-topbar-btn" type="button" data-viewer-ui aria-pressed="false" title="多机实时缩略图监控与批量发文件" hidden>
-      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="1.5" y="1.5" width="5" height="5" rx="1"/>
-        <rect x="9.5" y="1.5" width="5" height="5" rx="1"/>
-        <rect x="1.5" y="9.5" width="5" height="5" rx="1"/>
-        <rect x="9.5" y="9.5" width="5" height="5" rx="1"/>
-      </svg>
-      <span class="desk-wall-btn-label">桌面墙</span>
-      <span id="desk-wall-count" class="desk-wall-count-pill" hidden>0</span>
-    </button>
     <div id="title-drag" class="title-drag"></div>
     <div class="session-quick" role="group" aria-label="远控声音" data-viewer-ui>
       <button id="session-audio" type="button" aria-label="远端声音" aria-pressed="false" hidden>声音</button>
@@ -822,14 +832,14 @@
             <section id="video-codec-settings" class="settings-block" aria-labelledby="video-codec-title" data-viewer-setting>
               <div class="settings-block-head">
                 <h3 id="video-codec-title">视频编解码</h3>
-                <span id="video-codec-badge" class="version-tag" hidden>H.265 可用</span>
+                <span id="video-codec-badge" class="version-tag" hidden>智能优选</span>
               </div>
               <label id="prefer-h265-row" class="toggle-row">
                 <span class="toggle-copy">
-                  <strong>优先 H.265 硬件编码（实验）</strong>
-                  <span id="prefer-h265-desc">双方均支持硬件 HEVC 时自动启用，否则无缝回退 H.264（重连后生效）</span>
+                  <strong>智能优选 H.265 硬件编码</strong>
+                  <span id="prefer-h265-desc">默认在两端均支持硬件 HEVC 时自动启用；若首帧超时或解码异常，2 秒内自动熔断回退 H.264（重连后生效）</span>
                 </span>
-                <input id="prefer-h265-toggle" type="checkbox">
+                <input id="prefer-h265-toggle" type="checkbox" checked>
               </label>
               <p id="prefer-h265-hint" class="section-desc section-desc-tight" hidden>当前浏览器未报告 WebRTC H.265 解码能力，将自动使用 H.264。</p>
             </section>

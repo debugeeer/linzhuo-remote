@@ -41,7 +41,8 @@ import {
 import { createHubAgent } from "./hub-agent.js";
 import { createDeskWall } from "./desk-wall.js";
 import {
-  browserSupportsH265, formatCodecBadge, loadPreferH265, normalizeCodecName, prioritizeOfferCodec,
+  HEVC_WATCHDOG_MS, answerSupportsH265, createH265Watchdog, formatCodecBadge,
+  normalizeCodecName, prioritizeOfferCodec, shouldRequestH265, tripH265Fallback,
 } from "./video-codec.js";
 
 const workspace = document.querySelector("#workspace");
@@ -55,6 +56,9 @@ const presetMenu = document.querySelector("#preset-menu");
 const presetOptions = [...document.querySelectorAll(".quality-opt[data-value]")];
 const connectButton = document.querySelector("#connect");
 const sessionBar = document.querySelector("#session-bar");
+const viewSwitcher = document.querySelector("#view-switcher");
+const navHomeBtn = document.querySelector("#nav-home-btn");
+const topbarSessionDivider = document.querySelector("#topbar-session-divider");
 const sessionTabs = document.querySelector("#session-tabs");
 const hudSwitcherSection = document.querySelector("#hud-switcher-section");
 const hudSwitcher = document.querySelector("#hud-switcher");
@@ -843,6 +847,8 @@ function markFrameReady(session) {
   }
   if (!session.hasFrame) {
     session.hasFrame = true;
+    session.h265Watchdog?.markFrame();
+    session.h265StallCount = 0;
     delete session.picture.dataset.waiting;
     enableInputWhenReady(session);
     syncSessionVisibility();
@@ -854,6 +860,36 @@ function markFrameReady(session) {
     sizePicture();
     syncNativePipState();
   }
+}
+
+function triggerH265Fallback(session, reason, toastText = "") {
+  if (!session || session.h265FallbackTriggered || sessions.get(session.key) !== session) {
+    return;
+  }
+  session.h265FallbackTriggered = true;
+  session.h265Watchdog?.cancel();
+  tripH265Fallback(session.key, reason);
+  logClient("codec", `H.265 circuit breaker tripped (${reason}), switching to H.264`, session.name, "warn");
+  const wasActive = active === session && !deskWall?.isOpen();
+  const fallbackMsg = toastText || `${session.name}：H.265 画面异常，已自动切换为 H.264`;
+  if (wasActive) {
+    showSwitchToast(fallbackMsg, false, 4500);
+  }
+  const retryInvite = session.invite;
+  const retryPreset = session.preset || presetField.value;
+  const retryMeta = {
+    deviceId: session.deviceId,
+    name: session.name,
+    rawName: session.rawName,
+    mac: session.mac,
+    address: session.address,
+    background: !wasActive,
+    forceH264: true,
+  };
+  endSession(session, "", false);
+  void connect(retryInvite, retryPreset, retryMeta).catch((err) => {
+    showError(err?.message || "H.264 回退重连失败");
+  });
 }
 
 function syncHostViewerState() {
@@ -872,24 +908,27 @@ function renderSessionTabs() {
   const previousTabCount = sessionTabs.childElementCount;
   const focusIndex = sessionTabs.contains(focused)
     ? [...sessionTabs.querySelectorAll("button")].indexOf(focused) : -1;
+  const isWallOpen = Boolean(deskWall?.isOpen());
+  const isHomeView = active === null && !isWallOpen;
+
+  if (viewSwitcher) {
+    viewSwitcher.hidden = phoneViewer() && list.length === 0;
+  }
+  if (navHomeBtn) {
+    navHomeBtn.setAttribute("aria-selected", String(isHomeView));
+    navHomeBtn.setAttribute("aria-current", isHomeView ? "page" : "false");
+  }
+  if (topbarSessionDivider) {
+    topbarSessionDivider.hidden = list.length === 0;
+  }
+
   sessionTabs.hidden = list.length === 0;
   const tabFrag = new DocumentFragment();
-
-  if (list.length > 0) {
-    const homeBtn = document.createElement("button");
-    homeBtn.type = "button";
-    homeBtn.className = "session-tab";
-    homeBtn.setAttribute("aria-current", String(active === null && !deskWall?.isOpen()));
-    homeBtn.title = "返回设备列表（可同时连接更多电脑）";
-    homeBtn.textContent = "设备";
-    homeBtn.addEventListener("click", () => showHome());
-    tabFrag.append(homeBtn);
-  }
 
   for (const session of list) {
     const group = document.createElement("div");
     group.className = "session-tab";
-    const isSelectedTab = active === session && !deskWall?.isOpen();
+    const isSelectedTab = active === session && !isWallOpen;
     group.dataset.active = String(isSelectedTab);
     const tab = document.createElement("button");
     tab.type = "button";
@@ -934,7 +973,7 @@ function renderSessionTabs() {
     const buttons = sessionTabs.querySelectorAll("button");
     const next = buttons[Math.min(focusIndex, buttons.length - 1)];
     // Closing one device must not leave Enter aimed at another disconnect.
-    const restore = list.length + 1 < previousTabCount && next.matches(".session-tab-close")
+    const restore = list.length < previousTabCount && next.matches(".session-tab-close")
       ? next.previousElementSibling : next;
     restore.focus();
   } else if (active && !fullscreen.active) {
@@ -1334,6 +1373,7 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
     attachInbox(null);
   }
   clearTimeout(session.setupTimer);
+  session.h265Watchdog?.cancel();
   stopRecovery(session);
   clearTimeout(session.bgPauseTimer);
   clearTimeout(session.bgStandbyTimer);
@@ -1592,6 +1632,23 @@ async function updateStats(session) {
     parts.push(`解码卡住(收包${pktsRx}/解${decoded}/关键帧${keyframes})`);
   }
 
+  const usingH265 = session.activeCodec === "h265" || session.negotiatedCodec === "h265";
+  if (usingH265 && !session.h265FallbackTriggered && !session.bgPaused && !document.hidden) {
+    if (!session.hasFrame && pktsRx > 25 && decoded === 0) {
+      triggerH265Fallback(session, "h265-zero-decoded", `${session.name}：H.265 解码异常，已自动切换为 H.264`);
+      return;
+    }
+    if (stalled && dPkts > 20 && dDecoded === 0) {
+      session.h265StallCount = (session.h265StallCount || 0) + 1;
+      if (session.h265StallCount >= 2) {
+        triggerH265Fallback(session, "h265-decode-stalled", `${session.name}：H.265 解码卡顿，已自动切换为 H.264`);
+        return;
+      }
+    } else if (dDecoded > 0) {
+      session.h265StallCount = 0;
+    }
+  }
+
   const shortValues = [];
   if (session.video.videoWidth && session.video.videoHeight) {
     shortValues.push(codecBadge);
@@ -1730,6 +1787,8 @@ function monitorSession(session) {
         }
         if (session.hasFrame) {
           enableInputWhenReady(session);
+        } else if (session.negotiatedCodec === "h265") {
+          session.h265Watchdog?.arm();
         }
         deskWall?.onSessionsChanged();
         break;
@@ -1860,24 +1919,7 @@ function monitorSession(session) {
         const fallbackMsg = typeof message.message === "string" && message.message.trim()
           ? message.message.trim()
           : "被控端硬件 H.265 编码不可用，正在自动回退至 H.264…";
-        logClient("codec", `host reported codec fallback (${message.from || "h265"} -> ${message.to || "h264"})`, session.name, "warn");
-        if (active === session) {
-          showSwitchToast(fallbackMsg, false, 4500);
-        }
-        const retryInvite = session.invite;
-        const retryPreset = session.preset || presetField.value;
-        const retryMeta = {
-          deviceId: session.deviceId,
-          name: session.name,
-          rawName: session.rawName,
-          mac: session.mac,
-          address: session.address,
-          forceH264: true,
-        };
-        endSession(session, "", false);
-        void connect(retryInvite, retryPreset, retryMeta).catch((err) => {
-          showError(err?.message || "H.264 回退重连失败");
-        });
+        triggerH265Fallback(session, "host-hevc-unavailable", fallbackMsg);
       } else if (message.type === "uipi-blocked" && typeof message.message === "string") {
         const hint = message.message.trim();
         if (hint) {
@@ -2090,6 +2132,11 @@ async function connect(invite, preset, meta = {}) {
     hevcSupported: false,
     highRefresh120: false,
     activeCodec: "h264",
+    negotiatedCodec: "h264",
+    h265Requested: false,
+    h265FallbackTriggered: false,
+    h265StallCount: 0,
+    h265Watchdog: null,
     serviceMode: false,
     backgroundPauseSupported: false,
     backgroundMode: "",
@@ -2175,8 +2222,15 @@ async function connect(invite, preset, meta = {}) {
       }
     }
     const capabilities = globalThis.RTCRtpReceiver?.getCapabilities?.("video");
-    const wantH265 = !meta.forceH264 && loadPreferH265() && browserSupportsH265(capabilities);
+    const wantH265 = shouldRequestH265({ deviceKey: key, forceH264: meta.forceH264, capabilities });
     const codecPref = prioritizeOfferCodec(transceiver, wantH265, capabilities);
+    session.h265Requested = codecPref.h265Requested;
+    session.h265Watchdog = createH265Watchdog({
+      timeoutMs: HEVC_WATCHDOG_MS,
+      onTrip: (reason) => {
+        triggerH265Fallback(session, reason, `${session.name}：H.265 首帧超时，已自动切换为 H.264`);
+      },
+    });
     if (!codecPref.hasH264) {
       if (navigator.userAgent.includes("Firefox/")) {
         throw new Error("Firefox 尚未提供 WebRTC H.264 解码。请联网，在「附加组件和主题 → 插件」中确认 OpenH264 已安装并启用，再重新连接。");
@@ -2267,6 +2321,13 @@ async function connect(invite, preset, meta = {}) {
     }
     enterSetupStage(session, "ice", "配对信令已完成，正在建立 UDP 连接");
     await peer.setRemoteDescription(result.answer);
+    if (codecPref.h265Requested && answerSupportsH265(result.answer)) {
+      session.negotiatedCodec = "h265";
+      session.activeCodec = "h265";
+      if (peer.connectionState === "connected" && !session.hasFrame) {
+        session.h265Watchdog?.arm();
+      }
+    }
     if (meta.ownerLink) {
       void rememberOwnerLink(invite).catch((error) => showError(error.message));
     }
@@ -3480,6 +3541,8 @@ hubAgent = createHubAgent({
   showToast: showSwitchToast,
 });
 
+navHomeBtn?.addEventListener("click", () => showHome());
+
 deskWall = createDeskWall({
   container: document.querySelector("#desk-wall-view"),
   toggleButton: document.querySelector("#desk-wall-toggle"),
@@ -3528,6 +3591,7 @@ deskWall = createDeskWall({
 });
 
 window.linzhuoSaveSessionsForUpdate = prepareForUpdateRestart;
+renderSessionTabs();
 
 initializeDesktop(
   (invite, meta) => connect(invite, meta?.presetOverride || presetField.value, meta),
