@@ -29,6 +29,7 @@ import {
 import { makeFullscreen } from "./fullscreen.js";
 import { makeCurtain } from "./curtain.js";
 import { makeDisplays } from "./displays.js";
+import { makeSystemActions } from "./system-actions.js";
 import {
   formatShortcutPair, isFullscreenToggleEvent, isMicToggleEvent, isReleaseInputEvent,
   isSendSasEvent, isShortcutRecording, loadShortcuts, matchesShortcut,
@@ -283,6 +284,30 @@ const displays = makeDisplays({
     if (open) {
       setQualityMenuOpen(false);
       setShortcutsPanelOpen(false);
+      systemActions.closeMenu();
+    }
+    syncHudMenuOpenState();
+  },
+});
+
+const systemActions = makeSystemActions({
+  current: () => active,
+  ready: session => session === active && session.setupStage === "ready" &&
+    !session.updating && !pageClosing && canView(),
+  send,
+  release: releaseInput,
+  toast: (message, failed = false, durationMs = 0) => showSwitchToast(message, failed, durationMs),
+  showBanner: (message) => showError(message),
+  log: logClient,
+  isCurtainProtecting: (session) => Boolean(session && curtain.protecting(session)),
+  armRebootReconnect: (session, plan) => armHostRebootReconnect(session, plan),
+  forgetReconnect,
+  getDefaultPreset: () => presetField?.value || "auto",
+  onMenuToggle: (open) => {
+    if (open) {
+      setQualityMenuOpen(false);
+      setShortcutsPanelOpen(false);
+      displays.closeMenu();
     }
     syncHudMenuOpenState();
   },
@@ -395,6 +420,25 @@ window.addEventListener("linzhuo:update-cancelled", () => {
   pendingReconnects = pendingReconnects.filter(entry => !entry.staged);
   persistPendingReconnects();
 });
+
+function armHostRebootReconnect(session, plan) {
+  if (!session || !plan?.canReconnect || !plan.record) {
+    return;
+  }
+  const existing = pendingReconnects.find((r) => (r.fingerprint || r.oldDeviceId) === plan.record.fingerprint);
+  if (existing) {
+    Object.assign(existing, plan.record);
+  } else {
+    pendingReconnects.push(plan.record);
+  }
+  persistPendingReconnects();
+  if (!reconnectRetryTimer && plan.record.retryAt > Date.now()) {
+    reconnectRetryTimer = setTimeout(() => {
+      reconnectRetryTimer = 0;
+      processPendingReconnects(lastDiscoveredDevices);
+    }, Math.max(0, plan.record.retryAt - Date.now()));
+  }
+}
 
 function queueHostUpdatingReconnect(session, nextVersion, customMessage) {
   session.updating = true;
@@ -691,6 +735,7 @@ function renderCapabilityHints(session) {
   if (shortcutMicRow) {
     shortcutMicRow.hidden = micUnavailable;
   }
+  systemActions.render();
   updateInputHint();
 }
 
@@ -1028,7 +1073,8 @@ function syncHudMenuOpenState() {
   const qualityOpen = Boolean(hudQualityPopover && !hudQualityPopover.hidden);
   const shortcutsOpen = Boolean(hudShortcutsPanel && !hudShortcutsPanel.hidden);
   const resolutionOpen = displays.isMenuOpen();
-  if (qualityOpen || shortcutsOpen || resolutionOpen) {
+  const powerOpen = systemActions.isMenuOpen();
+  if (qualityOpen || shortcutsOpen || resolutionOpen || powerOpen) {
     remoteHud.dataset.menuOpen = "true";
   } else {
     delete remoteHud.dataset.menuOpen;
@@ -1042,6 +1088,7 @@ function setShortcutsPanelOpen(open) {
   }
   if (open) {
     displays.closeMenu();
+    systemActions.closeMenu();
   }
   hudShortcutsPanel.hidden = !open;
   hudShortcutsToggle.setAttribute("aria-expanded", String(open));
@@ -1061,6 +1108,7 @@ function setQualityMenuOpen(open) {
   }
   if (open) {
     displays.closeMenu();
+    systemActions.closeMenu();
   }
   hudQualityPopover.hidden = !open;
   hudQualityBtn.setAttribute("aria-expanded", String(open));
@@ -1094,6 +1142,7 @@ function renderQualityHud(session) {
 
 function sendSas(session) {
   setQualityMenuOpen(false);
+  systemActions.closeMenu();
   if (isEffectiveViewOnly(session)) return;
   if (!session || session.control.readyState !== "open") {
     showSwitchToast("正在等待连接就绪", true);
@@ -1116,6 +1165,7 @@ function sendSas(session) {
 function applyLiveQuality(preset) {
   const chosen = normalizePresetKey(preset);
   setQualityMenuOpen(false);
+  systemActions.closeMenu();
   if (!active || !sessions.has(active.key)) {
     return;
   }
@@ -1152,6 +1202,7 @@ function showHome(message = "") {
   setQualityMenuOpen(false);
   setShortcutsPanelOpen(false);
   displays.closeMenu();
+  systemActions.closeMenu();
   resetDropOverlay();
   if (fullscreen.active) {
     void fullscreen.leave();
@@ -1163,6 +1214,7 @@ function showHome(message = "") {
   active = null;
   curtain.render();
   displays.render();
+  systemActions.render();
   renderViewOnlyHud(null);
   attachAudio(null);
   attachClipboard(null);
@@ -1274,6 +1326,7 @@ function activateSession(session) {
   setQualityMenuOpen(false);
   setShortcutsPanelOpen(false);
   displays.closeMenu();
+  systemActions.closeMenu();
   resetDropOverlay();
   if (!session || !sessions.has(session.key)) {
     return;
@@ -1354,6 +1407,7 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
   session.localViewOnly = false;
   if (wasActive) {
     setQualityMenuOpen(false);
+    systemActions.closeMenu();
     resetDropOverlay();
     releaseInput();
   }
@@ -1364,6 +1418,7 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
   sessions.delete(session.key);
   curtain.dispose(session);
   displays.dispose(session);
+  systemActions.dispose(session);
   session.reconnect?.finish(message && notifyHost && !privateSession && !session.requiresApproval ? "retry" : "stop");
   if (message) window.linzhuoPhoneHost?.resume?.lost(session.deviceId);
   detachClipboard(session.control);
@@ -1877,6 +1932,8 @@ function monitorSession(session) {
         fileInboxChanged(session);
       } else if (message.type === "sas-result" && typeof message.message === "string" && active === session) {
         showSwitchToast(message.message, message.ok !== true);
+      } else if (message.type === "system-action-result") {
+        systemActions.receive(session, message);
       } else if (message.type === "audio-error") {
         audioError(session, message.message);
       } else if (message.type === "mic-error") {
@@ -1981,6 +2038,10 @@ function monitorSession(session) {
             session.activeCodec = normalizeCodecName(message.activeCodec) || "h264";
           }
           session.serviceMode = message.serviceMode === true;
+          session.systemActionsSupported = message.systemActionsSupported === true;
+          session.sasSupported = typeof message.sasSupported === "boolean"
+            ? message.sasSupported
+            : message.serviceMode === true;
           if (!phoneViewer()) {
             curtain.capabilities(session, message);
             displays.capabilities(session, message);
@@ -2138,6 +2199,8 @@ async function connect(invite, preset, meta = {}) {
     h265StallCount: 0,
     h265Watchdog: null,
     serviceMode: false,
+    systemActionsSupported: false,
+    sasSupported: false,
     backgroundPauseSupported: false,
     backgroundMode: "",
     localCursorSupported: false,
@@ -2866,6 +2929,7 @@ window.addEventListener("linzhuo-phone-pip", ({ detail }) => {
     setQualityMenuOpen(false);
     setShortcutsPanelOpen(false);
     displays.closeMenu();
+    systemActions.closeMenu();
     resetDropOverlay();
     releaseInput();
   }
@@ -2883,6 +2947,7 @@ hudOpenShortcutSettings?.addEventListener("click", async (event) => {
   event.stopPropagation();
   setShortcutsPanelOpen(false);
   setQualityMenuOpen(false);
+  systemActions.closeMenu();
   if (fullscreen.active) {
     await fullscreen.leave();
   }
@@ -2910,6 +2975,9 @@ document.addEventListener("pointerdown", (event) => {
   }
   if (displays.isMenuOpen()) {
     displays.closeMenu();
+  }
+  if (systemActions.isMenuOpen()) {
+    systemActions.closeMenu();
   }
 }, true);
 syncPlatformShortcutHints();
@@ -3187,6 +3255,12 @@ function isEditableTarget(target) {
 window.addEventListener("keydown", (event) => {
   const code = resolveEventCode(event);
   const targetNode = event.target instanceof Node ? event.target : null;
+  if (code === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey
+      && systemActions.isMenuOpen()) {
+    event.preventDefault();
+    systemActions.handleEscape();
+    return;
+  }
   if (code === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey
       && ((hudQualityPopover && !hudQualityPopover.hidden) || (hudShortcutsPanel && !hudShortcutsPanel.hidden))) {
     event.preventDefault();
@@ -3560,6 +3634,7 @@ deskWall = createDeskWall({
     setQualityMenuOpen(false);
     setShortcutsPanelOpen(false);
     displays.closeMenu();
+    systemActions.closeMenu();
     resetDropOverlay();
     if (fullscreen.active) {
       void fullscreen.leave();

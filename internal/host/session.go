@@ -98,6 +98,8 @@ type session struct {
 	displayReq         string
 	displayGuard       *capture.DisplayModeGuard
 	displayOps         *displayOps
+	powerOps           *powerOps
+	powerActionPending atomic.Bool
 	bgPaused           bool
 	bgCanceled         bool
 	bgWake             chan struct{}
@@ -373,8 +375,10 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				HEVCSupported        bool   `json:"hevcSupported"`
 				ActiveCodec          string `json:"activeCodec"`
 				HighRefresh120       bool   `json:"highRefresh120"`
-				ForegroundGuard      bool   `json:"foregroundGuard,omitempty"`
-				MCPFiles             bool   `json:"mcpFiles,omitempty"`
+				ForegroundGuard        bool   `json:"foregroundGuard,omitempty"`
+				MCPFiles               bool   `json:"mcpFiles,omitempty"`
+				SystemActionsSupported bool   `json:"systemActionsSupported"`
+				SASSupported           bool   `json:"sasSupported"`
 			}{
 				CurtainSupport: canCurtain, CurtainAllowed: canCurtain && s.curtainAllowed(),
 				Type: "capabilities", Clipboard: clipboardEnabled, ClipboardAnchor: clipboardEnabled && hasSeqClipboard,
@@ -389,8 +393,10 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				MultiDisplay: s.multiDisplaySupported(), ResolutionSwitch: s.resolutionSwitchSupported(),
 				HubTrust: !s.host.options.restrictedHost, WallMode: true,
 				HEVCSupported: s.host.hevcAvailable(), ActiveCodec: s.resolvedCodec(), HighRefresh120: s.host.highRefreshAvailable(),
-				ForegroundGuard: !s.host.options.restrictedHost,
-				MCPFiles: !s.host.options.restrictedHost && s.host.allowFiles(),
+				ForegroundGuard:        !s.host.options.restrictedHost,
+				MCPFiles:               !s.host.options.restrictedHost && s.host.allowFiles(),
+				SystemActionsSupported: s.systemActionsSupported(),
+				SASSupported:           s.sasSupported(),
 			}
 			payload, _ := json.Marshal(capabilities)
 			_ = channel.SendText(string(payload))
@@ -418,6 +424,7 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				s.handleHubTrust(channel, header.Type, message.Data) ||
 				s.handleForegroundCheck(channel, header.Type, message.Data) ||
 				s.handleMCPFetchFile(channel, header.Type, message.Data) ||
+				s.handleSystemAction(channel, header.Type, message.Data) ||
 				s.handleAudio(channel, header.Type, len(message.Data)) ||
 				s.handleMic(channel, header.Type, len(message.Data)) ||
 				s.handleDisplays(channel, header.Type, message.Data) ||
