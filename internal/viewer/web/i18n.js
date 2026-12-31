@@ -650,6 +650,19 @@ export const ZH_TO_EN = Object.freeze({
   "已发现设备，点击连接": "Discovered device — click to connect",
   "请先勾选支持文件传输的已连接设备": "Select at least one connected device that supports file transfer",
   "未能连接已配对设备，请检查设备在线状态": "Could not connect paired devices — check if they are online",
+  "该设备暂不可接收文件": "This device cannot receive files right now",
+  "支持文件或文件夹": "Files or folders supported",
+  "该设备连接已断开或尚未就绪，暂不可接收文件": "Device is disconnected or not ready to receive files",
+  "该设备正在传输文件，请稍后再试": "This device is already transferring files; try again later",
+  "该设备正在参与批量文件传输，请稍后再试": "This device is part of an active batch transfer; try again later",
+  "未找到可发送的非空文件": "No sendable non-empty files found",
+  "当前处于仅观看模式": "View-Only Lock is active",
+  "当前已有批量文件正在发送，请等待完成或先取消": "A batch file transfer is already in progress; wait or cancel first",
+  "已勾选设备正在传输文件，请稍后再试": "Selected devices are currently transferring files; try again later",
+  "部分设备正在传输文件，已自动跳过": "Skipped devices with active file transfers",
+  "读取拖放文件失败，请重试": "Failed to read dropped files; please try again",
+  "旧版被控端仅支持不超过 512 MiB 的非空文件": "Legacy host only supports non-empty files up to 512 MiB",
+  "批量文件拖放区域": "Batch file drop zone",
 });
 
 const TEMPLATE_RULES = [
@@ -683,6 +696,15 @@ const TEMPLATE_RULES = [
   [/^([0-9]+:[0-9]+) · 原分辨率$/, (_, r) => `${r} · Original`],
   [/^(.+?)\s*·\s*离线$/, (_, head) => `${head} · Offline`],
   [/^松开即可发送文件到\s+(.+)$/, (_, name) => `Drop files to send to ${name}`],
+  [/^松开即可发送到\s+(.+)$/, (_, name) => `Drop to send to ${name}`],
+  [/^拖放到此处：批量发送给已勾选的\s*(\d+)\s*台电脑$/, (_, n) =>
+    `Drop here to batch send to ${n} selected ${Number(n) === 1 ? "computer" : "computers"}`],
+  [/^松开即可批量发送给\s*(\d+)\s*台电脑$/, (_, n) =>
+    `Drop to batch send to ${n} ${Number(n) === 1 ? "computer" : "computers"}`],
+  [/^已发送\s+(\d+)\s*个文件（含\s+(\d+)\s*个文件夹）到\s+(.+)$/, (_, f, d, name) =>
+    `Sent ${f} ${Number(f) === 1 ? "file" : "files"} (${d} ${Number(d) === 1 ? "folder" : "folders"}) to ${name}`],
+  [/^已发送\s+(\d+)\s*个文件到\s+(.+)$/, (_, f, name) =>
+    `Sent ${f} ${Number(f) === 1 ? "file" : "files"} to ${name}`],
   [/^单次拖放文件数量超过上限（(\d+)\s*个），请压缩或分批发送$/, (_, n) => `Too many dropped files (limit ${n}); compress or send in smaller batches`],
   [/^每次最多发送\s+(\d+)\s*个文件$/, (_, n) => `Up to ${n} files can be sent at once`],
   [/^已发送\s+(\d+)\s*个文件（含\s+(\d+)\s*个文件夹），保存到对方(.+)$/, (_, f, d, dest) =>

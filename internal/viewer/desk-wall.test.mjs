@@ -6,14 +6,19 @@ import { dirname, join } from "node:path";
 
 import {
   BATCH_UPLOAD_CONCURRENCY,
+  CARD_BADGE_CLEAR_MS,
   DEFAULT_WALL_TOTAL_BUDGET_KBPS,
   WALL_DENSITY_PRESETS,
   WALL_DENSITY_STORAGE_KEY,
   buildBatchFileQueue,
   computeAutoWallColumns,
   computeWallBandwidthBudget,
+  evaluateWallCardDrop,
   formatBatchTaskBadge,
+  formatWallBatchDropPrompt,
   formatWallBudgetLabel,
+  formatWallCardDropPrompt,
+  isBatchTargetEligible,
   loadWallDensity,
   normalizeWallDensity,
   runBatchFileQueue,
@@ -22,6 +27,7 @@ import {
   selectConnectablePairedDevices,
   summarizeBatchQueue,
 } from "./web/desk-wall.js";
+import { extractDroppedFiles, snapshotDataTransfer } from "./web/drag-drop.js";
 import { ZH_TO_EN, translateText } from "./web/i18n.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -350,4 +356,201 @@ test("DeskHub Wall labels and templates have complete English i18n translations 
   assert.equal(translateText("批量发送完成：已送达 3 台", "en"), "Batch complete: 3 delivered");
   assert.equal(translateText("批量发送完成：已送达 2 台 · 失败 1 台", "en"), "Batch complete: 2 delivered · 1 failed");
   assert.equal(translateText("单卡上限 1500 kbps · 最大宽度 1280px", "en"), "Per-card cap 1500 kbps · Max width 1280px");
+});
+
+test("evaluateWallCardDrop gates disconnected, view-only, updating, unsupported, card-busy, and batch-busy cards", () => {
+  const ready = {
+    key: "pc-1",
+    name: "Studio-PC",
+    control: { readyState: "open" },
+    filesSupported: true,
+    inputSupported: true,
+    localViewOnly: false,
+    updating: false,
+  };
+
+  assert.equal(CARD_BADGE_CLEAR_MS, 8000);
+  assert.equal(isBatchTargetEligible(ready), true);
+  assert.deepEqual(evaluateWallCardDrop(ready), { allowed: true, reason: "", toast: "" });
+
+  // Null / disconnected / recovering
+  assert.equal(evaluateWallCardDrop(null).reason, "disconnected");
+  assert.equal(evaluateWallCardDrop({ ...ready, control: { readyState: "connecting" } }).reason, "disconnected");
+  assert.equal(evaluateWallCardDrop({ ...ready, recoveryTimer: 42 }).reason, "disconnected");
+  assert.equal(evaluateWallCardDrop({ key: "pc-x", connected: false, filesSupported: true }).reason, "disconnected");
+
+  // Updating host
+  const updating = evaluateWallCardDrop({ ...ready, updating: true });
+  assert.equal(updating.allowed, false);
+  assert.equal(updating.reason, "updating");
+
+  // Local view-only lock
+  const localLocked = evaluateWallCardDrop({ ...ready, localViewOnly: true });
+  assert.equal(localLocked.allowed, false);
+  assert.equal(localLocked.reason, "local-view-only");
+  assert.equal(isBatchTargetEligible({ ...ready, localViewOnly: true }), false);
+
+  // Host view-only
+  const hostLocked = evaluateWallCardDrop({ ...ready, inputSupported: false });
+  assert.equal(hostLocked.allowed, false);
+  assert.equal(hostLocked.reason, "host-view-only");
+
+  // Files unsupported
+  const unsupported = evaluateWallCardDrop({ ...ready, filesSupported: false });
+  assert.equal(unsupported.allowed, false);
+  assert.equal(unsupported.reason, "files-unsupported");
+
+  // Same-card direct transfer busy
+  const cardBusy = evaluateWallCardDrop(ready, { busy: true });
+  assert.equal(cardBusy.allowed, false);
+  assert.equal(cardBusy.reason, "busy");
+  assert.equal(cardBusy.toast, "该设备正在传输文件，请稍后再试");
+
+  // Active batch transfer targeting this card
+  const batchBusy = evaluateWallCardDrop(ready, { activeBatchHasKey: true });
+  assert.equal(batchBusy.allowed, false);
+  assert.equal(batchBusy.reason, "batch-busy");
+  assert.equal(batchBusy.toast, "该设备正在参与批量文件传输，请稍后再试");
+
+  // Active batch targeting this card takes precedence over generic card busy
+  assert.equal(evaluateWallCardDrop(ready, { busy: true, activeBatchHasKey: true }).reason, "batch-busy");
+});
+
+test("buildBatchFileQueue preserves relPath and file.size for extractDroppedFiles nested folder entries", async () => {
+  const makeEntry = (name, fullPath, body) => {
+    const file = new File([body], name, { type: "text/plain" });
+    return {
+      isFile: true,
+      isDirectory: false,
+      name,
+      fullPath,
+      file(resolve) {
+        resolve(file);
+      },
+    };
+  };
+  const makeDir = (name, fullPath, children) => ({
+    isFile: false,
+    isDirectory: true,
+    name,
+    fullPath,
+    createReader() {
+      let done = false;
+      return {
+        readEntries(resolve) {
+          if (done) {
+            resolve([]);
+            return;
+          }
+          done = true;
+          resolve(children);
+        },
+      };
+    },
+  });
+
+  const folder = makeDir("release", "/release", [
+    makeEntry("notes.md", "/release/notes.md", "hello world"),
+    makeDir("assets", "/release/assets", [
+      makeEntry("app.bin", "/release/assets/app.bin", "0123456789abcdef"),
+    ]),
+  ]);
+  const loose = makeEntry("readme.txt", "/readme.txt", "top");
+
+  const items = [
+    { kind: "file", webkitGetAsEntry: () => loose },
+    { kind: "file", webkitGetAsEntry: () => folder },
+  ];
+  const snapshot = snapshotDataTransfer({ items, files: [] });
+  // Simulate DataTransfer clearing right after drop event returns.
+  items.length = 0;
+
+  const extracted = await extractDroppedFiles(snapshot);
+  assert.equal(extracted.folderCount, 1);
+  assert.equal(extracted.files.length, 3);
+
+  const targets = [
+    { key: "pc-1", name: "PC-1", connected: true, filesSupported: true },
+    { key: "pc-2", name: "PC-2", connected: true, filesSupported: true, localViewOnly: true },
+    { key: "pc-3", name: "PC-3", connected: true, filesSupported: true },
+  ];
+  const queue = buildBatchFileQueue(targets, extracted.files);
+  assert.equal(queue.totalFiles, 3);
+  assert.deepEqual(queue.tasks.map((t) => t.key), ["pc-1", "pc-3"]);
+  assert.deepEqual(queue.skipped, [{ key: "pc-2", name: "PC-2", reason: "local-view-only" }]);
+
+  const queuedFiles = queue.tasks[0].files;
+  assert.deepEqual(
+    queuedFiles.map((f) => ({ name: f.name, size: f.size, relPath: f.relPath })),
+    [
+      { name: "readme.txt", size: 3, relPath: "" },
+      { name: "notes.md", size: 11, relPath: "release/notes.md" },
+      { name: "app.bin", size: 16, relPath: "release/assets/app.bin" },
+    ],
+  );
+  assert.equal(queuedFiles[0].file instanceof File, true);
+  assert.equal(queuedFiles[2].file.size, 16);
+});
+
+test("DeskHub Wall drag-and-drop prompts, app.js isolation, and English i18n coverage", () => {
+  // Card drop prompts
+  assert.equal(formatWallCardDropPrompt("Studio-PC", true), "松开即可发送到 Studio-PC");
+  assert.equal(formatWallCardDropPrompt("", true), "松开即可发送到 远程设备");
+  assert.equal(formatWallCardDropPrompt("Studio-PC", false, "disconnected"), "该设备暂不可接收文件");
+  assert.equal(formatWallCardDropPrompt("Studio-PC", false, "files-unsupported"), "该设备暂不可接收文件");
+  assert.equal(formatWallCardDropPrompt("Studio-PC", false, "local-view-only"), "该设备暂不可接收文件");
+  assert.equal(formatWallCardDropPrompt("Studio-PC", false, "busy"), "该设备正在传输文件，请稍后再试");
+  assert.equal(formatWallCardDropPrompt("Studio-PC", false, "batch-busy"), "该设备正在参与批量文件传输，请稍后再试");
+
+  // Batch dropzone prompts
+  assert.equal(formatWallBatchDropPrompt(0, false), "");
+  assert.equal(formatWallBatchDropPrompt(-1, true), "");
+  assert.equal(formatWallBatchDropPrompt(3, false), "拖放到此处：批量发送给已勾选的 3 台电脑");
+  assert.equal(formatWallBatchDropPrompt(3, true), "松开即可批量发送给 3 台电脑");
+
+  // Static English i18n keys for every new wall drop string
+  for (const key of [
+    "该设备暂不可接收文件",
+    "支持文件或文件夹",
+    "该设备连接已断开或尚未就绪，暂不可接收文件",
+    "该设备正在传输文件，请稍后再试",
+    "该设备正在参与批量文件传输，请稍后再试",
+    "未找到可发送的非空文件",
+    "当前处于仅观看模式",
+    "当前已有批量文件正在发送，请等待完成或先取消",
+    "已勾选设备正在传输文件，请稍后再试",
+    "部分设备正在传输文件，已自动跳过",
+    "读取拖放文件失败，请重试",
+    "旧版被控端仅支持不超过 512 MiB 的非空文件",
+    "批量文件拖放区域",
+  ]) {
+    assert.ok(Object.prototype.hasOwnProperty.call(ZH_TO_EN, key), `Missing ZH_TO_EN key: ${key}`);
+    assert.notEqual(translateText(key, "en"), key, `Untranslated key: ${key}`);
+  }
+
+  // Dynamic English templates for wall card & batch drop prompts/toasts
+  assert.equal(translateText("松开即可发送到 Studio-PC", "en"), "Drop to send to Studio-PC");
+  assert.equal(translateText("拖放到此处：批量发送给已勾选的 3 台电脑", "en"), "Drop here to batch send to 3 selected computers");
+  assert.equal(translateText("拖放到此处：批量发送给已勾选的 1 台电脑", "en"), "Drop here to batch send to 1 selected computer");
+  assert.equal(translateText("松开即可批量发送给 3 台电脑", "en"), "Drop to batch send to 3 computers");
+  assert.equal(translateText("松开即可批量发送给 1 台电脑", "en"), "Drop to batch send to 1 computer");
+  assert.equal(translateText("已发送 4 个文件到 Studio-PC", "en"), "Sent 4 files to Studio-PC");
+  assert.equal(translateText("已发送 1 个文件到 Studio-PC", "en"), "Sent 1 file to Studio-PC");
+  assert.equal(translateText("已发送 5 个文件（含 2 个文件夹）到 RenderNode", "en"), "Sent 5 files (2 folders) to RenderNode");
+
+  // Single-session drop isolation in app.js guards against deskWall?.isOpen()
+  const appSource = readFileSync(join(here, "web", "app.js"), "utf8");
+  assert.match(appSource, /remoteHidden:\s*remote\.hidden\s*\|\|\s*Boolean\(deskWall\?\.isOpen\(\)\)/);
+  assert.match(appSource, /remote\.addEventListener\("dragenter"[\s\S]{0,140}deskWall\?\.isOpen\(\)/);
+  assert.match(appSource, /remote\.addEventListener\("dragover"[\s\S]{0,140}deskWall\?\.isOpen\(\)/);
+  assert.match(appSource, /remote\.addEventListener\("drop"[\s\S]{0,140}deskWall\?\.isOpen\(\)/);
+
+  // Wall CSS mounts drop overlay, batch dropzone, and wall toast styles
+  const cssSource = readFileSync(join(here, "web", "session-controls.css"), "utf8");
+  assert.match(cssSource, /\.desk-wall-card-drop\b/);
+  assert.match(cssSource, /\.desk-wall-card\[data-drop-state="ready"\]/);
+  assert.match(cssSource, /\.desk-wall-card\[data-drop-state="blocked"\]/);
+  assert.match(cssSource, /\.desk-wall-batch-dropzone\b/);
+  assert.match(cssSource, /\.desk-wall-batch-dropzone\[data-hovered="true"\]/);
+  assert.match(cssSource, /\.desk-wall-toast\b/);
 });
