@@ -7,7 +7,7 @@ import { mountTerminalPanel } from "./terminal-panel.js";
 import { mountHostToolsPolicy, mountTunnelSettings } from "./tunnel-settings.js";
 import { mountVideoCodecSettings } from "./video-codec.js";
 
-export function initializeInteractions() {
+export function initializeInteractions(options = {}) {
   const maskLinks = [];
   for (const id of ["invite", "host-invite"]) {
     const input = document.getElementById(id);
@@ -225,11 +225,16 @@ export function initializeInteractions() {
     }
   }
 
-  // Video codec preference toggle (experimental opt-in H.265 hardware encoding)
-  mountVideoCodecSettings();
+  // Video codec preference toggles (smart H.265 + sharp text 4:4:4 + live reconnect bar)
+  const videoCodec = mountVideoCodecSettings(document, globalThis.localStorage, undefined, {
+    getActiveSession: options.getActiveSession,
+    onReconnect: options.onReconnectVideoCodec,
+    onPreferenceChange: options.onVideoCodecPreferenceChange,
+  });
 
   // Language switcher (system / zh-CN / en)
   initializeI18n();
+  return { videoCodec };
 }
 
 // Small viewers do not have the full library. Filter mounted cards without

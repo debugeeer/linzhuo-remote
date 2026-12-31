@@ -6,7 +6,10 @@ import {
   reconnectDevice, retryUpdateReconnect, startRecovery, stopRecovery, updateReconnectAttempt, waitForIce,
 } from "./connection-status.js";
 import { displayDeviceName, onAliasesChange } from "./aliases.js";
-import { connectDiscoveredDevice, desktopKey, initializeDesktop, reconnectNearby, rememberOwnerLink, setViewerActive } from "./host.js";
+import {
+  connectDiscoveredDevice, desktopKey, initializeDesktop, reconnectNearby,
+  rememberOwnerLink, setViewerActive, syncVideoCodecSettings,
+} from "./host.js";
 import { logClient } from "./logs.js";
 import {
   attachClipboard, clipboardFocusGained, clipboardFocusLost, clipboardMessage,
@@ -43,9 +46,10 @@ import { createHubAgent } from "./hub-agent.js";
 import { createDeskWall } from "./desk-wall.js";
 import { createFileManager } from "./file-manager.js";
 import {
-  CHROMA444_WATCHDOG_MS, HEVC_WATCHDOG_MS, answerSupportsH265, create444Watchdog,
-  createH265Watchdog, formatCodecBadge, normalizeChromaMode, normalizeCodecName,
-  prioritizeOfferCodec, shouldRequest444, shouldRequestH265, trip444Fallback, tripH265Fallback,
+  CHROMA444_WATCHDOG_MS, HEVC_WATCHDOG_MS, answerSupportsH265, clear444FallbackNote, create444Watchdog,
+  createH265Watchdog, evaluateCodecHudState, formatCodecBadge, loadPrefer444, normalizeChromaMode,
+  normalizeCodecName, prioritizeOfferCodec, remember444FallbackNote, shouldRequest444, shouldRequestH265,
+  trip444Fallback, tripH265Fallback,
 } from "./video-codec.js";
 
 const workspace = document.querySelector("#workspace");
@@ -99,6 +103,7 @@ const hudShortcutsPanel = document.querySelector("#hud-shortcuts-panel");
 const hudOpenShortcutSettings = document.querySelector("#hud-open-shortcut-settings");
 const hudHomeBtn = document.querySelector("#hud-home-btn");
 const hudDisconnectBtn = document.querySelector("#hud-disconnect-btn");
+const hudCodecPill = document.querySelector("#hud-codec-pill");
 const stats = document.querySelector("#stats");
 const streamTelemetry = document.querySelector("#stream-telemetry");
 const remoteHud = document.querySelector("#remote-hud");
@@ -904,8 +909,22 @@ function markFrameReady(session) {
     syncSessionVisibility();
     deskWall?.onSessionsChanged();
     if (active === session) {
+      renderQualityHud(session);
       syncNativePipState();
+      if (session.codecReconnect && !session.codecReconnectNoticed) {
+        session.codecReconnectNoticed = true;
+        if (session.activeChroma === "444") {
+          showSwitchToast(`${session.name}：已启用 ${formatCodecBadge(session.activeCodec, "444")} 原色模式`, false, 3800);
+        } else if (!session.chroma444NoticeShown) {
+          const badge = formatCodecBadge(session.activeCodec, session.activeChroma, {
+            prefer444: loadPrefer444(),
+            fallbackHappened: Boolean(session.force420 || session.chroma444Unavailable),
+          });
+          showSwitchToast(`${session.name}：已重连，当前编码 ${badge}`, false, 3500);
+        }
+      }
     }
+    syncVideoCodecSettings();
   } else if (active === session) {
     sizePicture();
     syncNativePipState();
@@ -920,11 +939,13 @@ function trigger444Fallback(session, reason, toastText = "") {
   session.chroma444Watchdog?.cancel();
   session.h265Watchdog?.cancel();
   trip444Fallback(session.key, reason);
+  remember444FallbackNote(session.key, reason);
+  syncVideoCodecSettings();
   logClient("codec", `4:4:4 chroma circuit breaker tripped (${reason}), falling back to 4:2:0`, session.name, "warn");
   const wasActive = active === session && !deskWall?.isOpen();
   const fallbackMsg = toastText || `${session.name}：当前设备不支持 4:4:4 原色解码，已自动回退为 4:2:0`;
   if (wasActive) {
-    showSwitchToast(fallbackMsg, false, 4500);
+    showSwitchToast(fallbackMsg, false, 5200);
   }
   const retryInvite = session.invite;
   const retryPreset = session.preset || presetField.value;
@@ -937,6 +958,7 @@ function trigger444Fallback(session, reason, toastText = "") {
     background: !wasActive,
     // Keep H.265 intact so only 4:4:4 falls back to 4:2:0 first.
     force420: true,
+    fallback444Reason: reason,
   };
   endSession(session, "", false);
   void connect(retryInvite, retryPreset, retryMeta).catch((err) => {
@@ -1153,7 +1175,19 @@ function setQualityMenuOpen(open) {
   syncHudMenuOpenState();
 }
 
+function renderCodecHud(session) {
+  if (!hudCodecPill) {
+    return;
+  }
+  const codecHud = evaluateCodecHudState(session);
+  hudCodecPill.hidden = !codecHud.visible;
+  hudCodecPill.textContent = codecHud.badge;
+  hudCodecPill.dataset.tone = codecHud.tone;
+  hudCodecPill.title = codecHud.tooltip;
+}
+
 function renderQualityHud(session) {
+  renderCodecHud(session);
   if (!hudQualityBtn || !hudQualityLabel) {
     return;
   }
@@ -1253,6 +1287,7 @@ function showHome(message = "") {
   curtain.render();
   displays.render();
   systemActions.render();
+  renderCodecHud(null);
   renderViewOnlyHud(null);
   attachAudio(null);
   attachClipboard(null);
@@ -1268,6 +1303,7 @@ function showHome(message = "") {
   syncNativePipState();
   renderSessionTabs();
   hubAgent?.onActiveChanged();
+  syncVideoCodecSettings();
 }
 
 const BG_PAUSE_DELAY_MS = 30000;
@@ -1399,10 +1435,12 @@ function activateSession(session) {
   loading.hidden = session.hasFrame;
   sessionBar.hidden = false;
   showStatus(session.statusLabel, session.statusLive);
-  stats.textContent = session.statsText;
-  stats.hidden = !session.statsText;
+  const hudStatsDisplay = (hudCodecPill && session.hudStatsText) ? session.hudStatsText : session.statsText;
+  stats.textContent = hudStatsDisplay;
+  stats.hidden = !hudStatsDisplay;
   renderQualityHud(session);
   syncTelemetry(session);
+  syncVideoCodecSettings();
 
   attachClipboard(isEffectiveViewOnly(session) ? null : session.control, session);
   attachFiles(session);
@@ -1483,6 +1521,7 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
   syncHostViewerState();
   hubAgent?.onSessionsChanged();
   deskWall?.onSessionsChanged();
+  syncVideoCodecSettings();
   logClient("session", `ended reason=${message || "manual"} remaining=${sessions.size}`, session.name, message ? "warn" : "info");
 
   if (deskWall?.isOpen()) {
@@ -1692,7 +1731,8 @@ async function updateStats(session) {
   if (observedCodec) {
     session.activeCodec = observedCodec;
   }
-  const codecBadge = formatCodecBadge(session.activeCodec, session.activeChroma);
+  const codecHud = evaluateCodecHudState(session);
+  const codecBadge = codecHud.badge || formatCodecBadge(session.activeCodec, session.activeChroma);
   const parts = [`${proto} ${linkSummary(session)}`, codecBadge, res];
   if (fps !== null) {
     parts.push(`${fps} FPS`);
@@ -1761,22 +1801,28 @@ async function updateStats(session) {
   }
 
   const shortValues = [];
+  const hudShortValues = [];
   if (session.video.videoWidth && session.video.videoHeight) {
+    const dim = `${session.video.videoWidth}×${session.video.videoHeight}`;
     shortValues.push(codecBadge);
-    shortValues.push(`${session.video.videoWidth}×${session.video.videoHeight}`);
+    shortValues.push(dim);
+    hudShortValues.push(dim);
   } else if (fps !== null) {
     shortValues.push(codecBadge);
   }
   if (fps !== null) {
     shortValues.push(`${fps} FPS`);
+    hudShortValues.push(`${fps} FPS`);
   }
   if (rttMs >= 0) {
     shortValues.push(`${rttMs} ms`);
+    hudShortValues.push(`${rttMs} ms`);
   }
   session.lastFps = fps;
   session.lastRttMs = rttMs;
   session.lastMbps = mbps;
   session.statsText = shortValues.join(" · ");
+  session.hudStatsText = hudShortValues.join(" · ");
   deskWall?.onStatsUpdated(session);
   const sender = session.senderStats && performance.now()-session.senderStats.at < 6000 ? session.senderStats : null;
   const health = streamHealth({
@@ -1791,8 +1837,10 @@ async function updateStats(session) {
   qualityForDevice(session.deviceId, health.warning || session.statsText);
 
   if (active === session) {
-    stats.textContent = session.statsText;
-    stats.hidden = !session.statsText;
+    const hudStatsDisplay = (hudCodecPill && session.hudStatsText) ? session.hudStatsText : session.statsText;
+    stats.textContent = hudStatsDisplay;
+    stats.hidden = !hudStatsDisplay;
+    renderCodecHud(session);
     syncTelemetry(session);
     if (session.hasFrame && !document.hidden && prev && dt > 0 && dt <= 5) {
       reportClipboardQuality({
@@ -2025,25 +2073,7 @@ function monitorSession(session) {
         if (typeof message.hevcSupported === "boolean") {
           session.hevcSupported = message.hevcSupported;
         }
-        if (typeof message.chroma444Supported === "boolean") {
-          session.chroma444Supported = message.chroma444Supported;
-        }
-        if (typeof message.activeChroma === "string" && message.activeChroma) {
-          const nextChroma = normalizeChromaMode(message.activeChroma) || "420";
-          session.activeChroma = nextChroma;
-          if (nextChroma === "444") {
-            session.h265Watchdog?.cancel();
-            if (!session.hasFrame && session.peer.connectionState === "connected") {
-              session.chroma444Watchdog?.arm();
-            }
-          } else {
-            session.chroma444Requested = false;
-            session.chroma444Watchdog?.cancel();
-            if (!session.hasFrame && session.negotiatedCodec === "h265" && session.peer.connectionState === "connected") {
-              session.h265Watchdog?.arm();
-            }
-          }
-        }
+        handleNegotiatedChroma(session, message.activeChroma, message.chroma444Supported);
         if (typeof message.highRefresh120 === "boolean") {
           session.highRefresh120 = message.highRefresh120;
         }
@@ -2121,35 +2151,11 @@ function monitorSession(session) {
           }
           session.liveQualitySupported = message.liveQuality === true;
           session.hevcSupported = message.hevcSupported === true;
-          session.chroma444Supported = message.chroma444Supported === true;
           session.highRefresh120 = message.highRefresh120 === true;
           if (typeof message.activeCodec === "string" && message.activeCodec) {
             session.activeCodec = normalizeCodecName(message.activeCodec) || "h264";
           }
-          if (typeof message.activeChroma === "string" && message.activeChroma) {
-            const nextChroma = normalizeChromaMode(message.activeChroma) || "420";
-            session.activeChroma = nextChroma;
-            if (nextChroma === "444") {
-              session.h265Watchdog?.cancel();
-              if (!session.hasFrame && session.peer.connectionState === "connected") {
-                session.chroma444Watchdog?.arm();
-              }
-            } else {
-              session.chroma444Requested = false;
-              session.chroma444Watchdog?.cancel();
-              if (!session.hasFrame && session.negotiatedCodec === "h265" && session.peer.connectionState === "connected") {
-                session.h265Watchdog?.arm();
-              }
-            }
-          } else if (session.chroma444Requested) {
-            // Older hosts omit activeChroma and always stream 4:2:0.
-            session.activeChroma = "420";
-            session.chroma444Requested = false;
-            session.chroma444Watchdog?.cancel();
-            if (!session.hasFrame && session.negotiatedCodec === "h265" && session.peer.connectionState === "connected") {
-              session.h265Watchdog?.arm();
-            }
-          }
+          handleNegotiatedChroma(session, message.activeChroma, message.chroma444Supported === true);
           session.serviceMode = message.serviceMode === true;
           session.systemActionsSupported = message.systemActionsSupported === true;
           session.sasSupported = typeof message.sasSupported === "boolean"
@@ -2202,6 +2208,93 @@ function monitorSession(session) {
       // Ignore unknown control messages.
     }
   });
+}
+
+function handleNegotiatedChroma(session, rawChroma, supportedFlag) {
+  if (typeof supportedFlag === "boolean") {
+    session.chroma444Supported = supportedFlag;
+  }
+  const hasChroma = typeof rawChroma === "string" && rawChroma.trim() !== "";
+  if (!hasChroma && !session.chroma444Requested) {
+    return;
+  }
+  const nextChroma = hasChroma ? (normalizeChromaMode(rawChroma) || "420") : "420";
+  session.activeChroma = nextChroma;
+  if (nextChroma === "444") {
+    session.chroma444Unavailable = false;
+    session.chroma444FallbackReason = "";
+    session.h265Watchdog?.cancel();
+    if (!session.hasFrame && session.peer.connectionState === "connected") {
+      session.chroma444Watchdog?.arm();
+    }
+    clear444FallbackNote(session.key);
+  } else {
+    const wanted444 = Boolean(session.chroma444Attempted || session.chroma444Requested);
+    session.chroma444Requested = false;
+    session.chroma444Watchdog?.cancel();
+    if (!session.hasFrame && session.negotiatedCodec === "h265" && session.peer.connectionState === "connected") {
+      session.h265Watchdog?.arm();
+    }
+    if (wanted444 && !session.chroma444FallbackTriggered) {
+      session.chroma444Unavailable = true;
+      session.chroma444FallbackReason = session.chroma444Supported === false
+        ? "host-444-unsupported"
+        : "host-420-negotiated";
+      remember444FallbackNote(session.key, session.chroma444FallbackReason);
+      if (!session.chroma444NoticeShown && active === session) {
+        session.chroma444NoticeShown = true;
+        showSwitchToast(
+          `${session.name}：已尝试 4:4:4 原色，但当前浏览器内核或对方显卡不支持 4:4:4 硬件编解码，已自动保持 4:2:0`,
+          false,
+          6000,
+        );
+      }
+    }
+  }
+  syncVideoCodecSettings();
+}
+
+function getCodecTargetSession() {
+  if (active && sessions.has(active.key)) {
+    return active;
+  }
+  for (const s of sessions.values()) {
+    if (s && !s.updating) {
+      return s;
+    }
+  }
+  return null;
+}
+
+function reconnectActiveSessionForCodecChange() {
+  const target = getCodecTargetSession();
+  if (!target) {
+    return false;
+  }
+  const wasInWall = Boolean(deskWall?.isOpen());
+  const retryInvite = target.invite;
+  const retryPreset = target.preset || presetField.value;
+  const retryMeta = {
+    deviceId: target.deviceId,
+    name: target.name,
+    rawName: target.rawName,
+    mac: target.mac,
+    address: target.address,
+    background: wasInWall,
+    codecReconnect: true,
+  };
+  logClient("codec", "reconnecting active session to apply codec/chroma settings", target.name);
+  if (active === target && !wasInWall) {
+    showSwitchToast(`正在重连 ${target.name} 以应用编解码设置…`, false, 3000);
+  }
+  endSession(target, "", false);
+  void connect(retryInvite, retryPreset, retryMeta).catch((err) => {
+    if (target.deviceId && reconnectNearby(target.deviceId, retryPreset)) {
+      return;
+    }
+    showError(err?.message || "重连应用编解码设置失败");
+  });
+  return true;
 }
 
 function linkLabel(link) {
@@ -2315,9 +2408,16 @@ async function connect(invite, preset, meta = {}) {
     h265StallCount: 0,
     h265Watchdog: null,
     chroma444Requested: false,
+    chroma444Attempted: false,
+    chroma444Unavailable: false,
     chroma444FallbackTriggered: false,
+    chroma444FallbackReason: meta.fallback444Reason || "",
+    chroma444NoticeShown: false,
     chroma444StallCount: 0,
     chroma444Watchdog: null,
+    force420: Boolean(meta.force420),
+    codecReconnect: Boolean(meta.codecReconnect),
+    codecReconnectNoticed: false,
     serviceMode: false,
     systemActionsSupported: false,
     sasSupported: false,
@@ -2349,6 +2449,7 @@ async function connect(invite, preset, meta = {}) {
     statusLabel: "正在连接",
     statusLive: false,
     statsText: "",
+    hudStatsText: "",
     playError: "",
     viewerLink: "",
     hostLink: "",
@@ -2410,6 +2511,7 @@ async function connect(invite, preset, meta = {}) {
     const codecPref = prioritizeOfferCodec(transceiver, wantH265, capabilities);
     session.h265Requested = codecPref.h265Requested;
     session.chroma444Requested = want444;
+    session.chroma444Attempted = want444;
     session.chroma444Watchdog = create444Watchdog({
       timeoutMs: CHROMA444_WATCHDOG_MS,
       onTrip: (reason) => {
@@ -3831,5 +3933,12 @@ initializeDesktop(
     },
     onOpenFileManager: (device) => fileManager?.open(device),
     onCloseFileManager: () => fileManager?.close(),
+    getActiveSession: getCodecTargetSession,
+    onReconnectVideoCodec: reconnectActiveSessionForCodecChange,
+    onVideoCodecPreferenceChange: () => {
+      if (active) {
+        renderQualityHud(active);
+      }
+    },
   },
 );

@@ -5,19 +5,30 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
+  CHROMA420_RECONNECT_TOOLTIP,
+  CHROMA420_UNSUPPORTED_TOOLTIP,
+  CHROMA444_ACTIVE_TOOLTIP,
   CHROMA444_FALLBACK_TTL_MS,
+  CHROMA444_OFF_PENDING_TOOLTIP,
   CHROMA444_PREF_STORAGE_KEY,
+  CHROMA444_RECONNECT_STATUS_TEXT,
+  CHROMA444_UNSUPPORTED_HINT,
   CHROMA444_WATCHDOG_MS,
   HEVC_FALLBACK_TTL_MS,
   HEVC_PREF_STORAGE_KEY,
   HEVC_WATCHDOG_MS,
   answerSupportsH265,
   browserSupportsH265,
+  clear444FallbackNote,
   clear444Fallbacks,
   clearH265Fallbacks,
   create444Watchdog,
   createH265Watchdog,
+  evaluate444HintState,
+  evaluateCodecHudState,
   formatCodecBadge,
+  get444FallbackNote,
+  get444Preference,
   is444Tripped,
   isH265Tripped,
   loadPrefer444,
@@ -26,6 +37,7 @@ import {
   normalizeChromaMode,
   normalizeCodecName,
   prioritizeOfferCodec,
+  remember444FallbackNote,
   savePrefer444,
   savePreferH265,
   selectOfferCodecs,
@@ -501,5 +513,332 @@ test("index.html and i18n.js mount #prefer-444-toggle (OFF) and #host-mute-speak
   assert.equal(
     translateText("pc2：当前设备不支持 4:4:4 原色解码，已自动回退为 4:2:0", "en"),
     "pc2: 4:4:4 chroma decoding is unsupported on this device; switched to 4:2:0 automatically",
+  );
+});
+
+test("formatCodecBadge and evaluateCodecHudState surface explicit 4:4:4 / 4:2:0 states and tooltips", () => {
+  assert.equal(formatCodecBadge("h264", "420", { prefer444: true }), "H.264 4:2:0");
+  assert.equal(formatCodecBadge("h265", "420", { prefer444: true }), "H.265 4:2:0");
+  assert.equal(formatCodecBadge("h264", "420", { fallbackHappened: true }), "H.264 4:2:0");
+  assert.equal(formatCodecBadge("h265", "444", { prefer444: false }), "H.265 4:4:4");
+  assert.equal(formatCodecBadge("h264", "420", { prefer444: false }), "H.264");
+
+  const storage = createMemoryStorage();
+  assert.equal(get444Preference(storage), false);
+
+  // Standard 4:2:0 when 4:4:4 preference is OFF
+  const standard = evaluateCodecHudState(
+    { key: "pc2", activeCodec: "h264", activeChroma: "420", hasFrame: true, capabilitiesReceived: true },
+    { storage },
+  );
+  assert.equal(standard.visible, true);
+  assert.equal(standard.badge, "H.264");
+  assert.equal(standard.tone, "standard");
+  assert.equal(standard.needsReconnect, false);
+  assert.equal(standard.fallbackHappened, false);
+
+  // 4:4:4 preference turned ON during an existing 4:2:0 session -> explicit 4:2:0 + reconnect tooltip
+  savePrefer444(true, storage);
+  assert.equal(get444Preference(storage), true);
+  const pending = evaluateCodecHudState(
+    {
+      key: "pc2",
+      activeCodec: "h264",
+      activeChroma: "420",
+      hasFrame: true,
+      capabilitiesReceived: true,
+      chroma444Attempted: false,
+    },
+    { storage },
+  );
+  assert.equal(pending.badge, "H.264 4:2:0");
+  assert.equal(pending.tone, "pending-reconnect");
+  assert.equal(pending.tooltip, CHROMA420_RECONNECT_TOOLTIP);
+  assert.equal(pending.needsReconnect, true);
+  assert.equal(pending.fallbackHappened, false);
+
+  // Active 4:4:4 session -> crisp highlight pill + active tooltip
+  const active444 = evaluateCodecHudState(
+    {
+      key: "pc2",
+      activeCodec: "h265",
+      activeChroma: "444",
+      hasFrame: true,
+      capabilitiesReceived: true,
+      chroma444Attempted: true,
+    },
+    { storage },
+  );
+  assert.equal(active444.badge, "H.265 4:4:4");
+  assert.equal(active444.tone, "active-444");
+  assert.equal(active444.tooltip, CHROMA444_ACTIVE_TOOLTIP);
+  assert.equal(active444.needsReconnect, false);
+
+  // Active 4:4:4 session after user turned toggle OFF -> still truthfully 4:4:4 with reconnect tooltip
+  savePrefer444(false, storage);
+  const offPending = evaluateCodecHudState(
+    { key: "pc2", activeCodec: "h265", activeChroma: "444", hasFrame: true, capabilitiesReceived: true },
+    { storage },
+  );
+  assert.equal(offPending.badge, "H.265 4:4:4");
+  assert.equal(offPending.tone, "active-444");
+  assert.equal(offPending.tooltip, CHROMA444_OFF_PENDING_TOOLTIP);
+  assert.equal(offPending.needsReconnect, true);
+
+  // Host reported 4:4:4 unsupported after reconnect attempt -> explicit 4:2:0 + unsupported tooltip
+  savePrefer444(true, storage);
+  const hostUnsupported = evaluateCodecHudState(
+    {
+      key: "pc2",
+      activeCodec: "h264",
+      activeChroma: "420",
+      hasFrame: true,
+      capabilitiesReceived: true,
+      chroma444Attempted: true,
+      chroma444Supported: false,
+      chroma444Unavailable: true,
+    },
+    { storage },
+  );
+  assert.equal(hostUnsupported.badge, "H.264 4:2:0");
+  assert.equal(hostUnsupported.tone, "fallback-420");
+  assert.equal(hostUnsupported.tooltip, CHROMA420_UNSUPPORTED_TOOLTIP);
+  assert.equal(hostUnsupported.fallbackHappened, true);
+  assert.equal(hostUnsupported.needsReconnect, false);
+
+  // Watchdog tripped + reconnected with force420 -> explicit 4:2:0 + unsupported tooltip
+  trip444Fallback("pc2", "first-frame-timeout", storage, 50_000);
+  const watchdogFallback = evaluateCodecHudState(
+    {
+      key: "pc2",
+      activeCodec: "h265",
+      activeChroma: "420",
+      hasFrame: true,
+      capabilitiesReceived: true,
+      force420: true,
+    },
+    { storage, now: 55_000 },
+  );
+  assert.equal(watchdogFallback.badge, "H.265 4:2:0");
+  assert.equal(watchdogFallback.tone, "fallback-420");
+  assert.equal(watchdogFallback.tooltip, CHROMA420_UNSUPPORTED_TOOLTIP);
+  assert.equal(watchdogFallback.fallbackHappened, true);
+});
+
+test("evaluate444HintState and fallback notes remember friendly 4:2:0 reasons cleanly", () => {
+  const storage = createMemoryStorage();
+  const now = 100_000;
+
+  // Hidden when 4:4:4 preference is OFF
+  assert.deepEqual(evaluate444HintState(null, { storage, now }), { visible: false, tone: "", text: "" });
+
+  // Active 4:4:4 shows positive confirmation note
+  savePrefer444(true, storage);
+  const okHint = evaluate444HintState(
+    { key: "pc2", activeCodec: "h265", activeChroma: "444", hasFrame: true },
+    { storage, now },
+  );
+  assert.deepEqual(okHint, {
+    visible: true,
+    tone: "ok",
+    text: "当前会话已生效：H.265 4:4:4 原色模式。",
+  });
+
+  // Fallback note recorded after host-unsupported or watchdog fallback
+  remember444FallbackNote("pc2", "host-444-unsupported", storage, now);
+  assert.equal(get444FallbackNote("pc2", storage, now + 1000)?.reason, "host-444-unsupported");
+
+  const warnHint = evaluate444HintState(
+    {
+      key: "pc2",
+      activeCodec: "h264",
+      activeChroma: "420",
+      hasFrame: true,
+      capabilitiesReceived: true,
+      chroma444Unavailable: true,
+    },
+    { storage, now: now + 1000 },
+  );
+  assert.deepEqual(warnHint, {
+    visible: true,
+    tone: "warn",
+    text: CHROMA444_UNSUPPORTED_HINT,
+  });
+
+  // Persisted note still explains why even after disconnecting
+  const disconnectedHint = evaluate444HintState(null, { storage, now: now + 2000 });
+  assert.deepEqual(disconnectedHint, {
+    visible: true,
+    tone: "warn",
+    text: CHROMA444_UNSUPPORTED_HINT,
+  });
+
+  // Clearing note resets cleanly
+  clear444FallbackNote("pc2", storage);
+  assert.equal(get444FallbackNote("pc2", storage, now + 3000), null);
+  assert.deepEqual(evaluate444HintState(null, { storage, now: now + 3000 }), { visible: false, tone: "", text: "" });
+});
+
+test("mountVideoCodecSettings shows reconnect bar on toggle during active session and triggers reconnect", () => {
+  const listeners = new Map();
+  const makeEl = (id, extra = {}) => ({
+    id,
+    hidden: true,
+    textContent: "",
+    dataset: {},
+    addEventListener(ev, fn) {
+      listeners.set(`${id}:${ev}`, fn);
+    },
+    ...extra,
+  });
+
+  const toggleH265 = makeEl("prefer-h265-toggle", { checked: false, disabled: false, hidden: false });
+  const toggle444 = makeEl("prefer-444-toggle", { checked: false, disabled: false, hidden: false });
+  const rowH265 = makeEl("prefer-h265-row", { hidden: false });
+  const hintH265 = makeEl("prefer-h265-hint", { hidden: true });
+  const badge = makeEl("video-codec-badge", { hidden: true });
+  const statusBar = makeEl("prefer-444-status-bar", { hidden: true });
+  const statusText = makeEl("prefer-444-status-text", { hidden: false });
+  const reconnectBtn = makeEl("video-codec-reconnect-btn", { hidden: false });
+  const hint444 = makeEl("prefer-444-hint", { hidden: true });
+
+  const doc = {
+    querySelector(sel) {
+      return {
+        "#prefer-h265-toggle": toggleH265,
+        "#prefer-h265-row": rowH265,
+        "#prefer-h265-hint": hintH265,
+        "#video-codec-badge": badge,
+        "#prefer-444-toggle": toggle444,
+        "#prefer-444-status-bar": statusBar,
+        "#prefer-444-status-text": statusText,
+        "#video-codec-reconnect-btn": reconnectBtn,
+        "#prefer-444-hint": hint444,
+      }[sel] || null;
+    },
+  };
+
+  const storage = createMemoryStorage();
+  let activeSession = null;
+  let reconnectClicks = 0;
+  const prefChanges = [];
+
+  const controller = mountVideoCodecSettings(doc, storage, { codecs: [H265_MAIN, H264_HIGH] }, {
+    getActiveSession: () => activeSession,
+    onReconnect: () => { reconnectClicks += 1; },
+    onPreferenceChange: (ev) => prefChanges.push(ev),
+  });
+
+  // Toggling with no active session keeps reconnect bar hidden
+  toggle444.checked = true;
+  listeners.get("prefer-444-toggle:change")();
+  assert.equal(statusBar.hidden, true);
+  assert.deepEqual(prefChanges.at(-1), { codec: "444", enabled: true });
+
+  // Reset OFF, then connect a live 4:2:0 session
+  toggle444.checked = false;
+  listeners.get("prefer-444-toggle:change")();
+  activeSession = {
+    key: "pc2",
+    activeCodec: "h264",
+    activeChroma: "420",
+    hasFrame: true,
+    capabilitiesReceived: true,
+    chroma444Attempted: false,
+  };
+  controller.syncStatus();
+  assert.equal(statusBar.hidden, true);
+
+  // Toggling 4:4:4 ON while connected shows reconnect bar immediately
+  toggle444.checked = true;
+  listeners.get("prefer-444-toggle:change")();
+  assert.equal(statusBar.hidden, false);
+  assert.equal(statusText.textContent, CHROMA444_RECONNECT_STATUS_TEXT);
+
+  // Toggling 4:4:4 back OFF on the same 4:2:0 session hides reconnect bar cleanly
+  toggle444.checked = false;
+  listeners.get("prefer-444-toggle:change")();
+  assert.equal(statusBar.hidden, true);
+
+  // Toggling H.265 while connected also shows reconnect bar
+  toggleH265.checked = false;
+  listeners.get("prefer-h265-toggle:change")();
+  assert.equal(statusBar.hidden, false);
+  assert.deepEqual(prefChanges.at(-1), { codec: "h265", enabled: false });
+
+  // Clicking one-click reconnect hides bar and invokes onReconnect callback
+  listeners.get("video-codec-reconnect-btn:click")();
+  assert.equal(reconnectClicks, 1);
+  assert.equal(statusBar.hidden, true);
+
+  // After reconnecting with 4:4:4 ON and host reporting 4:2:0 unsupported, hint explains why
+  toggle444.checked = true;
+  listeners.get("prefer-444-toggle:change")();
+  listeners.get("video-codec-reconnect-btn:click")();
+  assert.equal(reconnectClicks, 2);
+
+  activeSession = {
+    key: "pc2",
+    activeCodec: "h264",
+    activeChroma: "420",
+    hasFrame: true,
+    capabilitiesReceived: true,
+    chroma444Attempted: true,
+    chroma444Supported: false,
+    chroma444Unavailable: true,
+  };
+  remember444FallbackNote("pc2", "host-444-unsupported", storage);
+  controller.syncStatus();
+  assert.equal(statusBar.hidden, true);
+  assert.equal(hint444.hidden, false);
+  assert.equal(hint444.dataset.tone, "warn");
+  assert.equal(hint444.textContent, CHROMA444_UNSUPPORTED_HINT);
+});
+
+test("index.html, app.js, and i18n.js wire HUD codec pill, reconnect bar, and 4:4:4 status copy", () => {
+  const html = readFileSync(join(here, "web", "index.html"), "utf8");
+  assert.match(html, /id="hud-codec-pill"/);
+  assert.match(html, /id="prefer-444-status-bar"[^>]*hidden/);
+  assert.match(html, /id="video-codec-reconnect-btn"[^>]*>立即重连当前设备</);
+  assert.match(html, /id="prefer-444-hint"[^>]*hidden/);
+
+  const appJs = readFileSync(join(here, "web", "app.js"), "utf8");
+  assert.match(appJs, /evaluateCodecHudState/);
+  assert.match(appJs, /reconnectActiveSessionForCodecChange/);
+  assert.match(appJs, /handleNegotiatedChroma/);
+
+  for (const key of [
+    CHROMA444_RECONNECT_STATUS_TEXT,
+    "立即重连当前设备",
+    CHROMA420_RECONNECT_TOOLTIP,
+    CHROMA420_UNSUPPORTED_TOOLTIP,
+    CHROMA444_ACTIVE_TOOLTIP,
+    CHROMA444_OFF_PENDING_TOOLTIP,
+    CHROMA444_UNSUPPORTED_HINT,
+    "重连应用编解码设置失败",
+  ]) {
+    assert.ok(Object.prototype.hasOwnProperty.call(ZH_TO_EN, key), `Missing ZH_TO_EN key: ${key}`);
+    assert.notEqual(translateText(key, "en"), key, `Expected English translation for: ${key}`);
+  }
+
+  assert.equal(
+    translateText("正在重连 pc2 以应用编解码设置…", "en"),
+    "Reconnecting to pc2 to apply codec settings…",
+  );
+  assert.equal(
+    translateText("pc2：已启用 H.265 4:4:4 原色模式", "en"),
+    "pc2: H.265 4:4:4 chroma mode active",
+  );
+  assert.equal(
+    translateText("pc2：已重连，当前编码 H.264 4:2:0", "en"),
+    "pc2: reconnected (H.264 4:2:0)",
+  );
+  assert.equal(
+    translateText("当前会话已生效：H.265 4:4:4 原色模式。", "en"),
+    "Active on current session: H.265 4:4:4 chroma mode.",
+  );
+  assert.equal(
+    translateText("pc2：已尝试 4:4:4 原色，但当前浏览器内核或对方显卡不支持 4:4:4 硬件编解码，已自动保持 4:2:0", "en"),
+    "pc2: tried 4:4:4 chroma, but browser engine or remote GPU lacks hardware 4:4:4 support; keeping 4:2:0",
   );
 });

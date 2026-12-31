@@ -17,6 +17,7 @@ export function evaluatePowerHudState(session) {
       blockedReason: "正在等待连接就绪",
       systemActionsSupported: false,
       sasSupported: false,
+      isWindowsHost: false,
       showSas: false,
       showSasServiceBadge: false,
       showPowerItems: false,
@@ -26,7 +27,9 @@ export function evaluatePowerHudState(session) {
   const localViewOnly = isLocalViewOnly(session);
   const systemActionsSupported = session.systemActionsSupported === true;
   const sasSupported = session.sasSupported === true || session.serviceMode === true;
+  const isWindowsHost = !session.hostOS || String(session.hostOS).trim().toLowerCase() === "windows";
   const visible = !hostViewOnly && (systemActionsSupported || sasSupported);
+  const showSas = visible && (isWindowsHost || sasSupported);
 
   let disabled = false;
   let blockedReason = "";
@@ -47,8 +50,9 @@ export function evaluatePowerHudState(session) {
     blockedReason,
     systemActionsSupported,
     sasSupported,
-    showSas: visible,
-    showSasServiceBadge: visible && !sasSupported,
+    isWindowsHost,
+    showSas,
+    showSasServiceBadge: showSas && !sasSupported,
     showPowerItems: visible && systemActionsSupported,
   };
 }
@@ -72,7 +76,12 @@ export function canExecuteSystemAction(session, action, { curtainProtecting = fa
 
   const normalized = typeof action === "string" ? action.trim().toLowerCase() : "";
   if (normalized === "sas") {
-    const visible = session.systemActionsSupported === true || session.sasSupported === true || session.serviceMode === true;
+    const isWindowsHost = !session.hostOS || String(session.hostOS).trim().toLowerCase() === "windows";
+    const sasSupported = session.sasSupported === true || session.serviceMode === true;
+    if (!isWindowsHost && !sasSupported) {
+      return { allowed: false, reason: "唤醒登录界面（Ctrl+Alt+Del）仅支持 Windows 被控端" };
+    }
+    const visible = session.systemActionsSupported === true || sasSupported;
     if (!visible) {
       return { allowed: false, reason: "当前被控端未开启远程系统与电源操作" };
     }
@@ -263,10 +272,12 @@ export function makeSystemActions({
   const slot = document.getElementById("hud-power-slot");
   const btn = document.getElementById("hud-power-btn");
   const popover = document.getElementById("hud-power-popover");
+  const secSecurity = document.getElementById("hud-power-sec-security");
   const sasBtn = document.getElementById("hud-power-sas");
   const sasBadge = document.getElementById("hud-power-sas-badge");
   const lockBtn = document.getElementById("hud-power-lock");
   const divider = document.getElementById("hud-power-divider");
+  const secPower = document.getElementById("hud-power-sec-power");
   const rebootGroup = popover?.querySelector('[data-sys-group="reboot"]') || null;
   const shutdownGroup = popover?.querySelector('[data-sys-group="shutdown"]') || null;
   const rebootBtn = document.getElementById("hud-power-reboot");
@@ -344,7 +355,10 @@ export function makeSystemActions({
       btn.dataset.disabled = String(state.disabled);
       btn.title = state.disabled && state.blockedReason
         ? state.blockedReason
-        : "远程锁屏、重启、关机与安全注意键";
+        : "远程锁屏、重启、关机与唤醒登录界面";
+    }
+    if (secSecurity) {
+      secSecurity.hidden = !(state.showSas || state.showPowerItems);
     }
     if (sasBtn) {
       sasBtn.hidden = !state.showSas;
@@ -357,6 +371,9 @@ export function makeSystemActions({
     }
     if (divider) {
       divider.hidden = !state.showPowerItems;
+    }
+    if (secPower) {
+      secPower.hidden = !state.showPowerItems;
     }
     if (rebootGroup) {
       rebootGroup.hidden = !state.showPowerItems;

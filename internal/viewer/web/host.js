@@ -223,6 +223,11 @@ let pageAvailable = true;
 let viewerShortcuts = loadShortcuts();
 let recordingSlot = "";
 let activeSettingsTab = "general";
+let videoCodecController = null;
+
+export function syncVideoCodecSettings() {
+  videoCodecController?.syncStatus();
+}
 
 const scopeLabels = {
   private: "局域网与组网",
@@ -338,6 +343,7 @@ function setSettingsOpen(open, tab = "") {
       if (settingsNameInput) {
         settingsNameInput.value = status.customName || status.name || "";
       }
+      videoCodecController?.syncStatus();
       void syncAutoStart();
       if (activeSettingsTab === "host") {
         void syncHostAudioMute();
@@ -1623,7 +1629,15 @@ export function initializeDesktop(connect, selectConnected = null, options = {})
     return;
   }
   initialized = true;
-  initializeInteractions();
+  const interactions = initializeInteractions({
+    getActiveSession: options.getActiveSession,
+    onReconnectVideoCodec: () => {
+      setSettingsOpen(false);
+      options.onReconnectVideoCodec?.();
+    },
+    onVideoCodecPreferenceChange: options.onVideoCodecPreferenceChange,
+  });
+  videoCodecController = interactions?.videoCodec || null;
   connectHandler = connect;
   onSelectConnected = selectConnected;
   onDevicesChange = typeof options.onDevicesUpdated === "function" ? options.onDevicesUpdated : null;
