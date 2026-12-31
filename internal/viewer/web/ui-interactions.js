@@ -1,4 +1,5 @@
 // Shared by the desktop viewer, browser and embedded mobile viewers.
+import { mountAudioDeviceSettings } from "./audio.js";
 import { initializeI18n } from "./i18n.js";
 import { mountBrowserShare } from "./browser-share.js";
 import { mountHubSettings } from "./hub-settings.js";
@@ -362,9 +363,12 @@ export function initializeInteractions(options = {}) {
     onPreferenceChange: options.onVideoCodecPreferenceChange,
   });
 
+  // Audio input / output device selection (defaults to system default)
+  const audioDevices = mountAudioDeviceSettings(document);
+
   // Language switcher (system / zh-CN / en)
   initializeI18n();
-  return { videoCodec };
+  return { videoCodec, audioDevices };
 }
 
 // Small viewers do not have the full library. Filter mounted cards without
