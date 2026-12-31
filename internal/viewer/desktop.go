@@ -49,6 +49,7 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 		key:          rand.Text(),
 		host:         dHost,
 		hub:          newHubManagerWithOptions(ctx, dHost, hubManagerOptions{onBringToFront: opts.OnBringToFront}),
+		kvm:          newKVMManager(ctx, dHost),
 		linuxDesktop: runtime.GOOS == "linux",
 	}
 	desktop.reportRelay = opts.ReportRelay
@@ -60,6 +61,7 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 	}
 	if err != nil {
 		cancel()
+		desktop.kvm.Close()
 		desktop.hub.Close()
 		desktop.host.Close()
 		return "", nil, nil, err
@@ -68,10 +70,12 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 	dHost.InitRelay()
 	desktop.hub.StartIfEnabled()
 	desktop.hub.StartLocalMCPAndWatch()
+	desktop.kvm.StartIfEnabled()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer cancel()
+		defer desktop.kvm.Close()
 		defer desktop.hub.Close()
 		defer desktop.host.Close()
 		if err := serveLocal(ctx, server, listener); err != nil {
@@ -97,6 +101,7 @@ type desktopEndpoints struct {
 	key              string
 	host             *host.Desktop
 	hub              *hubManager
+	kvm              *kvmManager
 	linuxDesktop     bool
 }
 
@@ -146,6 +151,11 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 		routes.HandleFunc("GET /api/hub/staged-file", d.authorized(origin, d.hub.handleLocalStagedFile))
 		routes.HandleFunc("POST /api/hub/reply-file", d.authorized(origin, d.hub.handleLocalReplyFile))
 		routes.HandleFunc("POST /api/hub/intervene", d.authorized(origin, d.hub.handleLocalIntervene))
+	}
+	if d.kvm != nil {
+		routes.HandleFunc("GET /api/kvm/status", d.authorized(origin, d.kvm.handleLocalStatus))
+		routes.HandleFunc("POST /api/kvm/config", d.authorized(origin, d.kvm.handleLocalConfig))
+		routes.HandleFunc("POST /api/kvm/return", d.authorized(origin, d.kvm.handleLocalReturn))
 	}
 	if !d.linuxDesktop || runtime.GOOS == "linux" {
 		d.registerRelay(routes, origin)

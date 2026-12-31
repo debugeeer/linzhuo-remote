@@ -1,0 +1,742 @@
+package kvm
+
+import (
+	"context"
+	"errors"
+	"log"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"lanremote/internal/pairing"
+)
+
+// ClipboardProvider abstracts reading and writing local plain-text clipboard content.
+type ClipboardProvider interface {
+	Read(ctx context.Context) (string, error)
+	Write(ctx context.Context, text string) error
+}
+
+// PeerLinkState describes the connection state of a configured edge peer.
+type PeerLinkState string
+
+const (
+	PeerStateIdle       PeerLinkState = "idle"
+	PeerStateConnecting PeerLinkState = "connecting"
+	PeerStateReady      PeerLinkState = "ready"
+	PeerStateOffline    PeerLinkState = "offline"
+)
+
+// PeerLinkInfo exposes non-secret live status for one configured peer.
+type PeerLinkInfo struct {
+	State     PeerLinkState `json:"state"`
+	LastError string        `json:"lastError,omitempty"`
+	OS        string        `json:"os,omitempty"`
+	Screen    ScreenBounds  `json:"screen,omitempty"`
+}
+
+// ControllerStatus is a snapshot of the KVM controller's live state.
+type ControllerStatus struct {
+	Supported      bool                    `json:"supported"`
+	Enabled        bool                    `json:"enabled"`
+	Mode           Mode                    `json:"mode"`
+	ActiveDeviceID string                  `json:"activeDeviceId,omitempty"`
+	ActiveEdge     Edge                    `json:"activeEdge,omitempty"`
+	Edges          map[Edge]string         `json:"edges"`
+	EdgeDelayMs    int                     `json:"edgeDelayMs"`
+	SyncClipboard  bool                    `json:"syncClipboard"`
+	PeerStates     map[string]PeerLinkInfo `json:"peerStates"`
+	HookActive     bool                    `json:"hookActive"`
+	Error          string                  `json:"error,omitempty"`
+}
+
+// ControllerOptions configures a KVM Controller.
+type ControllerOptions struct {
+	CallerName    string
+	ResolveInvite func(deviceID string) (pairing.Invite, bool)
+	Clipboard     ClipboardProvider
+	StartHookFn   func(HookCallbacks) (InputHook, error)
+	DialPeerFn    func(ctx context.Context, deviceID string, inv pairing.Invite, opts StreamOptions) (*StreamClient, error)
+	BoundsFn      func() ScreenBounds
+	Supported     *bool
+	Logger        *log.Logger
+}
+
+type outboundKind uint8
+
+const (
+	opEnter outboundKind = iota + 1
+	opLeave
+	opMoveRel
+	opButton
+	opWheel
+	opKey
+)
+
+type outboundOp struct {
+	kind       outboundKind
+	deviceID   string
+	remoteEdge Edge
+	ratio      float64
+	reason     string
+	dx         int
+	dy         int
+	wheelDX    float64
+	wheelDY    float64
+	button     string
+	code       string
+	down       bool
+}
+
+type peerRunner struct {
+	deviceID string
+	ctx      context.Context
+	cancel   context.CancelFunc
+	done     chan struct{}
+
+	mu     sync.Mutex
+	client *StreamClient
+	info   PeerLinkInfo
+}
+
+func (p *peerRunner) currentClient() *StreamClient {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.client
+}
+
+func (p *peerRunner) snapshotInfo() PeerLinkInfo {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.info
+}
+
+type hookHolder struct {
+	hook InputHook
+}
+
+// Controller coordinates the edge-crossing Router, Windows low-level input hooks,
+// per-peer TLS 1.3 streams, and clipboard synchronization.
+type Controller struct {
+	opts      ControllerOptions
+	supported bool
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	// routerMu is strictly for fast, in-memory state machine checks so Win32
+	// hook callbacks never contend with network or disk I/O.
+	routerMu sync.Mutex
+	router   *Router
+
+	// activeHook provides lock-free access from hook callbacks and async return
+	// handlers so hook teardown can never deadlock against ctrlMu.
+	activeHook atomic.Pointer[hookHolder]
+
+	// ctrlMu guards lifecycle mutations (hook start/stop, peer runners, lastError).
+	ctrlMu    sync.Mutex
+	hook      InputHook
+	peers     map[string]*peerRunner
+	lastError string
+	closed    bool
+
+	outCh        chan outboundOp
+	dispatchDone chan struct{}
+}
+
+// NewController creates a Controller initially disabled with zero hooks installed.
+func NewController(parentCtx context.Context, opts ControllerOptions) *Controller {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	supported := ControllerHookSupported()
+	if opts.Supported != nil {
+		supported = *opts.Supported
+	}
+	if opts.StartHookFn == nil {
+		opts.StartHookFn = StartInputHook
+	}
+	if opts.DialPeerFn == nil {
+		opts.DialPeerFn = func(ctx context.Context, _ string, inv pairing.Invite, sOpts StreamOptions) (*StreamClient, error) {
+			return DialStream(ctx, inv, sOpts)
+		}
+	}
+	if opts.BoundsFn == nil {
+		opts.BoundsFn = VirtualScreenBounds
+	}
+
+	ctx, cancel := context.WithCancel(parentCtx)
+	c := &Controller{
+		opts:         opts,
+		supported:    supported,
+		ctx:          ctx,
+		cancel:       cancel,
+		router:       NewRouter(DefaultConfig()),
+		peers:        make(map[string]*peerRunner),
+		outCh:        make(chan outboundOp, 512),
+		dispatchDone: make(chan struct{}),
+	}
+	go c.dispatchLoop()
+	return c
+}
+
+// Supported reports whether this platform supports running as a KVM controller.
+func (c *Controller) Supported() bool { return c.supported }
+
+// ApplyConfig reconciles hooks and peer streams with cfg.
+// When cfg.Enabled is false (or no edges are assigned), zero OS hooks remain installed.
+func (c *Controller) ApplyConfig(cfg Config) error {
+	clean := NormalizeConfig(cfg)
+	if clean.Enabled && !c.supported {
+		return errors.New("borderless kvm controller is only supported on Windows")
+	}
+
+	c.ctrlMu.Lock()
+	defer c.ctrlMu.Unlock()
+	if c.closed {
+		return errors.New("kvm controller is closed")
+	}
+
+	c.routerMu.Lock()
+	leaveAct, left := c.router.UpdateConfig(clean)
+	c.routerMu.Unlock()
+	if left {
+		c.releaseHookLocked()
+		c.enqueue(outboundOp{kind: opLeave, deviceID: leaveAct.DeviceID, reason: leaveAct.Reason})
+	}
+
+	c.lastError = ""
+	wantPeers := map[string]bool{}
+	if clean.Enabled {
+		for _, devID := range clean.Edges {
+			if devID != "" {
+				wantPeers[devID] = true
+			}
+		}
+	}
+
+	// Stop peers that are no longer configured (or when disabled).
+	for devID, runner := range c.peers {
+		if !wantPeers[devID] {
+			runner.cancel()
+			delete(c.peers, devID)
+			c.routerMu.Lock()
+			_, _ = c.router.SetPeerReady(devID, false, time.Now())
+			c.routerMu.Unlock()
+		}
+	}
+
+	// Uninstall OS hooks when disabled or when no edge target is configured.
+	if !clean.Enabled || len(wantPeers) == 0 {
+		if c.hook != nil {
+			oldHook := c.hook
+			c.hook = nil
+			c.activeHook.Store(nil)
+			_ = oldHook.Close()
+		}
+		return nil
+	}
+
+	// Install OS hooks if not yet running.
+	if c.hook == nil {
+		hook, err := c.opts.StartHookFn(c.hookCallbacks())
+		if err != nil {
+			c.lastError = err.Error()
+			// Clean up any started peers if hook installation fails.
+			for devID, runner := range c.peers {
+				runner.cancel()
+				delete(c.peers, devID)
+			}
+			c.routerMu.Lock()
+			disabled := clean
+			disabled.Enabled = false
+			c.router.UpdateConfig(disabled)
+			c.routerMu.Unlock()
+			return err
+		}
+		c.hook = hook
+		c.activeHook.Store(&hookHolder{hook: hook})
+	}
+
+	// Start peer runners for newly assigned devices.
+	for devID := range wantPeers {
+		if _, exists := c.peers[devID]; exists {
+			continue
+		}
+		pctx, pcancel := context.WithCancel(c.ctx)
+		runner := &peerRunner{
+			deviceID: devID,
+			ctx:      pctx,
+			cancel:   pcancel,
+			done:     make(chan struct{}),
+			info:     PeerLinkInfo{State: PeerStateConnecting},
+		}
+		c.peers[devID] = runner
+		go c.runPeer(runner)
+	}
+	return nil
+}
+
+// ForceReturn immediately returns control to Local and tells the remote peer
+// to release all held keys and buttons.
+func (c *Controller) ForceReturn(reason string) bool {
+	if reason == "" {
+		reason = "manual_return"
+	}
+	c.routerMu.Lock()
+	leaveAct, left := c.router.ReturnToLocal(reason, time.Now())
+	c.routerMu.Unlock()
+
+	if holder := c.activeHook.Load(); holder != nil {
+		bounds := c.opts.BoundsFn()
+		cx, cy := bounds.Center()
+		if left {
+			holder.hook.WarpAndRelease(cx, cy)
+		} else {
+			holder.hook.SetRemote(false, 0, 0)
+		}
+	}
+
+	if left {
+		c.enqueue(outboundOp{kind: opLeave, deviceID: leaveAct.DeviceID, reason: leaveAct.Reason})
+	}
+	return left
+}
+
+// Status returns a consistent, secret-free status snapshot.
+func (c *Controller) Status() ControllerStatus {
+	c.routerMu.Lock()
+	cfg := c.router.Config()
+	mode := c.router.Mode()
+	activeDev, activeEdge := c.router.ActivePeer()
+	c.routerMu.Unlock()
+
+	c.ctrlMu.Lock()
+	hookActive := c.hook != nil
+	lastErr := c.lastError
+	peerStates := make(map[string]PeerLinkInfo, len(c.peers))
+	for id, runner := range c.peers {
+		peerStates[id] = runner.snapshotInfo()
+	}
+	c.ctrlMu.Unlock()
+
+	return ControllerStatus{
+		Supported:      c.supported,
+		Enabled:        cfg.Enabled,
+		Mode:           mode,
+		ActiveDeviceID: activeDev,
+		ActiveEdge:     activeEdge,
+		Edges:          cfg.Edges,
+		EdgeDelayMs:    cfg.EdgeDelayMs,
+		SyncClipboard:  cfg.SyncClipboard,
+		PeerStates:     peerStates,
+		HookActive:     hookActive,
+		Error:          lastErr,
+	}
+}
+
+// Close stops all peer streams, releases remote input, and uninstalls global OS hooks.
+func (c *Controller) Close() {
+	c.ctrlMu.Lock()
+	if c.closed {
+		c.ctrlMu.Unlock()
+		return
+	}
+	c.closed = true
+	hook := c.hook
+	c.hook = nil
+	c.activeHook.Store(nil)
+	runners := make([]*peerRunner, 0, len(c.peers))
+	for id, r := range c.peers {
+		r.cancel()
+		runners = append(runners, r)
+		delete(c.peers, id)
+	}
+	c.ctrlMu.Unlock()
+
+	c.routerMu.Lock()
+	leaveAct, left := c.router.ReturnToLocal("shutdown", time.Now())
+	c.routerMu.Unlock()
+
+	if left {
+		for _, r := range runners {
+			if r.deviceID == leaveAct.DeviceID {
+				if cl := r.currentClient(); cl != nil {
+					_ = cl.Send(Message{Type: TypeLeave, Reason: leaveAct.Reason})
+				}
+			}
+		}
+	}
+
+	if hook != nil {
+		_ = hook.Close()
+	}
+	c.cancel()
+	for _, r := range runners {
+		<-r.done
+	}
+	<-c.dispatchDone
+}
+
+func (c *Controller) releaseHookLocked() {
+	if c.hook != nil {
+		c.hook.SetRemote(false, 0, 0)
+	}
+}
+
+func (c *Controller) hookCallbacks() HookCallbacks {
+	return HookCallbacks{
+		OnLocalMove: func(x, y int, bounds ScreenBounds) (bool, int, int) {
+			c.routerMu.Lock()
+			act, enter := c.router.OnLocalPointer(x, y, bounds, time.Now())
+			c.routerMu.Unlock()
+			if !enter {
+				return false, 0, 0
+			}
+			ax, ay := bounds.Center()
+			c.enqueue(outboundOp{
+				kind:       opEnter,
+				deviceID:   act.DeviceID,
+				remoteEdge: act.RemoteEdge,
+				ratio:      act.Ratio,
+			})
+			return true, ax, ay
+		},
+		OnRemoteMoveRel: func(dx, dy int) {
+			c.routerMu.Lock()
+			devID, _ := c.router.ActivePeer()
+			mode := c.router.Mode()
+			c.routerMu.Unlock()
+			if mode != ModeRemote || devID == "" {
+				return
+			}
+			c.enqueue(outboundOp{kind: opMoveRel, deviceID: devID, dx: dx, dy: dy})
+		},
+		OnRemoteButton: func(button string, down bool) {
+			c.routerMu.Lock()
+			devID, _ := c.router.ActivePeer()
+			mode := c.router.Mode()
+			c.routerMu.Unlock()
+			if mode != ModeRemote || devID == "" {
+				return
+			}
+			c.enqueue(outboundOp{kind: opButton, deviceID: devID, button: button, down: down})
+		},
+		OnRemoteWheel: func(dx, dy float64) {
+			c.routerMu.Lock()
+			devID, _ := c.router.ActivePeer()
+			mode := c.router.Mode()
+			c.routerMu.Unlock()
+			if mode != ModeRemote || devID == "" {
+				return
+			}
+			c.enqueue(outboundOp{kind: opWheel, deviceID: devID, wheelDX: dx, wheelDY: dy})
+		},
+		OnRemoteKey: func(code string, down bool) bool {
+			c.routerMu.Lock()
+			devID, _ := c.router.ActivePeer()
+			decision := c.router.OnRemoteKey(code, down, time.Now())
+			c.routerMu.Unlock()
+
+			if decision.EmergencyReturn {
+				if holder := c.activeHook.Load(); holder != nil {
+					holder.hook.SetRemote(false, 0, 0)
+				}
+				if devID != "" {
+					c.enqueue(outboundOp{kind: opLeave, deviceID: devID, reason: decision.Reason})
+				}
+				return !decision.PassThroughLocal
+			}
+			if decision.Forward && devID != "" {
+				c.enqueue(outboundOp{kind: opKey, deviceID: devID, code: code, down: down})
+			}
+			return decision.SwallowLocal
+		},
+	}
+}
+
+func (c *Controller) enqueue(op outboundOp) {
+	select {
+	case c.outCh <- op:
+	default:
+		// Never block a Win32 low-level hook callback; drop stale moves if saturated.
+		if op.kind == opMoveRel {
+			return
+		}
+		select {
+		case <-c.outCh:
+		default:
+		}
+		select {
+		case c.outCh <- op:
+		default:
+		}
+	}
+}
+
+func (c *Controller) peerClient(deviceID string) *StreamClient {
+	c.ctrlMu.Lock()
+	runner := c.peers[deviceID]
+	c.ctrlMu.Unlock()
+	if runner == nil {
+		return nil
+	}
+	return runner.currentClient()
+}
+
+func (c *Controller) dispatchLoop() {
+	defer close(c.dispatchDone)
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case op := <-c.outCh:
+			// Coalesce consecutive move_rel deltas to the same peer so fast 1000 Hz mice
+			// stay zero-lag without building up a queue.
+			if op.kind == opMoveRel {
+			coalesce:
+				for {
+					select {
+					case next := <-c.outCh:
+						if next.kind == opMoveRel && next.deviceID == op.deviceID {
+							op.dx += next.dx
+							op.dy += next.dy
+							continue
+						}
+						c.sendOutboundOp(op)
+						op = next
+						if op.kind != opMoveRel {
+							break coalesce
+						}
+					default:
+						break coalesce
+					}
+				}
+			}
+			c.sendOutboundOp(op)
+		}
+	}
+}
+
+func (c *Controller) sendOutboundOp(op outboundOp) {
+	cl := c.peerClient(op.deviceID)
+	if cl == nil {
+		return
+	}
+
+	switch op.kind {
+	case opEnter:
+		var clipText string
+		c.routerMu.Lock()
+		syncClip := c.router.Config().SyncClipboard
+		c.routerMu.Unlock()
+		if syncClip && c.opts.Clipboard != nil {
+			rctx, cancel := context.WithTimeout(c.ctx, 180*time.Millisecond)
+			if raw, err := c.opts.Clipboard.Read(rctx); err == nil && raw != "" {
+				if clean, serr := SanitizeClipboardText(raw); serr == nil {
+					clipText = clean
+				}
+			}
+			cancel()
+		}
+		_ = cl.Send(Message{
+			Type:          TypeEnter,
+			Edge:          op.remoteEdge,
+			Ratio:         op.ratio,
+			ClipboardText: clipText,
+		})
+	case opLeave:
+		_ = cl.Send(Message{Type: TypeLeave, Reason: op.reason})
+	case opMoveRel:
+		_ = cl.Send(Message{Type: TypeMoveRel, DX: float64(op.dx), DY: float64(op.dy)})
+	case opButton:
+		_ = cl.Send(Message{Type: TypeButton, Button: op.button, Down: op.down})
+	case opWheel:
+		_ = cl.Send(Message{Type: TypeWheel, DX: op.wheelDX, DY: op.wheelDY})
+	case opKey:
+		_ = cl.Send(Message{Type: TypeKey, Code: op.code, Down: op.down})
+	}
+}
+
+func (c *Controller) runPeer(runner *peerRunner) {
+	defer close(runner.done)
+	backoff := time.Second
+	const maxBackoff = 8 * time.Second
+
+	for {
+		if runner.ctx.Err() != nil {
+			return
+		}
+
+		if c.opts.ResolveInvite == nil {
+			c.setPeerInfo(runner, PeerLinkInfo{State: PeerStateOffline, LastError: "invite resolver unavailable"})
+			if !sleepCtx(runner.ctx, backoff) {
+				return
+			}
+			continue
+		}
+
+		inv, ok := c.opts.ResolveInvite(runner.deviceID)
+		if !ok {
+			c.setPeerInfo(runner, PeerLinkInfo{State: PeerStateOffline, LastError: "device is not paired"})
+			if !sleepCtx(runner.ctx, backoff) {
+				return
+			}
+			if backoff < maxBackoff {
+				backoff = min(backoff*2, maxBackoff)
+			}
+			continue
+		}
+
+		c.setPeerInfo(runner, PeerLinkInfo{State: PeerStateConnecting})
+		streamOpts := StreamOptions{
+			Caller: c.opts.CallerName,
+			OnReturn: func(msg Message) {
+				c.handlePeerReturn(runner.deviceID, msg)
+			},
+			OnClipboard: func(text string) {
+				c.handlePeerClipboard(text)
+			},
+			OnDisconnect: func(err error) {
+				c.handlePeerDisconnect(runner, err)
+			},
+		}
+
+		cl, err := c.opts.DialPeerFn(runner.ctx, runner.deviceID, inv, streamOpts)
+		if err != nil {
+			if runner.ctx.Err() != nil {
+				return
+			}
+			c.setPeerInfo(runner, PeerLinkInfo{State: PeerStateOffline, LastError: err.Error()})
+			if !sleepCtx(runner.ctx, backoff) {
+				return
+			}
+			if backoff < maxBackoff {
+				backoff = min(backoff*2, maxBackoff)
+			}
+			continue
+		}
+
+		// Connected successfully: reset backoff and mark ready.
+		backoff = time.Second
+		runner.mu.Lock()
+		runner.client = cl
+		runner.info = PeerLinkInfo{
+			State:  PeerStateReady,
+			OS:     cl.RemoteOS(),
+			Screen: cl.RemoteScreen(),
+		}
+		runner.mu.Unlock()
+
+		c.routerMu.Lock()
+		_, _ = c.router.SetPeerReady(runner.deviceID, true, time.Now())
+		c.routerMu.Unlock()
+
+		select {
+		case <-runner.ctx.Done():
+			_ = cl.Close()
+			<-cl.Done()
+			return
+		case <-cl.Done():
+		}
+
+		runner.mu.Lock()
+		if runner.client == cl {
+			runner.client = nil
+		}
+		runner.mu.Unlock()
+
+		if runner.ctx.Err() != nil {
+			return
+		}
+		if !sleepCtx(runner.ctx, backoff) {
+			return
+		}
+		if backoff < maxBackoff {
+			backoff = min(backoff*2, maxBackoff)
+		}
+	}
+}
+
+func (c *Controller) setPeerInfo(runner *peerRunner, info PeerLinkInfo) {
+	runner.mu.Lock()
+	runner.info = info
+	runner.mu.Unlock()
+}
+
+func (c *Controller) handlePeerReturn(deviceID string, msg Message) {
+	bounds := c.opts.BoundsFn()
+	c.routerMu.Lock()
+	wx, wy, ok := c.router.OnRemoteReturn(deviceID, msg.Edge, msg.Ratio, bounds, time.Now())
+	syncClip := c.router.Config().SyncClipboard
+	c.routerMu.Unlock()
+
+	if !ok {
+		return
+	}
+	if holder := c.activeHook.Load(); holder != nil {
+		holder.hook.WarpAndRelease(wx, wy)
+	}
+
+	if syncClip && msg.ClipboardText != "" {
+		c.handlePeerClipboard(msg.ClipboardText)
+	}
+}
+
+func (c *Controller) handlePeerClipboard(text string) {
+	if text == "" || c.opts.Clipboard == nil {
+		return
+	}
+	c.routerMu.Lock()
+	syncClip := c.router.Config().SyncClipboard
+	c.routerMu.Unlock()
+	if !syncClip {
+		return
+	}
+	clean, err := SanitizeClipboardText(text)
+	if err != nil || clean == "" {
+		return
+	}
+	go func() {
+		wctx, cancel := context.WithTimeout(c.ctx, 400*time.Millisecond)
+		defer cancel()
+		_ = c.opts.Clipboard.Write(wctx, clean)
+	}()
+}
+
+func (c *Controller) handlePeerDisconnect(runner *peerRunner, err error) {
+	c.routerMu.Lock()
+	_, forcedReturn := c.router.SetPeerReady(runner.deviceID, false, time.Now())
+	c.routerMu.Unlock()
+
+	if forcedReturn {
+		bounds := c.opts.BoundsFn()
+		cx, cy := bounds.Center()
+		if holder := c.activeHook.Load(); holder != nil {
+			holder.hook.WarpAndRelease(cx, cy)
+		}
+		if c.opts.Logger != nil {
+			c.opts.Logger.Printf("[kvm] active peer %s disconnected; snapped control back to local", runner.deviceID)
+		}
+	}
+
+	errMsg := ""
+	if err != nil && !errors.Is(err, context.Canceled) {
+		errMsg = err.Error()
+	}
+	runner.mu.Lock()
+	runner.info.State = PeerStateOffline
+	runner.info.LastError = errMsg
+	runner.mu.Unlock()
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
