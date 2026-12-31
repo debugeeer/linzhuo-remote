@@ -41,6 +41,7 @@ import {
 } from "./keymap.js";
 import { createHubAgent } from "./hub-agent.js";
 import { createDeskWall } from "./desk-wall.js";
+import { createFileManager } from "./file-manager.js";
 import {
   HEVC_WATCHDOG_MS, answerSupportsH265, createH265Watchdog, formatCodecBadge,
   normalizeCodecName, prioritizeOfferCodec, shouldRequestH265, tripH265Fallback,
@@ -135,6 +136,7 @@ const launchHash = new URLSearchParams(location.hash.slice(1));
 const hubAuthKey = desktopKey || launchHash.get("share") || "";
 let hubAgent = null;
 let deskWall = null;
+let fileManager = null;
 const sessions = new Map(); // key -> session
 let active = null; // currently visible remote session (null = home device list)
 let pendingReconnects = loadSavedReconnects();
@@ -3619,6 +3621,12 @@ hubAgent = createHubAgent({
 
 navHomeBtn?.addEventListener("click", () => showHome());
 
+fileManager = createFileManager({
+  authKey: hubAuthKey,
+  backdrop: document.querySelector("#file-manager-backdrop"),
+  onLog: logClient,
+});
+
 deskWall = createDeskWall({
   container: document.querySelector("#desk-wall-view"),
   toggleButton: document.querySelector("#desk-wall-toggle"),
@@ -3634,6 +3642,7 @@ deskWall = createDeskWall({
   sendChannel: send,
   sendFileQueue,
   onEnterWall: () => {
+    fileManager?.close();
     setQualityMenuOpen(false);
     setShortcutsPanelOpen(false);
     displays.closeMenu();
@@ -3685,5 +3694,7 @@ initializeDesktop(
       hubAgent?.onDevicesChanged();
       deskWall?.onDevicesChanged();
     },
+    onOpenFileManager: (device) => fileManager?.open(device),
+    onCloseFileManager: () => fileManager?.close(),
   },
 );

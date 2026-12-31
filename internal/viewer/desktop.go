@@ -50,6 +50,7 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 		host:         dHost,
 		hub:          newHubManagerWithOptions(ctx, dHost, hubManagerOptions{onBringToFront: opts.OnBringToFront}),
 		kvm:          newKVMManager(ctx, dHost),
+		files:        newFileManager(ctx, dHost),
 		linuxDesktop: runtime.GOOS == "linux",
 	}
 	desktop.reportRelay = opts.ReportRelay
@@ -61,6 +62,7 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 	}
 	if err != nil {
 		cancel()
+		desktop.files.Close()
 		desktop.kvm.Close()
 		desktop.hub.Close()
 		desktop.host.Close()
@@ -75,6 +77,7 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 	go func() {
 		defer close(done)
 		defer cancel()
+		defer desktop.files.Close()
 		defer desktop.kvm.Close()
 		defer desktop.hub.Close()
 		defer desktop.host.Close()
@@ -102,6 +105,7 @@ type desktopEndpoints struct {
 	host             *host.Desktop
 	hub              *hubManager
 	kvm              *kvmManager
+	files            *fileManager
 	linuxDesktop     bool
 }
 
@@ -156,6 +160,19 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 		routes.HandleFunc("GET /api/kvm/status", d.authorized(origin, d.kvm.handleLocalStatus))
 		routes.HandleFunc("POST /api/kvm/config", d.authorized(origin, d.kvm.handleLocalConfig))
 		routes.HandleFunc("POST /api/kvm/return", d.authorized(origin, d.kvm.handleLocalReturn))
+	}
+	if d.files != nil {
+		routes.HandleFunc("GET /api/fs/local/roots", d.authorized(origin, d.files.handleLocalRoots))
+		routes.HandleFunc("GET /api/fs/local/list", d.authorized(origin, d.files.handleLocalList))
+		routes.HandleFunc("POST /api/fs/local/mkdir", d.authorized(origin, d.files.handleLocalMkdir))
+		routes.HandleFunc("GET /api/fs/remote/roots", d.authorized(origin, d.files.handleRemoteRoots))
+		routes.HandleFunc("GET /api/fs/remote/list", d.authorized(origin, d.files.handleRemoteList))
+		routes.HandleFunc("POST /api/fs/remote/mkdir", d.authorized(origin, d.files.handleRemoteMkdir))
+		routes.HandleFunc("POST /api/fs/remote/rename", d.authorized(origin, d.files.handleRemoteRename))
+		routes.HandleFunc("POST /api/fs/remote/delete", d.authorized(origin, d.files.handleRemoteDelete))
+		routes.HandleFunc("POST /api/fs/transfer", d.authorized(origin, d.files.handleTransferStart))
+		routes.HandleFunc("GET /api/fs/transfers", d.authorized(origin, d.files.handleTransferList))
+		routes.HandleFunc("POST /api/fs/transfer/cancel", d.authorized(origin, d.files.handleTransferCancel))
 	}
 	if !d.linuxDesktop || runtime.GOOS == "linux" {
 		d.registerRelay(routes, origin)
