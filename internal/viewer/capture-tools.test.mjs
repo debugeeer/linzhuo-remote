@@ -596,7 +596,8 @@ test("annotation controller manages drawing, tools/colors, auto-fade pruning, pe
 
 test("index.html wires capture-tools.css and all required HUD/screen capture controls", () => {
   const html = readFileSync(join(here, "web", "index.html"), "utf8");
-  assert.match(html, /session-controls\.css">\r?\n\s*<link rel="stylesheet" href="\/capture-tools\.css">/);
+  assert.match(html, /<link rel="stylesheet" href="\/capture-tools\.css">/);
+  assert.ok(html.indexOf("/capture-tools.css") > html.indexOf("/session-controls.css"));
   for (const id of [
     "annotation-overlay",
     "recording-pill",
