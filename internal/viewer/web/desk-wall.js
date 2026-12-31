@@ -1,9 +1,18 @@
 // DeskHub Wall (桌面墙): multi-machine live thumbnail grid, adaptive bandwidth
-// budget calculation, and bounded-concurrency batch file dispatch.
+// budget calculation, direct card drag-and-drop, and bounded-concurrency batch
+// file dispatch.
+
+import {
+  createDragDepthTracker,
+  extractDroppedFiles,
+  hasDraggedFiles,
+  snapshotDataTransfer,
+} from "./drag-drop.js";
 
 export const DEFAULT_WALL_TOTAL_BUDGET_KBPS = 6000;
 export const BATCH_UPLOAD_CONCURRENCY = 2;
 export const LEGACY_FILE_LIMIT_BYTES = 512 * 1024 * 1024;
+export const CARD_BADGE_CLEAR_MS = 8000;
 export const WALL_DENSITY_STORAGE_KEY = "linzhuo.deskWallDensity.v1";
 export const WALL_DENSITY_PRESETS = Object.freeze(["auto", "large", "medium", "compact"]);
 
@@ -133,17 +142,101 @@ export function isBatchTargetConnected(target) {
 }
 
 export function isBatchTargetEligible(target) {
-  return isBatchTargetConnected(target) && target.filesSupported === true;
+  return isBatchTargetConnected(target)
+    && target.filesSupported === true
+    && target.localViewOnly !== true;
+}
+
+export function evaluateWallCardDrop(session, { busy = false, activeBatchHasKey = false } = {}) {
+  if (!session || !isBatchTargetConnected(session)) {
+    return {
+      allowed: false,
+      reason: "disconnected",
+      toast: "该设备连接已断开或尚未就绪，暂不可接收文件",
+    };
+  }
+  if (session.updating === true) {
+    return {
+      allowed: false,
+      reason: "updating",
+      toast: "被控端正在更新重启，请稍后再拖放文件",
+    };
+  }
+  if (session.localViewOnly === true) {
+    return {
+      allowed: false,
+      reason: "local-view-only",
+      toast: "当前处于仅观看模式，请先关闭仅观看后再拖放文件",
+    };
+  }
+  if (session.inputSupported === false) {
+    return {
+      allowed: false,
+      reason: "host-view-only",
+      toast: "被控端已限制为仅观看，无法拖放发送文件",
+    };
+  }
+  if (session.filesSupported !== true) {
+    return {
+      allowed: false,
+      reason: "files-unsupported",
+      toast: "被控端已关闭文件传输，无法拖放发送文件",
+    };
+  }
+  if (activeBatchHasKey) {
+    return {
+      allowed: false,
+      reason: "batch-busy",
+      toast: "该设备正在参与批量文件传输，请稍后再试",
+    };
+  }
+  if (busy) {
+    return {
+      allowed: false,
+      reason: "busy",
+      toast: "该设备正在传输文件，请稍后再试",
+    };
+  }
+  return { allowed: true, reason: "", toast: "" };
+}
+
+export function formatWallCardDropPrompt(name, eligible, reason = "") {
+  if (eligible) {
+    const label = typeof name === "string" && name.trim() ? name.trim() : "远程设备";
+    return `松开即可发送到 ${label}`;
+  }
+  if (reason === "batch-busy") {
+    return "该设备正在参与批量文件传输，请稍后再试";
+  }
+  if (reason === "busy") {
+    return "该设备正在传输文件，请稍后再试";
+  }
+  return "该设备暂不可接收文件";
+}
+
+export function formatWallBatchDropPrompt(selectedCount, hovered = false) {
+  const count = Number.isFinite(selectedCount) && selectedCount > 0
+    ? Math.floor(selectedCount)
+    : 0;
+  if (count === 0) return "";
+  return hovered
+    ? `松开即可批量发送给 ${count} 台电脑`
+    : `拖放到此处：批量发送给已勾选的 ${count} 台电脑`;
 }
 
 function normalizeBatchFileEntry(entry) {
   if (!entry) return null;
-  const file = entry.file && typeof entry.file.size === "number" ? entry.file : entry;
+  const hasWrappedFile = Boolean(
+    entry.file && (typeof entry.file.size === "number" || typeof entry.file.name === "string"),
+  );
+  const file = hasWrappedFile ? entry.file : entry;
   const name = typeof entry.name === "string" && entry.name
     ? entry.name
     : (typeof file?.name === "string" ? file.name : "");
   if (!name) return null;
-  const size = typeof file?.size === "number" && Number.isFinite(file.size) ? file.size : 0;
+  const size = typeof file?.size === "number" && Number.isFinite(file.size)
+    ? file.size
+    : (typeof entry.size === "number" && Number.isFinite(entry.size) ? entry.size : 0);
   const relPath = typeof entry.relPath === "string" ? entry.relPath : "";
   return { file, name, size, relPath };
 }
@@ -179,6 +272,10 @@ export function buildBatchFileQueue(targets, files) {
     const name = typeof target.name === "string" && target.name ? target.name : target.key;
     if (!isBatchTargetConnected(target)) {
       skipped.push({ key: target.key, name, reason: "disconnected" });
+      continue;
+    }
+    if (target.localViewOnly === true) {
+      skipped.push({ key: target.key, name, reason: "local-view-only" });
       continue;
     }
     if (target.filesSupported !== true) {
@@ -494,6 +591,7 @@ export function createDeskWall(deps) {
     getTabName,
     isPhoneViewer,
     canBackgroundConnect,
+    isFileTransferBusy,
     sendChannel,
     sendFileQueue,
     onEnterWall,
@@ -530,10 +628,65 @@ export function createDeskWall(deps) {
   const cardRecords = new Map(); // session.key -> DOM handles
   const visibleCardKeys = new Set(); // session.key currently inside scroll viewport
   const cardKeyByElement = new WeakMap();
-  const taskByKey = new Map(); // session.key -> latest batch task
+  const taskByKey = new Map(); // session.key -> latest batch or direct card task
+  const cardTransfers = new Map(); // session.key -> { controller, task }
+  const cardBadgeTimers = new Map(); // session.key -> timeoutId
+  const wallDragTracker = createDragDepthTracker();
+  const batchDropTracker = createDragDepthTracker();
   let viewportObserver = null;
   let activeBatch = null; // { controller, tasks }
   let batchSummaryTimer = 0;
+  let wallToastTimer = 0;
+  let lastBatchDropPrompt = "";
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  function createUploadIcon(size = 20) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("width", String(size));
+    svg.setAttribute("height", String(size));
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const p1 = document.createElementNS(SVG_NS, "path");
+    p1.setAttribute("d", "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4");
+    const poly = document.createElementNS(SVG_NS, "polyline");
+    poly.setAttribute("points", "17 8 12 3 7 8");
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("x1", "12");
+    line.setAttribute("y1", "3");
+    line.setAttribute("x2", "12");
+    line.setAttribute("y2", "15");
+    svg.append(p1, poly, line);
+    return svg;
+  }
+
+  function createBlockedIcon(size = 20) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("width", String(size));
+    svg.setAttribute("height", String(size));
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const circle = document.createElementNS(SVG_NS, "circle");
+    circle.setAttribute("cx", "12");
+    circle.setAttribute("cy", "12");
+    circle.setAttribute("r", "9");
+    const slash = document.createElementNS(SVG_NS, "line");
+    slash.setAttribute("x1", "5.6");
+    slash.setAttribute("y1", "5.6");
+    slash.setAttribute("x2", "18.4");
+    slash.setAttribute("y2", "18.4");
+    svg.append(circle, slash);
+    return svg;
+  }
 
   // Build static wall skeleton once inside container.
   const toolbar = document.createElement("header");
@@ -650,8 +803,153 @@ export function createDeskWall(deps) {
   addCardEl.className = "desk-wall-add-card";
   addCardEl.hidden = true;
 
+  const batchDropzoneEl = document.createElement("div");
+  batchDropzoneEl.className = "desk-wall-batch-dropzone";
+  batchDropzoneEl.setAttribute("role", "region");
+  batchDropzoneEl.setAttribute("aria-label", "批量文件拖放区域");
+  batchDropzoneEl.dataset.hovered = "false";
+  batchDropzoneEl.hidden = true;
+
+  const batchDropIconEl = document.createElement("span");
+  batchDropIconEl.className = "desk-wall-batch-dropzone-icon";
+  batchDropIconEl.setAttribute("aria-hidden", "true");
+  batchDropIconEl.append(createUploadIcon(18));
+
+  const batchDropTextEl = document.createElement("span");
+  batchDropTextEl.className = "desk-wall-batch-dropzone-text";
+
+  batchDropzoneEl.append(batchDropIconEl, batchDropTextEl);
+
+  const wallToastEl = document.createElement("div");
+  wallToastEl.className = "desk-wall-toast";
+  wallToastEl.setAttribute("role", "status");
+  wallToastEl.hidden = true;
+
   bodyEl.append(gridEl, emptyEl);
-  container.replaceChildren(toolbar, bodyEl);
+  container.replaceChildren(toolbar, bodyEl, batchDropzoneEl, wallToastEl);
+
+  function showWallToast(message, isError = false, durationMs = 0) {
+    if (!message) return;
+    if (!open) {
+      onShowToast?.(message, isError);
+      return;
+    }
+    clearTimeout(wallToastTimer);
+    wallToastEl.textContent = message;
+    wallToastEl.dataset.error = String(Boolean(isError));
+    wallToastEl.hidden = false;
+    const ms = durationMs > 0 ? durationMs : (isError ? 4800 : 3200);
+    wallToastTimer = setTimeout(() => {
+      wallToastEl.hidden = true;
+      delete wallToastEl.dataset.error;
+    }, ms);
+  }
+
+  function isKeyInActiveBatch(sessionKey) {
+    if (!activeBatch || !Array.isArray(activeBatch.tasks)) return false;
+    const task = activeBatch.tasks.find((t) => t.key === sessionKey);
+    return Boolean(task && (task.status === "pending" || task.status === "uploading"));
+  }
+
+  function isCardBusy(session) {
+    if (!session || typeof session.key !== "string") return false;
+    return cardTransfers.has(session.key) || Boolean(isFileTransferBusy?.(session));
+  }
+
+  function clearCardBadgeTimer(sessionKey) {
+    const timer = cardBadgeTimers.get(sessionKey);
+    if (timer) {
+      clearTimeout(timer);
+      cardBadgeTimers.delete(sessionKey);
+    }
+  }
+
+  function refreshCardBadgeByKey(sessionKey) {
+    const rec = cardRecords.get(sessionKey);
+    if (rec) {
+      updateCardTransferBadge(rec, sessionKey);
+    }
+  }
+
+  function scheduleCardBadgeClear(sessionKey, task, delayMs = CARD_BADGE_CLEAR_MS) {
+    clearCardBadgeTimer(sessionKey);
+    const timer = setTimeout(() => {
+      cardBadgeTimers.delete(sessionKey);
+      if (cardTransfers.has(sessionKey) || isKeyInActiveBatch(sessionKey)) {
+        return;
+      }
+      if (taskByKey.get(sessionKey) === task) {
+        taskByKey.delete(sessionKey);
+        refreshCardBadgeByKey(sessionKey);
+      }
+    }, delayMs);
+    cardBadgeTimers.set(sessionKey, timer);
+  }
+
+  function clearCardDropState(record) {
+    if (!record) return;
+    record.dropTracker.reset();
+    delete record.card.dataset.dropState;
+    record.dropOverlay.hidden = true;
+  }
+
+  function updateCardDropState(record, sessionKey, activeDrag) {
+    if (!record) return false;
+    if (!activeDrag) {
+      clearCardDropState(record);
+      return false;
+    }
+    for (const [otherKey, otherRec] of cardRecords.entries()) {
+      if (otherKey !== sessionKey && (otherRec.dropTracker.active || otherRec.card.dataset.dropState)) {
+        clearCardDropState(otherRec);
+      }
+    }
+    const session = getSessions?.()?.get(sessionKey) || null;
+    const check = evaluateWallCardDrop(session, {
+      busy: isCardBusy(session),
+      activeBatchHasKey: isKeyInActiveBatch(sessionKey),
+    });
+    const label = session ? (getTabName ? getTabName(session) : session.name) : "";
+    const prompt = formatWallCardDropPrompt(label, check.allowed, check.reason);
+    record.card.dataset.dropState = check.allowed ? "ready" : "blocked";
+    record.dropOverlay.hidden = false;
+    record.dropUploadIcon.hidden = !check.allowed;
+    record.dropBlockedIcon.hidden = check.allowed;
+    record.dropSub.hidden = !check.allowed;
+    if (record.lastDropPrompt !== prompt) {
+      record.lastDropPrompt = prompt;
+      record.dropText.textContent = prompt;
+    }
+    return check.allowed;
+  }
+
+  function syncBatchDropzone() {
+    const show = open && wallDragTracker.active && selectedKeys.size > 0 && !activeBatch;
+    if (!show) {
+      batchDropzoneEl.hidden = true;
+      batchDropzoneEl.dataset.hovered = "false";
+      batchDropTracker.reset();
+      return;
+    }
+    const hovered = batchDropTracker.active;
+    const prompt = formatWallBatchDropPrompt(selectedKeys.size, hovered);
+    batchDropzoneEl.hidden = false;
+    batchDropzoneEl.dataset.hovered = String(hovered);
+    if (lastBatchDropPrompt !== prompt) {
+      lastBatchDropPrompt = prompt;
+      batchDropTextEl.textContent = prompt;
+    }
+  }
+
+  function resetAllDragStates() {
+    wallDragTracker.reset();
+    batchDropTracker.reset();
+    batchDropzoneEl.hidden = true;
+    batchDropzoneEl.dataset.hovered = "false";
+    for (const record of cardRecords.values()) {
+      clearCardDropState(record);
+    }
+  }
 
   function sessionList() {
     const map = getSessions?.();
@@ -855,6 +1153,7 @@ export function createDeskWall(deps) {
       ? `批量发送文件 (${selectedKeys.size})…`
       : "批量发送文件…";
     batchCancelBtn.hidden = !activeBatch;
+    syncBatchDropzone();
   }
 
   function updateCardTransferBadge(record, sessionKey) {
@@ -949,7 +1248,27 @@ export function createDeskWall(deps) {
     hoverCue.className = "desk-wall-hover-cue";
     hoverCue.textContent = "点击进入全屏控制";
 
-    stage.append(video, waiting, transferBadge, hoverCue);
+    const dropOverlay = document.createElement("div");
+    dropOverlay.className = "desk-wall-card-drop";
+    dropOverlay.setAttribute("aria-hidden", "true");
+    dropOverlay.hidden = true;
+
+    const dropIconWrap = document.createElement("span");
+    dropIconWrap.className = "desk-wall-card-drop-icon";
+    const dropUploadIcon = createUploadIcon(18);
+    const dropBlockedIcon = createBlockedIcon(18);
+    dropBlockedIcon.hidden = true;
+    dropIconWrap.append(dropUploadIcon, dropBlockedIcon);
+
+    const dropText = document.createElement("p");
+    dropText.className = "desk-wall-card-drop-text";
+
+    const dropSub = document.createElement("p");
+    dropSub.className = "desk-wall-card-drop-sub";
+    dropSub.textContent = "支持文件或文件夹";
+
+    dropOverlay.append(dropIconWrap, dropText, dropSub);
+    stage.append(video, waiting, transferBadge, hoverCue, dropOverlay);
 
     const foot = document.createElement("div");
     foot.className = "desk-wall-card-foot";
@@ -962,6 +1281,30 @@ export function createDeskWall(deps) {
 
     foot.append(statEl, metaEl);
     card.append(head, stage, foot);
+
+    const dropTracker = createDragDepthTracker();
+    const record = {
+      card,
+      checkbox,
+      checkLabel,
+      dot,
+      nameEl,
+      osPill,
+      aiBadge,
+      closeBtn,
+      video,
+      waiting,
+      transferBadge,
+      dropOverlay,
+      dropUploadIcon,
+      dropBlockedIcon,
+      dropText,
+      dropSub,
+      dropTracker,
+      lastDropPrompt: "",
+      statEl,
+      metaEl,
+    };
 
     const activateThisCard = () => {
       const live = getSessions?.()?.get(session.key);
@@ -986,21 +1329,40 @@ export function createDeskWall(deps) {
       }
     });
 
-    return {
-      card,
-      checkbox,
-      checkLabel,
-      dot,
-      nameEl,
-      osPill,
-      aiBadge,
-      closeBtn,
-      video,
-      waiting,
-      transferBadge,
-      statEl,
-      metaEl,
-    };
+    card.addEventListener("dragenter", (event) => {
+      if (!open || !hasDraggedFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      record.dropTracker.enter(true);
+      updateCardDropState(record, session.key, true);
+    });
+    card.addEventListener("dragover", (event) => {
+      if (!open || !hasDraggedFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      if (!record.dropTracker.active) {
+        record.dropTracker.enter(true);
+      }
+      const allowed = updateCardDropState(record, session.key, true);
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = allowed ? "copy" : "none";
+      }
+    });
+    card.addEventListener("dragleave", () => {
+      if (!record.dropTracker.active) return;
+      if (!record.dropTracker.leave()) {
+        clearCardDropState(record);
+      }
+    });
+    card.addEventListener("drop", (event) => {
+      if (!open || !hasDraggedFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // Synchronously capture DataTransfer entries before any await clears them.
+      const snapshot = snapshotDataTransfer(event.dataTransfer);
+      resetAllDragStates();
+      void handleCardDrop(session.key, snapshot);
+    });
+
+    return record;
   }
 
   function updateCardRecord(record, session, budget) {
@@ -1030,7 +1392,11 @@ export function createDeskWall(deps) {
     record.card.dataset.selected = String(record.checkbox.checked);
     record.checkLabel.title = eligible
       ? "勾选以加入批量发送文件"
-      : (isBatchTargetConnected(session) ? "该设备未开启文件传输" : "等待连接就绪");
+      : (!isBatchTargetConnected(session)
+        ? "等待连接就绪"
+        : (session.localViewOnly === true
+          ? "当前处于仅观看模式"
+          : "该设备未开启文件传输"));
 
     if (session.stream && record.video.srcObject !== session.stream) {
       record.video.srcObject = session.stream;
@@ -1055,6 +1421,9 @@ export function createDeskWall(deps) {
     }
 
     updateCardTransferBadge(record, session.key);
+    if (record.dropTracker.active) {
+      updateCardDropState(record, session.key, true);
+    }
   }
 
   async function connectSingleDiscovered(device) {
@@ -1070,7 +1439,7 @@ export function createDeskWall(deps) {
       await onConnectDiscovered?.(device);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err || "连接失败");
-      onShowToast?.(`${device.name || "设备"}：${msg}`, true);
+      showWallToast(`${device.name || "设备"}：${msg}`, true);
     } finally {
       connectingDeviceIds.delete(device.id);
       if (open) render();
@@ -1118,9 +1487,9 @@ export function createDeskWall(deps) {
       syncWallMode();
     }
     if (failCount > 0 && okCount > 0) {
-      onShowToast?.(`已连接 ${okCount} 台已配对设备，${failCount} 台未能连上`, true);
+      showWallToast(`已连接 ${okCount} 台已配对设备，${failCount} 台未能连上`, true);
     } else if (failCount > 0 && okCount === 0) {
-      onShowToast?.("未能连接已配对设备，请检查设备在线状态", true);
+      showWallToast("未能连接已配对设备，请检查设备在线状态", true);
     }
   }
 
@@ -1281,6 +1650,14 @@ export function createDeskWall(deps) {
     const liveKeys = new Set(sessions.map((s) => s.key));
     for (const [key, record] of [...cardRecords.entries()]) {
       if (!liveKeys.has(key)) {
+        clearCardDropState(record);
+        clearCardBadgeTimer(key);
+        const activeCardTx = cardTransfers.get(key);
+        if (activeCardTx) {
+          activeCardTx.controller.abort();
+          cardTransfers.delete(key);
+        }
+        taskByKey.delete(key);
         viewportObserver?.unobserve(record.card);
         visibleCardKeys.delete(key);
         record.video.srcObject = null;
@@ -1307,18 +1684,195 @@ export function createDeskWall(deps) {
     syncSelectionControls();
   }
 
-  async function startBatchUpload(fileList) {
-    if (activeBatch || !fileList || fileList.length === 0) return;
-    const chosenTargets = sessionList().filter((s) => selectedKeys.has(s.key));
-    const queue = buildBatchFileQueue(chosenTargets, fileList);
-    if (queue.tasks.length === 0) {
-      onShowToast?.("请先勾选支持文件传输的已连接设备", true);
+  async function handleCardDrop(sessionKey, snapshot) {
+    const initialSession = getSessions?.()?.get(sessionKey) || null;
+    const initialCheck = evaluateWallCardDrop(initialSession, {
+      busy: isCardBusy(initialSession),
+      activeBatchHasKey: isKeyInActiveBatch(sessionKey),
+    });
+    if (!initialCheck.allowed) {
+      if (initialCheck.toast) {
+        showWallToast(initialCheck.toast, true);
+      }
       return;
     }
 
+    let extracted;
+    try {
+      extracted = await extractDroppedFiles(snapshot);
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : "读取拖放文件失败，请重试";
+      showWallToast(msg, true);
+      return;
+    }
+
+    const normalizedFiles = [];
+    for (const raw of extracted.files) {
+      const entry = normalizeBatchFileEntry(raw);
+      if (entry) normalizedFiles.push(entry);
+    }
+    if (normalizedFiles.length === 0) {
+      showWallToast("未找到可发送的非空文件", true);
+      return;
+    }
+
+    const session = getSessions?.()?.get(sessionKey) || null;
+    const recheck = evaluateWallCardDrop(session, {
+      busy: isCardBusy(session),
+      activeBatchHasKey: isKeyInActiveBatch(sessionKey),
+    });
+    if (!recheck.allowed) {
+      if (recheck.toast) {
+        showWallToast(recheck.toast, true);
+      }
+      return;
+    }
+    if (!session.id || !session.invite) {
+      showWallToast("该设备连接已断开或尚未就绪，暂不可接收文件", true);
+      return;
+    }
+
+    const headers = {
+      "X-LanRemote-Invite": session.invite,
+      "X-LanRemote-Session": session.id,
+    };
+    if (session.fileStream) {
+      headers["X-LanRemote-File-Stream"] = "1";
+    } else {
+      const nonEmptyFiles = normalizedFiles.filter((entry) => entry.size > 0);
+      if (nonEmptyFiles.length === 0) {
+        showWallToast("未找到可发送的非空文件", true);
+        return;
+      }
+      if (normalizedFiles.some((entry) => entry.size > LEGACY_FILE_LIMIT_BYTES || entry.size <= 0)) {
+        showWallToast("旧版被控端仅支持不超过 512 MiB 的非空文件", true);
+        return;
+      }
+    }
+
+    const label = getTabName ? getTabName(session) : session.name;
+    const task = {
+      key: sessionKey,
+      name: label,
+      target: session,
+      files: normalizedFiles,
+      totalFiles: normalizedFiles.length,
+      completedFiles: 0,
+      currentFileIndex: 0,
+      currentFileName: normalizedFiles[0].name,
+      status: "uploading",
+      progressText: "",
+      error: "",
+    };
+    const controller = new AbortController();
+    clearCardBadgeTimer(sessionKey);
+    cardTransfers.set(sessionKey, { controller, task });
+    taskByKey.set(sessionKey, task);
+    refreshCardBadgeByKey(sessionKey);
+
+    onLog?.(
+      "wall",
+      `card drop upload start files=${normalizedFiles.length} folders=${extracted.folderCount}`,
+      session.name,
+    );
+
+    try {
+      await sendFileQueue(normalizedFiles, "/api/files/upload", headers, controller.signal, (text) => {
+        if (task.status !== "uploading") return;
+        parseProgressUpdate(task, text);
+        refreshCardBadgeByKey(sessionKey);
+      });
+      if (controller.signal.aborted) {
+        task.status = "canceled";
+        task.progressText = "";
+      } else {
+        task.status = "done";
+        task.completedFiles = task.totalFiles;
+        task.progressText = "";
+        showWallToast(
+          extracted.folderCount > 0
+            ? `已发送 ${normalizedFiles.length} 个文件（含 ${extracted.folderCount} 个文件夹）到 ${label}`
+            : `已发送 ${normalizedFiles.length} 个文件到 ${label}`,
+          false,
+          3600,
+        );
+      }
+    } catch (err) {
+      if (controller.signal.aborted) {
+        task.status = "canceled";
+        task.error = "";
+        task.progressText = "";
+      } else {
+        task.status = "error";
+        task.error = err instanceof Error ? err.message : String(err || "传输失败");
+        showWallToast(`${label}：${task.error}`, true, 5000);
+      }
+    } finally {
+      if (cardTransfers.get(sessionKey)?.task === task) {
+        cardTransfers.delete(sessionKey);
+      }
+      refreshCardBadgeByKey(sessionKey);
+      onLog?.(
+        "wall",
+        `card drop upload ${task.status} files=${normalizedFiles.length}`,
+        session.name,
+        task.status === "error" ? "warn" : "info",
+      );
+      scheduleCardBadgeClear(sessionKey, task, CARD_BADGE_CLEAR_MS);
+    }
+  }
+
+  async function handleBatchDrop(snapshot) {
+    if (activeBatch) {
+      showWallToast("当前已有批量文件正在发送，请等待完成或先取消", true);
+      return;
+    }
+    if (selectedKeys.size === 0) {
+      showWallToast("请先勾选支持文件传输的已连接设备", true);
+      return;
+    }
+    let extracted;
+    try {
+      extracted = await extractDroppedFiles(snapshot);
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : "读取拖放文件失败，请重试";
+      showWallToast(msg, true);
+      return;
+    }
+    if (!extracted.files.length) {
+      showWallToast("未找到可发送的非空文件", true);
+      return;
+    }
+    await startBatchUpload(extracted.files);
+  }
+
+  async function startBatchUpload(fileList) {
+    if (activeBatch || !fileList || fileList.length === 0) return;
+    const selectedTargets = sessionList().filter((s) => selectedKeys.has(s.key));
+    const busyTargets = selectedTargets.filter((s) => isCardBusy(s));
+    const chosenTargets = selectedTargets.filter((s) => !isCardBusy(s));
+    if (chosenTargets.length === 0 && busyTargets.length > 0) {
+      showWallToast("已勾选设备正在传输文件，请稍后再试", true);
+      return;
+    }
+    const queue = buildBatchFileQueue(chosenTargets, fileList);
+    if (queue.tasks.length === 0) {
+      showWallToast("请先勾选支持文件传输的已连接设备", true);
+      return;
+    }
+    if (busyTargets.length > 0) {
+      showWallToast("部分设备正在传输文件，已自动跳过", true);
+    }
+
     clearTimeout(batchSummaryTimer);
-    taskByKey.clear();
+    for (const [key, existingTask] of [...taskByKey.entries()]) {
+      if (!cardTransfers.has(key) && existingTask.status !== "uploading" && existingTask.status !== "pending") {
+        clearCardBadgeTimer(key);
+        taskByKey.delete(key);
+      }
+    }
     for (const task of queue.tasks) {
+      clearCardBadgeTimer(task.key);
       taskByKey.set(task.key, task);
     }
 
@@ -1365,6 +1919,7 @@ export function createDeskWall(deps) {
       },
     );
 
+    const finishedTasks = queue.tasks;
     activeBatch = null;
     batchStatusEl.textContent = formatBatchSummaryText(finalSummary);
     batchStatusEl.dataset.error = String(finalSummary.error > 0);
@@ -1383,9 +1938,11 @@ export function createDeskWall(deps) {
     batchSummaryTimer = setTimeout(() => {
       if (!activeBatch) {
         batchStatusEl.hidden = true;
-        taskByKey.clear();
-        for (const [key, rec] of cardRecords.entries()) {
-          updateCardTransferBadge(rec, key);
+        for (const task of finishedTasks) {
+          if (!cardTransfers.has(task.key) && taskByKey.get(task.key) === task) {
+            taskByKey.delete(task.key);
+            refreshCardBadgeByKey(task.key);
+          }
         }
       }
     }, 10000);
@@ -1411,6 +1968,10 @@ export function createDeskWall(deps) {
   function close(options = {}) {
     const { silent = false, activating = null } = options;
     if (!open) return;
+    resetAllDragStates();
+    clearTimeout(wallToastTimer);
+    wallToastEl.hidden = true;
+    delete wallToastEl.dataset.error;
     open = false;
     delete document.body.dataset.wall;
     container.hidden = true;
@@ -1490,6 +2051,84 @@ export function createDeskWall(deps) {
   batchCancelBtn.addEventListener("click", () => {
     activeBatch?.controller.abort();
   });
+
+  // Wall-level drag/drop handling:
+  // - Prevents WebView2 from navigating away if files are dropped in card gaps.
+  // - Shows the floating batch drop zone when >=1 eligible cards are selected.
+  container.addEventListener("dragenter", (event) => {
+    if (!open || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    wallDragTracker.enter(true);
+    syncBatchDropzone();
+  });
+  container.addEventListener("dragover", (event) => {
+    if (!open || !hasDraggedFiles(event.dataTransfer)) return;
+    if (!event.defaultPrevented) {
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "none";
+      }
+    }
+    if (!wallDragTracker.active) {
+      wallDragTracker.enter(true);
+      syncBatchDropzone();
+    }
+  });
+  container.addEventListener("dragleave", () => {
+    if (!wallDragTracker.active) return;
+    if (!wallDragTracker.leave()) {
+      resetAllDragStates();
+    }
+  });
+  container.addEventListener("drop", (event) => {
+    if (!open || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    resetAllDragStates();
+  });
+
+  batchDropzoneEl.addEventListener("dragenter", (event) => {
+    if (!open || activeBatch || selectedKeys.size === 0 || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    for (const record of cardRecords.values()) {
+      clearCardDropState(record);
+    }
+    batchDropTracker.enter(true);
+    syncBatchDropzone();
+  });
+  batchDropzoneEl.addEventListener("dragover", (event) => {
+    if (!open || activeBatch || selectedKeys.size === 0 || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    if (!batchDropTracker.active) {
+      batchDropTracker.enter(true);
+      syncBatchDropzone();
+    }
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "copy";
+    }
+  });
+  batchDropzoneEl.addEventListener("dragleave", () => {
+    if (!batchDropTracker.active) return;
+    if (!batchDropTracker.leave()) {
+      syncBatchDropzone();
+    }
+  });
+  batchDropzoneEl.addEventListener("drop", (event) => {
+    if (!open || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Synchronously capture DataTransfer entries before any await clears them.
+    const snapshot = snapshotDataTransfer(event.dataTransfer);
+    resetAllDragStates();
+    void handleBatchDrop(snapshot);
+  });
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("dragend", () => {
+      if (open || wallDragTracker.active) {
+        resetAllDragStates();
+      }
+    });
+  }
 
   updateToggleButton();
 

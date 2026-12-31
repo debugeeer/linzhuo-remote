@@ -2826,14 +2826,14 @@ hudViewOnlyBtn?.addEventListener("click", (event) => {
 
 function currentDropState() {
   return evaluateDropCapability(active, {
-    remoteHidden: remote.hidden,
+    remoteHidden: remote.hidden || Boolean(deskWall?.isOpen()),
     busy: isFileTransferBusy(active),
     phone: phoneViewer(),
   });
 }
 
 remote.addEventListener("dragenter", (event) => {
-  if (remote.hidden || !active || !hasDraggedFiles(event.dataTransfer)) {
+  if (deskWall?.isOpen() || remote.hidden || !active || !hasDraggedFiles(event.dataTransfer)) {
     return;
   }
   event.preventDefault();
@@ -2847,7 +2847,7 @@ remote.addEventListener("dragenter", (event) => {
 });
 
 remote.addEventListener("dragover", (event) => {
-  if (remote.hidden || !active || !hasDraggedFiles(event.dataTransfer)) {
+  if (deskWall?.isOpen() || remote.hidden || !active || !hasDraggedFiles(event.dataTransfer)) {
     return;
   }
   event.preventDefault();
@@ -2863,7 +2863,7 @@ remote.addEventListener("dragover", (event) => {
 });
 
 remote.addEventListener("dragleave", () => {
-  if (!dropTracker.active) {
+  if (deskWall?.isOpen() || !dropTracker.active) {
     return;
   }
   if (!dropTracker.leave() && fileDropOverlay) {
@@ -2872,8 +2872,10 @@ remote.addEventListener("dragleave", () => {
 });
 
 remote.addEventListener("drop", (event) => {
-  if (remote.hidden || !active || !hasDraggedFiles(event.dataTransfer)) {
-    resetDropOverlay();
+  if (deskWall?.isOpen() || remote.hidden || !active || !hasDraggedFiles(event.dataTransfer)) {
+    if (!deskWall?.isOpen()) {
+      resetDropOverlay();
+    }
     return;
   }
   event.preventDefault();
@@ -2892,7 +2894,7 @@ remote.addEventListener("drop", (event) => {
   void (async () => {
     try {
       const extracted = await extractDroppedFiles(snapshot);
-      if (active !== targetSession || !sessions.has(targetSession.key)) {
+      if (deskWall?.isOpen() || active !== targetSession || !sessions.has(targetSession.key)) {
         return;
       }
       const recheck = evaluateDropCapability(targetSession, {
@@ -3628,6 +3630,7 @@ deskWall = createDeskWall({
   getTabName: (session) => curtain.tabName(session),
   isPhoneViewer: phoneViewer,
   canBackgroundConnect: () => Boolean(hubAuthKey),
+  isFileTransferBusy,
   sendChannel: send,
   sendFileQueue,
   onEnterWall: () => {
