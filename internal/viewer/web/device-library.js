@@ -143,20 +143,32 @@ function saveGroups() {
   }
 }
 
-try {
-  const library = parseDeviceLibrary(localStorage.getItem(key));
-  readOnly = library.readOnly;
-  for (const row of library.profiles) {
-    records.set(row.id, row);
-    if (row.group) savedGroups.add(row.group);
+function loadFromStorage() {
+  records.clear();
+  savedGroups.clear();
+  try {
+    const library = parseDeviceLibrary(localStorage.getItem(key));
+    readOnly = library.readOnly;
+    for (const row of library.profiles) {
+      records.set(row.id, row);
+      if (row.group) savedGroups.add(row.group);
+    }
+    for (const name of readSavedGroups(localStorage.getItem(groupsKey))) {
+      savedGroups.add(name);
+    }
+  } catch {
+    readOnly = true;
   }
-  for (const name of readSavedGroups(localStorage.getItem(groupsKey))) {
-    savedGroups.add(name);
-  }
-} catch {
-  readOnly = true;
+  saveError = readOnly ? "无法读取设备资料，原档已保留。隐藏状态可能不完整，本次更改仅在当前窗口有效。" : "";
 }
-if (readOnly) saveError = "无法读取设备资料，原档已保留。隐藏状态可能不完整，本次更改仅在当前窗口有效。";
+
+loadFromStorage();
+
+export function reloadDeviceLibrary() {
+  loadFromStorage();
+  notifyLibraryChanged();
+  redrawList?.();
+}
 function save() {
   clearTimeout(pending);
   pending = undefined;

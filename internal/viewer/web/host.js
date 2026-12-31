@@ -1557,6 +1557,11 @@ function initializeViewerSettings() {
   window.addEventListener("linzhuo:open-manual", () => setManualOpen(true));
   window.addEventListener("linzhuo:open-local-logs", () => windowAction("open-logs"));
   window.addEventListener("linzhuo:open-shortcuts-settings", () => setSettingsOpen(true, "input"));
+  window.addEventListener("linzhuo:config-imported", () => {
+    viewerShortcuts = loadShortcuts();
+    renderShortcutControls();
+    renderKeymapControls();
+  });
   closeSettingsBtn.addEventListener("click", () => setSettingsOpen(false));
   settingsBackdrop.addEventListener("click", (event) => {
     if (event.target === settingsBackdrop) {

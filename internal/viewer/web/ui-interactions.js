@@ -1,11 +1,21 @@
 // Shared by the desktop viewer, browser and embedded mobile viewers.
-import { initializeI18n } from "./i18n.js";
+import { reloadAliases } from "./aliases.js";
+import { ALLOWLISTED_STORAGE_KEYS, mountConfigBackup } from "./config-backup.js";
+import { reloadDeviceLibrary } from "./device-library.js";
+import { applyLocalePreference, initializeI18n, readStoredLangPreference } from "./i18n.js";
+import {
+  loadCrossOSKeymap,
+  loadCrossOSWheelInvert,
+  saveCrossOSKeymap,
+  saveCrossOSWheelInvert,
+} from "./keymap.js";
 import { mountBrowserShare } from "./browser-share.js";
 import { mountHubSettings } from "./hub-settings.js";
 import { mountKvmSettings } from "./kvm-settings.js";
+import { loadShortcuts, saveShortcuts } from "./shortcuts.js";
 import { mountTerminalPanel } from "./terminal-panel.js";
 import { mountHostToolsPolicy, mountTunnelSettings } from "./tunnel-settings.js";
-import { mountVideoCodecSettings } from "./video-codec.js";
+import { loadPrefer444, loadPreferH265, mountVideoCodecSettings } from "./video-codec.js";
 
 export function initializeInteractions(options = {}) {
   const maskLinks = [];
@@ -322,33 +332,33 @@ export function initializeInteractions(options = {}) {
   }
 
   // Theme switcher (system / light / dark)
-  const themeKey = "linzhuo.theme.v1";
+  const themeKey = ALLOWLISTED_STORAGE_KEYS.theme;
   const themeButtons = Array.from(document.querySelectorAll("[data-theme-value]"));
-  if (themeButtons.length) {
-    const readTheme = () => {
+  const readTheme = () => {
+    try {
+      const value = localStorage.getItem(themeKey);
+      return value === "light" || value === "dark" ? value : "system";
+    } catch {
+      return "system";
+    }
+  };
+  const applyTheme = (value, persist = false) => {
+    const next = value === "light" || value === "dark" ? value : "system";
+    if (next === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = next;
+    for (const btn of themeButtons) {
+      btn.setAttribute("aria-checked", String(btn.dataset.themeValue === next));
+    }
+    if (persist) {
       try {
-        const value = localStorage.getItem(themeKey);
-        return value === "light" || value === "dark" ? value : "system";
+        if (next === "system") localStorage.removeItem(themeKey);
+        else localStorage.setItem(themeKey, next);
       } catch {
-        return "system";
+        // Ignore storage write errors.
       }
-    };
-    const applyTheme = (value, persist = false) => {
-      const next = value === "light" || value === "dark" ? value : "system";
-      if (next === "system") delete document.documentElement.dataset.theme;
-      else document.documentElement.dataset.theme = next;
-      for (const btn of themeButtons) {
-        btn.setAttribute("aria-checked", String(btn.dataset.themeValue === next));
-      }
-      if (persist) {
-        try {
-          if (next === "system") localStorage.removeItem(themeKey);
-          else localStorage.setItem(themeKey, next);
-        } catch {
-          // Ignore storage write errors.
-        }
-      }
-    };
+    }
+  };
+  if (themeButtons.length) {
     applyTheme(readTheme(), false);
     for (const btn of themeButtons) {
       btn.addEventListener("click", () => applyTheme(btn.dataset.themeValue, true));
@@ -364,7 +374,65 @@ export function initializeInteractions(options = {}) {
 
   // Language switcher (system / zh-CN / en)
   initializeI18n();
-  return { videoCodec };
+
+  // One-click non-secret user configuration backup & migration
+  const configBackup = mountConfigBackup(document, globalThis.localStorage, {
+    onApplied: (result) => {
+      const keys = new Set(result?.appliedKeys || []);
+      if (keys.has(ALLOWLISTED_STORAGE_KEYS.theme)) {
+        applyTheme(readTheme(), false);
+      }
+      if (keys.has(ALLOWLISTED_STORAGE_KEYS.lang)) {
+        applyLocalePreference(readStoredLangPreference(), false);
+      }
+      if (keys.has(ALLOWLISTED_STORAGE_KEYS.preset)) {
+        const presetField = document.querySelector("#preset");
+        try {
+          const savedPreset = localStorage.getItem(ALLOWLISTED_STORAGE_KEYS.preset);
+          if (presetField && savedPreset && [...presetField.options].some((opt) => opt.value === savedPreset)) {
+            presetField.value = savedPreset;
+            presetField.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        } catch {
+          // Ignore preset UI sync errors.
+        }
+      }
+      if (keys.has(ALLOWLISTED_STORAGE_KEYS.preferH265) || keys.has(ALLOWLISTED_STORAGE_KEYS.prefer444)) {
+        const toggleH265 = document.querySelector("#prefer-h265-toggle");
+        if (toggleH265 && !toggleH265.disabled) {
+          toggleH265.checked = loadPreferH265(globalThis.localStorage);
+        }
+        const toggle444 = document.querySelector("#prefer-444-toggle");
+        if (toggle444) {
+          toggle444.checked = loadPrefer444(globalThis.localStorage);
+        }
+        videoCodec?.syncStatus?.();
+      }
+      if (keys.has(ALLOWLISTED_STORAGE_KEYS.shortcuts)) {
+        saveShortcuts(loadShortcuts());
+      }
+      if (keys.has(ALLOWLISTED_STORAGE_KEYS.crossOSKeymap)) {
+        saveCrossOSKeymap(loadCrossOSKeymap());
+      }
+      if (keys.has(ALLOWLISTED_STORAGE_KEYS.crossOSWheelInvert)) {
+        saveCrossOSWheelInvert(loadCrossOSWheelInvert());
+      }
+      if (keys.has(ALLOWLISTED_STORAGE_KEYS.deviceAliases)) {
+        reloadAliases();
+      }
+      if (keys.has(ALLOWLISTED_STORAGE_KEYS.deviceLibrary) || keys.has(ALLOWLISTED_STORAGE_KEYS.deviceGroups)) {
+        reloadDeviceLibrary();
+      }
+      window.dispatchEvent(new CustomEvent("linzhuo:config-imported", {
+        detail: {
+          appliedKeys: result?.appliedKeys || [],
+          summary: result?.summary || null,
+        },
+      }));
+    },
+  });
+
+  return { videoCodec, configBackup };
 }
 
 // Small viewers do not have the full library. Filter mounted cards without

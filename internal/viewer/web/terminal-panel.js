@@ -1401,6 +1401,11 @@ export function mountTerminalPanel() {
     resizeObserver.observe(viewportEl);
   }
 
+  window.addEventListener("linzhuo:config-imported", () => {
+    customSnippets = loadCustomSnippets();
+    renderSnippets();
+  });
+
   window.addEventListener("pagehide", () => {
     const allTabs = registry.clearAll();
     for (const tab of allTabs) {
