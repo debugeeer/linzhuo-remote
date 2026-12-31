@@ -21,7 +21,7 @@ def serve(route):
             "</head>", '<link rel="stylesheet" href="/android.css">'
             '<script type="module" src="/android.js"></script></head>')
         route.fulfill(content_type="text/html", body=html)
-    elif path in ["/android.js", "/android.css", "/nearby-resume.js"]:
+    elif path in ["/android.js", "/android.css", "/nearby-resume.js", "/touchpad.js"]:
         asset = ANDROID / "web" / path[1:]
         mime = "text/javascript" if asset.suffix == ".js" else "text/css"
         route.fulfill(content_type=mime, body=asset.read_bytes())
@@ -119,6 +119,9 @@ class MobileViewerTest(unittest.TestCase):
 
     def test_remote_touch_modes_orientation_and_back(self):
         self.page.evaluate("prepareMobileSession(); announce({input:true, positionedWheel:true})")
+        # Default Android mode is Virtual Touchpad; switch to Direct Touch to verify 左键/右键/滚动.
+        self.assertEqual(self.page.locator("#android-mode-touchpad").get_attribute("aria-pressed"), "true")
+        self.page.locator("#android-mode-direct").tap()
         self.page.locator('[data-touch-mode="right"]').tap()
         self.page.locator(".picture").tap()
         events = self.page.evaluate("delivered.filter(event => event.type === 'button')")
@@ -143,6 +146,82 @@ class MobileViewerTest(unittest.TestCase):
         self.assertTrue(self.page.locator("#invite").is_visible())
         self.assertFalse(self.page.evaluate("linzhuoAndroidBack()"))
 
+    def test_touchpad_pinch_zoom_quick_keys_and_back_hierarchy(self):
+        self.page.evaluate("prepareMobileSession(); announce({hostOS:'windows', input:true, positionedWheel:true, clipboard:true})")
+        self.assertTrue(self.page.locator(".phone-vcursor").is_visible())
+        self.assertFalse(self.page.locator("#android-quick-keys").is_visible())
+
+        # Touchpad 1-finger drag moves remote cursor without sending button events.
+        bounds = self.page.locator("#screen").bounding_box()
+        cx, cy = bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2
+        cdp = self.page.context.new_cdp_session(self.page)
+        for kind, points in [
+            ("touchStart", [{"x": cx - 20, "y": cy, "id": 1}]),
+            ("touchMove", [{"x": cx + 30, "y": cy + 15, "id": 1}]),
+            ("touchEnd", []),
+        ]:
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+        moves = self.page.evaluate("delivered.filter(e => e.type === 'move')")
+        buttons = self.page.evaluate("delivered.filter(e => e.type === 'button')")
+        self.assertGreaterEqual(len(moves), 1)
+        self.assertEqual(buttons, [])
+
+        # 2-finger pinch zooms #screen-stage and reveals the 1x reset chip.
+        for kind, points in [
+            ("touchStart", [{"x": cx - 35, "y": cy, "id": 1}, {"x": cx + 35, "y": cy, "id": 2}]),
+            ("touchMove", [{"x": cx - 80, "y": cy, "id": 1}, {"x": cx + 80, "y": cy, "id": 2}]),
+            ("touchEnd", []),
+        ]:
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+        self.assertTrue(self.page.locator("#android-zoom-reset").is_visible())
+        self.assertIn("scale(", self.page.locator("#screen-stage").evaluate("el => el.style.transform"))
+
+        # Quick-key strip toggles open and sends real remote key combos.
+        self.page.locator("#android-quick-keys-toggle").tap()
+        self.assertTrue(self.page.locator("#android-quick-keys").is_visible())
+        self.page.evaluate("delivered.length = 0")
+        self.page.locator('[data-quick-key="copy"]').tap()
+        key_events = self.page.evaluate("delivered.filter(e => e.type === 'key').map(e => [e.code, e.down])")
+        self.assertEqual(key_events, [
+            ["ControlLeft", True], ["KeyC", True], ["KeyC", False], ["ControlLeft", False],
+        ])
+
+        # 2-finger tap sends right-click; 2-finger drag sends smooth remote mouse wheel.
+        self.page.evaluate("delivered.length = 0")
+        for kind, points in [
+            ("touchStart", [{"x": cx - 25, "y": cy, "id": 1}, {"x": cx + 25, "y": cy, "id": 2}]),
+            ("touchEnd", []),
+        ]:
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+        rclick = self.page.evaluate("delivered.filter(e => e.type === 'button').map(e => [e.button, e.down])")
+        self.assertEqual(rclick, [[2, True], [2, False]])
+
+        self.page.evaluate("delivered.length = 0")
+        for kind, points in [
+            ("touchStart", [{"x": cx - 25, "y": cy + 20, "id": 1}, {"x": cx + 25, "y": cy + 20, "id": 2}]),
+            ("touchMove", [{"x": cx - 25, "y": cy - 10, "id": 1}, {"x": cx + 25, "y": cy - 10, "id": 2}]),
+            ("touchEnd", []),
+        ]:
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+        wheels = self.page.evaluate("delivered.filter(e => e.type === 'wheel')")
+        self.assertGreaterEqual(len(wheels), 1)
+        self.assertGreater(wheels[0]["deltaY"], 0)
+
+        # Open text dialog too: Back closes dialog -> quick-keys -> zoom -> disconnect.
+        self.page.locator("#android-type").tap()
+        self.assertTrue(self.page.locator(".phone-text-dialog").is_visible())
+        self.assertTrue(self.page.evaluate("linzhuoAndroidBack()"))
+        self.assertFalse(self.page.locator(".phone-text-dialog").is_visible())
+        self.assertTrue(self.page.locator("#android-quick-keys").is_visible())
+        self.assertTrue(self.page.evaluate("linzhuoAndroidBack()"))
+        self.assertFalse(self.page.locator("#android-quick-keys").is_visible())
+        self.assertTrue(self.page.locator("#android-zoom-reset").is_visible())
+        self.assertTrue(self.page.evaluate("linzhuoAndroidBack()"))
+        self.assertFalse(self.page.locator("#android-zoom-reset").is_visible())
+        self.assertTrue(self.page.locator("#android-disconnect").is_visible())
+        self.assertTrue(self.page.evaluate("linzhuoAndroidBack()"))
+        self.assertTrue(self.page.locator("#invite").is_visible())
+
     def test_ime_text_requires_supported_host_and_explicit_submit(self):
         self.page.evaluate("prepareMobileSession(); announce({hostOS:'linux', input:true})")
         self.assertFalse(self.page.locator("#android-type").is_visible())
@@ -162,7 +241,20 @@ class MobileViewerTest(unittest.TestCase):
         self.assertEqual(self.page.evaluate("pipStates.at(-1)"), [True, 640, 360])
         self.assertTrue(self.page.locator("#remote-hud").is_visible())
         self.assertTrue(self.page.locator(".phone-tools").is_visible())
-        # Open IME dialog, then enter Android PiP mode: HUD, toolbar, and dialog must hide cleanly.
+        # Open IME dialog, quick-keys, and pinch zoom, then enter Android PiP mode:
+        # HUD, toolbar, quick-keys, cursor, zoom reset chip, and dialog must hide cleanly and zoom resets to 1x.
+        bounds = self.page.locator("#screen").bounding_box()
+        cx, cy = bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2
+        cdp = self.page.context.new_cdp_session(self.page)
+        for kind, points in [
+            ("touchStart", [{"x": cx - 35, "y": cy, "id": 1}, {"x": cx + 35, "y": cy, "id": 2}]),
+            ("touchMove", [{"x": cx - 80, "y": cy, "id": 1}, {"x": cx + 80, "y": cy, "id": 2}]),
+            ("touchEnd", []),
+        ]:
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+        self.assertTrue(self.page.locator("#android-zoom-reset").is_visible())
+        self.page.locator("#android-quick-keys-toggle").tap()
+        self.assertTrue(self.page.locator("#android-quick-keys").is_visible())
         self.page.locator("#android-type").tap()
         self.assertTrue(self.page.locator(".phone-text-dialog").is_visible())
         self.page.evaluate("""() => {
@@ -171,15 +263,21 @@ class MobileViewerTest(unittest.TestCase):
         }""")
         self.assertFalse(self.page.locator("#remote-hud").is_visible())
         self.assertFalse(self.page.locator(".phone-tools").is_visible())
+        self.assertFalse(self.page.locator("#android-quick-keys").is_visible())
+        self.assertFalse(self.page.locator("#android-zoom-reset").is_visible())
+        self.assertFalse(self.page.locator(".phone-vcursor").is_visible())
         self.assertFalse(self.page.locator(".phone-text-dialog").is_visible())
+        self.assertEqual(self.page.locator("#screen-stage").evaluate("el => el.style.transform"), "")
         self.assertTrue(self.page.locator("#screen").is_visible())
-        # Exiting PiP restores HUD and toolbar normally.
+        # Exiting PiP restores HUD and toolbar normally while keeping zoom reset at 1x.
         self.page.evaluate("""() => {
             delete document.body.dataset.pip;
             window.dispatchEvent(new CustomEvent("linzhuo-phone-pip", { detail: { active: false } }));
         }""")
         self.assertTrue(self.page.locator("#remote-hud").is_visible())
         self.assertTrue(self.page.locator(".phone-tools").is_visible())
+        self.assertFalse(self.page.locator("#android-zoom-reset").is_visible())
+        self.assertFalse(self.page.locator("#android-quick-keys").is_visible())
         # Disconnecting notifies Android that PiP is no longer active.
         self.assertTrue(self.page.evaluate("linzhuoAndroidBack()"))
         self.assertEqual(self.page.evaluate("pipStates.at(-1)"), [False, 0, 0])

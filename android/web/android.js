@@ -1,7 +1,19 @@
-import { disconnectActiveSession, setTouchMode } from "./app.js";
+import {
+  canSendRemoteInput,
+  disconnectActiveSession,
+  releaseRemoteInput,
+  sendRemoteKeyCombo,
+  sendRemotePointer,
+  setTouchMode,
+} from "./app.js";
 import { pasteTypedText } from "./clipboard.js";
 import { reconnectNearby } from "./host.js";
 import { NearbyResume } from "./nearby-resume.js";
+import {
+  attachAndroidTouchpad,
+  getQuickKeys,
+  resolveAndroidBackAction,
+} from "./touchpad.js";
 
 document.body.dataset.platform = "android";
 const form = document.querySelector("#connection-form");
@@ -20,7 +32,7 @@ manual.open = !window.linzhuoPhoneHost?.nearby || !!invite.value;
 const warning = form.querySelector("#manual-connect-error");
 new MutationObserver(() => {
   if (!warning.hidden && warning.textContent) manual.open = true;
-}).observe(warning, {attributes:true, attributeFilter:["hidden"], childList:true});
+}).observe(warning, { attributes: true, attributeFilter: ["hidden"], childList: true });
 form.addEventListener("invalid", () => { manual.open = true; }, true);
 invite.addEventListener("input", () => { warning.hidden = true; });
 
@@ -113,43 +125,113 @@ if (typeof window.linzhuoPhoneHost?.request === "function") {
 }
 
 const remote = document.querySelector("#remote");
+const screen = document.querySelector("#screen");
+const screenStage = document.querySelector("#screen-stage");
 const hud = document.querySelector("#remote-hud");
 remote.prepend(hud);
 const disconnect = document.createElement("button");
 disconnect.type = "button";
 disconnect.id = "android-disconnect";
-disconnect.className = "hud-btn";
+disconnect.className = "hud-btn phone-disconnect-btn";
 disconnect.textContent = "断开";
 disconnect.addEventListener("click", disconnectActiveSession);
 hud.append(disconnect);
+
+let inputMode = "touchpad";
+let directTouchMode = "left";
+let quickKeysOpen = false;
+let lastHostOS = "";
+
+const quickKeysBar = document.createElement("div");
+quickKeysBar.id = "android-quick-keys";
+quickKeysBar.className = "phone-quick-keys";
+quickKeysBar.setAttribute("role", "toolbar");
+quickKeysBar.setAttribute("aria-label", "快捷按键");
+quickKeysBar.dataset.viewerUi = "";
+quickKeysBar.hidden = true;
+
+function renderQuickKeys(hostOS = "") {
+  const keys = getQuickKeys(hostOS);
+  const frag = new DocumentFragment();
+  for (const item of keys) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "phone-qkey";
+    btn.dataset.quickKey = item.id;
+    btn.textContent = item.label;
+    btn.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+    });
+    btn.addEventListener("click", () => {
+      sendRemoteKeyCombo(item.codes);
+    });
+    frag.append(btn);
+  }
+  quickKeysBar.replaceChildren(frag);
+}
+renderQuickKeys();
 
 const toolbar = document.createElement("div");
 toolbar.className = "phone-tools";
 toolbar.setAttribute("role", "group");
 toolbar.setAttribute("aria-label", "触控模式");
+toolbar.dataset.viewerUi = "";
+
 const viewOnly = document.createElement("span");
 viewOnly.className = "phone-view-only";
 viewOnly.textContent = "仅观看";
 toolbar.append(viewOnly);
+
+const modeSwitch = document.createElement("div");
+modeSwitch.className = "phone-mode-switch";
+modeSwitch.setAttribute("role", "group");
+modeSwitch.setAttribute("aria-label", "操控方式");
+const inputModes = [["touchpad", "触控板"], ["direct", "直触"]];
+const inputModeButtons = inputModes.map(([mode, label]) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = `android-mode-${mode}`;
+  button.className = "hud-btn phone-mode-btn";
+  button.dataset.inputMode = mode;
+  button.textContent = label;
+  button.addEventListener("click", () => selectInputMode(mode));
+  modeSwitch.append(button);
+  return button;
+});
+toolbar.append(modeSwitch);
+
+const directGroup = document.createElement("div");
+directGroup.className = "phone-direct-modes";
+directGroup.setAttribute("role", "group");
+directGroup.setAttribute("aria-label", "直触操作");
 const modes = [["left", "左键"], ["right", "右键"], ["scroll", "滚动"]];
-const buttons = modes.map(([mode, label]) => {
+const directButtons = modes.map(([mode, label]) => {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "hud-btn";
   button.dataset.touchMode = mode;
   button.textContent = label;
-  button.addEventListener("click", () => selectMode(mode));
-  toolbar.append(button);
+  button.addEventListener("click", () => selectDirectMode(mode));
+  directGroup.append(button);
   return button;
 });
-function selectMode(mode) {
-  setTouchMode(mode);
-  for (const button of buttons) {
-    button.setAttribute("aria-pressed", String(button.dataset.touchMode === mode));
-  }
-}
-remote.append(toolbar);
-selectMode("left");
+toolbar.append(directGroup);
+
+const quickKeysToggle = document.createElement("button");
+quickKeysToggle.type = "button";
+quickKeysToggle.id = "android-quick-keys-toggle";
+quickKeysToggle.className = "hud-btn";
+quickKeysToggle.textContent = "快捷键";
+quickKeysToggle.setAttribute("aria-controls", "android-quick-keys");
+quickKeysToggle.setAttribute("aria-expanded", "false");
+quickKeysToggle.setAttribute("aria-pressed", "false");
+quickKeysToggle.addEventListener("pointerdown", (ev) => {
+  ev.preventDefault();
+});
+quickKeysToggle.addEventListener("click", () => {
+  setQuickKeysOpen(!quickKeysOpen);
+});
+toolbar.append(quickKeysToggle);
 
 const typeButton = document.createElement("button");
 typeButton.type = "button";
@@ -157,6 +239,54 @@ typeButton.id = "android-type";
 typeButton.className = "hud-btn";
 typeButton.textContent = "输入";
 toolbar.append(typeButton);
+
+remote.append(quickKeysBar, toolbar);
+
+const touchpad = attachAndroidTouchpad({
+  remote,
+  screen,
+  screenStage,
+  canControl: () => remote.dataset.viewOnly !== "true" && canSendRemoteInput(),
+  getInputMode: () => inputMode,
+  sendPointer: sendRemotePointer,
+  releaseDirectInput: releaseRemoteInput,
+});
+
+function setQuickKeysOpen(open) {
+  const blocked = remote.hidden || remote.dataset.viewOnly === "true" || document.body.dataset.pip === "true";
+  quickKeysOpen = Boolean(open) && !blocked;
+  quickKeysBar.hidden = !quickKeysOpen;
+  quickKeysToggle.setAttribute("aria-expanded", String(quickKeysOpen));
+  quickKeysToggle.setAttribute("aria-pressed", String(quickKeysOpen));
+}
+
+function selectDirectMode(mode) {
+  if (!["left", "right", "scroll"].includes(mode)) return;
+  directTouchMode = mode;
+  for (const button of directButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.touchMode === mode));
+  }
+  if (inputMode === "direct") {
+    setTouchMode(mode);
+  }
+}
+
+function selectInputMode(mode) {
+  const next = mode === "direct" ? "direct" : "touchpad";
+  inputMode = next;
+  touchpad.cancelGestures();
+  remote.dataset.androidInputMode = next;
+  for (const button of inputModeButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.inputMode === next));
+  }
+  directGroup.hidden = next !== "direct";
+  setTouchMode(next === "touchpad" ? "touchpad" : directTouchMode);
+  touchpad.refresh();
+}
+
+selectDirectMode("left");
+selectInputMode("touchpad");
+
 const dialog = document.createElement("dialog");
 dialog.className = "phone-text-dialog";
 dialog.setAttribute("aria-labelledby", "phone-text-title");
@@ -179,7 +309,7 @@ typeButton.addEventListener("click", () => {
   textField.focus();
 });
 dialog.querySelector("button").addEventListener("click", () => dialog.close());
-dialog.querySelector("form").addEventListener("submit", event => {
+dialog.querySelector("form").addEventListener("submit", (event) => {
   event.preventDefault();
   try {
     pasteTypedText(textField.value);
@@ -190,20 +320,60 @@ dialog.querySelector("form").addEventListener("submit", event => {
     textError.hidden = false;
   }
 });
+
 window.linzhuoAndroidBack = () => {
-  if (!dialog.open) return disconnectActiveSession();
-  dialog.close();
-  return true;
-};
-window.addEventListener("linzhuo-phone-pip", ({ detail }) => {
-  if (detail?.active && dialog.open) {
+  const action = resolveAndroidBackAction({
+    dialogOpen: dialog.open,
+    quickKeysOpen,
+    zoom: touchpad.getZoom(),
+  });
+  if (action === "close-dialog") {
     dialog.close();
+    return true;
   }
+  if (action === "close-quick-keys") {
+    setQuickKeysOpen(false);
+    return true;
+  }
+  if (action === "reset-zoom") {
+    touchpad.resetZoom();
+    return true;
+  }
+  return disconnectActiveSession();
+};
+
+window.addEventListener("linzhuo-phone-pip", ({ detail }) => {
+  const pipActive = Boolean(detail?.active);
+  if (pipActive) {
+    if (dialog.open) dialog.close();
+    setQuickKeysOpen(false);
+  }
+  touchpad.setPipActive(pipActive);
 });
+
 new MutationObserver(() => {
-  if (remote.hidden) selectMode("left");
+  const hostOS = remote.dataset.hostOs || "";
+  if (hostOS !== lastHostOS) {
+    lastHostOS = hostOS;
+    renderQuickKeys(hostOS);
+  }
+  if (remote.hidden) {
+    setQuickKeysOpen(false);
+    selectDirectMode("left");
+    selectInputMode("touchpad");
+    touchpad.resetSession();
+  } else if (remote.dataset.viewOnly === "true") {
+    setQuickKeysOpen(false);
+    touchpad.cancelGestures();
+    touchpad.refresh();
+  } else {
+    touchpad.refresh();
+  }
   if (remote.hidden || remote.dataset.textInput !== "true") {
     if (dialog.open) dialog.close();
     textField.value = "";
   }
-}).observe(remote, { attributes: true, attributeFilter: ["hidden", "data-text-input"] });
+}).observe(remote, {
+  attributes: true,
+  attributeFilter: ["hidden", "data-text-input", "data-view-only", "data-host-os"],
+});
