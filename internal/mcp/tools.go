@@ -42,22 +42,26 @@ type ServerConfig struct {
 	ReadOnly     bool
 	FFmpegPath   string
 	AuditLogPath string
-	LogOut       io.Writer
-	Hub          *HubClient
+	LogOut                io.Writer
+	Hub                   *HubClient
+	DisableDirectFallback bool
+	HubProbeCooldown      time.Duration
 
 	// Optional dependency overrides for tests.
 	Resolver  *DeviceResolver
 	Dialer    Dialer
 	StepDelay time.Duration
 	KeyDelay  time.Duration
+	NowFunc   func() time.Time
 }
 
 const defaultClientSessionKey = "default"
 
 type boundDeviceSession struct {
-	session SessionBackend
-	frameW  int
-	frameH  int
+	session     SessionBackend
+	frameW      int
+	frameH      int
+	viaFallback bool
 }
 
 type clientSessionSlot struct {
@@ -72,6 +76,7 @@ type Server struct {
 	redactor     *SecretRedactor
 	resolver     *DeviceResolver
 	hub          *HubClient
+	router       *FailoverRouter
 	allowDevices []string
 	supervisor   *Supervisor
 	dialer       Dialer
@@ -136,11 +141,13 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		keyDelay = 0
 	}
 
+	router := NewFailoverRouter(cfg.Hub, cfg.DisableDirectFallback, cfg.HubProbeCooldown, cfg.NowFunc)
 	srv := &Server{
 		cfg:            cfg,
 		redactor:       redactor,
 		resolver:       resolver,
 		hub:            cfg.Hub,
+		router:         router,
 		allowDevices:   allowDevices,
 		dialer:         dialer,
 		logOut:         cfg.LogOut,
@@ -240,10 +247,16 @@ func (s *Server) CloseClientSession(ctx context.Context, sessionID string) {
 	s.mu.Unlock()
 
 	if slot != nil {
+		skipHubDisc := s.router != nil && s.router.IsInOfflineCooldown()
 		closeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		defer cancel()
 		for _, b := range slot.devices {
 			if b != nil && b.session != nil {
+				if skipHubDisc {
+					if hs, ok := b.session.(*HubSession); ok {
+						hs.MarkDetached()
+					}
+				}
 				_ = b.session.ReleaseAll(closeCtx)
 				_ = b.session.Close(closeCtx)
 			}
@@ -310,6 +323,10 @@ func (s *Server) AttachSession(sess SessionBackend) {
 }
 
 func (s *Server) attachSessionForKey(key string, sess SessionBackend, replaceAll bool) {
+	s.attachSessionWithMode(key, sess, replaceAll, false)
+}
+
+func (s *Server) attachSessionWithMode(key string, sess SessionBackend, replaceAll, viaFallback bool) {
 	var toClose []SessionBackend
 	s.mu.Lock()
 	if sess == nil {
@@ -343,15 +360,22 @@ func (s *Server) attachSessionForKey(key string, sess SessionBackend, replaceAll
 		}
 		fw, fh := sess.FrameSize()
 		slot.devices[devID] = &boundDeviceSession{
-			session: sess,
-			frameW:  fw,
-			frameH:  fh,
+			session:     sess,
+			frameW:      fw,
+			frameH:      fh,
+			viaFallback: viaFallback,
 		}
 		slot.activeID = devID
 	}
 	s.mu.Unlock()
 
+	skipHubDisc := s.router != nil && s.router.IsInOfflineCooldown()
 	for _, prev := range toClose {
+		if skipHubDisc {
+			if hs, ok := prev.(*HubSession); ok {
+				hs.MarkDetached()
+			}
+		}
 		_ = prev.Close(context.Background())
 	}
 	s.syncSupervisorSession(sess)
@@ -404,9 +428,15 @@ func (s *Server) disconnectAllSlots(ctx context.Context) {
 	if len(list) == 0 {
 		return
 	}
+	skipHubDisc := s.router != nil && s.router.IsInOfflineCooldown()
 	closeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	for _, sess := range list {
+		if skipHubDisc {
+			if hs, ok := sess.(*HubSession); ok {
+				hs.MarkDetached()
+			}
+		}
 		_ = sess.ReleaseAll(closeCtx)
 		_ = sess.Close(closeCtx)
 	}
@@ -472,9 +502,15 @@ func (s *Server) disconnectActive(ctx context.Context, targetSelector string) (P
 	if len(closing) == 0 {
 		return PublicDevice{}, false
 	}
+	skipHubDisc := s.router != nil && s.router.IsInOfflineCooldown()
 	closeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	for _, sess := range closing {
+		if skipHubDisc {
+			if hs, ok := sess.(*HubSession); ok {
+				hs.MarkDetached()
+			}
+		}
 		_ = sess.ReleaseAll(closeCtx)
 		_ = sess.Close(closeCtx)
 	}
@@ -564,58 +600,70 @@ func (s *Server) updateSessionFrameSize(ctx context.Context, sess SessionBackend
 	s.mu.Unlock()
 }
 
-func findBoundSessionLocked(slot *clientSessionSlot, selLower string) (SessionBackend, int, int) {
+func findBoundSessionEntryLocked(slot *clientSessionSlot, selLower string) *boundDeviceSession {
 	if slot == nil || selLower == "" {
-		return nil, 0, 0
+		return nil
 	}
 	for devID, b := range slot.devices {
 		if b != nil && b.session != nil && (strings.EqualFold(devID, selLower) || matchDeviceSelector(b.session.Device(), selLower)) {
-			fw, fh := b.frameW, b.frameH
-			if fw <= 0 || fh <= 0 {
-				fw, fh = b.session.FrameSize()
-			}
-			return b.session, fw, fh
+			cp := *b
+			return &cp
 		}
 	}
-	return nil, 0, 0
+	return nil
 }
 
 // resolveToolSession returns the active session for the current client slot, or
 // resolves/switches to optionalDevice if explicitly passed on a tool call.
 func (s *Server) resolveToolSession(ctx context.Context, optionalDevice string) (SessionBackend, int, int, *ToolResult) {
+	key := clientSlotKey(ctx)
 	sel := strings.TrimSpace(optionalDevice)
 	if sel == "" {
-		sess, fw, fh := s.activeSession(ctx)
-		if sess == nil {
+		s.mu.Lock()
+		var bound *boundDeviceSession
+		if slot := s.clientSessions[key]; slot != nil && slot.activeID != "" {
+			if b := slot.devices[slot.activeID]; b != nil && b.session != nil {
+				cp := *b
+				bound = &cp
+			}
+		}
+		s.mu.Unlock()
+		if bound == nil {
 			res := ToolErrorResult("no remote device connected; call connect_device first or pass device")
 			return nil, 0, 0, &res
 		}
-		return sess, fw, fh, nil
+		return s.reconcileBoundSession(ctx, key, bound)
 	}
 
 	selLower := strings.ToLower(sel)
-	key := clientSlotKey(ctx)
 	s.mu.Lock()
+	var bound *boundDeviceSession
 	if slot := s.clientSessions[key]; slot != nil {
-		if sess, fw, fh := findBoundSessionLocked(slot, selLower); sess != nil {
-			slot.activeID = strings.ToLower(strings.TrimSpace(sess.Device().ID))
-			s.mu.Unlock()
-			return sess, fw, fh, nil
+		if b := findBoundSessionEntryLocked(slot, selLower); b != nil {
+			slot.activeID = strings.ToLower(strings.TrimSpace(b.session.Device().ID))
+			bound = b
 		}
 	}
 	s.mu.Unlock()
+	if bound != nil {
+		return s.reconcileBoundSession(ctx, key, bound)
+	}
 
 	// Auto-connect to the requested device for this client slot.
 	if s.hub != nil {
-		connectRes, _ := s.toolConnectDeviceViaHub(ctx, sel, false)
+		connectRes, _ := s.connectDeviceForSlot(ctx, sel, "", false)
 		if connectRes.IsError {
 			return nil, 0, 0, &connectRes
 		}
 		s.mu.Lock()
-		sess, fw, fh := findBoundSessionLocked(s.clientSessions[key], selLower)
+		b := findBoundSessionEntryLocked(s.clientSessions[key], selLower)
 		s.mu.Unlock()
-		if sess != nil {
-			return sess, fw, fh, nil
+		if b != nil {
+			fw, fh := b.frameW, b.frameH
+			if fw <= 0 || fh <= 0 {
+				fw, fh = b.session.FrameSize()
+			}
+			return b.session, fw, fh, nil
 		}
 	} else {
 		rawArgs, _ := json.Marshal(map[string]string{"device": sel})
@@ -1263,10 +1311,17 @@ func (s *Server) toolListDevices(ctx context.Context, raw json.RawMessage) (Tool
 	paused, _ := s.supervisor.IsPaused()
 
 	if s.hub != nil {
+		if !s.router.ShouldTryHub() {
+			return s.toolListDevicesDirectFallback(ctx, args.Scan, groupFilter, connectedID, paused)
+		}
 		resp, err := s.hub.ListDevices(ctx)
 		if err != nil {
+			if s.router.RecordHubFailure(err, s.redactor) {
+				return s.toolListDevicesDirectFallback(ctx, args.Scan, groupFilter, connectedID, paused)
+			}
 			return ToolErrorResult(s.redactor.Redact(err.Error())), "hub device listing failed"
 		}
+		s.router.RecordHubSuccess()
 		filtered := make([]HubDevice, 0, len(resp.Devices))
 		groupSeen := make(map[string]struct{})
 		groups := make([]string, 0, len(resp.Groups))
@@ -1307,6 +1362,8 @@ func (s *Server) toolListDevices(ctx context.Context, raw json.RawMessage) (Tool
 		sort.Strings(groups)
 		payload := map[string]any{
 			"mode":                "hub",
+			"route":               RouteHub,
+			"hub_status":          HubStatusOnline,
 			"hub_name":            resp.HubName,
 			"hub_address":         s.hub.Address(),
 			"hub_id":              s.hub.SafeID(),
@@ -1355,7 +1412,7 @@ func (s *Server) toolConnectDevice(ctx context.Context, raw json.RawMessage) (To
 	}
 
 	if s.hub != nil {
-		return s.toolConnectDeviceViaHub(ctx, args.Device, true)
+		return s.connectDeviceForSlot(ctx, args.Device, args.Preset, true)
 	}
 
 	target, err := s.resolver.ResolveForConnect(ctx, args.Device)
@@ -1402,24 +1459,25 @@ func (s *Server) toolConnectDevice(ctx context.Context, raw json.RawMessage) (To
 	}), fmt.Sprintf("device=%s (%s) preset=%s", dev.Name, dev.ID, preset)
 }
 
-func (s *Server) toolConnectDeviceViaHub(ctx context.Context, rawSelector string, replaceExisting bool) (ToolResult, string) {
+func (s *Server) tryConnectDeviceViaHub(ctx context.Context, rawSelector string, replaceExisting bool) (ToolResult, string, error) {
 	selector := strings.TrimSpace(rawSelector)
 	if selector == "" {
-		return ToolErrorResult("device selector is required; pass a device id or name from list_devices"), "empty selector"
+		return ToolErrorResult("device selector is required; pass a device id or name from list_devices"), "empty selector", nil
 	}
 	lower := strings.ToLower(selector)
 	if strings.Contains(lower, "lanremote://") || strings.Contains(lower, "linzhuo-hub://") || strings.Contains(lower, "token=") {
-		return ToolErrorResult("raw pairing links, Hub URIs, and tokens are not accepted; pass a device id or name from list_devices"), "raw uri rejected"
+		return ToolErrorResult("raw pairing links, Hub URIs, and tokens are not accepted; pass a device id or name from list_devices"), "raw uri rejected", nil
 	}
 	if paused, reason := s.supervisor.IsPaused(); paused {
-		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s); connection aborted", reason)), "paused before connect"
+		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s); connection aborted", reason)), "paused before connect", nil
 	}
 
 	if s.allowlistActive() {
 		listResp, err := s.hub.ListDevices(ctx)
 		if err != nil {
-			return ToolErrorResult(s.redactor.Redact(err.Error())), "hub allowlist check failed"
+			return ToolResult{}, "hub allowlist check failed", err
 		}
+		s.router.RecordHubSuccess()
 		matched, found, ambiguous := findMatchingHubDevice(listResp.Devices, lower)
 		if len(ambiguous) > 1 {
 			labels := make([]string, 0, len(ambiguous))
@@ -1429,15 +1487,15 @@ func (s *Server) toolConnectDeviceViaHub(ctx context.Context, rawSelector string
 				}
 			}
 			if len(labels) == 0 {
-				return ToolErrorResult("target device is not permitted by --allow-device policy"), "allowlist rejected"
+				return ToolErrorResult("target device is not permitted by --allow-device policy"), "allowlist rejected", nil
 			}
-			return ToolErrorResult(fmt.Sprintf("ambiguous device selector %q matched multiple devices: %s; specify the exact device id", selector, strings.Join(labels, ", "))), "ambiguous selector"
+			return ToolErrorResult(fmt.Sprintf("ambiguous device selector %q matched multiple devices: %s; specify the exact device id", selector, strings.Join(labels, ", "))), "ambiguous selector", nil
 		}
 		if !found {
-			return ToolErrorResult(fmt.Sprintf("device %q is not permitted by --allow-device allowlist or was not found on Hub", selector)), "allowlist rejected"
+			return ToolErrorResult(fmt.Sprintf("device %q is not permitted by --allow-device allowlist or was not found on Hub", selector)), "allowlist rejected", nil
 		}
 		if !matchAllowlist(s.allowDevices, matched.ID, matched.Name, matched.Address) {
-			return ToolErrorResult(fmt.Sprintf("device %q (%s) is not permitted by --allow-device allowlist", matched.Name, safeHubDeviceID(matched.ID))), "allowlist rejected"
+			return ToolErrorResult(fmt.Sprintf("device %q (%s) is not permitted by --allow-device allowlist", matched.Name, safeHubDeviceID(matched.ID))), "allowlist rejected", nil
 		}
 	}
 
@@ -1448,14 +1506,15 @@ func (s *Server) toolConnectDeviceViaHub(ctx context.Context, rawSelector string
 
 	hubSess, err := s.hub.Connect(ctx, selector, s.supervisor.IsReadOnly())
 	if err != nil {
-		return ToolErrorResult(s.redactor.Redact(err.Error())), "hub connect failed"
+		return ToolResult{}, "hub connect failed", err
 	}
+	s.router.RecordHubSuccess()
 	if paused, reason := s.supervisor.IsPaused(); paused {
 		_ = hubSess.Close(context.Background())
-		return ToolErrorResult(fmt.Sprintf("control paused by local human operator during connect (%s); session closed", reason)), "paused during connect"
+		return ToolErrorResult(fmt.Sprintf("control paused by local human operator during connect (%s); session closed", reason)), "paused during connect", nil
 	}
 
-	s.attachSessionForKey(clientSlotKey(ctx), hubSess, replaceExisting)
+	s.attachSessionWithMode(clientSlotKey(ctx), hubSess, replaceExisting, false)
 	dev := hubSess.Device()
 	caps := hubSess.Capabilities()
 	hostOS := dev.OS
@@ -1465,6 +1524,8 @@ func (s *Server) toolConnectDeviceViaHub(ctx context.Context, rawSelector string
 	payload := map[string]any{
 		"status":       "connected",
 		"mode":         "hub",
+		"route":        RouteHub,
+		"hub_status":   HubStatusOnline,
 		"device":       dev,
 		"host_os":      hostOS,
 		"capabilities": caps,
@@ -1478,7 +1539,7 @@ func (s *Server) toolConnectDeviceViaHub(ctx context.Context, rawSelector string
 		}
 		payload["notice"] = "Paused by Host operator — wait for user or ask before retrying"
 	}
-	return ToolJSONResult(payload), fmt.Sprintf("hub device=%s (%s) readOnly=%v", dev.Name, dev.ID, s.supervisor.IsReadOnly())
+	return ToolJSONResult(payload), fmt.Sprintf("hub device=%s (%s) readOnly=%v", dev.Name, dev.ID, s.supervisor.IsReadOnly()), nil
 }
 
 func matchAllowlist(rules []string, id, name, addr string) bool {
@@ -1544,15 +1605,19 @@ func (s *Server) toolDisconnectDevice(ctx context.Context, raw json.RawMessage) 
 	}
 	dev, hadSession := s.disconnectActive(ctx, args.Device)
 	if !hadSession {
-		return ToolJSONResult(map[string]any{
+		payload := map[string]any{
 			"status":  "already_disconnected",
 			"message": "no remote device was connected",
-		}), "no active session"
+		}
+		s.annotateRouteMeta(payload, nil)
+		return ToolJSONResult(payload), "no active session"
 	}
-	return ToolJSONResult(map[string]any{
+	payload := map[string]any{
 		"status": "disconnected",
 		"device": dev,
-	}), fmt.Sprintf("disconnected device=%s (%s)", dev.Name, dev.ID)
+	}
+	s.annotateRouteMeta(payload, nil)
+	return ToolJSONResult(payload), fmt.Sprintf("disconnected device=%s (%s)", dev.Name, dev.ID)
 }
 
 func (s *Server) toolAgentStatus(ctx context.Context) (ToolResult, string) {
@@ -1609,15 +1674,50 @@ func (s *Server) toolAgentStatus(ctx context.Context) (ToolResult, string) {
 		payload["hub_address"] = s.hub.Address()
 		payload["hub_id"] = s.hub.SafeID()
 		payload["caller"] = s.hub.Caller()
-		statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		if hubStatus, err := s.hub.Status(statusCtx); err == nil {
-			payload["hub_name"] = hubStatus.HubName
-			payload["hub_read_only"] = hubStatus.ReadOnly
-			payload["hub_auto_pause"] = hubStatus.AutoPause
-			payload["hub_sensitive_guard"] = hubStatus.SensitiveGuard
-			payload["hub_sessions"] = hubStatus.Sessions
+		payload["direct_fallback_enabled"] = s.router.Enabled()
+		if s.router.ShouldTryHub() {
+			statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			hubStatus, err := s.hub.Status(statusCtx)
+			cancel()
+			if err == nil {
+				s.router.RecordHubSuccess()
+				payload["route"] = RouteHub
+				payload["hub_status"] = HubStatusOnline
+				payload["hub_name"] = hubStatus.HubName
+				payload["hub_read_only"] = hubStatus.ReadOnly
+				payload["hub_auto_pause"] = hubStatus.AutoPause
+				payload["hub_sensitive_guard"] = hubStatus.SensitiveGuard
+				payload["hub_sessions"] = hubStatus.Sessions
+			} else {
+				s.router.RecordHubFailure(err, s.redactor)
+				route, statusLabel, lastErr, retryAfterMs := s.router.StatusSnapshot()
+				if lastErr == "" {
+					lastErr = s.redactor.Redact(err.Error())
+				}
+				if errors.Is(err, ErrHubFingerprint) {
+					statusLabel = HubStatusOffline
+					route = RouteHub
+				}
+				payload["route"] = route
+				payload["hub_status"] = statusLabel
+				payload["hub_error"] = s.redactor.Redact(lastErr)
+				if retryAfterMs > 0 {
+					payload["hub_retry_after_ms"] = retryAfterMs
+				}
+			}
+		} else {
+			route, statusLabel, lastErr, retryAfterMs := s.router.StatusSnapshot()
+			payload["route"] = route
+			payload["hub_status"] = statusLabel
+			if lastErr != "" {
+				payload["hub_error"] = s.redactor.Redact(lastErr)
+			}
+			if retryAfterMs > 0 {
+				payload["hub_retry_after_ms"] = retryAfterMs
+			}
 		}
-		cancel()
+	} else {
+		payload["route"] = RouteDirect
 	}
 	return ToolJSONResult(payload), fmt.Sprintf("connected=%v paused=%v readOnly=%v", connected, snap.Paused, snap.ReadOnly)
 }
@@ -1639,27 +1739,35 @@ func (s *Server) toolCaptureScreen(ctx context.Context, raw json.RawMessage) (To
 	maxWidth := clampCaptureWidth(args.MaxWidth)
 	format := normalizeCaptureFormat(args.Format)
 
-	var (
-		frame CapturedFrame
-		err   error
-	)
-	if args.Region != nil {
-		if rc, ok := sess.(RegionCaptureBackend); ok {
-			frame, err = rc.CaptureRegion(ctx, maxWidth, format, args.Region)
-		} else {
-			full, capErr := sess.CaptureFrame(ctx, maxCaptureMaxWidth, format)
-			if capErr != nil {
-				err = capErr
-			} else {
-				frame, err = CropCapturedFrame(full, args.Region, maxWidth, format)
+	captureOn := func(target SessionBackend) (CapturedFrame, error) {
+		if args.Region != nil {
+			if rc, ok := target.(RegionCaptureBackend); ok {
+				return rc.CaptureRegion(ctx, maxWidth, format, args.Region)
 			}
+			full, capErr := target.CaptureFrame(ctx, maxCaptureMaxWidth, format)
+			if capErr != nil {
+				return CapturedFrame{}, capErr
+			}
+			return CropCapturedFrame(full, args.Region, maxWidth, format)
 		}
-	} else {
-		frame, err = sess.CaptureFrame(ctx, maxWidth, format)
+		return target.CaptureFrame(ctx, maxWidth, format)
+	}
+
+	frame, err := captureOn(sess)
+	if err != nil {
+		if directSess, _, _, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, sess, err); failoverErr != nil {
+			return *failoverErr, "capture failover failed"
+		} else if retried {
+			sess = directSess
+			frame, err = captureOn(sess)
+		}
 	}
 	if err != nil {
 		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "capture failed"
+	}
+	if _, isHub := sess.(*HubSession); isHub {
+		s.router.RecordHubSuccess()
 	}
 	if frame.Captured.IsZero() {
 		frame.Captured = time.Now()
@@ -1680,6 +1788,7 @@ func (s *Server) toolCaptureScreen(ctx context.Context, raw json.RawMessage) (To
 		"bytes":       len(frame.Data),
 		"captured_at": frame.Captured.UTC().Format(time.RFC3339),
 	}
+	s.annotateRouteMeta(meta, sess)
 	if frame.FrameWidth > 0 && frame.FrameHeight > 0 {
 		meta["frame_width"] = frame.FrameWidth
 		meta["frame_height"] = frame.FrameHeight
@@ -1726,7 +1835,18 @@ func (s *Server) toolMouseAction(ctx context.Context, raw json.RawMessage) (Tool
 
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 	if hs, isHub := sess.(*HubSession); isHub {
-		return s.toolHubMouseAction(ctx, hs, action, btnCode, args.X, args.Y, args.EndX, args.EndY, args.DeltaX, args.DeltaY, args.CoordinateSpace, args.CaptureAfterMs, fw, fh)
+		res, summary, hubErr := s.toolHubMouseAction(ctx, hs, action, btnCode, args.X, args.Y, args.EndX, args.EndY, args.DeltaX, args.DeltaY, args.CoordinateSpace, args.CaptureAfterMs, fw, fh)
+		if hubErr == nil {
+			return res, summary
+		}
+		if directSess, dfw, dfh, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, hs, hubErr); failoverErr != nil {
+			return *failoverErr, "mouse failover failed"
+		} else if retried {
+			sess, fw, fh = directSess, dfw, dfh
+		} else {
+			s.handleSessionError(ctx, hs, hubErr)
+			return ToolErrorResult(s.redactor.Redact(hubErr.Error())), action + " failed"
+		}
 	}
 	if blocked := s.checkDirectForegroundGuard(ctx, sess); blocked != nil {
 		return *blocked, "blocked by sensitive foreground guard"
@@ -1850,9 +1970,9 @@ func (s *Server) toolHubMouseAction(
 	coordSpace string,
 	captureAfterMs int,
 	fw, fh int,
-) (ToolResult, string) {
+) (ToolResult, string, error) {
 	if paused, reason := s.supervisor.IsPaused(); paused {
-		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s)", reason)), "paused before mouse action"
+		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s)", reason)), "paused before mouse action", nil
 	}
 	params := HubMouseParams{
 		Normalized:  true,
@@ -1866,11 +1986,11 @@ func (s *Server) toolHubMouseAction(
 	switch action {
 	case "move":
 		if xPtr == nil || yPtr == nil {
-			return ToolErrorResult("mouse move requires x and y"), "missing coordinates"
+			return ToolErrorResult("mouse move requires x and y"), "missing coordinates", nil
 		}
 		nx, ny, err := TranslateCoordinates(*xPtr, *yPtr, coordSpace, fw, fh)
 		if err != nil {
-			return ToolErrorResult(err.Error()), "invalid coordinates"
+			return ToolErrorResult(err.Error()), "invalid coordinates", nil
 		}
 		params.Op = "move"
 		params.X, params.Y = &nx, &ny
@@ -1879,11 +1999,11 @@ func (s *Server) toolHubMouseAction(
 
 	case "click", "right_click", "double_click":
 		if xPtr == nil || yPtr == nil {
-			return ToolErrorResult(fmt.Sprintf("mouse %s requires x and y", action)), "missing coordinates"
+			return ToolErrorResult(fmt.Sprintf("mouse %s requires x and y", action)), "missing coordinates", nil
 		}
 		nx, ny, err := TranslateCoordinates(*xPtr, *yPtr, coordSpace, fw, fh)
 		if err != nil {
-			return ToolErrorResult(err.Error()), "invalid coordinates"
+			return ToolErrorResult(err.Error()), "invalid coordinates", nil
 		}
 		op := action
 		if action == "click" && btnCode == 2 {
@@ -1901,15 +2021,15 @@ func (s *Server) toolHubMouseAction(
 
 	case "drag":
 		if xPtr == nil || yPtr == nil || endXPtr == nil || endYPtr == nil {
-			return ToolErrorResult("mouse drag requires x, y, end_x, and end_y"), "missing drag coordinates"
+			return ToolErrorResult("mouse drag requires x, y, end_x, and end_y"), "missing drag coordinates", nil
 		}
 		sx, sy, err := TranslateCoordinates(*xPtr, *yPtr, coordSpace, fw, fh)
 		if err != nil {
-			return ToolErrorResult(err.Error()), "invalid start coordinates"
+			return ToolErrorResult(err.Error()), "invalid start coordinates", nil
 		}
 		ex, ey, err := TranslateCoordinates(*endXPtr, *endYPtr, coordSpace, fw, fh)
 		if err != nil {
-			return ToolErrorResult(err.Error()), "invalid end coordinates"
+			return ToolErrorResult(err.Error()), "invalid end coordinates", nil
 		}
 		btn := btnCode
 		params.Op = "drag"
@@ -1926,7 +2046,7 @@ func (s *Server) toolHubMouseAction(
 		if xPtr != nil && yPtr != nil {
 			nx, ny, err := TranslateCoordinates(*xPtr, *yPtr, coordSpace, fw, fh)
 			if err != nil {
-				return ToolErrorResult(err.Error()), "invalid scroll coordinates"
+				return ToolErrorResult(err.Error()), "invalid scroll coordinates", nil
 			}
 			params.X, params.Y = &nx, &ny
 		}
@@ -1934,18 +2054,18 @@ func (s *Server) toolHubMouseAction(
 		auditSummary = fmt.Sprintf("scroll dx=%.0f dy=%.0f", deltaX, deltaY)
 
 	default:
-		return ToolErrorResult(fmt.Sprintf("unsupported mouse action %q", action)), "unsupported mouse action"
+		return ToolErrorResult(fmt.Sprintf("unsupported mouse action %q", action)), "unsupported mouse action", nil
 	}
 
 	hubSummary, err := hs.MouseAction(ctx, params)
 	if err != nil {
-		s.handleSessionError(ctx, hs, err)
-		return ToolErrorResult(s.redactor.Redact(err.Error())), action + " failed"
+		return ToolResult{}, action + " failed", err
 	}
+	s.router.RecordHubSuccess()
 	if hubSummary != "" {
 		resultMap["summary"] = s.redactor.Redact(hubSummary)
 	}
-	return s.maybeAttachPostCapture(ctx, hs, captureAfterMs, resultMap), auditSummary
+	return s.maybeAttachPostCapture(ctx, hs, captureAfterMs, resultMap), auditSummary, nil
 }
 
 func (s *Server) toolKeyboardAction(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
@@ -1968,7 +2088,18 @@ func (s *Server) toolKeyboardAction(ctx context.Context, raw json.RawMessage) (T
 
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 	if hs, isHub := sess.(*HubSession); isHub {
-		return s.toolHubKeyboardAction(ctx, hs, action, args.Text, args.Key, args.Keys, args.UseClipboard, args.CaptureAfterMs)
+		res, summary, hubErr := s.toolHubKeyboardAction(ctx, hs, action, args.Text, args.Key, args.Keys, args.UseClipboard, args.CaptureAfterMs)
+		if hubErr == nil {
+			return res, summary
+		}
+		if directSess, _, _, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, hs, hubErr); failoverErr != nil {
+			return *failoverErr, "keyboard failover failed"
+		} else if retried {
+			sess = directSess
+		} else {
+			s.handleSessionError(ctx, hs, hubErr)
+			return ToolErrorResult(s.redactor.Redact(hubErr.Error())), action + " failed"
+		}
 	}
 	if blocked := s.checkDirectForegroundGuard(ctx, sess); blocked != nil {
 		return *blocked, "blocked by sensitive foreground guard"
@@ -2080,9 +2211,9 @@ func (s *Server) toolHubKeyboardAction(
 	keys []string,
 	useClipboard bool,
 	captureAfterMs int,
-) (ToolResult, string) {
+) (ToolResult, string, error) {
 	if paused, reason := s.supervisor.IsPaused(); paused {
-		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s)", reason)), "paused before keyboard action"
+		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s)", reason)), "paused before keyboard action", nil
 	}
 	var (
 		params       HubKeyboardParams
@@ -2093,7 +2224,7 @@ func (s *Server) toolHubKeyboardAction(
 	case "press_key":
 		stroke, ok := ResolveKeyCode(key)
 		if !ok {
-			return ToolErrorResult(fmt.Sprintf("unsupported key %q", key)), "unsupported key"
+			return ToolErrorResult(fmt.Sprintf("unsupported key %q", key)), "unsupported key", nil
 		}
 		if stroke.Shift {
 			params = HubKeyboardParams{Op: "hotkey", Keys: []string{"ShiftLeft", stroke.Code}}
@@ -2106,7 +2237,7 @@ func (s *Server) toolHubKeyboardAction(
 	case "hotkey":
 		codes, err := ParseHotkeyCombo(key, keys)
 		if err != nil {
-			return ToolErrorResult(err.Error()), "invalid hotkey"
+			return ToolErrorResult(err.Error()), "invalid hotkey", nil
 		}
 		params = HubKeyboardParams{Op: "hotkey", Keys: codes}
 		resultMap = map[string]any{"status": "ok", "action": action, "codes": codes}
@@ -2114,13 +2245,13 @@ func (s *Server) toolHubKeyboardAction(
 
 	case "type_text":
 		if text == "" {
-			return ToolErrorResult("type_text requires non-empty text"), "empty text"
+			return ToolErrorResult("type_text requires non-empty text"), "empty text", nil
 		}
 		if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-			return ToolErrorResult("type_text requires valid UTF-8 text without NUL bytes"), "invalid utf-8"
+			return ToolErrorResult("type_text requires valid UTF-8 text without NUL bytes"), "invalid utf-8", nil
 		}
 		if len(text) > maxTypeTextBytes {
-			return ToolErrorResult(fmt.Sprintf("type_text exceeds maximum length (%d bytes); use clipboard_write for larger text", maxTypeTextBytes)), "text too long"
+			return ToolErrorResult(fmt.Sprintf("type_text exceeds maximum length (%d bytes); use clipboard_write for larger text", maxTypeTextBytes)), "text too long", nil
 		}
 		runeCount := utf8.RuneCountInString(text)
 		params = HubKeyboardParams{Op: "type_text", Text: text, UseClipboard: useClipboard}
@@ -2129,18 +2260,18 @@ func (s *Server) toolHubKeyboardAction(
 		auditSummary = fmt.Sprintf("type_text chars=%d", runeCount)
 
 	default:
-		return ToolErrorResult(fmt.Sprintf("unsupported keyboard action %q", action)), "unsupported keyboard action"
+		return ToolErrorResult(fmt.Sprintf("unsupported keyboard action %q", action)), "unsupported keyboard action", nil
 	}
 
 	hubSummary, err := hs.KeyboardAction(ctx, params)
 	if err != nil {
-		s.handleSessionError(ctx, hs, err)
-		return ToolErrorResult(s.redactor.Redact(err.Error())), action + " failed"
+		return ToolResult{}, action + " failed", err
 	}
+	s.router.RecordHubSuccess()
 	if hubSummary != "" {
 		resultMap["summary"] = s.redactor.Redact(hubSummary)
 	}
-	return s.maybeAttachPostCapture(ctx, hs, captureAfterMs, resultMap), auditSummary
+	return s.maybeAttachPostCapture(ctx, hs, captureAfterMs, resultMap), auditSummary, nil
 }
 
 func (s *Server) sendKeyStroke(ctx context.Context, sess SessionBackend, st KeyStroke) error {
@@ -2193,8 +2324,19 @@ func (s *Server) toolClipboardRead(ctx context.Context, raw json.RawMessage) (To
 	}
 	text, err := sess.ClipboardRead(ctx)
 	if err != nil {
+		if directSess, _, _, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, sess, err); failoverErr != nil {
+			return *failoverErr, "clipboard read failover failed"
+		} else if retried {
+			sess = directSess
+			text, err = sess.ClipboardRead(ctx)
+		}
+	}
+	if err != nil {
 		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "clipboard read failed"
+	}
+	if _, isHub := sess.(*HubSession); isHub {
+		s.router.RecordHubSuccess()
 	}
 	clean := s.redactor.Redact(text)
 	truncated := false
@@ -2202,11 +2344,13 @@ func (s *Server) toolClipboardRead(ctx context.Context, raw json.RawMessage) (To
 		clean = truncateUTF8(clean, limit)
 		truncated = true
 	}
-	return ToolJSONResult(map[string]any{
+	payload := map[string]any{
 		"text":      clean,
 		"bytes":     len(clean),
 		"truncated": truncated,
-	}), fmt.Sprintf("read bytes=%d truncated=%v", len(clean), truncated)
+	}
+	s.annotateRouteMeta(payload, sess)
+	return ToolJSONResult(payload), fmt.Sprintf("read bytes=%d truncated=%v", len(clean), truncated)
 }
 
 func (s *Server) toolClipboardWrite(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
@@ -2243,30 +2387,54 @@ func (s *Server) toolClipboardWrite(ctx context.Context, raw json.RawMessage) (T
 	if args.Paste != nil {
 		paste = *args.Paste
 	}
-	var err error
-	if !paste {
-		wo, ok := sess.(ClipboardWriteOnlyBackend)
-		if !ok {
-			return ToolErrorResult("current session backend does not support clipboard write without paste"), "write-only unsupported"
+	writeOn := func(target SessionBackend) (error, *ToolResult) {
+		if !paste {
+			wo, ok := target.(ClipboardWriteOnlyBackend)
+			if !ok {
+				r := ToolErrorResult("current session backend does not support clipboard write without paste")
+				return nil, &r
+			}
+			return wo.ClipboardWriteOnly(ctx, text), nil
 		}
-		err = wo.ClipboardWriteOnly(ctx, text)
-	} else {
-		err = sess.ClipboardWrite(ctx, text)
+		return target.ClipboardWrite(ctx, text), nil
+	}
+	err, unsupRes := writeOn(sess)
+	if unsupRes != nil {
+		return *unsupRes, "write-only unsupported"
+	}
+	if err != nil {
+		if directSess, _, _, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, sess, err); failoverErr != nil {
+			return *failoverErr, "clipboard write failover failed"
+		} else if retried {
+			sess = directSess
+			if blocked := s.checkDirectForegroundGuard(ctx, sess); blocked != nil {
+				return *blocked, "blocked by sensitive foreground guard"
+			}
+			err, unsupRes = writeOn(sess)
+			if unsupRes != nil {
+				return *unsupRes, "write-only unsupported"
+			}
+		}
 	}
 	if err != nil {
 		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), fmt.Sprintf("write failed bytes=%d", len(text))
 	}
+	if _, isHub := sess.(*HubSession); isHub {
+		s.router.RecordHubSuccess()
+	}
 	note := "text written to remote clipboard and pasted via Linzhuo clipboard-paste"
 	if !paste {
 		note = "text written to remote clipboard without pasting"
 	}
-	return ToolJSONResult(map[string]any{
+	payload := map[string]any{
 		"status": "ok",
 		"bytes":  len(text),
 		"paste":  paste,
 		"note":   note,
-	}), fmt.Sprintf("wrote bytes=%d paste=%v", len(text), paste)
+	}
+	s.annotateRouteMeta(payload, sess)
+	return ToolJSONResult(payload), fmt.Sprintf("wrote bytes=%d paste=%v", len(text), paste)
 }
 
 func (s *Server) toolSendFile(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
@@ -2320,8 +2488,19 @@ func (s *Server) toolSendFile(ctx context.Context, raw json.RawMessage) (ToolRes
 
 	res, err := sess.SendFile(ctx, filename, localPath, info.Size())
 	if err != nil {
+		if directSess, _, _, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, sess, err); failoverErr != nil {
+			return *failoverErr, fmt.Sprintf("send_file failover failed (%s)", filename)
+		} else if retried {
+			sess = directSess
+			res, err = sess.SendFile(ctx, filename, localPath, info.Size())
+		}
+	}
+	if err != nil {
 		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), fmt.Sprintf("send_file failed (%s)", filename)
+	}
+	if _, isHub := sess.(*HubSession); isHub {
+		s.router.RecordHubSuccess()
 	}
 	savedName := s.redactor.Redact(res.Filename)
 	if savedName == "" {
@@ -2331,13 +2510,15 @@ func (s *Server) toolSendFile(ctx context.Context, raw json.RawMessage) (ToolRes
 	if remoteDir == "" {
 		remoteDir = "Downloads/Linzhuo"
 	}
-	return ToolJSONResult(map[string]any{
+	payload := map[string]any{
 		"status":     "ok",
 		"filename":   savedName,
 		"size":       res.Size,
 		"sha256":     res.SHA256,
 		"remote_dir": remoteDir,
-	}), fmt.Sprintf("sent %s (%d bytes)", savedName, res.Size)
+	}
+	s.annotateRouteMeta(payload, sess)
+	return ToolJSONResult(payload), fmt.Sprintf("sent %s (%d bytes)", savedName, res.Size)
 }
 
 func (s *Server) toolFetchFile(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
@@ -2369,8 +2550,19 @@ func (s *Server) toolFetchFile(ctx context.Context, raw json.RawMessage) (ToolRe
 
 	fetched, err := sess.FetchFile(ctx, remotePath)
 	if err != nil {
+		if directSess, _, _, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, sess, err); failoverErr != nil {
+			return *failoverErr, "fetch_file failover failed"
+		} else if retried {
+			sess = directSess
+			fetched, err = sess.FetchFile(ctx, remotePath)
+		}
+	}
+	if err != nil {
 		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "fetch_file failed"
+	}
+	if _, isHub := sess.(*HubSession); isHub {
+		s.router.RecordHubSuccess()
 	}
 
 	safeFilename := sanitizeFetchedFilename(fetched.Filename)
@@ -2399,13 +2591,15 @@ func (s *Server) toolFetchFile(ctx context.Context, raw json.RawMessage) (ToolRe
 		mimeType = "application/octet-stream"
 	}
 
-	return ToolJSONResult(map[string]any{
+	payload := map[string]any{
 		"saved_path": s.redactor.Redact(savedPath),
 		"filename":   s.redactor.Redact(finalName),
 		"size":       len(fetched.Data),
 		"sha256":     shaHex,
 		"mime_type":  s.redactor.Redact(mimeType),
-	}), fmt.Sprintf("fetched %s (%d bytes)", finalName, len(fetched.Data))
+	}
+	s.annotateRouteMeta(payload, sess)
+	return ToolJSONResult(payload), fmt.Sprintf("fetched %s (%d bytes)", finalName, len(fetched.Data))
 }
 
 var (

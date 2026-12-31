@@ -119,9 +119,13 @@ func (s *Server) toolGroupAction(ctx context.Context, raw json.RawMessage) (Tool
 		maxDevices = hardCapGroupMaxDevices
 	}
 
-	targets, skippedOffline, hubReadOnly, resolveErr := s.resolveGroupTargets(ctx, groupName, args.Devices, onlineOnly, maxDevices)
+	targets, skippedOffline, hubReadOnly, usedDirectFallback, resolveErr := s.resolveGroupTargets(ctx, groupName, args.Devices, onlineOnly, maxDevices)
 	if resolveErr != nil {
 		return ToolErrorResult(s.redactor.Redact(resolveErr.Error())), "resolve group targets failed"
+	}
+	if usedDirectFallback {
+		// Direct fallback dials one trusted peer at a time.
+		mode = "sequential"
 	}
 	if hubReadOnly && isGroupActionMutating(action) {
 		return ToolErrorResult(fmt.Sprintf("blocked: Host Hub is running in read-only mode; group_action %q is disabled", action)), "blocked by hub read-only"
@@ -248,6 +252,16 @@ func (s *Server) toolGroupAction(ctx context.Context, raw json.RawMessage) (Tool
 	if groupName != "" {
 		summaryMap["group"] = groupName
 	}
+	if s.hub != nil {
+		if usedDirectFallback {
+			summaryMap["route"] = RouteDirectFallback
+			summaryMap["hub_status"] = HubStatusOffline
+		} else {
+			route, hubStatus, _, _ := s.router.StatusSnapshot()
+			summaryMap["route"] = route
+			summaryMap["hub_status"] = hubStatus
+		}
+	}
 
 	metaBytes, _ := json.MarshalIndent(summaryMap, "", "  ")
 	blocks := make([]ContentBlock, 0, 1+len(extraBlocks))
@@ -260,85 +274,121 @@ func (s *Server) toolGroupAction(ctx context.Context, raw json.RawMessage) (Tool
 	}, fmt.Sprintf("group=%q action=%s mode=%s ok=%d fail=%d", groupName, action, mode, succeeded, failed)
 }
 
-func (s *Server) resolveGroupTargets(ctx context.Context, groupName string, explicit []string, onlineOnly bool, maxDevices int) ([]groupTargetDevice, int, bool, error) {
+func (s *Server) resolveGroupTargets(ctx context.Context, groupName string, explicit []string, onlineOnly bool, maxDevices int) ([]groupTargetDevice, int, bool, bool, error) {
 	if s.hub != nil {
-		resp, err := s.hub.ListDevices(ctx)
-		if err != nil {
-			return nil, 0, false, err
-		}
-		allowed := make([]HubDevice, 0, len(resp.Devices))
-		for _, dev := range resp.Devices {
-			if !matchAllowlist(s.allowDevices, dev.ID, dev.Name, dev.Address) {
-				continue
+		tryHub := s.router.ShouldTryHub()
+		if tryHub {
+			resp, err := s.hub.ListDevices(ctx)
+			if err == nil {
+				s.router.RecordHubSuccess()
+				allowed := make([]HubDevice, 0, len(resp.Devices))
+				for _, dev := range resp.Devices {
+					if !matchAllowlist(s.allowDevices, dev.ID, dev.Name, dev.Address) {
+						continue
+					}
+					dev.ID = safeHubDeviceID(dev.ID)
+					allowed = append(allowed, dev)
+				}
+
+				var targets []groupTargetDevice
+				seen := make(map[string]struct{})
+				skippedOffline := 0
+
+				if groupName != "" {
+					for _, dev := range allowed {
+						if !strings.EqualFold(strings.TrimSpace(dev.Group), groupName) {
+							continue
+						}
+						if onlineOnly && strings.EqualFold(strings.TrimSpace(dev.State), "offline") {
+							skippedOffline++
+							continue
+						}
+						if _, dup := seen[dev.ID]; dup {
+							continue
+						}
+						seen[dev.ID] = struct{}{}
+						targets = append(targets, groupTargetDevice{
+							ID:    dev.ID,
+							Name:  dev.Name,
+							Group: dev.Group,
+						})
+						if len(targets) >= maxDevices {
+							break
+						}
+					}
+					return targets, skippedOffline, resp.ReadOnly, false, nil
+				}
+
+				for _, rawSel := range explicit {
+					sel := strings.TrimSpace(rawSel)
+					if sel == "" {
+						continue
+					}
+					lower := strings.ToLower(sel)
+					if strings.Contains(lower, "lanremote://") || strings.Contains(lower, "linzhuo-hub://") || strings.Contains(lower, "token=") {
+						return nil, 0, resp.ReadOnly, false, fmt.Errorf("raw pairing links and tokens are not accepted in devices: %q", sel)
+					}
+					matched, ok, ambiguous := findMatchingHubDevice(allowed, lower)
+					if len(ambiguous) > 1 {
+						return nil, 0, resp.ReadOnly, false, fmt.Errorf("ambiguous device selector %q in devices list", sel)
+					}
+					if !ok {
+						return nil, 0, resp.ReadOnly, false, fmt.Errorf("device %q not found or not permitted on Hub", sel)
+					}
+					if _, dup := seen[matched.ID]; dup {
+						continue
+					}
+					seen[matched.ID] = struct{}{}
+					targets = append(targets, groupTargetDevice{
+						ID:    matched.ID,
+						Name:  matched.Name,
+						Group: matched.Group,
+					})
+					if len(targets) >= maxDevices {
+						break
+					}
+				}
+				return targets, 0, resp.ReadOnly, false, nil
 			}
-			dev.ID = safeHubDeviceID(dev.ID)
-			allowed = append(allowed, dev)
+			if !s.router.RecordHubFailure(err, s.redactor) {
+				return nil, 0, false, false, err
+			}
 		}
 
+		// Hub offline -> direct trusted-circle fallback for explicit device lists.
+		if groupName != "" {
+			return nil, 0, false, true, fmt.Errorf("Host AI Hub is offline; group %q requires Hub mode (device groups are managed by Host Hub); pass an explicit devices array of locally paired trusted-circle devices instead", groupName)
+		}
 		var targets []groupTargetDevice
 		seen := make(map[string]struct{})
-		skippedOffline := 0
-
-		if groupName != "" {
-			for _, dev := range allowed {
-				if !strings.EqualFold(strings.TrimSpace(dev.Group), groupName) {
-					continue
-				}
-				if onlineOnly && strings.EqualFold(strings.TrimSpace(dev.State), "offline") {
-					skippedOffline++
-					continue
-				}
-				if _, dup := seen[dev.ID]; dup {
-					continue
-				}
-				seen[dev.ID] = struct{}{}
-				targets = append(targets, groupTargetDevice{
-					ID:    dev.ID,
-					Name:  dev.Name,
-					Group: dev.Group,
-				})
-				if len(targets) >= maxDevices {
-					break
-				}
-			}
-			return targets, skippedOffline, resp.ReadOnly, nil
-		}
-
 		for _, rawSel := range explicit {
 			sel := strings.TrimSpace(rawSel)
 			if sel == "" {
 				continue
 			}
-			lower := strings.ToLower(sel)
-			if strings.Contains(lower, "lanremote://") || strings.Contains(lower, "linzhuo-hub://") || strings.Contains(lower, "token=") {
-				return nil, 0, resp.ReadOnly, fmt.Errorf("raw pairing links and tokens are not accepted in devices: %q", sel)
+			resolved, err := s.resolver.ResolveTrustedForConnect(ctx, sel)
+			if err != nil {
+				return nil, 0, false, true, err
 			}
-			matched, ok, ambiguous := findMatchingHubDevice(allowed, lower)
-			if len(ambiguous) > 1 {
-				return nil, 0, resp.ReadOnly, fmt.Errorf("ambiguous device selector %q in devices list", sel)
-			}
-			if !ok {
-				return nil, 0, resp.ReadOnly, fmt.Errorf("device %q not found or not permitted on Hub", sel)
-			}
-			if _, dup := seen[matched.ID]; dup {
+			id := resolved.Public.ID
+			if _, dup := seen[id]; dup {
 				continue
 			}
-			seen[matched.ID] = struct{}{}
+			seen[id] = struct{}{}
 			targets = append(targets, groupTargetDevice{
-				ID:    matched.ID,
-				Name:  matched.Name,
-				Group: matched.Group,
+				ID:   id,
+				Name: resolved.Public.Name,
 			})
 			if len(targets) >= maxDevices {
 				break
 			}
 		}
-		return targets, 0, resp.ReadOnly, nil
+		return targets, 0, false, true, nil
 	}
 
 	// Direct mode (non-Hub): group names live in the desktop Hub device library.
 	if groupName != "" {
-		return nil, 0, false, fmt.Errorf("group %q requires Hub mode (device groups are managed in the Linzhuo desktop device library); in direct mode pass explicit devices array instead", groupName)
+		return nil, 0, false, false, fmt.Errorf("group %q requires Hub mode (device groups are managed in the Linzhuo desktop device library); in direct mode pass explicit devices array instead", groupName)
 	}
 
 	var targets []groupTargetDevice
@@ -350,7 +400,7 @@ func (s *Server) resolveGroupTargets(ctx context.Context, groupName string, expl
 		}
 		resolved, err := s.resolver.ResolveForConnect(ctx, sel)
 		if err != nil {
-			return nil, 0, false, err
+			return nil, 0, false, false, err
 		}
 		id := resolved.Public.ID
 		if _, dup := seen[id]; dup {
@@ -365,7 +415,7 @@ func (s *Server) resolveGroupTargets(ctx context.Context, groupName string, expl
 			break
 		}
 	}
-	return targets, 0, false, nil
+	return targets, 0, false, false, nil
 }
 
 func (s *Server) dispatchGroupSubAction(ctx context.Context, action, deviceID string, baseParams map[string]any) ToolResult {

@@ -675,6 +675,7 @@ func NewHubClient(cfg HubConfig, caller string) (*HubClient, error) {
 
 	redactor := NewSecretRedactor()
 	redactor.Register(cfg.Token)
+	redactor.Register(cfg.Fingerprint)
 	if uri := cfg.URI(); uri != "" {
 		redactor.Register(uri)
 	}
@@ -803,13 +804,15 @@ func newHubDialContext(expectedAddr string) func(ctx context.Context, network, a
 	}
 }
 
-// AttachRedactor registers the Hub token and canonical URI into r and shares r
-// with this client so every Hub error message is redacted consistently.
+// AttachRedactor registers the Hub token, full SHA-256 fingerprint, and
+// canonical URI into r and shares r with this client so every Hub error message
+// is redacted consistently.
 func (c *HubClient) AttachRedactor(r *SecretRedactor) {
 	if c == nil || r == nil {
 		return
 	}
 	r.Register(c.cfg.Token)
+	r.Register(c.cfg.Fingerprint)
 	if uri := c.cfg.URI(); uri != "" {
 		r.Register(uri)
 	}
@@ -886,16 +889,13 @@ func (c *HubClient) doJSON(ctx context.Context, method, path string, reqBody any
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if errors.Is(err, ErrHubFingerprint) {
-			return 0, nil, ErrHubFingerprint
-		}
-		return 0, nil, fmt.Errorf("hub request %s %s failed: %s", method, path, c.redact(err.Error()))
+		return 0, nil, classifyHubDoError(ctx, err, fmt.Sprintf("hub request %s %s failed", method, path), c.redact)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHubResponseBytes+1))
 	if err != nil {
-		return resp.StatusCode, nil, fmt.Errorf("read hub response: %s", c.redact(err.Error()))
+		return resp.StatusCode, nil, classifyHubDoError(ctx, err, "read hub response", c.redact)
 	}
 	if len(raw) > maxHubResponseBytes {
 		return resp.StatusCode, nil, errors.New("hub response exceeded maximum size limit")
@@ -910,12 +910,21 @@ func (c *HubClient) statusError(status int, raw []byte, fallback string) error {
 	_ = json.Unmarshal(raw, &errObj)
 	detail := strings.TrimSpace(c.redact(errObj.Error))
 	if status == http.StatusUnauthorized {
-		return errors.New("Hub rejected Bearer token (HTTP 401); re-authorize this device in Linzhuo -> Settings -> AI Hub on your controller PC (or re-run --save-hub)")
+		return &HubHTTPError{
+			StatusCode: status,
+			Message:    "Hub rejected Bearer token (HTTP 401); re-authorize this device in Linzhuo -> Settings -> AI Hub on your controller PC (or re-run --save-hub)",
+			Gateway:    false,
+		}
 	}
+	msg := fmt.Sprintf("%s (HTTP %d)", fallback, status)
 	if detail != "" {
-		return fmt.Errorf("%s (HTTP %d): %s", fallback, status, detail)
+		msg = fmt.Sprintf("%s (HTTP %d): %s", fallback, status, detail)
 	}
-	return fmt.Errorf("%s (HTTP %d)", fallback, status)
+	return &HubHTTPError{
+		StatusCode: status,
+		Message:    msg,
+		Gateway:    isGatewayHTTPStatus(status),
+	}
 }
 
 // ListDevices queries GET /hub/v1/devices.
@@ -936,6 +945,7 @@ func (c *HubClient) ListDevices(ctx context.Context) (HubDevicesResponse, error)
 		out.Devices[i].Name = c.redact(out.Devices[i].Name)
 		out.Devices[i].OS = c.redact(out.Devices[i].OS)
 		out.Devices[i].Address = c.redact(out.Devices[i].Address)
+		out.Devices[i].Group = c.redact(out.Devices[i].Group)
 		out.Devices[i].Caller = c.redact(out.Devices[i].Caller)
 		out.Devices[i].State = c.redact(out.Devices[i].State)
 	}
@@ -997,10 +1007,15 @@ func (c *HubClient) Connect(ctx context.Context, device string, readOnly bool) (
 		if resp.Paused {
 			return nil, &HubCommandError{Paused: true, StatusCode: status, Message: detail}
 		}
+		msg := fmt.Sprintf("Hub connect rejected (HTTP %d)", status)
 		if detail != "" {
-			return nil, fmt.Errorf("Hub connect rejected: %s", detail)
+			msg = fmt.Sprintf("Hub connect rejected: %s", detail)
 		}
-		return nil, fmt.Errorf("Hub connect rejected (HTTP %d)", status)
+		return nil, &HubHTTPError{
+			StatusCode: status,
+			Message:    msg,
+			Gateway:    isGatewayHTTPStatus(status),
+		}
 	}
 
 	remoteKey := strings.TrimSpace(resp.Device.ID)
@@ -1103,16 +1118,13 @@ func (c *HubClient) commandWithHTTP(ctx context.Context, client *http.Client, de
 	req.Header.Set("Content-Type", "application/json")
 	httpResp, err := client.Do(req)
 	if err != nil {
-		if errors.Is(err, ErrHubFingerprint) {
-			return nil, ErrHubFingerprint
-		}
-		return nil, fmt.Errorf("hub command failed: %s", c.redact(err.Error()))
+		return nil, classifyHubDoError(ctx, err, "hub command failed", c.redact)
 	}
 	defer httpResp.Body.Close()
 	status := httpResp.StatusCode
 	raw, err := io.ReadAll(io.LimitReader(httpResp.Body, maxHubResponseBytes))
 	if err != nil {
-		return nil, fmt.Errorf("read hub command response: %s", c.redact(err.Error()))
+		return nil, classifyHubDoError(ctx, err, "read hub command response", c.redact)
 	}
 	if status == http.StatusUnauthorized {
 		return nil, c.statusError(status, raw, "Hub command failed")
@@ -1170,16 +1182,13 @@ func (c *HubClient) SendFile(ctx context.Context, device, filename, localPath st
 
 	resp, err := c.fileHTTP.Do(req)
 	if err != nil {
-		if errors.Is(err, ErrHubFingerprint) {
-			return SendFileResult{}, ErrHubFingerprint
-		}
-		return SendFileResult{}, fmt.Errorf("hub send-file failed: %s", c.redact(err.Error()))
+		return SendFileResult{}, classifyHubDoError(ctx, err, "hub send-file failed", c.redact)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHubResponseBytes+1))
 	if err != nil {
-		return SendFileResult{}, fmt.Errorf("read hub send-file response: %s", c.redact(err.Error()))
+		return SendFileResult{}, classifyHubDoError(ctx, err, "read hub send-file response", c.redact)
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		return SendFileResult{}, c.statusError(resp.StatusCode, raw, "Hub send-file failed")
@@ -1252,10 +1261,7 @@ func (c *HubClient) FetchFile(ctx context.Context, device, remotePath string) (F
 
 	resp, err := c.fileHTTP.Do(req)
 	if err != nil {
-		if errors.Is(err, ErrHubFingerprint) {
-			return FetchedFile{}, ErrHubFingerprint
-		}
-		return FetchedFile{}, fmt.Errorf("hub fetch-file failed: %s", c.redact(err.Error()))
+		return FetchedFile{}, classifyHubDoError(ctx, err, "hub fetch-file failed", c.redact)
 	}
 	defer resp.Body.Close()
 
@@ -1263,7 +1269,7 @@ func (c *HubClient) FetchFile(ctx context.Context, device, remotePath string) (F
 	if resp.StatusCode == http.StatusOK && strings.HasPrefix(ct, "application/octet-stream") {
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxMCPFetchFileBytes+1))
 		if readErr != nil {
-			return FetchedFile{}, fmt.Errorf("read fetched file bytes: %s", c.redact(readErr.Error()))
+			return FetchedFile{}, classifyHubDoError(ctx, readErr, "read fetched file bytes", c.redact)
 		}
 		if len(data) > maxMCPFetchFileBytes {
 			return FetchedFile{}, fmt.Errorf("fetched file exceeded maximum %d MiB limit", maxMCPFetchFileBytes>>20)
@@ -1293,7 +1299,7 @@ func (c *HubClient) FetchFile(ctx context.Context, device, remotePath string) (F
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHubFileResponseBytes+1))
 	if err != nil {
-		return FetchedFile{}, fmt.Errorf("read hub fetch-file response: %s", c.redact(err.Error()))
+		return FetchedFile{}, classifyHubDoError(ctx, err, "read hub fetch-file response", c.redact)
 	}
 	if len(raw) > maxHubFileResponseBytes {
 		return FetchedFile{}, errors.New("hub fetch-file response exceeded maximum size limit")
@@ -1796,6 +1802,14 @@ func (s *HubSession) FetchFile(ctx context.Context, remotePath string) (FetchedF
 		return FetchedFile{}, s.checkCommandErr(err)
 	}
 	return res, nil
+}
+
+// MarkDetached marks this HubSession closed locally without sending a network
+// POST /hub/v1/disconnect request (used when the Host Hub is already offline).
+func (s *HubSession) MarkDetached() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
 }
 
 // Close terminates the delegated session via POST /hub/v1/disconnect unless
