@@ -15,10 +15,10 @@
 
 | Platform | Published Release | Controller (Viewer) | Controlled Host | Audio, Files & Extended Tools |
 | --- | --- | --- | --- | --- |
-| **Windows 10 / 11 (x64 / x86)** | `v1.0.79` | Native desktop app: DeskHub Wall, 4K60 / 120 FPS, 4:4:4, Borderless KVM, Zero-SSH terminal, headless file manager, AI Hub | DXGI zero-copy, H.265 / 4:4:4 hardware encode, unattended `LinzhuoService`, Parsec VDD (64-bit) | Two-way audio & host speaker auto-mute, wireless extended display, unlimited file/folder transfer, LAN network exit |
+| **Windows 10 / 11 (x64 / x86)** | `v2.0.0` | Native desktop app: DeskHub Wall, 4K60 / 120 FPS, 4:4:4, Borderless KVM, Zero-SSH terminal, headless file manager, AI Hub | DXGI zero-copy, H.265 / 4:4:4 hardware encode, unattended `LinzhuoService`, Parsec VDD (64-bit) | Two-way audio & host speaker auto-mute, wireless extended display, unlimited file/folder transfer, LAN network exit |
 | **Windows 7 SP1 (x64 / x86)** | `2026.12.10` preview | Standalone desktop client | Active desktop sharing | Auto / idle update checks |
-| **macOS 12.0+** | `v1.0.79` | Native Universal app (Apple Silicon & Intel), separate native & borderless fullscreen, DeskHub Wall & pro tools | ScreenCaptureKit + VideoToolbox zero-copy, driverless `CGVirtualDisplay` (HiDPI / Retina) | System audio (macOS 13+), BlackHole 2ch mic, wireless extended display, Borderless KVM roaming, unlimited file/folder transfer |
-| **Linux (5 architectures)** | `v1.0.79` | Local browser viewer (WebRTC H.264) | X11 & Wayland portal (`Allow & Remember` + HiDPI scaling) | Two-way plain-text clipboard, optional system audio, signed APT auto-updates |
+| **macOS 12.0+** | `v2.0.0` | Native Universal app (Apple Silicon & Intel), separate native & borderless fullscreen, DeskHub Wall & pro tools | ScreenCaptureKit + VideoToolbox zero-copy, driverless `CGVirtualDisplay` (HiDPI / Retina) | System audio (macOS 13+), BlackHole 2ch mic, wireless extended display, Borderless KVM roaming, unlimited file/folder transfer |
+| **Linux (5 architectures)** | `v2.0.0` | Local browser viewer (WebRTC H.264) | X11 & Wayland portal (`Allow & Remember` + HiDPI scaling) | Two-way plain-text clipboard, optional system audio, signed APT auto-updates |
 | **Android 10+** | `v0.4.0` | Control another Android phone or desktop; direct touch & virtual touchpad, pinch-zoom, quick-keys bar, Picture-in-Picture (PiP) | View-only by default; owner can grant accessibility touch control | Text input & desktop audio; phone sharing streams video |
 | **iOS / iPadOS 15+** | `v0.1.1` preview | Native Swift client (TrollStore / Sideload IPA), direct touch & trackpad, Tailscale / MagicDNS | Not supported (controller only); also supports zero-install Safari wireless display / web remote | Desktop audio (bypasses mute switch), text input & copy clipboard |
 | **HarmonyOS (API 26+)** | Phone `v0.1.1` invite test | AppGallery invite test; LAN & Tailscale / EasyTier / IPv6 pairing | Owner-approved view-only phone screen sharing | Phone sharing streams video; tablet & 2in1 PC pending device verification |
@@ -127,12 +127,12 @@
 ## Quick Start
 
 ### Windows (10 / 11 x64 & x86, plus Win7 SP1 Preview)
-1. Download and run the [Windows Online Installer](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-windows-online-setup.exe) (auto-detects OS & architecture), or choose the portable [x64](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-windows-x64.exe) / [x86](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-windows-x86.exe) binary or [offline bundle](https://lz.zj-ai.cn/offline/).
+1. Download and run the [Windows Online Installer](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-online-setup.exe) (auto-detects OS & architecture), or choose the portable [x64](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x64.exe) / [x86](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x86.exe) binary or [offline bundle](https://lz.zj-ai.cn/offline/).
 2. On first launch (Win10/11), if FFmpeg is missing, Linzhuo downloads and SHA-256 verifies a lightweight (~39 MB) FFmpeg runtime; afterwards it works completely offline on LAN.
 3. Click **Start Sharing** on the host, then pick it from **Nearby Devices** on the controller.
 
 ### macOS (12.0+, Apple Silicon & Intel Universal)
-1. Download [Linzhuo-1.0.79-macos-universal.dmg](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-1.0.79-macos-universal.dmg) and drag `Linzhuo.app` to Applications.
+1. Download [Linzhuo-2.0.0-macos-universal.dmg](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-macos-universal.dmg) and drag `Linzhuo.app` to Applications.
 2. On first launch, if macOS blocks the unnotarized bundle, click **Open Anyway** in **System Settings → Privacy & Security**, or run:
    ```bash
    xattr -cr /Applications/Linzhuo.app
@@ -172,8 +172,8 @@ lanremote mcp --hub auto --read-only
 
 - **Windows build & installer** (PowerShell + [Inno Setup 6.7.4](https://jrsoftware.org/inno-setup/downloads)):
   ```powershell
-  .\scripts\build-windows.ps1 -Version 1.0.79 -Output dist/Linzhuo.exe
-  .\scripts\build-installer.ps1 -Version 1.0.79 -PackageDir dist -OutputDirectory dist
+  .\scripts\build-windows.ps1 -Version 2.0.0 -Output dist/Linzhuo.exe
+  .\scripts\build-installer.ps1 -Version 2.0.0 -PackageDir dist -OutputDirectory dist
   ```
 - **macOS universal build**: `MACOS_ADHOC_BUILD=1 bash scripts/build-macos.sh` (local dev) or pass `MACOS_TEAM_ID` / `MACOS_PROJECT_CERT_SHA1` for signed releases.
 - **Linux packages**: `bash scripts/build-linux.sh --native` (with `nFPM` installed for `.deb` & `.rpm`).
