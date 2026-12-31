@@ -1,0 +1,47 @@
+name: Deploy Bilingual Website to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'assets/brand/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install site build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-fonttools python3-brotli python3-pil python-is-python3
+      - name: Build static site (ZH + EN + Offline)
+        run: |
+          PATH=/usr/bin:$PATH pwsh -File website/build.ps1 -Output dist/pages -MirrorOutput dist/pages-mirror
+          touch dist/pages/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
