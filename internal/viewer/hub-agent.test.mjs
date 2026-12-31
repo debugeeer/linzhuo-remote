@@ -6,16 +6,20 @@ import {
   buildTypeKeySteps,
   clamp01,
   computeCaptureSize,
+  computeFrameDiffRatio,
   createDoubleEscDetector,
   evaluateHumanInputDuringAI,
   isModifierOnlyCode,
   mapPointerCoordinates,
   matchSessionDelegation,
   needsClipboardPasteForText,
+  normalizeMouseButton,
+  resolveCaptureRegion,
   resolveKeySpec,
   shortDeviceId,
   shouldAllowBackgroundPause,
 } from "./web/hub-agent.js";
+import { sendChunkedPaste } from "./web/clipboard-chunks.js";
 import {
   DEFAULT_LOCAL_MCP_URL,
   buildAIInstallPrompt,
@@ -281,4 +285,38 @@ test("buildAIInstallPrompt generates a 1-line, zero-path, cross-platform, 100% s
   assert.doesNotMatch(enPrompt, /Linzhuo\.exe/i);
   assert.doesNotMatch(enPrompt, /linzhuo-hub:\/\//i);
   assert.doesNotMatch(enPrompt, /[0-9a-f]{32,}/i);
+});
+
+test("resolveCaptureRegion handles normalized, pixel, clamping, and invalid regions", () => {
+  const norm = resolveCaptureRegion({ x: 0.25, y: 0.5, width: 0.5, height: 0.25 }, 1920, 1080);
+  assert.deepEqual({ x: norm.x, y: norm.y, width: norm.width, height: norm.height }, { x: 480, y: 540, width: 960, height: 270 });
+
+  const px = resolveCaptureRegion({ x: 100, y: 200, width: 300, height: 150, coordinate_space: "pixels" }, 1920, 1080);
+  assert.deepEqual({ x: px.x, y: px.y, width: px.width, height: px.height }, { x: 100, y: 200, width: 300, height: 150 });
+
+  const clamped = resolveCaptureRegion({ x: 1800, y: 1000, width: 500, height: 500, coordinate_space: "pixels" }, 1920, 1080);
+  assert.deepEqual({ x: clamped.x, y: clamped.y, width: clamped.width, height: clamped.height }, { x: 1800, y: 1000, width: 120, height: 80 });
+
+  assert.equal(resolveCaptureRegion({ x: 0, y: 0, width: 0, height: 100 }, 1920, 1080), null);
+});
+
+test("computeFrameDiffRatio, normalizeMouseButton, and chunked writeOnly clipboard paste work cleanly", () => {
+  const a = new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 255]);
+  const b = new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 255]);
+  const c = new Uint8ClampedArray([255, 255, 255, 255, 255, 255, 255, 255]);
+  assert.equal(computeFrameDiffRatio(a, b), 0);
+  assert.equal(computeFrameDiffRatio(a, c), 1);
+
+  assert.equal(normalizeMouseButton("left"), 0);
+  assert.equal(normalizeMouseButton("middle"), 1);
+  assert.equal(normalizeMouseButton(1), 1);
+  assert.equal(normalizeMouseButton("right"), 2);
+  assert.equal(normalizeMouseButton(undefined, 2), 2);
+
+  const sent = [];
+  const ch = { send: (raw) => sent.push(JSON.parse(raw)) };
+  sendChunkedPaste(ch, { id: "wo-1", text: "A".repeat(70 * 1024), writeOnly: true });
+  assert.ok(sent.length >= 2);
+  assert.equal(sent[0].writeOnly, true);
+  assert.equal(sent[1].writeOnly, undefined);
 });

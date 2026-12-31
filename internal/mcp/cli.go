@@ -106,6 +106,7 @@ func RunCLIContext(ctx context.Context, args []string, version string, stdin io.
 		StartPaused:  *startPaused,
 		ReadOnly:     *readOnly,
 		FFmpegPath:   *ffmpegPath,
+		AuditLogPath: DefaultAuditLogPath(),
 		LogOut:       stderr,
 		Hub:          hubClient,
 	})

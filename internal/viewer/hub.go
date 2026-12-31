@@ -50,11 +50,12 @@ const (
 	maxHubCommandBody    = 2 << 20
 	maxHubReplyBody      = 48 << 20
 	maxHubSendFileBytes  = 64 << 20
-	maxHubFetchFileBytes = 32 << 20
+	maxHubFetchFileBytes = host.MaxMCPStreamFetchFileBytes
 	maxHubSendJSONBody   = 90 << 20
 
 	hubConnectTimeout         = 30 * time.Second
 	hubCommandTimeout         = 15 * time.Second
+	hubWaitChangeTimeout      = 38 * time.Second
 	hubForegroundCheckTimeout = 2 * time.Second
 	hubFileTransferTimeout    = 90 * time.Second
 	hubDisconnectTimeout      = 5 * time.Second
@@ -88,13 +89,15 @@ type HubSyncablePeer struct {
 
 // HubConfig is persisted to <UserConfigDir>/Linzhuo/hub-delegation.json (mode 0600).
 type HubConfig struct {
-	Enabled         bool                     `json:"enabled"`
-	Port            uint16                   `json:"port"`
-	Token           string                   `json:"token"`
-	ReadOnly        bool                     `json:"readOnly"`
-	AutoPause       bool                     `json:"autoPause"`
-	SensitiveGuard  bool                     `json:"sensitiveGuard"`
-	AuthorizedPeers map[string]HubSyncedPeer `json:"authorizedPeers,omitempty"`
+	Enabled            bool                     `json:"enabled"`
+	Port               uint16                   `json:"port"`
+	Token              string                   `json:"token"`
+	ReadOnly           bool                     `json:"readOnly"`
+	AutoPause          bool                     `json:"autoPause"`
+	SensitiveGuard     bool                     `json:"sensitiveGuard"`
+	SensitiveExtraApps []string                 `json:"sensitiveExtraApps,omitempty"`
+	SensitiveAllowApps []string                 `json:"sensitiveAllowApps,omitempty"`
+	AuthorizedPeers    map[string]HubSyncedPeer `json:"authorizedPeers,omitempty"`
 }
 
 // UnmarshalJSON defaults SensitiveGuard to true when absent in legacy saved
@@ -113,6 +116,8 @@ func (c *HubConfig) UnmarshalJSON(data []byte) error {
 	} else {
 		c.SensitiveGuard = *aux.SensitiveGuard
 	}
+	c.SensitiveExtraApps = host.NormalizeForegroundKeywords(c.SensitiveExtraApps)
+	c.SensitiveAllowApps = host.NormalizeForegroundKeywords(c.SensitiveAllowApps)
 	return nil
 }
 
@@ -145,41 +150,47 @@ type HubDelegationSession struct {
 
 // HubConfigSnapshot is returned by GET/POST /api/hub/config over loopback only.
 type HubConfigSnapshot struct {
-	Enabled           bool                     `json:"enabled"`
-	Port              uint16                   `json:"port"`
-	ReadOnly          bool                     `json:"readOnly"`
-	AutoPause         bool                     `json:"autoPause"`
-	SensitiveGuard    bool                     `json:"sensitiveGuard"`
-	HubLink           string                   `json:"hubLink"`
-	Fingerprint       string                   `json:"fingerprint"`
-	Running           bool                     `json:"running"`
-	ListenAddr        string                   `json:"listenAddr"`
-	HubName           string                   `json:"hubName"`
-	Platform          string                   `json:"platform"`
-	DefaultCommand    string                   `json:"defaultCommand"`
-	LocalSaved        bool                     `json:"localSaved"`
-	AuthorizedPeers   map[string]HubSyncedPeer `json:"authorizedPeers"`
-	SyncablePeers     []HubSyncablePeer        `json:"syncablePeers"`
-	ActiveDelegations []HubDelegationSession   `json:"activeDelegations"`
-	SyncWarnings      []string                 `json:"syncWarnings,omitempty"`
-	Error             string                   `json:"error"`
+	Enabled            bool                     `json:"enabled"`
+	Port               uint16                   `json:"port"`
+	ReadOnly           bool                     `json:"readOnly"`
+	AutoPause          bool                     `json:"autoPause"`
+	SensitiveGuard     bool                     `json:"sensitiveGuard"`
+	SensitiveExtraApps []string                 `json:"sensitiveExtraApps"`
+	SensitiveAllowApps []string                 `json:"sensitiveAllowApps"`
+	HubLink            string                   `json:"hubLink"`
+	Fingerprint        string                   `json:"fingerprint"`
+	Running            bool                     `json:"running"`
+	ListenAddr         string                   `json:"listenAddr"`
+	HubName            string                   `json:"hubName"`
+	Platform           string                   `json:"platform"`
+	DefaultCommand     string                   `json:"defaultCommand"`
+	LocalSaved         bool                     `json:"localSaved"`
+	AuthorizedPeers    map[string]HubSyncedPeer `json:"authorizedPeers"`
+	SyncablePeers      []HubSyncablePeer        `json:"syncablePeers"`
+	ActiveDelegations  []HubDelegationSession   `json:"activeDelegations"`
+	SyncWarnings       []string                 `json:"syncWarnings,omitempty"`
+	Error              string                   `json:"error"`
 }
 
 type hubViewerSession struct {
-	Key                      string `json:"key"`
-	DeviceID                 string `json:"deviceId"`
-	Fingerprint              string `json:"fingerprint"`
-	Name                     string `json:"name"`
-	RawName                  string `json:"rawName"`
-	OS                       string `json:"os"`
-	Address                  string `json:"address"`
-	Connected                bool   `json:"connected"`
-	HasFrame                 bool   `json:"hasFrame"`
-	ActiveTab                bool   `json:"activeTab"`
-	InputSupported           *bool  `json:"inputSupported,omitempty"`
-	ClipboardSupported       bool   `json:"clipboardSupported"`
-	ForegroundGuardSupported bool   `json:"foregroundGuardSupported,omitempty"`
-	MCPFilesSupported        bool   `json:"mcpFilesSupported,omitempty"`
+	Key                         string `json:"key"`
+	DeviceID                    string `json:"deviceId"`
+	Fingerprint                 string `json:"fingerprint"`
+	Name                        string `json:"name"`
+	RawName                     string `json:"rawName"`
+	OS                          string `json:"os"`
+	Address                     string `json:"address"`
+	Connected                   bool   `json:"connected"`
+	HasFrame                    bool   `json:"hasFrame"`
+	ActiveTab                   bool   `json:"activeTab"`
+	InputSupported              *bool  `json:"inputSupported,omitempty"`
+	ClipboardSupported          bool   `json:"clipboardSupported"`
+	ClipboardWriteOnlySupported bool   `json:"clipboardWriteOnlySupported,omitempty"`
+	ForegroundGuardSupported    bool   `json:"foregroundGuardSupported,omitempty"`
+	MCPFilesSupported           bool   `json:"mcpFilesSupported,omitempty"`
+	MCPFileStreamSupported      bool   `json:"mcpFileStreamSupported,omitempty"`
+	MCPWindowsSupported         bool   `json:"mcpWindowsSupported,omitempty"`
+	MultiDisplaySupported       bool   `json:"multiDisplaySupported,omitempty"`
 }
 
 type hubViewerDevice struct {
@@ -213,20 +224,24 @@ type hubTerminated struct {
 }
 
 type hubResolvedDevice struct {
-	ShortID                  string
-	FullID                   string
-	ViewerKey                string
-	Name                     string
-	RawName                  string
-	OS                       string
-	Address                  string
-	Paired                   bool
-	Connected                bool
-	ActiveTab                bool
-	InputSupported           bool
-	ClipboardSupported       bool
-	ForegroundGuardSupported bool
-	MCPFilesSupported        bool
+	ShortID                     string
+	FullID                      string
+	ViewerKey                   string
+	Name                        string
+	RawName                     string
+	OS                          string
+	Address                     string
+	Paired                      bool
+	Connected                   bool
+	ActiveTab                   bool
+	InputSupported              bool
+	ClipboardSupported          bool
+	ClipboardWriteOnlySupported bool
+	ForegroundGuardSupported    bool
+	MCPFilesSupported           bool
+	MCPFileStreamSupported      bool
+	MCPWindowsSupported         bool
+	MultiDisplaySupported       bool
 }
 
 type hubSSEEvent struct {
@@ -342,6 +357,9 @@ type hubManager struct {
 	stageMu     sync.Mutex
 	stagedFiles map[string]*hubStagedFile
 
+	auditMu      sync.Mutex
+	auditEntries []HubAuditEntry
+
 	reqSeq atomic.Uint64
 }
 
@@ -404,6 +422,7 @@ func newHubManagerWithOptions(ctx context.Context, desktopHost *host.Desktop, op
 		})
 	}
 	m.loadConfigFromDisk()
+	m.loadAuditFromDisk()
 	return m
 }
 
@@ -1271,34 +1290,46 @@ func (m *hubManager) configSnapshot() HubConfigSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	authCopy, syncable := m.mergeSyncablePeersLocked(ownerPeers, resolved)
+	extraApps := append([]string(nil), m.config.SensitiveExtraApps...)
+	if extraApps == nil {
+		extraApps = []string{}
+	}
+	allowApps := append([]string(nil), m.config.SensitiveAllowApps...)
+	if allowApps == nil {
+		allowApps = []string{}
+	}
 	return HubConfigSnapshot{
-		Enabled:           m.config.Enabled,
-		Port:              m.config.Port,
-		ReadOnly:          m.config.ReadOnly,
-		AutoPause:         m.config.AutoPause,
-		SensitiveGuard:    m.config.SensitiveGuard,
-		HubLink:           m.buildHubLinkLocked(),
-		Fingerprint:       m.fingerprint,
-		Running:           m.running,
-		ListenAddr:        m.listenAddr,
-		HubName:           m.hubName(),
-		Platform:          runtime.GOOS,
-		DefaultCommand:    defaultMCPCommand(),
-		LocalSaved:        m.isLocalMCPHubReadyLocked(),
-		AuthorizedPeers:   authCopy,
-		SyncablePeers:     syncable,
-		ActiveDelegations: m.snapshotDelegationsLocked(),
-		Error:             m.lastError,
+		Enabled:            m.config.Enabled,
+		Port:               m.config.Port,
+		ReadOnly:           m.config.ReadOnly,
+		AutoPause:          m.config.AutoPause,
+		SensitiveGuard:     m.config.SensitiveGuard,
+		SensitiveExtraApps: extraApps,
+		SensitiveAllowApps: allowApps,
+		HubLink:            m.buildHubLinkLocked(),
+		Fingerprint:        m.fingerprint,
+		Running:            m.running,
+		ListenAddr:         m.listenAddr,
+		HubName:            m.hubName(),
+		Platform:           runtime.GOOS,
+		DefaultCommand:     defaultMCPCommand(),
+		LocalSaved:         m.isLocalMCPHubReadyLocked(),
+		AuthorizedPeers:    authCopy,
+		SyncablePeers:      syncable,
+		ActiveDelegations:  m.snapshotDelegationsLocked(),
+		Error:              m.lastError,
 	}
 }
 
 type hubConfigUpdateRequest struct {
-	Enabled        *bool   `json:"enabled"`
-	Port           *uint16 `json:"port"`
-	ReadOnly       *bool   `json:"readOnly"`
-	AutoPause      *bool   `json:"autoPause"`
-	SensitiveGuard *bool   `json:"sensitiveGuard"`
-	RotateToken    bool    `json:"rotateToken"`
+	Enabled            *bool     `json:"enabled"`
+	Port               *uint16   `json:"port"`
+	ReadOnly           *bool     `json:"readOnly"`
+	AutoPause          *bool     `json:"autoPause"`
+	SensitiveGuard     *bool     `json:"sensitiveGuard"`
+	SensitiveExtraApps *[]string `json:"sensitiveExtraApps"`
+	SensitiveAllowApps *[]string `json:"sensitiveAllowApps"`
+	RotateToken        bool      `json:"rotateToken"`
 }
 
 func isReservedLinzhuoPort(port uint16) bool {
@@ -1327,6 +1358,12 @@ func (m *hubManager) updateConfig(req hubConfigUpdateRequest) (HubConfigSnapshot
 	}
 	if req.SensitiveGuard != nil {
 		next.SensitiveGuard = *req.SensitiveGuard
+	}
+	if req.SensitiveExtraApps != nil {
+		next.SensitiveExtraApps = host.NormalizeForegroundKeywords(*req.SensitiveExtraApps)
+	}
+	if req.SensitiveAllowApps != nil {
+		next.SensitiveAllowApps = host.NormalizeForegroundKeywords(*req.SensitiveAllowApps)
 	}
 	if req.RotateToken || !isValidHex64(next.Token) {
 		next.Token = generateHubToken()
@@ -1406,6 +1443,9 @@ func (m *hubManager) updateConfig(req hubConfigUpdateRequest) (HubConfigSnapshot
 
 	if startErr == nil {
 		m.syncLocalMCP()
+		if m.localMCP != nil && (prev.ReadOnly != next.ReadOnly || prev.Enabled != next.Enabled) {
+			m.localMCP.NotifyToolsChanged()
+		}
 	}
 
 	for _, dev := range releasedDevices {
@@ -1842,8 +1882,12 @@ func (m *hubManager) collectDevices() []hubResolvedDevice {
 			entry.InputSupported = *t.InputSupported
 		}
 		entry.ClipboardSupported = t.ClipboardSupported
+		entry.ClipboardWriteOnlySupported = t.ClipboardWriteOnlySupported
 		entry.ForegroundGuardSupported = t.ForegroundGuardSupported
 		entry.MCPFilesSupported = t.MCPFilesSupported
+		entry.MCPFileStreamSupported = t.MCPFileStreamSupported
+		entry.MCPWindowsSupported = t.MCPWindowsSupported
+		entry.MultiDisplaySupported = t.MultiDisplaySupported
 		if t.Connected {
 			entry.Paired = true
 		}
@@ -2242,16 +2286,24 @@ func (m *hubManager) handleLANConnect(w http.ResponseWriter, r *http.Request) {
 		Address      string `json:"address"`
 		ActiveTab    bool   `json:"activeTab"`
 		Capabilities struct {
-			Clipboard       bool `json:"clipboard"`
-			Input           bool `json:"input"`
-			ForegroundGuard bool `json:"foregroundGuard"`
-			MCPFiles        bool `json:"mcpFiles"`
+			Clipboard          bool `json:"clipboard"`
+			ClipboardWriteOnly bool `json:"clipboardWriteOnly"`
+			Input              bool `json:"input"`
+			ForegroundGuard    bool `json:"foregroundGuard"`
+			MCPFiles           bool `json:"mcpFiles"`
+			MCPFileStream      bool `json:"mcpFileStream"`
+			MCPWindows         bool `json:"mcpWindows"`
+			MultiDisplay       bool `json:"multiDisplay"`
 		} `json:"capabilities"`
 	}
 	connectData.Capabilities.Input = target.InputSupported
 	connectData.Capabilities.Clipboard = target.ClipboardSupported
+	connectData.Capabilities.ClipboardWriteOnly = target.ClipboardWriteOnlySupported
 	connectData.Capabilities.ForegroundGuard = target.ForegroundGuardSupported
 	connectData.Capabilities.MCPFiles = target.MCPFilesSupported
+	connectData.Capabilities.MCPFileStream = target.MCPFileStreamSupported
+	connectData.Capabilities.MCPWindows = target.MCPWindowsSupported
+	connectData.Capabilities.MultiDisplay = target.MultiDisplaySupported
 	if len(reply.Data) > 0 {
 		_ = json.Unmarshal(reply.Data, &connectData)
 	}
@@ -2269,8 +2321,12 @@ func (m *hubManager) handleLANConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	target.Connected = true
 	target.ActiveTab = connectData.ActiveTab
+	target.ClipboardWriteOnlySupported = target.ClipboardWriteOnlySupported || connectData.Capabilities.ClipboardWriteOnly
 	target.ForegroundGuardSupported = target.ForegroundGuardSupported || connectData.Capabilities.ForegroundGuard
 	target.MCPFilesSupported = target.MCPFilesSupported || connectData.Capabilities.MCPFiles
+	target.MCPFileStreamSupported = target.MCPFileStreamSupported || connectData.Capabilities.MCPFileStream
+	target.MCPWindowsSupported = target.MCPWindowsSupported || connectData.Capabilities.MCPWindows
+	target.MultiDisplaySupported = target.MultiDisplaySupported || connectData.Capabilities.MultiDisplay
 
 	m.mu.Lock()
 	delete(m.terminated, target.ShortID)
@@ -2306,6 +2362,15 @@ func (m *hubManager) handleLANConnect(w http.ResponseWriter, r *http.Request) {
 		Enabled:  &enabled,
 	})
 
+	m.recordAudit(HubAuditEntry{
+		Caller:     caller,
+		DeviceID:   target.ShortID,
+		DeviceName: target.Name,
+		Action:     "connect_device",
+		Summary:    fmt.Sprintf("connected (readOnly=%v, paused=%v)", req.ReadOnly, paused),
+		Outcome:    "ok",
+	})
+
 	inputCap := connectData.Capabilities.Input && !readOnly && !req.ReadOnly
 	signaling.JSON(w, http.StatusOK, map[string]any{
 		"ok":           true,
@@ -2313,10 +2378,14 @@ func (m *hubManager) handleLANConnect(w http.ResponseWriter, r *http.Request) {
 		"paused":       paused,
 		"pausedReason": pausedReason,
 		"capabilities": map[string]bool{
-			"clipboard":       connectData.Capabilities.Clipboard,
-			"input":           inputCap,
-			"foregroundGuard": target.ForegroundGuardSupported,
-			"mcpFiles":        target.MCPFilesSupported,
+			"clipboard":          connectData.Capabilities.Clipboard,
+			"clipboardWriteOnly": target.ClipboardWriteOnlySupported,
+			"input":              inputCap,
+			"foregroundGuard":    target.ForegroundGuardSupported,
+			"mcpFiles":           target.MCPFilesSupported,
+			"mcpFileStream":      target.MCPFileStreamSupported,
+			"mcpWindows":         target.MCPWindowsSupported,
+			"multiDisplay":       target.MultiDisplaySupported,
 		},
 	})
 }
@@ -2360,6 +2429,14 @@ func (m *hubManager) handleLANDisconnect(w http.ResponseWriter, r *http.Request)
 	m.mu.Unlock()
 
 	if cmdDev.ID != "" {
+		m.recordAudit(HubAuditEntry{
+			Caller:     sanitizeCaller(req.Caller),
+			DeviceID:   cmdDev.ID,
+			DeviceName: cmdDev.Name,
+			Action:     "disconnect_device",
+			Summary:    "disconnected",
+			Outcome:    "ok",
+		})
 		// Best-effort notify Viewer to release remote keys and restore bgPaused without closing user's tab.
 		_, _ = m.dispatchToViewer(r.Context(), hubSSEEvent{
 			Type:   "disconnect",
@@ -2378,7 +2455,11 @@ func (m *hubManager) handleLANDisconnect(w http.ResponseWriter, r *http.Request)
 
 func isValidHubAction(action string) bool {
 	switch action {
-	case "capture_screen", "mouse_action", "keyboard_action", "clipboard_read", "clipboard_write":
+	case "capture_screen", "wait_for_change", "mouse_action", "keyboard_action",
+		"clipboard_read", "clipboard_write",
+		"list_displays", "switch_display",
+		"list_windows", "focus_window",
+		"list_files":
 		return true
 	default:
 		return false
@@ -2387,7 +2468,7 @@ func isValidHubAction(action string) bool {
 
 func isMutatingHubAction(action string) bool {
 	switch action {
-	case "mouse_action", "keyboard_action", "clipboard_write":
+	case "mouse_action", "keyboard_action", "clipboard_write", "switch_display", "focus_window":
 		return true
 	default:
 		return false
@@ -2406,6 +2487,15 @@ func sanitizeHubAction(action string, params json.RawMessage, replyData json.Raw
 			return fmt.Sprintf("capture_screen (%dx%d)", out.Width, out.Height)
 		}
 		return "capture_screen"
+	case "wait_for_change":
+		var out struct {
+			Changed   bool `json:"changed"`
+			ElapsedMs int  `json:"elapsedMs"`
+		}
+		if json.Unmarshal(replyData, &out) == nil {
+			return fmt.Sprintf("wait_for_change (changed=%v, %dms)", out.Changed, out.ElapsedMs)
+		}
+		return "wait_for_change"
 	case "mouse_action":
 		var p struct {
 			Op     string  `json:"op"`
@@ -2452,10 +2542,36 @@ func sanitizeHubAction(action string, params json.RawMessage, replyData json.Raw
 		return "clipboard_read"
 	case "clipboard_write":
 		var p struct {
-			Text string `json:"text"`
+			Text  string `json:"text"`
+			Paste *bool  `json:"paste"`
 		}
 		_ = json.Unmarshal(params, &p)
+		if p.Paste != nil && !*p.Paste {
+			return fmt.Sprintf("clipboard_write (%d bytes, writeOnly)", len(p.Text))
+		}
 		return fmt.Sprintf("clipboard_write (%d bytes)", len(p.Text))
+	case "list_displays":
+		return "list_displays"
+	case "switch_display":
+		var p struct {
+			Display string `json:"display"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return "switch_display " + sanitizeSafeToken(p.Display, "display")
+	case "list_windows":
+		return "list_windows"
+	case "focus_window":
+		var out struct {
+			Window *struct {
+				App string `json:"app"`
+			} `json:"window"`
+		}
+		if json.Unmarshal(replyData, &out) == nil && out.Window != nil && out.Window.App != "" {
+			return "focus_window " + sanitizeSafeToken(out.Window.App, "window")
+		}
+		return "focus_window"
+	case "list_files":
+		return "list_files"
 	default:
 		return "action"
 	}
@@ -2590,7 +2706,7 @@ func (m *hubManager) handleLANCommand(w http.ResponseWriter, r *http.Request) {
 	m.mu.Unlock()
 
 	if mutating && sensitiveGuard && fgSupported {
-		if pausedResp := m.checkSensitiveForeground(r.Context(), target); pausedResp != nil {
+		if pausedResp := m.checkSensitiveForeground(r.Context(), target, caller); pausedResp != nil {
 			signaling.JSON(w, http.StatusConflict, pausedResp)
 			return
 		}
@@ -2599,6 +2715,32 @@ func (m *hubManager) handleLANCommand(w http.ResponseWriter, r *http.Request) {
 	params := req.Params
 	if len(params) == 0 {
 		params = json.RawMessage(`{}`)
+	}
+	if req.Action == "list_windows" || req.Action == "focus_window" {
+		m.mu.Lock()
+		extra := append([]string(nil), m.config.SensitiveExtraApps...)
+		allow := append([]string(nil), m.config.SensitiveAllowApps...)
+		m.mu.Unlock()
+		if len(extra) > 0 || len(allow) > 0 {
+			var obj map[string]any
+			if json.Unmarshal(params, &obj) != nil || obj == nil {
+				obj = map[string]any{}
+			}
+			if len(extra) > 0 {
+				obj["extraKeywords"] = extra
+			}
+			if len(allow) > 0 {
+				obj["allowKeywords"] = allow
+			}
+			if merged, err := json.Marshal(obj); err == nil {
+				params = merged
+			}
+		}
+	}
+	cmdTimeout := hubCommandTimeout
+	if req.Action == "wait_for_change" {
+		cmdTimeout = hubWaitChangeTimeout
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(cmdTimeout + 5*time.Second))
 	}
 	reply, err := m.dispatchToViewer(r.Context(), hubSSEEvent{
 		Type: "command",
@@ -2612,8 +2754,16 @@ func (m *hubManager) handleLANCommand(w http.ResponseWriter, r *http.Request) {
 		Caller: caller,
 		Action: req.Action,
 		Params: params,
-	}, hubCommandTimeout)
+	}, cmdTimeout)
 	if err != nil {
+		m.recordAudit(HubAuditEntry{
+			Caller:     caller,
+			DeviceID:   target.ShortID,
+			DeviceName: target.Name,
+			Action:     req.Action,
+			Outcome:    "error",
+			Detail:     err.Error(),
+		})
 		status := http.StatusServiceUnavailable
 		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "Timed out") {
 			status = http.StatusGatewayTimeout
@@ -2626,11 +2776,27 @@ func (m *hubManager) handleLANCommand(w http.ResponseWriter, r *http.Request) {
 		if msg == "" {
 			msg = "Viewer failed to execute command"
 		}
+		m.recordAudit(HubAuditEntry{
+			Caller:     caller,
+			DeviceID:   target.ShortID,
+			DeviceName: target.Name,
+			Action:     req.Action,
+			Outcome:    "error",
+			Detail:     msg,
+		})
 		signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": msg})
 		return
 	}
 
 	summary := sanitizeHubAction(req.Action, params, reply.Data)
+	m.recordAudit(HubAuditEntry{
+		Caller:     caller,
+		DeviceID:   target.ShortID,
+		DeviceName: target.Name,
+		Action:     req.Action,
+		Summary:    summary,
+		Outcome:    "ok",
+	})
 	m.mu.Lock()
 	if cur := m.delegations[target.ShortID]; cur != nil {
 		cur.LastAction = summary
@@ -2662,7 +2828,18 @@ func (m *hubManager) handleLANCommand(w http.ResponseWriter, r *http.Request) {
 // before mutating AI input. It fails open if the target does not support
 // foregroundGuard or times out, and auto-pauses the delegation if an
 // unapproved sensitive application is in the foreground.
-func (m *hubManager) checkSensitiveForeground(ctx context.Context, target hubResolvedDevice) map[string]any {
+func (m *hubManager) checkSensitiveForeground(ctx context.Context, target hubResolvedDevice, caller string) map[string]any {
+	m.mu.Lock()
+	extra := append([]string(nil), m.config.SensitiveExtraApps...)
+	allow := append([]string(nil), m.config.SensitiveAllowApps...)
+	m.mu.Unlock()
+	var fgParams json.RawMessage
+	if len(extra) > 0 || len(allow) > 0 {
+		fgParams, _ = json.Marshal(map[string]any{
+			"extraKeywords": extra,
+			"allowKeywords": allow,
+		})
+	}
 	reply, err := m.dispatchToViewer(ctx, hubSSEEvent{
 		Type: "foreground-check",
 		Device: &hubCommandDevice{
@@ -2672,6 +2849,7 @@ func (m *hubManager) checkSensitiveForeground(ctx context.Context, target hubRes
 			Name:      target.Name,
 			Address:   target.Address,
 		},
+		Params: fgParams,
 	}, hubForegroundCheckTimeout)
 	if err != nil || !reply.OK || len(reply.Data) == 0 {
 		return nil
@@ -2743,6 +2921,15 @@ func (m *hubManager) checkSensitiveForeground(ctx context.Context, target hubRes
 		Sessions: sessions,
 		ReadOnly: readOnly,
 		Enabled:  &enabled,
+	})
+	m.recordAudit(HubAuditEntry{
+		Caller:     caller,
+		DeviceID:   target.ShortID,
+		DeviceName: target.Name,
+		Action:     "sensitive_guard",
+		Summary:    "auto-paused on " + app,
+		Outcome:    "paused",
+		Detail:     strings.TrimSpace(fg.Category),
 	})
 	return map[string]any{
 		"ok":           false,
@@ -3043,6 +3230,14 @@ func (m *hubManager) dispatchStagedSendFile(w http.ResponseWriter, r *http.Reque
 	}
 
 	summary := fmt.Sprintf("send_file %s (%d bytes)", sanitizeHubFilenameForLog(savedName), finalSize)
+	m.recordAudit(HubAuditEntry{
+		Caller:     caller,
+		DeviceID:   target.ShortID,
+		DeviceName: target.Name,
+		Action:     "send_file",
+		Summary:    summary,
+		Outcome:    "ok",
+	})
 	m.mu.Lock()
 	if cur := m.delegations[target.ShortID]; cur != nil {
 		cur.LastAction = summary
@@ -3130,6 +3325,20 @@ func (m *hubManager) handleLANFetchFile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Fast path: Viewer returned loopback-only stream credentials so Hub can
+	// stream directly from Host's GET /mcp/file without buffering in WebView JS.
+	if reply.FilePath == "" && len(reply.Data) > 0 {
+		var streamHint struct {
+			Stream    bool   `json:"stream"`
+			Invite    string `json:"invite"`
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal(reply.Data, &streamHint) == nil && streamHint.Stream && streamHint.Invite != "" && streamHint.SessionID != "" {
+			m.serveStreamedHostFetchFile(w, r, target, caller, remotePath, streamHint.Invite, streamHint.SessionID)
+			return
+		}
+	}
+
 	var (
 		filename  string
 		mimeType  string
@@ -3181,6 +3390,14 @@ func (m *hubManager) handleLANFetchFile(w http.ResponseWriter, r *http.Request) 
 	}
 
 	summary := fmt.Sprintf("fetch_file %s (%d bytes)", sanitizeHubFilenameForLog(filename), size)
+	m.recordAudit(HubAuditEntry{
+		Caller:     caller,
+		DeviceID:   target.ShortID,
+		DeviceName: target.Name,
+		Action:     "fetch_file",
+		Summary:    summary,
+		Outcome:    "ok",
+	})
 	m.mu.Lock()
 	if cur := m.delegations[target.ShortID]; cur != nil {
 		cur.LastAction = summary
@@ -3234,6 +3451,155 @@ func (m *hubManager) handleLANFetchFile(w http.ResponseWriter, r *http.Request) 
 			"sha256":        sha256Hex,
 			"mimeType":      mimeType,
 			"contentBase64": base64.StdEncoding.EncodeToString(rawBytes),
+		},
+	})
+}
+
+func (m *hubManager) serveStreamedHostFetchFile(
+	w http.ResponseWriter,
+	r *http.Request,
+	target hubResolvedDevice,
+	caller, remotePath, rawInvite, sessionID string,
+) {
+	invite, err := pairing.Parse(rawInvite)
+	if err != nil || strings.TrimSpace(sessionID) == "" || len(sessionID) > 128 {
+		signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "Invalid host stream credentials"})
+		return
+	}
+	hostReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "https://"+invite.Authority()+host.MCPFileDownloadPath, nil)
+	if err != nil {
+		signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "Invalid remote host file URL"})
+		return
+	}
+	hostReq.Header.Set("Authorization", "Bearer "+invite.Token)
+	hostReq.Header.Set(transfer.SessionHeader, sessionID)
+	hostReq.Header.Set(host.MCPFilePathHeader, url.PathEscape(remotePath))
+
+	hostResp, err := peerClient(invite, 0).Do(hostReq)
+	if err != nil {
+		msg := "Failed to stream file from remote host"
+		if errors.Is(err, pairing.ErrFingerprint) {
+			msg = pairing.ErrFingerprint.Error()
+		}
+		m.recordAudit(HubAuditEntry{
+			Caller:     caller,
+			DeviceID:   target.ShortID,
+			DeviceName: target.Name,
+			Action:     "fetch_file",
+			Outcome:    "error",
+			Detail:     msg,
+		})
+		signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": msg})
+		return
+	}
+	defer hostResp.Body.Close()
+
+	if hostResp.StatusCode != http.StatusOK {
+		rawErr, _ := io.ReadAll(io.LimitReader(hostResp.Body, 16<<10))
+		var errBody struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(rawErr, &errBody)
+		msg := strings.TrimSpace(errBody.Error)
+		if msg == "" {
+			msg = fmt.Sprintf("Remote host rejected file fetch (HTTP %d)", hostResp.StatusCode)
+		}
+		m.recordAudit(HubAuditEntry{
+			Caller:     caller,
+			DeviceID:   target.ShortID,
+			DeviceName: target.Name,
+			Action:     "fetch_file",
+			Outcome:    "error",
+			Detail:     msg,
+		})
+		signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": msg})
+		return
+	}
+
+	rawName := strings.TrimSpace(hostResp.Header.Get("X-Linzhuo-Filename"))
+	filename, err := url.PathUnescape(rawName)
+	if err != nil || strings.TrimSpace(filename) == "" {
+		filename = "fetched-file"
+	}
+	mimeType := strings.TrimSpace(hostResp.Header.Get("X-Linzhuo-Mime-Type"))
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	if hostResp.ContentLength > maxHubFetchFileBytes {
+		signaling.JSON(w, http.StatusRequestEntityTooLarge, map[string]any{"ok": false, "error": "Fetched file exceeded size limit"})
+		return
+	}
+
+	if strings.Contains(r.Header.Get("Accept"), "application/octet-stream") {
+		summary := fmt.Sprintf("fetch_file %s (stream)", sanitizeHubFilenameForLog(filename))
+		if hostResp.ContentLength >= 0 {
+			summary = fmt.Sprintf("fetch_file %s (%d bytes)", sanitizeHubFilenameForLog(filename), hostResp.ContentLength)
+		}
+		m.recordAudit(HubAuditEntry{
+			Caller:     caller,
+			DeviceID:   target.ShortID,
+			DeviceName: target.Name,
+			Action:     "fetch_file",
+			Summary:    summary,
+			Outcome:    "ok",
+		})
+		m.mu.Lock()
+		if cur := m.delegations[target.ShortID]; cur != nil {
+			cur.LastAction = summary
+			cur.UpdatedAt = time.Now().UTC()
+		}
+		sessions := m.snapshotDelegationsLocked()
+		readOnly := m.config.ReadOnly
+		enabled := m.config.Enabled
+		m.mu.Unlock()
+		m.broadcastEvent(hubSSEEvent{
+			Type:     "delegations",
+			Sessions: sessions,
+			ReadOnly: readOnly,
+			Enabled:  &enabled,
+		})
+
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Linzhuo-Filename", url.PathEscape(filename))
+		w.Header().Set("X-Linzhuo-Mime-Type", mimeType)
+		if hostResp.ContentLength >= 0 {
+			w.Header().Set("X-Linzhuo-Size", strconv.FormatInt(hostResp.ContentLength, 10))
+			w.Header().Set("Content-Length", strconv.FormatInt(hostResp.ContentLength, 10))
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, io.LimitReader(hostResp.Body, maxHubFetchFileBytes))
+		return
+	}
+
+	// Legacy JSON fallback: cap at 32 MiB to keep base64 JSON bounded.
+	data, err := io.ReadAll(io.LimitReader(hostResp.Body, host.MaxMCPFetchFileBytes+1))
+	if err != nil {
+		signaling.JSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "Failed to read remote file stream"})
+		return
+	}
+	if int64(len(data)) > host.MaxMCPFetchFileBytes {
+		signaling.JSON(w, http.StatusRequestEntityTooLarge, map[string]any{"ok": false, "error": "JSON fetch_file response limited to 32 MiB; request Accept: application/octet-stream"})
+		return
+	}
+	sum := sha256.Sum256(data)
+	shaHex := hex.EncodeToString(sum[:])
+	summary := fmt.Sprintf("fetch_file %s (%d bytes)", sanitizeHubFilenameForLog(filename), len(data))
+	m.recordAudit(HubAuditEntry{
+		Caller:     caller,
+		DeviceID:   target.ShortID,
+		DeviceName: target.Name,
+		Action:     "fetch_file",
+		Summary:    summary,
+		Outcome:    "ok",
+	})
+	signaling.JSON(w, http.StatusOK, map[string]any{
+		"ok": true,
+		"data": map[string]any{
+			"filename":      filename,
+			"size":          int64(len(data)),
+			"sha256":        shaHex,
+			"mimeType":      mimeType,
+			"contentBase64": base64.StdEncoding.EncodeToString(data),
 		},
 	})
 }
@@ -3688,6 +4054,14 @@ func (m *hubManager) handleLocalIntervene(w http.ResponseWriter, r *http.Request
 	enabled := m.config.Enabled
 	m.mu.Unlock()
 
+	m.recordAudit(HubAuditEntry{
+		Caller:     "human",
+		DeviceID:   cmdDev.ID,
+		DeviceName: cmdDev.Name,
+		Action:     "intervene_" + req.Action,
+		Summary:    reason,
+		Outcome:    "ok",
+	})
 	if sendRelease {
 		m.broadcastEvent(hubSSEEvent{
 			Type:   "release",

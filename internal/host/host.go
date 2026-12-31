@@ -250,6 +250,7 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 		routes.HandleFunc("POST /update", h.postUpdate)
 		routes.HandleFunc("POST /hub-trust", h.handleHubTrust)
 		routes.HandleFunc("POST "+kvm.StreamPath, h.handleKVM)
+		routes.HandleFunc("GET "+MCPFileDownloadPath, h.mcpFileDownload)
 	}
 	if (!options.requireInvite && options.confirmRequests) || (options.approvals && !options.restrictedHost) {
 		routes.HandleFunc("POST /request", h.requestApproval)

@@ -16,19 +16,19 @@ var (
 	procGetWindowTextW           = fgUser32.NewProc("GetWindowTextW")
 )
 
-// detectForegroundApp inspects the active foreground window on Windows using
-// least-privilege PROCESS_QUERY_LIMITED_INFORMATION and returns ONLY the
-// sanitized ForegroundGuardResult (never returning or logging the raw title).
-func detectForegroundApp() ForegroundGuardResult {
+// detectForegroundAppInfo inspects the active foreground window on Windows using
+// least-privilege PROCESS_QUERY_LIMITED_INFORMATION. Raw values stay strictly
+// local and are only fed into ClassifyForegroundAppWithRules.
+func detectForegroundAppInfo() foregroundAppRawInfo {
 	hwnd, _, _ := procGetForegroundWindow.Call()
 	if hwnd == 0 {
-		return ForegroundGuardResult{}
+		return foregroundAppRawInfo{}
 	}
 
 	var pid uint32
 	_, _, _ = procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
 	if pid == 0 {
-		return ForegroundGuardResult{}
+		return foregroundAppRawInfo{}
 	}
 
 	var exeName string
@@ -50,6 +50,13 @@ func detectForegroundApp() ForegroundGuardResult {
 		title = syscall.UTF16ToString(titleBuf[:n])
 	}
 
-	// Raw title and full executable path stay strictly local and are never returned.
-	return ClassifyForegroundApp(exeName, title, "")
+	return foregroundAppRawInfo{
+		ExeName:     exeName,
+		WindowTitle: title,
+	}
+}
+
+func detectForegroundApp() ForegroundGuardResult {
+	info := detectForegroundAppInfo()
+	return ClassifyForegroundApp(info.ExeName, info.WindowTitle, info.BundleID)
 }

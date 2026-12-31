@@ -40,6 +40,7 @@ type ServerConfig struct {
 	StartPaused  bool
 	ReadOnly     bool
 	FFmpegPath   string
+	AuditLogPath string
 	LogOut       io.Writer
 	Hub          *HubClient
 
@@ -50,8 +51,21 @@ type ServerConfig struct {
 	KeyDelay  time.Duration
 }
 
+const defaultClientSessionKey = "default"
+
+type boundDeviceSession struct {
+	session SessionBackend
+	frameW  int
+	frameH  int
+}
+
+type clientSessionSlot struct {
+	activeID string
+	devices  map[string]*boundDeviceSession
+}
+
 // Server ties together the MCP stdio transport, secret-isolated device
-// resolver, local human takeover supervisor, and active remote session.
+// resolver, local human takeover supervisor, and per-client remote sessions.
 type Server struct {
 	cfg          ServerConfig
 	redactor     *SecretRedactor
@@ -65,10 +79,8 @@ type Server struct {
 	stepDelay    time.Duration
 	keyDelay     time.Duration
 
-	mu      sync.Mutex
-	session SessionBackend
-	frameW  int
-	frameH  int
+	mu             sync.Mutex
+	clientSessions map[string]*clientSessionSlot
 }
 
 // NewServer constructs and starts the local human supervision monitor along
@@ -124,15 +136,16 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	}
 
 	srv := &Server{
-		cfg:          cfg,
-		redactor:     redactor,
-		resolver:     resolver,
-		hub:          cfg.Hub,
-		allowDevices: allowDevices,
-		dialer:       dialer,
-		logOut:       cfg.LogOut,
-		stepDelay:    stepDelay,
-		keyDelay:     keyDelay,
+		cfg:            cfg,
+		redactor:       redactor,
+		resolver:       resolver,
+		hub:            cfg.Hub,
+		allowDevices:   allowDevices,
+		dialer:         dialer,
+		logOut:         cfg.LogOut,
+		stepDelay:      stepDelay,
+		keyDelay:       keyDelay,
+		clientSessions: make(map[string]*clientSessionSlot),
 	}
 
 	supervisor, err := StartSupervisor(SupervisorConfig{
@@ -140,6 +153,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		StartPaused:     cfg.StartPaused,
 		ReadOnly:        cfg.ReadOnly,
 		AllowlistActive: srv.allowlistActive(),
+		AuditLogPath:    cfg.AuditLogPath,
 		Redactor:        redactor,
 		OnPause:         srv.handleHumanPause,
 		OnDisconnect:    srv.handleHumanDisconnect,
@@ -187,50 +201,57 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	return s.transport.Serve(ctx, in, out)
 }
 
-// Close disconnects any active remote session and shuts down the local monitor.
+// Close disconnects all active remote sessions and shuts down the local monitor.
 func (s *Server) Close() error {
-	s.disconnectActive(context.Background())
+	s.disconnectAllSlots(context.Background())
 	if s.hub != nil {
 		s.hub.Close()
 	}
 	return s.supervisor.Close()
 }
 
-func (s *Server) allowlistActive() bool {
-	return len(s.allowDevices) > 0 || (s.resolver != nil && s.resolver.AllowlistActive())
-}
-
-func (s *Server) handleSessionError(sess SessionBackend, err error) {
-	var hce *HubCommandError
-	if errors.As(err, &hce) && hce.Terminated {
-		s.mu.Lock()
-		isCurrent := s.session == sess
-		if isCurrent {
-			s.session = nil
-			s.frameW, s.frameH = 0, 0
-		}
-		s.mu.Unlock()
-		if isCurrent {
-			s.supervisor.SetSession(nil, nil)
-		}
+func clientSlotKey(ctx context.Context) string {
+	if sid := mcpSessionIDFromContext(ctx); sid != "" {
+		return sid
 	}
+	return defaultClientSessionKey
 }
 
-// AttachSession binds an existing SessionBackend directly (useful in tests or
-// pre-connected read-only inspection).
-func (s *Server) AttachSession(sess SessionBackend) {
+// CloseClientSession closes and removes every remote device session owned by
+// one logical Streamable HTTP Mcp-Session-Id without disturbing other clients.
+func (s *Server) CloseClientSession(ctx context.Context, sessionID string) {
+	key := strings.TrimSpace(sessionID)
+	if key == "" {
+		return
+	}
 	s.mu.Lock()
-	prev := s.session
-	s.session = sess
-	s.frameW, s.frameH = 0, 0
-	if sess != nil {
-		s.frameW, s.frameH = sess.FrameSize()
+	slot := s.clientSessions[key]
+	delete(s.clientSessions, key)
+	var remaining SessionBackend
+	for _, sl := range s.clientSessions {
+		if sl != nil && sl.activeID != "" {
+			if b := sl.devices[sl.activeID]; b != nil {
+				remaining = b.session
+				break
+			}
+		}
 	}
 	s.mu.Unlock()
 
-	if prev != nil && prev != sess {
-		_ = prev.Close(context.Background())
+	if slot != nil {
+		closeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		for _, b := range slot.devices {
+			if b != nil && b.session != nil {
+				_ = b.session.ReleaseAll(closeCtx)
+				_ = b.session.Close(closeCtx)
+			}
+		}
 	}
+	s.syncSupervisorSession(remaining)
+}
+
+func (s *Server) syncSupervisorSession(sess SessionBackend) {
 	if sess != nil {
 		dev := sess.Device()
 		caps := sess.Capabilities()
@@ -240,63 +261,367 @@ func (s *Server) AttachSession(sess SessionBackend) {
 	}
 }
 
+func (s *Server) allowlistActive() bool {
+	return len(s.allowDevices) > 0 || (s.resolver != nil && s.resolver.AllowlistActive())
+}
+
+func (s *Server) handleSessionError(ctx context.Context, sess SessionBackend, err error) {
+	var hce *HubCommandError
+	if errors.As(err, &hce) && hce.Terminated {
+		key := clientSlotKey(ctx)
+		s.mu.Lock()
+		var remaining SessionBackend
+		if slot := s.clientSessions[key]; slot != nil {
+			for devID, b := range slot.devices {
+				if b != nil && b.session == sess {
+					delete(slot.devices, devID)
+					if slot.activeID == devID {
+						slot.activeID = ""
+						for nextID := range slot.devices {
+							slot.activeID = nextID
+							break
+						}
+					}
+					break
+				}
+			}
+			if len(slot.devices) == 0 {
+				delete(s.clientSessions, key)
+			}
+		}
+		for _, sl := range s.clientSessions {
+			if sl != nil && sl.activeID != "" {
+				if b := sl.devices[sl.activeID]; b != nil {
+					remaining = b.session
+					break
+				}
+			}
+		}
+		s.mu.Unlock()
+		s.syncSupervisorSession(remaining)
+	}
+}
+
+// AttachSession binds an existing SessionBackend directly to the default
+// session slot (useful in tests or pre-connected read-only inspection).
+func (s *Server) AttachSession(sess SessionBackend) {
+	s.attachSessionForKey(defaultClientSessionKey, sess, true)
+}
+
+func (s *Server) attachSessionForKey(key string, sess SessionBackend, replaceAll bool) {
+	var toClose []SessionBackend
+	s.mu.Lock()
+	if sess == nil {
+		if slot := s.clientSessions[key]; slot != nil {
+			for _, b := range slot.devices {
+				if b != nil && b.session != nil {
+					toClose = append(toClose, b.session)
+				}
+			}
+			delete(s.clientSessions, key)
+		}
+	} else {
+		slot := s.clientSessions[key]
+		if slot == nil {
+			slot = &clientSessionSlot{devices: make(map[string]*boundDeviceSession)}
+			s.clientSessions[key] = slot
+		}
+		devID := strings.ToLower(strings.TrimSpace(sess.Device().ID))
+		if devID == "" {
+			devID = "active"
+		}
+		if replaceAll {
+			for id, b := range slot.devices {
+				if b != nil && b.session != nil && b.session != sess {
+					toClose = append(toClose, b.session)
+				}
+				delete(slot.devices, id)
+			}
+		} else if existing := slot.devices[devID]; existing != nil && existing.session != nil && existing.session != sess {
+			toClose = append(toClose, existing.session)
+		}
+		fw, fh := sess.FrameSize()
+		slot.devices[devID] = &boundDeviceSession{
+			session: sess,
+			frameW:  fw,
+			frameH:  fh,
+		}
+		slot.activeID = devID
+	}
+	s.mu.Unlock()
+
+	for _, prev := range toClose {
+		_ = prev.Close(context.Background())
+	}
+	s.syncSupervisorSession(sess)
+}
+
 func (s *Server) handleHumanPause(ctx context.Context) {
 	s.mu.Lock()
-	sess := s.session
+	var list []SessionBackend
+	for _, slot := range s.clientSessions {
+		if slot == nil {
+			continue
+		}
+		for _, b := range slot.devices {
+			if b != nil && b.session != nil {
+				list = append(list, b.session)
+			}
+		}
+	}
 	s.mu.Unlock()
-	if sess != nil {
-		relCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
+	if len(list) == 0 {
+		return
+	}
+	relCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for _, sess := range list {
 		_ = sess.ReleaseAll(relCtx)
 	}
 }
 
 func (s *Server) handleHumanDisconnect(ctx context.Context) {
-	s.disconnectActive(ctx)
+	s.disconnectAllSlots(ctx)
 }
 
-func (s *Server) disconnectActive(ctx context.Context) (PublicDevice, bool) {
+func (s *Server) disconnectAllSlots(ctx context.Context) {
 	s.mu.Lock()
-	sess := s.session
-	s.session = nil
-	s.frameW, s.frameH = 0, 0
+	var list []SessionBackend
+	for k, slot := range s.clientSessions {
+		if slot != nil {
+			for _, b := range slot.devices {
+				if b != nil && b.session != nil {
+					list = append(list, b.session)
+				}
+			}
+		}
+		delete(s.clientSessions, k)
+	}
 	s.mu.Unlock()
 
 	s.supervisor.SetSession(nil, nil)
-	if sess == nil {
-		return PublicDevice{}, false
+	if len(list) == 0 {
+		return
 	}
-	dev := sess.Device()
 	closeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	_ = sess.ReleaseAll(closeCtx)
-	_ = sess.Close(closeCtx)
-	return dev, true
-}
-
-func (s *Server) activeSession() (SessionBackend, int, int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w, h := s.frameW, s.frameH
-	if s.session != nil && (w <= 0 || h <= 0) {
-		w, h = s.session.FrameSize()
+	for _, sess := range list {
+		_ = sess.ReleaseAll(closeCtx)
+		_ = sess.Close(closeCtx)
 	}
-	return s.session, w, h
 }
 
-func (s *Server) activeDeviceID() string {
+func (s *Server) disconnectActive(ctx context.Context, targetSelector string) (PublicDevice, bool) {
+	key := clientSlotKey(ctx)
+	sel := strings.ToLower(strings.TrimSpace(targetSelector))
+
+	var closing []SessionBackend
+	var firstDev PublicDevice
+	var remaining SessionBackend
+
+	s.mu.Lock()
+	if slot := s.clientSessions[key]; slot != nil {
+		if sel == "" {
+			if b := slot.devices[slot.activeID]; b != nil && b.session != nil {
+				firstDev = b.session.Device()
+				closing = append(closing, b.session)
+				delete(slot.devices, slot.activeID)
+				slot.activeID = ""
+				for nextID := range slot.devices {
+					slot.activeID = nextID
+					break
+				}
+			}
+		} else {
+			for devID, b := range slot.devices {
+				if b == nil || b.session == nil {
+					continue
+				}
+				d := b.session.Device()
+				if strings.EqualFold(devID, sel) || matchDeviceSelector(d, sel) {
+					firstDev = d
+					closing = append(closing, b.session)
+					delete(slot.devices, devID)
+					if slot.activeID == devID {
+						slot.activeID = ""
+						for nextID := range slot.devices {
+							slot.activeID = nextID
+							break
+						}
+					}
+					break
+				}
+			}
+		}
+		if len(slot.devices) == 0 {
+			delete(s.clientSessions, key)
+		}
+	}
+	for _, sl := range s.clientSessions {
+		if sl != nil && sl.activeID != "" {
+			if b := sl.devices[sl.activeID]; b != nil {
+				remaining = b.session
+				break
+			}
+		}
+	}
+	s.mu.Unlock()
+
+	s.syncSupervisorSession(remaining)
+	if len(closing) == 0 {
+		return PublicDevice{}, false
+	}
+	closeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	for _, sess := range closing {
+		_ = sess.ReleaseAll(closeCtx)
+		_ = sess.Close(closeCtx)
+	}
+	return firstDev, true
+}
+
+func matchDeviceSelector(d PublicDevice, queryLower string) bool {
+	if queryLower == "" {
+		return false
+	}
+	idL := strings.ToLower(strings.TrimSpace(d.ID))
+	nameL := strings.ToLower(strings.TrimSpace(d.Name))
+	addrL := strings.ToLower(strings.TrimSpace(d.Address))
+	hostOnly, _, _ := net.SplitHostPort(addrL)
+	if queryLower == idL || queryLower == nameL || queryLower == addrL || (hostOnly != "" && queryLower == hostOnly) {
+		return true
+	}
+	if len(queryLower) >= 4 && isHexString(queryLower) && strings.HasPrefix(idL, queryLower) {
+		return true
+	}
+	return false
+}
+
+func (s *Server) activeSession(ctx context.Context) (SessionBackend, int, int) {
+	key := clientSlotKey(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.session == nil {
+	slot := s.clientSessions[key]
+	if slot == nil || slot.activeID == "" {
+		return nil, 0, 0
+	}
+	b := slot.devices[slot.activeID]
+	if b == nil || b.session == nil {
+		return nil, 0, 0
+	}
+	w, h := b.frameW, b.frameH
+	if w <= 0 || h <= 0 {
+		w, h = b.session.FrameSize()
+	}
+	return b.session, w, h
+}
+
+func (s *Server) activeDeviceID(ctx context.Context) string {
+	sess, _, _ := s.activeSession(ctx)
+	if sess == nil {
 		return ""
 	}
-	return s.session.Device().ID
+	return sess.Device().ID
+}
+
+func (s *Server) connectedDeviceIDs(ctx context.Context) []string {
+	key := clientSlotKey(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := s.clientSessions[key]
+	if slot == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(slot.devices))
+	for _, b := range slot.devices {
+		if b != nil && b.session != nil {
+			ids = append(ids, b.session.Device().ID)
+		}
+	}
+	return ids
+}
+
+func (s *Server) updateSessionFrameSize(ctx context.Context, sess SessionBackend, frame CapturedFrame) {
+	w, h := frame.Width, frame.Height
+	if frame.Crop != nil && frame.FrameWidth > 0 && frame.FrameHeight > 0 {
+		w, h = frame.FrameWidth, frame.FrameHeight
+	}
+	if w <= 0 || h <= 0 {
+		return
+	}
+	key := clientSlotKey(ctx)
+	s.mu.Lock()
+	if slot := s.clientSessions[key]; slot != nil {
+		for _, b := range slot.devices {
+			if b != nil && b.session == sess {
+				b.frameW = w
+				b.frameH = h
+				break
+			}
+		}
+	}
+	s.mu.Unlock()
+}
+
+// resolveToolSession returns the active session for the current client slot, or
+// resolves/switches to optionalDevice if explicitly passed on a tool call.
+func (s *Server) resolveToolSession(ctx context.Context, optionalDevice string) (SessionBackend, int, int, *ToolResult) {
+	sel := strings.TrimSpace(optionalDevice)
+	if sel == "" {
+		sess, fw, fh := s.activeSession(ctx)
+		if sess == nil {
+			res := ToolErrorResult("no remote device connected; call connect_device first or pass device")
+			return nil, 0, 0, &res
+		}
+		return sess, fw, fh, nil
+	}
+
+	selLower := strings.ToLower(sel)
+	key := clientSlotKey(ctx)
+	s.mu.Lock()
+	if slot := s.clientSessions[key]; slot != nil {
+		for devID, b := range slot.devices {
+			if b != nil && b.session != nil && (strings.EqualFold(devID, selLower) || matchDeviceSelector(b.session.Device(), selLower)) {
+				slot.activeID = devID
+				fw, fh := b.frameW, b.frameH
+				if fw <= 0 || fh <= 0 {
+					fw, fh = b.session.FrameSize()
+				}
+				sess := b.session
+				s.mu.Unlock()
+				return sess, fw, fh, nil
+			}
+		}
+	}
+	s.mu.Unlock()
+
+	// Auto-connect to the requested device for this client slot.
+	if s.hub != nil {
+		connectRes, _ := s.toolConnectDeviceViaHub(ctx, sel, false)
+		if connectRes.IsError {
+			return nil, 0, 0, &connectRes
+		}
+	} else {
+		rawArgs, _ := json.Marshal(map[string]string{"device": sel})
+		connectRes, _ := s.toolConnectDevice(ctx, rawArgs)
+		if connectRes.IsError {
+			return nil, 0, 0, &connectRes
+		}
+	}
+	sess, fw, fh := s.activeSession(ctx)
+	if sess == nil {
+		res := ToolErrorResult("failed to resolve connected session for device " + s.redactor.Redact(sel))
+		return nil, 0, 0, &res
+	}
+	return sess, fw, fh, nil
 }
 
 // isReadOnlyAllowedTool defines the strict tool allowlist when --read-only is enabled.
 func isReadOnlyAllowedTool(name string) bool {
 	switch name {
-	case "list_devices", "connect_device", "disconnect_device", "agent_status", "capture_screen", "clipboard_read", "fetch_file":
+	case "list_devices", "connect_device", "disconnect_device", "agent_status",
+		"capture_screen", "wait_for_change", "clipboard_read", "fetch_file",
+		"list_files", "list_displays", "list_windows":
 		return true
 	default:
 		return false
@@ -307,14 +632,14 @@ func isReadOnlyAllowedTool(name string) bool {
 // local human operator pauses or takes over control.
 func isPauseBlockedTool(name string) bool {
 	switch name {
-	case "connect_device", "mouse_action", "keyboard_action", "clipboard_write", "send_file":
+	case "connect_device", "mouse_action", "keyboard_action", "clipboard_write", "send_file", "switch_display", "focus_window":
 		return true
 	default:
 		return false
 	}
 }
 
-// ListTools returns the 11 MCP tool definitions exposed by linzhuo-mcp.
+// ListTools returns the 17 MCP tool definitions with MCP annotations exposed by linzhuo-mcp.
 func (s *Server) ListTools() []ToolDefinition {
 	ro := s.supervisor.IsReadOnly()
 	roNote := func(desc string, allowedInRO bool) string {
@@ -323,10 +648,21 @@ func (s *Server) ListTools() []ToolDefinition {
 		}
 		return desc
 	}
+	optDeviceProp := map[string]any{
+		"type":        "string",
+		"description": "Optional target device id or name (defaults to this client session's currently connected device).",
+	}
+	optCaptureAfterProp := map[string]any{
+		"type":        "integer",
+		"minimum":     0,
+		"maximum":     maxCaptureAfterMs,
+		"description": "Optional milliseconds to wait after the action (0-5000) and attach a fresh JPEG screenshot in the same response.",
+	}
 	return []ToolDefinition{
 		{
 			Name:        "list_devices",
 			Description: "List authorized and discovered Linzhuo LAN devices using safe device IDs and names. Pairing links and Bearer tokens are never exposed.",
+			Annotations: toolAnnotations("List LAN Devices", true, false, true),
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -341,6 +677,7 @@ func (s *Server) ListTools() []ToolDefinition {
 		{
 			Name:        "connect_device",
 			Description: roNote("Connect to an authorized paired Linzhuo LAN device by its safe device id or name from list_devices.", true),
+			Annotations: toolAnnotations("Connect Remote Device", false, false, true),
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -360,16 +697,20 @@ func (s *Server) ListTools() []ToolDefinition {
 		},
 		{
 			Name:        "disconnect_device",
-			Description: roNote("Disconnect the currently active remote Linzhuo session and release all held keys and buttons.", true),
+			Description: roNote("Disconnect the active remote Linzhuo session (or a specific device) for this client and release all held keys and buttons.", true),
+			Annotations: toolAnnotations("Disconnect Remote Device", false, false, true),
 			InputSchema: map[string]any{
-				"type":                 "object",
-				"properties":           map[string]any{},
+				"type": "object",
+				"properties": map[string]any{
+					"device": optDeviceProp,
+				},
 				"additionalProperties": false,
 			},
 		},
 		{
 			Name:        "agent_status",
-			Description: "Inspect current supervision status (active/paused/read-only), connected device metadata, latest frame dimensions, and local human monitor URL.",
+			Description: "Inspect current supervision status (active/paused/read-only), connected device metadata (including OS and capabilities), latest frame dimensions, and local human monitor URL.",
+			Annotations: toolAnnotations("Inspect Agent Status", true, false, true),
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"properties":           map[string]any{},
@@ -378,15 +719,60 @@ func (s *Server) ListTools() []ToolDefinition {
 		},
 		{
 			Name:        "capture_screen",
-			Description: "Capture the current remote desktop screen as a scaled JPEG or PNG image along with exact image dimensions for coordinate targeting.",
+			Description: "Capture the current remote desktop screen (or a zoomed native-resolution sub-region) as a JPEG or PNG image along with exact dimensions for coordinate targeting.",
+			Annotations: toolAnnotations("Capture Remote Screen", true, false, true),
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"device": optDeviceProp,
 					"max_width": map[string]any{
 						"type":        "integer",
 						"minimum":     minCaptureMaxWidth,
 						"maximum":     maxCaptureMaxWidth,
 						"description": "Maximum image width in pixels (default 1280, range 320-2560).",
+					},
+					"format": map[string]any{
+						"type":        "string",
+						"enum":        []string{"jpeg", "png"},
+						"description": "Image encoding format (default jpeg).",
+					},
+					"region": regionInputSchema(),
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "wait_for_change",
+			Description: "Wait until the remote screen (or a specified sub-region) visually changes above threshold or timeout expires, then return the updated frame and change metrics.",
+			Annotations: toolAnnotations("Wait For Screen Change", true, false, true),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"device": optDeviceProp,
+					"timeout_ms": map[string]any{
+						"type":        "integer",
+						"minimum":     200,
+						"maximum":     maxWaitMs,
+						"description": "Maximum milliseconds to wait for visual change (default 5000, max 30000).",
+					},
+					"poll_interval_ms": map[string]any{
+						"type":        "integer",
+						"minimum":     80,
+						"maximum":     1000,
+						"description": "Frame comparison interval in milliseconds (default 200).",
+					},
+					"threshold": map[string]any{
+						"type":        "number",
+						"minimum":     0.002,
+						"maximum":     0.5,
+						"description": "Normalized mean RGB pixel delta [0.002..0.5] to treat as changed (default 0.015).",
+					},
+					"region": regionInputSchema(),
+					"max_width": map[string]any{
+						"type":        "integer",
+						"minimum":     minCaptureMaxWidth,
+						"maximum":     maxCaptureMaxWidth,
+						"description": "Maximum output image width in pixels (default 1280).",
 					},
 					"format": map[string]any{
 						"type":        "string",
@@ -399,10 +785,12 @@ func (s *Server) ListTools() []ToolDefinition {
 		},
 		{
 			Name:        "mouse_action",
-			Description: roNote("Perform a mouse action on the connected remote desktop (move, click, double_click, right_click, drag, scroll). Accepts normalized [0..1] or pixel coordinates relative to the latest captured frame.", false),
+			Description: roNote("Perform a mouse action on the connected remote desktop (move, click, double_click, right_click, drag, scroll). Supports left/middle/right buttons and optional post-action screenshot.", false),
+			Annotations: toolAnnotations("Mouse Action", false, true, false),
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"device": optDeviceProp,
 					"action": map[string]any{
 						"type": "string",
 						"enum": []string{"move", "click", "double_click", "right_click", "drag", "scroll"},
@@ -426,7 +814,7 @@ func (s *Server) ListTools() []ToolDefinition {
 					"button": map[string]any{
 						"type":        "string",
 						"enum":        []string{"left", "middle", "right"},
-						"description": "Mouse button for click or drag (default left).",
+						"description": "Mouse button for click, double_click, or drag (default left).",
 					},
 					"delta_x": map[string]any{
 						"type":        "number",
@@ -441,6 +829,7 @@ func (s *Server) ListTools() []ToolDefinition {
 						"enum":        []string{"auto", "normalized", "pixels"},
 						"description": "How to interpret coordinates (default auto: <=1 treated as normalized, >1 treated as pixels).",
 					},
+					"capture_after_ms": optCaptureAfterProp,
 				},
 				"required":             []string{"action"},
 				"additionalProperties": false,
@@ -448,17 +837,19 @@ func (s *Server) ListTools() []ToolDefinition {
 		},
 		{
 			Name:        "keyboard_action",
-			Description: roNote("Send keyboard input to the connected remote desktop: type_text, press_key, or hotkey (e.g. Ctrl+C, Alt+Tab, Meta+L).", false),
+			Description: roNote("Send keyboard input to the connected remote desktop: type_text, press_key, or hotkey (e.g. Ctrl+C, Alt+Tab, Meta+L). Set use_clipboard=true for IME-safe exact ASCII/Unicode text entry.", false),
+			Annotations: toolAnnotations("Keyboard Action", false, true, false),
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"device": optDeviceProp,
 					"action": map[string]any{
 						"type": "string",
 						"enum": []string{"type_text", "press_key", "hotkey"},
 					},
 					"text": map[string]any{
 						"type":        "string",
-						"description": "Text to type for action=type_text. ASCII uses keystrokes; non-ASCII UTF-8 automatically uses clipboard-paste when supported.",
+						"description": "Text to type for action=type_text. ASCII uses keystrokes unless use_clipboard=true; non-ASCII UTF-8 automatically uses clipboard-paste.",
 					},
 					"key": map[string]any{
 						"type":        "string",
@@ -471,8 +862,9 @@ func (s *Server) ListTools() []ToolDefinition {
 					},
 					"use_clipboard": map[string]any{
 						"type":        "boolean",
-						"description": "For action=type_text, force delivery via Linzhuo clipboard-paste instead of individual keystrokes.",
+						"description": "For action=type_text, force delivery via Linzhuo clipboard-paste (recommended for commands/paths to bypass remote IME).",
 					},
+					"capture_after_ms": optCaptureAfterProp,
 				},
 				"required":             []string{"action"},
 				"additionalProperties": false,
@@ -481,9 +873,11 @@ func (s *Server) ListTools() []ToolDefinition {
 		{
 			Name:        "clipboard_read",
 			Description: "Read bounded plain UTF-8 text from the connected remote desktop's clipboard (pairing links and Bearer secrets are redacted).",
+			Annotations: toolAnnotations("Read Remote Clipboard", true, false, true),
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"device": optDeviceProp,
 					"max_bytes": map[string]any{
 						"type":        "integer",
 						"minimum":     256,
@@ -496,13 +890,19 @@ func (s *Server) ListTools() []ToolDefinition {
 		},
 		{
 			Name:        "clipboard_write",
-			Description: roNote("Write bounded plain UTF-8 text to the connected remote desktop clipboard and paste it via Linzhuo's clipboard-paste channel.", false),
+			Description: roNote("Write bounded plain UTF-8 text to the connected remote desktop clipboard. Defaults to pasting immediately (paste=true); pass paste=false to only populate the remote clipboard without triggering Ctrl+V/Cmd+V.", false),
+			Annotations: toolAnnotations("Write Remote Clipboard", false, true, false),
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"device": optDeviceProp,
 					"text": map[string]any{
 						"type":        "string",
 						"description": "Plain UTF-8 text to write/paste on the remote desktop (max 256 KiB).",
+					},
+					"paste": map[string]any{
+						"type":        "boolean",
+						"description": "Whether to synthesize paste after writing clipboard (default true; set false for clipboard-only write).",
 					},
 				},
 				"required":             []string{"text"},
@@ -512,9 +912,11 @@ func (s *Server) ListTools() []ToolDefinition {
 		{
 			Name:        "send_file",
 			Description: roNote("Send a local regular file to the connected remote desktop's Downloads/Linzhuo folder (max 64 MiB).", false),
+			Annotations: toolAnnotations("Send File To Remote", false, false, false),
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"device": optDeviceProp,
 					"local_path": map[string]any{
 						"type":        "string",
 						"description": "Path to an existing regular file on this machine to send (max 64 MiB).",
@@ -530,10 +932,12 @@ func (s *Server) ListTools() []ToolDefinition {
 		},
 		{
 			Name:        "fetch_file",
-			Description: "Fetch a file from the connected remote desktop and save it locally (max 32 MiB; sensitive credential and system paths are blocked). Pass an absolute remote path or \"latest-download\" for the newest file in the remote Downloads folder.",
+			Description: "Fetch a file from the connected remote desktop and save it locally (up to 128 MiB over streaming HTTPS, or 32 MiB on legacy hosts; sensitive credential and system paths are blocked). Pass an absolute remote path or \"latest-download\".",
+			Annotations: toolAnnotations("Fetch File From Remote", false, false, false),
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"device": optDeviceProp,
 					"remote_path": map[string]any{
 						"type":        "string",
 						"description": "Absolute path on the remote device, or \"latest-download\" for the newest non-blocked file in the remote user's Downloads folder.",
@@ -544,6 +948,95 @@ func (s *Server) ListTools() []ToolDefinition {
 					},
 				},
 				"required":             []string{"remote_path"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "list_files",
+			Description: "List non-sensitive files and folders in a remote directory (defaults to \"downloads\"; also supports \"linzhuo\" or any non-blocked absolute path), sorted newest-first.",
+			Annotations: toolAnnotations("List Remote Files", true, false, true),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"device": optDeviceProp,
+					"dir": map[string]any{
+						"type":        "string",
+						"description": "Remote directory: \"downloads\" (default), \"linzhuo\" (Downloads/Linzhuo), or an absolute path.",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"maximum":     maxListFilesN,
+						"description": "Maximum number of entries to return (default 100, max 200).",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "list_displays",
+			Description: "List monitors available on the connected remote device along with active display ID, dimensions, and multi-display switch capability.",
+			Annotations: toolAnnotations("List Remote Displays", true, false, true),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"device": optDeviceProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "switch_display",
+			Description: roNote("Hot-switch the active captured monitor on a multi-display remote device using a display ID from list_displays.", false),
+			Annotations: toolAnnotations("Switch Remote Display", false, false, true),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"device": optDeviceProp,
+					"display": map[string]any{
+						"type":        "string",
+						"description": "Target display ID returned by list_displays.",
+					},
+					"capture_after_ms": optCaptureAfterProp,
+				},
+				"required":             []string{"display"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "list_windows",
+			Description: "List visible top-level windows on the connected remote desktop (app name, bounds, active/minimized state). Sensitive apps have titles masked as \"[protected]\".",
+			Annotations: toolAnnotations("List Remote Windows", true, false, true),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"device": optDeviceProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "focus_window",
+			Description: roNote("Bring a non-sensitive remote desktop window to the foreground by window_id, app name, or title substring. Sensitive protected apps cannot be focused.", false),
+			Annotations: toolAnnotations("Focus Remote Window", false, false, true),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"device": optDeviceProp,
+					"window_id": map[string]any{
+						"type":        "string",
+						"description": "Exact window ID returned by list_windows.",
+					},
+					"app": map[string]any{
+						"type":        "string",
+						"description": "Application/executable name filter (case-insensitive, e.g. \"code\", \"powershell\", \"chrome\").",
+					},
+					"title_contains": map[string]any{
+						"type":        "string",
+						"description": "Case-insensitive substring of a non-sensitive window title.",
+					},
+					"capture_after_ms": optCaptureAfterProp,
+				},
 				"additionalProperties": false,
 			},
 		},
@@ -563,7 +1056,7 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 
 	// Enforce --read-only before any remote input injection, clipboard mutation, or file upload.
 	if s.supervisor.IsReadOnly() && !isReadOnlyAllowedTool(name) {
-		msg := fmt.Sprintf("blocked: server is running in --read-only mode; tool %q is disabled (only list_devices, connect_device, disconnect_device, agent_status, capture_screen, clipboard_read, and fetch_file are permitted)", name)
+		msg := fmt.Sprintf("blocked: server is running in --read-only mode; tool %q is disabled (read-only tools only)", name)
 		s.supervisor.RecordAudit(AuditEntry{
 			Actor:     "agent",
 			Action:    name,
@@ -601,11 +1094,13 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 	case "connect_device":
 		res, summary = s.toolConnectDevice(ctx, rawArgs)
 	case "disconnect_device":
-		res, summary = s.toolDisconnectDevice(ctx)
+		res, summary = s.toolDisconnectDevice(ctx, rawArgs)
 	case "agent_status":
 		res, summary = s.toolAgentStatus(ctx)
 	case "capture_screen":
 		res, summary = s.toolCaptureScreen(ctx, rawArgs)
+	case "wait_for_change":
+		res, summary = s.toolWaitForChange(ctx, rawArgs)
 	case "mouse_action":
 		res, summary = s.toolMouseAction(ctx, rawArgs)
 	case "keyboard_action":
@@ -618,6 +1113,16 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 		res, summary = s.toolSendFile(ctx, rawArgs)
 	case "fetch_file":
 		res, summary = s.toolFetchFile(ctx, rawArgs)
+	case "list_files":
+		res, summary = s.toolListFiles(ctx, rawArgs)
+	case "list_displays":
+		res, summary = s.toolListDisplays(ctx, rawArgs)
+	case "switch_display":
+		res, summary = s.toolSwitchDisplay(ctx, rawArgs)
+	case "list_windows":
+		res, summary = s.toolListWindows(ctx, rawArgs)
+	case "focus_window":
+		res, summary = s.toolFocusWindow(ctx, rawArgs)
 	}
 
 	outcome := "ok"
@@ -637,8 +1142,9 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 func (s *Server) isKnownTool(name string) bool {
 	switch name {
 	case "list_devices", "connect_device", "disconnect_device", "agent_status",
-		"capture_screen", "mouse_action", "keyboard_action", "clipboard_read", "clipboard_write",
-		"send_file", "fetch_file":
+		"capture_screen", "wait_for_change", "mouse_action", "keyboard_action",
+		"clipboard_read", "clipboard_write", "send_file", "fetch_file",
+		"list_files", "list_displays", "switch_display", "list_windows", "focus_window":
 		return true
 	default:
 		return false
@@ -665,7 +1171,7 @@ func (s *Server) toolListDevices(ctx context.Context, raw json.RawMessage) (Tool
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return ToolErrorResult(err.Error()), "invalid arguments"
 	}
-	connectedID := s.activeDeviceID()
+	connectedID := s.activeDeviceID(ctx)
 	paused, _ := s.supervisor.IsPaused()
 
 	if s.hub != nil {
@@ -728,7 +1234,7 @@ func (s *Server) toolConnectDevice(ctx context.Context, raw json.RawMessage) (To
 	}
 
 	if s.hub != nil {
-		return s.toolConnectDeviceViaHub(ctx, args.Device)
+		return s.toolConnectDeviceViaHub(ctx, args.Device, true)
 	}
 
 	target, err := s.resolver.ResolveForConnect(ctx, args.Device)
@@ -739,8 +1245,8 @@ func (s *Server) toolConnectDevice(ctx context.Context, raw json.RawMessage) (To
 		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s); connection aborted", reason)), "paused before connect"
 	}
 
-	// Disconnect any prior active session cleanly before dialing the new host.
-	s.disconnectActive(ctx)
+	// Disconnect any prior active session in THIS client slot cleanly before dialing the new host.
+	s.disconnectActive(ctx, "")
 
 	preset := strings.TrimSpace(args.Preset)
 	if preset == "" {
@@ -758,19 +1264,24 @@ func (s *Server) toolConnectDevice(ctx context.Context, raw json.RawMessage) (To
 		return ToolErrorResult(fmt.Sprintf("control paused by local human operator during connect (%s); session closed", reason)), "paused during connect"
 	}
 
-	s.AttachSession(sess)
+	s.attachSessionForKey(clientSlotKey(ctx), sess, true)
 	dev := sess.Device()
 	caps := sess.Capabilities()
+	hostOS := dev.OS
+	if hostOS == "" {
+		hostOS = caps.HostOS
+	}
 	return ToolJSONResult(map[string]any{
 		"status":       "connected",
 		"device":       dev,
+		"host_os":      hostOS,
 		"capabilities": caps,
 		"preset":       preset,
 		"monitor_url":  s.supervisor.URL(),
 	}), fmt.Sprintf("device=%s (%s) preset=%s", dev.Name, dev.ID, preset)
 }
 
-func (s *Server) toolConnectDeviceViaHub(ctx context.Context, rawSelector string) (ToolResult, string) {
+func (s *Server) toolConnectDeviceViaHub(ctx context.Context, rawSelector string, replaceExisting bool) (ToolResult, string) {
 	selector := strings.TrimSpace(rawSelector)
 	if selector == "" {
 		return ToolErrorResult("device selector is required; pass a device id or name from list_devices"), "empty selector"
@@ -809,8 +1320,10 @@ func (s *Server) toolConnectDeviceViaHub(ctx context.Context, rawSelector string
 		}
 	}
 
-	// Disconnect any prior active session cleanly before delegating a new one.
-	s.disconnectActive(ctx)
+	// Only disconnect THIS client slot's previous device if replaceExisting is true.
+	if replaceExisting {
+		s.disconnectActive(ctx, "")
+	}
 
 	hubSess, err := s.hub.Connect(ctx, selector, s.supervisor.IsReadOnly())
 	if err != nil {
@@ -821,13 +1334,18 @@ func (s *Server) toolConnectDeviceViaHub(ctx context.Context, rawSelector string
 		return ToolErrorResult(fmt.Sprintf("control paused by local human operator during connect (%s); session closed", reason)), "paused during connect"
 	}
 
-	s.AttachSession(hubSess)
+	s.attachSessionForKey(clientSlotKey(ctx), hubSess, replaceExisting)
 	dev := hubSess.Device()
 	caps := hubSess.Capabilities()
+	hostOS := dev.OS
+	if hostOS == "" {
+		hostOS = caps.HostOS
+	}
 	payload := map[string]any{
 		"status":       "connected",
 		"mode":         "hub",
 		"device":       dev,
+		"host_os":      hostOS,
 		"capabilities": caps,
 		"read_only":    s.supervisor.IsReadOnly(),
 		"monitor_url":  s.supervisor.URL(),
@@ -896,8 +1414,14 @@ func findMatchingHubDevice(devices []HubDevice, queryLower string) (HubDevice, b
 	return HubDevice{}, false, nil
 }
 
-func (s *Server) toolDisconnectDevice(ctx context.Context) (ToolResult, string) {
-	dev, hadSession := s.disconnectActive(ctx)
+func (s *Server) toolDisconnectDevice(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
+	var args struct {
+		Device string `json:"device"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return ToolErrorResult(err.Error()), "invalid arguments"
+	}
+	dev, hadSession := s.disconnectActive(ctx, args.Device)
 	if !hadSession {
 		return ToolJSONResult(map[string]any{
 			"status":  "already_disconnected",
@@ -912,21 +1436,52 @@ func (s *Server) toolDisconnectDevice(ctx context.Context) (ToolResult, string) 
 
 func (s *Server) toolAgentStatus(ctx context.Context) (ToolResult, string) {
 	snap := s.supervisor.Snapshot()
+	sess, fw, fh := s.activeSession(ctx)
+	connected := sess != nil
+	var (
+		devPtr  *PublicDevice
+		capsPtr *Capabilities
+		hostOS  string
+	)
+	if sess != nil {
+		d := sess.Device()
+		c := sess.Capabilities()
+		devPtr = &d
+		capsPtr = &c
+		hostOS = d.OS
+		if hostOS == "" {
+			hostOS = c.HostOS
+		}
+	} else if snap.Connected && clientSlotKey(ctx) == defaultClientSessionKey {
+		connected = true
+		devPtr = snap.Device
+		capsPtr = snap.Capabilities
+		fw, fh = snap.FrameWidth, snap.FrameHeight
+	}
 	payload := map[string]any{
-		"paused":           snap.Paused,
-		"paused_reason":    snap.PausedReason,
-		"read_only":        snap.ReadOnly,
-		"allowlist_active": snap.AllowlistActive,
-		"connected":        snap.Connected,
-		"device":           snap.Device,
-		"capabilities":     snap.Capabilities,
-		"frame_width":      snap.FrameWidth,
-		"frame_height":     snap.FrameHeight,
-		"frame_updated_at": snap.FrameUpdatedAt,
-		"monitor_url":      snap.MonitorURL,
+		"paused":            snap.Paused,
+		"paused_reason":     snap.PausedReason,
+		"read_only":         snap.ReadOnly,
+		"allowlist_active":  snap.AllowlistActive,
+		"connected":         connected,
+		"device":            devPtr,
+		"host_os":           hostOS,
+		"capabilities":      capsPtr,
+		"connected_devices": s.connectedDeviceIDs(ctx),
+		"frame_width":       fw,
+		"frame_height":      fh,
+		"frame_updated_at":  snap.FrameUpdatedAt,
+		"monitor_url":       snap.MonitorURL,
+	}
+	if sid := mcpSessionIDFromContext(ctx); sid != "" {
+		payload["session_id"] = sid
 	}
 	if snap.ReadOnly {
-		payload["allowed_tools"] = []string{"list_devices", "connect_device", "disconnect_device", "agent_status", "capture_screen", "clipboard_read", "fetch_file"}
+		payload["allowed_tools"] = []string{
+			"list_devices", "connect_device", "disconnect_device", "agent_status",
+			"capture_screen", "wait_for_change", "clipboard_read", "fetch_file",
+			"list_files", "list_displays", "list_windows",
+		}
 	}
 	if s.hub != nil {
 		payload["mode"] = "hub"
@@ -943,42 +1498,59 @@ func (s *Server) toolAgentStatus(ctx context.Context) (ToolResult, string) {
 		}
 		cancel()
 	}
-	return ToolJSONResult(payload), fmt.Sprintf("connected=%v paused=%v readOnly=%v", snap.Connected, snap.Paused, snap.ReadOnly)
+	return ToolJSONResult(payload), fmt.Sprintf("connected=%v paused=%v readOnly=%v", connected, snap.Paused, snap.ReadOnly)
 }
 
 func (s *Server) toolCaptureScreen(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
 	var args struct {
-		MaxWidth int    `json:"max_width"`
-		Format   string `json:"format"`
+		Device   string         `json:"device"`
+		MaxWidth int            `json:"max_width"`
+		Format   string         `json:"format"`
+		Region   *CaptureRegion `json:"region"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return ToolErrorResult(err.Error()), "invalid arguments"
 	}
-	sess, _, _ := s.activeSession()
-	if sess == nil {
-		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	sess, _, _, errRes := s.resolveToolSession(ctx, args.Device)
+	if errRes != nil {
+		return *errRes, "not connected"
 	}
 	maxWidth := clampCaptureWidth(args.MaxWidth)
 	format := normalizeCaptureFormat(args.Format)
-	frame, err := sess.CaptureFrame(ctx, maxWidth, format)
+
+	var (
+		frame CapturedFrame
+		err   error
+	)
+	if args.Region != nil {
+		if rc, ok := sess.(RegionCaptureBackend); ok {
+			frame, err = rc.CaptureRegion(ctx, maxWidth, format, args.Region)
+		} else {
+			full, capErr := sess.CaptureFrame(ctx, maxCaptureMaxWidth, format)
+			if capErr != nil {
+				err = capErr
+			} else {
+				frame, err = CropCapturedFrame(full, args.Region, maxWidth, format)
+			}
+		}
+	} else {
+		frame, err = sess.CaptureFrame(ctx, maxWidth, format)
+	}
 	if err != nil {
-		s.handleSessionError(sess, err)
+		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "capture failed"
 	}
 	if frame.Captured.IsZero() {
 		frame.Captured = time.Now()
 	}
 
-	s.mu.Lock()
-	if s.session == sess {
-		s.frameW = frame.Width
-		s.frameH = frame.Height
+	s.updateSessionFrameSize(ctx, sess, frame)
+	if frame.Crop == nil {
+		s.supervisor.SetLatestFrame(frame)
 	}
-	s.mu.Unlock()
-	s.supervisor.SetLatestFrame(frame)
 
 	dev := sess.Device()
-	metaBytes, _ := json.MarshalIndent(map[string]any{
+	meta := map[string]any{
 		"device_id":   dev.ID,
 		"device_name": dev.Name,
 		"width":       frame.Width,
@@ -986,7 +1558,15 @@ func (s *Server) toolCaptureScreen(ctx context.Context, raw json.RawMessage) (To
 		"mime_type":   frame.MimeType,
 		"bytes":       len(frame.Data),
 		"captured_at": frame.Captured.UTC().Format(time.RFC3339),
-	}, "", "  ")
+	}
+	if frame.FrameWidth > 0 && frame.FrameHeight > 0 {
+		meta["frame_width"] = frame.FrameWidth
+		meta["frame_height"] = frame.FrameHeight
+	}
+	if frame.Crop != nil {
+		meta["crop"] = frame.Crop
+	}
+	metaBytes, _ := json.MarshalIndent(meta, "", "  ")
 
 	return ToolResult{
 		Content: []ContentBlock{
@@ -998,6 +1578,7 @@ func (s *Server) toolCaptureScreen(ctx context.Context, raw json.RawMessage) (To
 
 func (s *Server) toolMouseAction(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
 	var args struct {
+		Device          string   `json:"device"`
 		Action          string   `json:"action"`
 		X               *float64 `json:"x"`
 		Y               *float64 `json:"y"`
@@ -1007,13 +1588,14 @@ func (s *Server) toolMouseAction(ctx context.Context, raw json.RawMessage) (Tool
 		DeltaX          float64  `json:"delta_x"`
 		DeltaY          float64  `json:"delta_y"`
 		CoordinateSpace string   `json:"coordinate_space"`
+		CaptureAfterMs  int      `json:"capture_after_ms"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return ToolErrorResult(err.Error()), "invalid arguments"
 	}
-	sess, fw, fh := s.activeSession()
-	if sess == nil {
-		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	sess, fw, fh, errRes := s.resolveToolSession(ctx, args.Device)
+	if errRes != nil {
+		return *errRes, "not connected"
 	}
 
 	btnCode, err := parseMouseButton(args.Button)
@@ -1023,7 +1605,10 @@ func (s *Server) toolMouseAction(ctx context.Context, raw json.RawMessage) (Tool
 
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 	if hs, isHub := sess.(*HubSession); isHub {
-		return s.toolHubMouseAction(ctx, hs, action, btnCode, args.X, args.Y, args.EndX, args.EndY, args.DeltaX, args.DeltaY, args.CoordinateSpace, fw, fh)
+		return s.toolHubMouseAction(ctx, hs, action, btnCode, args.X, args.Y, args.EndX, args.EndY, args.DeltaX, args.DeltaY, args.CoordinateSpace, args.CaptureAfterMs, fw, fh)
+	}
+	if blocked := s.checkDirectForegroundGuard(ctx, sess); blocked != nil {
+		return *blocked, "blocked by sensitive foreground guard"
 	}
 	switch action {
 	case "move":
@@ -1037,7 +1622,7 @@ func (s *Server) toolMouseAction(ctx context.Context, raw json.RawMessage) (Tool
 		if err := s.sendCheckedInput(ctx, sess, input.Event{Type: "move", X: nx, Y: ny}); err != nil {
 			return ToolErrorResult(s.redactor.Redact(err.Error())), "move failed"
 		}
-		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "x": nx, "y": ny}), fmt.Sprintf("move (%.3f, %.3f)", nx, ny)
+		return s.maybeAttachPostCapture(ctx, sess, args.CaptureAfterMs, map[string]any{"status": "ok", "action": action, "x": nx, "y": ny}), fmt.Sprintf("move (%.3f, %.3f)", nx, ny)
 
 	case "click", "right_click", "double_click":
 		if args.X == nil || args.Y == nil {
@@ -1075,7 +1660,7 @@ func (s *Server) toolMouseAction(ctx context.Context, raw json.RawMessage) (Tool
 				}
 			}
 		}
-		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "button": btnCode, "x": nx, "y": ny}), fmt.Sprintf("%s btn=%d (%.3f, %.3f)", action, btnCode, nx, ny)
+		return s.maybeAttachPostCapture(ctx, sess, args.CaptureAfterMs, map[string]any{"status": "ok", "action": action, "button": btnCode, "x": nx, "y": ny}), fmt.Sprintf("%s btn=%d (%.3f, %.3f)", action, btnCode, nx, ny)
 
 	case "drag":
 		if args.X == nil || args.Y == nil || args.EndX == nil || args.EndY == nil {
@@ -1113,7 +1698,7 @@ func (s *Server) toolMouseAction(ctx context.Context, raw json.RawMessage) (Tool
 			_ = sess.ReleaseAll(context.Background())
 			return ToolErrorResult(s.redactor.Redact(err.Error())), "drag release failed"
 		}
-		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "from": []float64{sx, sy}, "to": []float64{ex, ey}}), fmt.Sprintf("drag (%.3f,%.3f)->(%.3f,%.3f)", sx, sy, ex, ey)
+		return s.maybeAttachPostCapture(ctx, sess, args.CaptureAfterMs, map[string]any{"status": "ok", "action": action, "button": btnCode, "from": []float64{sx, sy}, "to": []float64{ex, ey}}), fmt.Sprintf("drag btn=%d (%.3f,%.3f)->(%.3f,%.3f)", btnCode, sx, sy, ex, ey)
 
 	case "scroll":
 		ev := input.Event{Type: "wheel", X: -1, Y: -1, DeltaX: args.DeltaX, DeltaY: args.DeltaY}
@@ -1127,7 +1712,7 @@ func (s *Server) toolMouseAction(ctx context.Context, raw json.RawMessage) (Tool
 		if err := s.sendCheckedInput(ctx, sess, ev); err != nil {
 			return ToolErrorResult(s.redactor.Redact(err.Error())), "scroll failed"
 		}
-		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "delta_x": args.DeltaX, "delta_y": args.DeltaY}), fmt.Sprintf("scroll dx=%.0f dy=%.0f", args.DeltaX, args.DeltaY)
+		return s.maybeAttachPostCapture(ctx, sess, args.CaptureAfterMs, map[string]any{"status": "ok", "action": action, "delta_x": args.DeltaX, "delta_y": args.DeltaY}), fmt.Sprintf("scroll dx=%.0f dy=%.0f", args.DeltaX, args.DeltaY)
 
 	default:
 		return ToolErrorResult(fmt.Sprintf("unsupported mouse action %q", args.Action)), "unsupported mouse action"
@@ -1142,6 +1727,7 @@ func (s *Server) toolHubMouseAction(
 	xPtr, yPtr, endXPtr, endYPtr *float64,
 	deltaX, deltaY float64,
 	coordSpace string,
+	captureAfterMs int,
 	fw, fh int,
 ) (ToolResult, string) {
 	if paused, reason := s.supervisor.IsPaused(); paused {
@@ -1185,7 +1771,9 @@ func (s *Server) toolHubMouseAction(
 		if op == "right_click" {
 			btnCode = 2
 		}
+		btn := btnCode
 		params.Op = op
+		params.Button = &btn
 		params.X, params.Y = &nx, &ny
 		resultMap = map[string]any{"status": "ok", "action": action, "button": btnCode, "x": nx, "y": ny}
 		auditSummary = fmt.Sprintf("%s btn=%d (%.3f, %.3f)", action, btnCode, nx, ny)
@@ -1202,11 +1790,13 @@ func (s *Server) toolHubMouseAction(
 		if err != nil {
 			return ToolErrorResult(err.Error()), "invalid end coordinates"
 		}
+		btn := btnCode
 		params.Op = "drag"
+		params.Button = &btn
 		params.X, params.Y = &sx, &sy
 		params.ToX, params.ToY = &ex, &ey
-		resultMap = map[string]any{"status": "ok", "action": action, "from": []float64{sx, sy}, "to": []float64{ex, ey}}
-		auditSummary = fmt.Sprintf("drag (%.3f,%.3f)->(%.3f,%.3f)", sx, sy, ex, ey)
+		resultMap = map[string]any{"status": "ok", "action": action, "button": btnCode, "from": []float64{sx, sy}, "to": []float64{ex, ey}}
+		auditSummary = fmt.Sprintf("drag btn=%d (%.3f,%.3f)->(%.3f,%.3f)", btnCode, sx, sy, ex, ey)
 
 	case "scroll":
 		dx, dy := deltaX, deltaY
@@ -1228,34 +1818,39 @@ func (s *Server) toolHubMouseAction(
 
 	hubSummary, err := hs.MouseAction(ctx, params)
 	if err != nil {
-		s.handleSessionError(hs, err)
+		s.handleSessionError(ctx, hs, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), action + " failed"
 	}
 	if hubSummary != "" {
 		resultMap["summary"] = s.redactor.Redact(hubSummary)
 	}
-	return ToolJSONResult(resultMap), auditSummary
+	return s.maybeAttachPostCapture(ctx, hs, captureAfterMs, resultMap), auditSummary
 }
 
 func (s *Server) toolKeyboardAction(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
 	var args struct {
-		Action       string   `json:"action"`
-		Text         string   `json:"text"`
-		Key          string   `json:"key"`
-		Keys         []string `json:"keys"`
-		UseClipboard bool     `json:"use_clipboard"`
+		Device         string   `json:"device"`
+		Action         string   `json:"action"`
+		Text           string   `json:"text"`
+		Key            string   `json:"key"`
+		Keys           []string `json:"keys"`
+		UseClipboard   bool     `json:"use_clipboard"`
+		CaptureAfterMs int      `json:"capture_after_ms"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return ToolErrorResult(err.Error()), "invalid arguments"
 	}
-	sess, _, _ := s.activeSession()
-	if sess == nil {
-		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	sess, _, _, errRes := s.resolveToolSession(ctx, args.Device)
+	if errRes != nil {
+		return *errRes, "not connected"
 	}
 
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 	if hs, isHub := sess.(*HubSession); isHub {
-		return s.toolHubKeyboardAction(ctx, hs, action, args.Text, args.Key, args.Keys)
+		return s.toolHubKeyboardAction(ctx, hs, action, args.Text, args.Key, args.Keys, args.UseClipboard, args.CaptureAfterMs)
+	}
+	if blocked := s.checkDirectForegroundGuard(ctx, sess); blocked != nil {
+		return *blocked, "blocked by sensitive foreground guard"
 	}
 	switch action {
 	case "press_key":
@@ -1267,7 +1862,7 @@ func (s *Server) toolKeyboardAction(ctx context.Context, raw json.RawMessage) (T
 			_ = sess.ReleaseAll(context.Background())
 			return ToolErrorResult(s.redactor.Redact(err.Error())), "press_key failed"
 		}
-		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "code": stroke.Code}), fmt.Sprintf("press_key %s", stroke.Code)
+		return s.maybeAttachPostCapture(ctx, sess, args.CaptureAfterMs, map[string]any{"status": "ok", "action": action, "code": stroke.Code}), fmt.Sprintf("press_key %s", stroke.Code)
 
 	case "hotkey":
 		codes, err := ParseHotkeyCombo(args.Key, args.Keys)
@@ -1301,7 +1896,7 @@ func (s *Server) toolKeyboardAction(ctx context.Context, raw json.RawMessage) (T
 				return ToolErrorResult(s.redactor.Redact(err.Error())), "hotkey release failed"
 			}
 		}
-		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "codes": codes}), fmt.Sprintf("hotkey %s", strings.Join(codes, "+"))
+		return s.maybeAttachPostCapture(ctx, sess, args.CaptureAfterMs, map[string]any{"status": "ok", "action": action, "codes": codes}), fmt.Sprintf("hotkey %s", strings.Join(codes, "+"))
 
 	case "type_text":
 		if args.Text == "" {
@@ -1341,7 +1936,7 @@ func (s *Server) toolKeyboardAction(ctx context.Context, raw json.RawMessage) (T
 			if err := sess.ClipboardWrite(ctx, args.Text); err != nil {
 				return ToolErrorResult(s.redactor.Redact(err.Error())), fmt.Sprintf("type_text paste failed len=%d", runeCount)
 			}
-			return ToolJSONResult(map[string]any{"status": "ok", "action": action, "method": "clipboard_paste", "chars": runeCount}), fmt.Sprintf("type_text via clipboard chars=%d", runeCount)
+			return s.maybeAttachPostCapture(ctx, sess, args.CaptureAfterMs, map[string]any{"status": "ok", "action": action, "method": "clipboard_paste", "chars": runeCount}), fmt.Sprintf("type_text via clipboard chars=%d", runeCount)
 		}
 
 		for _, st := range strokes {
@@ -1350,7 +1945,7 @@ func (s *Server) toolKeyboardAction(ctx context.Context, raw json.RawMessage) (T
 				return ToolErrorResult(s.redactor.Redact(err.Error())), fmt.Sprintf("type_text interrupted chars=%d", runeCount)
 			}
 		}
-		return ToolJSONResult(map[string]any{"status": "ok", "action": action, "method": "keystrokes", "chars": runeCount}), fmt.Sprintf("type_text keystrokes chars=%d", runeCount)
+		return s.maybeAttachPostCapture(ctx, sess, args.CaptureAfterMs, map[string]any{"status": "ok", "action": action, "method": "keystrokes", "chars": runeCount}), fmt.Sprintf("type_text keystrokes chars=%d", runeCount)
 
 	default:
 		return ToolErrorResult(fmt.Sprintf("unsupported keyboard action %q", args.Action)), "unsupported keyboard action"
@@ -1362,6 +1957,8 @@ func (s *Server) toolHubKeyboardAction(
 	hs *HubSession,
 	action, text, key string,
 	keys []string,
+	useClipboard bool,
+	captureAfterMs int,
 ) (ToolResult, string) {
 	if paused, reason := s.supervisor.IsPaused(); paused {
 		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s)", reason)), "paused before keyboard action"
@@ -1405,8 +2002,8 @@ func (s *Server) toolHubKeyboardAction(
 			return ToolErrorResult(fmt.Sprintf("type_text exceeds maximum length (%d bytes); use clipboard_write for larger text", maxTypeTextBytes)), "text too long"
 		}
 		runeCount := utf8.RuneCountInString(text)
-		params = HubKeyboardParams{Op: "type_text", Text: text}
-		resultMap = map[string]any{"status": "ok", "action": action, "chars": runeCount}
+		params = HubKeyboardParams{Op: "type_text", Text: text, UseClipboard: useClipboard}
+		resultMap = map[string]any{"status": "ok", "action": action, "chars": runeCount, "use_clipboard": useClipboard}
 		// Never log raw text in audit summary.
 		auditSummary = fmt.Sprintf("type_text chars=%d", runeCount)
 
@@ -1416,13 +2013,13 @@ func (s *Server) toolHubKeyboardAction(
 
 	hubSummary, err := hs.KeyboardAction(ctx, params)
 	if err != nil {
-		s.handleSessionError(hs, err)
+		s.handleSessionError(ctx, hs, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), action + " failed"
 	}
 	if hubSummary != "" {
 		resultMap["summary"] = s.redactor.Redact(hubSummary)
 	}
-	return ToolJSONResult(resultMap), auditSummary
+	return s.maybeAttachPostCapture(ctx, hs, captureAfterMs, resultMap), auditSummary
 }
 
 func (s *Server) sendKeyStroke(ctx context.Context, sess SessionBackend, st KeyStroke) error {
@@ -1456,14 +2053,15 @@ func (s *Server) sendCheckedInput(ctx context.Context, sess SessionBackend, ev i
 
 func (s *Server) toolClipboardRead(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
 	var args struct {
-		MaxBytes int `json:"max_bytes"`
+		Device   string `json:"device"`
+		MaxBytes int    `json:"max_bytes"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return ToolErrorResult(err.Error()), "invalid arguments"
 	}
-	sess, _, _ := s.activeSession()
-	if sess == nil {
-		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	sess, _, _, errRes := s.resolveToolSession(ctx, args.Device)
+	if errRes != nil {
+		return *errRes, "not connected"
 	}
 	limit := args.MaxBytes
 	if limit <= 0 {
@@ -1474,7 +2072,7 @@ func (s *Server) toolClipboardRead(ctx context.Context, raw json.RawMessage) (To
 	}
 	text, err := sess.ClipboardRead(ctx)
 	if err != nil {
-		s.handleSessionError(sess, err)
+		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "clipboard read failed"
 	}
 	clean := s.redactor.Redact(text)
@@ -1492,7 +2090,9 @@ func (s *Server) toolClipboardRead(ctx context.Context, raw json.RawMessage) (To
 
 func (s *Server) toolClipboardWrite(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
 	var args struct {
-		Text *string `json:"text"`
+		Device string  `json:"device"`
+		Text   *string `json:"text"`
+		Paste  *bool   `json:"paste"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return ToolErrorResult(err.Error()), "invalid arguments"
@@ -1507,26 +2107,50 @@ func (s *Server) toolClipboardWrite(ctx context.Context, raw json.RawMessage) (T
 	if len(text) > maxMCPClipboardWrite {
 		return ToolErrorResult(fmt.Sprintf("clipboard_write text exceeds maximum %d bytes", maxMCPClipboardWrite)), "text too large"
 	}
-	sess, _, _ := s.activeSession()
-	if sess == nil {
-		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	sess, _, _, errRes := s.resolveToolSession(ctx, args.Device)
+	if errRes != nil {
+		return *errRes, "not connected"
 	}
 	if paused, reason := s.supervisor.IsPaused(); paused {
 		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s)", reason)), "paused before clipboard write"
 	}
-	if err := sess.ClipboardWrite(ctx, text); err != nil {
-		s.handleSessionError(sess, err)
+	if blocked := s.checkDirectForegroundGuard(ctx, sess); blocked != nil {
+		return *blocked, "blocked by sensitive foreground guard"
+	}
+
+	paste := true
+	if args.Paste != nil {
+		paste = *args.Paste
+	}
+	var err error
+	if !paste {
+		wo, ok := sess.(ClipboardWriteOnlyBackend)
+		if !ok {
+			return ToolErrorResult("current session backend does not support clipboard write without paste"), "write-only unsupported"
+		}
+		err = wo.ClipboardWriteOnly(ctx, text)
+	} else {
+		err = sess.ClipboardWrite(ctx, text)
+	}
+	if err != nil {
+		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), fmt.Sprintf("write failed bytes=%d", len(text))
+	}
+	note := "text written to remote clipboard and pasted via Linzhuo clipboard-paste"
+	if !paste {
+		note = "text written to remote clipboard without pasting"
 	}
 	return ToolJSONResult(map[string]any{
 		"status": "ok",
 		"bytes":  len(text),
-		"note":   "text written to remote clipboard and pasted via Linzhuo clipboard-paste",
-	}), fmt.Sprintf("wrote bytes=%d", len(text))
+		"paste":  paste,
+		"note":   note,
+	}), fmt.Sprintf("wrote bytes=%d paste=%v", len(text), paste)
 }
 
 func (s *Server) toolSendFile(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
 	var args struct {
+		Device    string `json:"device"`
 		LocalPath string `json:"local_path"`
 		Filename  string `json:"filename"`
 	}
@@ -1565,9 +2189,9 @@ func (s *Server) toolSendFile(ctx context.Context, raw json.RawMessage) (ToolRes
 		return ToolErrorResult(fmt.Sprintf("invalid target filename: %s", nameErr.Error())), "invalid filename"
 	}
 
-	sess, _, _ := s.activeSession()
-	if sess == nil {
-		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	sess, _, _, errRes := s.resolveToolSession(ctx, args.Device)
+	if errRes != nil {
+		return *errRes, "not connected"
 	}
 	if paused, reason := s.supervisor.IsPaused(); paused {
 		return ToolErrorResult(fmt.Sprintf("control paused by local human operator (%s)", reason)), "paused before send_file"
@@ -1575,7 +2199,7 @@ func (s *Server) toolSendFile(ctx context.Context, raw json.RawMessage) (ToolRes
 
 	res, err := sess.SendFile(ctx, filename, localPath, info.Size())
 	if err != nil {
-		s.handleSessionError(sess, err)
+		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), fmt.Sprintf("send_file failed (%s)", filename)
 	}
 	savedName := s.redactor.Redact(res.Filename)
@@ -1597,6 +2221,7 @@ func (s *Server) toolSendFile(ctx context.Context, raw json.RawMessage) (ToolRes
 
 func (s *Server) toolFetchFile(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
 	var args struct {
+		Device     string `json:"device"`
 		RemotePath string `json:"remote_path"`
 		LocalDir   string `json:"local_dir"`
 	}
@@ -1611,9 +2236,9 @@ func (s *Server) toolFetchFile(ctx context.Context, raw json.RawMessage) (ToolRe
 		return ToolErrorResult("remote_path contains invalid NUL byte"), "invalid remote_path"
 	}
 
-	sess, _, _ := s.activeSession()
-	if sess == nil {
-		return ToolErrorResult("no remote device connected; call connect_device first"), "not connected"
+	sess, _, _, errRes := s.resolveToolSession(ctx, args.Device)
+	if errRes != nil {
+		return *errRes, "not connected"
 	}
 
 	localDir, err := resolveLocalFetchDir(args.LocalDir)
@@ -1623,7 +2248,7 @@ func (s *Server) toolFetchFile(ctx context.Context, raw json.RawMessage) (ToolRe
 
 	fetched, err := sess.FetchFile(ctx, remotePath)
 	if err != nil {
-		s.handleSessionError(sess, err)
+		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "fetch_file failed"
 	}
 

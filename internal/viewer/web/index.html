@@ -1304,6 +1304,26 @@
                     <button id="aihub-save-port" class="btn-subtle btn-sm" type="button">应用端口</button>
                   </span>
                 </div>
+                <div class="aihub-adv-row aihub-adv-stack">
+                  <div class="aihub-adv-copy">
+                    <strong>自定义敏感应用保护关键词</strong>
+                    <span>逗号分隔（如 feishu, dingtalk, telegram）；留空仅使用内置规则</span>
+                  </div>
+                  <div class="aihub-rules-grid">
+                    <input id="aihub-sensitive-extra" type="text" placeholder="额外拦截应用/窗口关键词（逗号分隔）" autocomplete="off" spellcheck="false">
+                    <input id="aihub-sensitive-allow" type="text" placeholder="放行例外应用关键词（不含 UAC，逗号分隔）" autocomplete="off" spellcheck="false">
+                    <button id="aihub-save-guard-rules" class="btn-subtle btn-sm" type="button">保存规则</button>
+                  </div>
+                </div>
+                <div class="aihub-adv-row aihub-adv-stack">
+                  <div class="aihub-adv-copy">
+                    <strong>近期 AI 审计日志（已脱敏）</strong>
+                    <span>仅记录时间、发起端、设备与动作摘要，绝不记录输入文本、剪贴板或窗口标题</span>
+                  </div>
+                  <button id="aihub-audit-refresh" class="btn-subtle btn-xs" type="button">刷新审计</button>
+                  <ul id="aihub-audit-list" class="aihub-audit-list" aria-label="近期 AI 审计日志"></ul>
+                  <p id="aihub-audit-empty" class="section-desc" hidden>暂无 AI 操控审计记录。</p>
+                </div>
                 <div class="aihub-adv-row">
                   <div class="aihub-adv-copy">
                     <strong>轮换加密凭据</strong>

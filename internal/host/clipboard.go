@@ -23,11 +23,16 @@ const (
 )
 
 type clipboardChunkAssembly struct {
-	id     string
-	anchor string
-	total  int
-	next   int
-	buf    strings.Builder
+	id        string
+	anchor    string
+	writeOnly bool
+	total     int
+	next      int
+	buf       strings.Builder
+}
+
+type writeOnlyClipboardDevice interface {
+	ClipboardWrite(ctx context.Context, text string) error
 }
 
 type clipboardDevice interface {
@@ -295,10 +300,11 @@ func (s *session) handleClipboardPasteChunk(channel *webrtc.DataChannel, device 
 		return
 	}
 	var chunk struct {
-		Seq    int    `json:"seq"`
-		Total  int    `json:"total"`
-		Data   string `json:"data"`
-		Anchor string `json:"anchor"`
+		Seq       int    `json:"seq"`
+		Total     int    `json:"total"`
+		Data      string `json:"data"`
+		Anchor    string `json:"anchor"`
+		WriteOnly bool   `json:"writeOnly,omitempty"`
 	}
 	if json.Unmarshal(raw, &chunk) != nil || chunk.Total <= 0 || chunk.Total > maxClipboardChunks || chunk.Seq < 0 || chunk.Seq >= chunk.Total {
 		s.sendClipboardResult(channel, clipboardResult{Type: "clipboard-result", ID: id, Error: "剪贴板分片参数无效。"})
@@ -306,7 +312,7 @@ func (s *session) handleClipboardPasteChunk(channel *webrtc.DataChannel, device 
 	}
 	s.clipMu.Lock()
 	if chunk.Seq == 0 {
-		s.clipIncoming = &clipboardChunkAssembly{id: id, anchor: chunk.Anchor, total: chunk.Total}
+		s.clipIncoming = &clipboardChunkAssembly{id: id, anchor: chunk.Anchor, writeOnly: chunk.WriteOnly, total: chunk.Total}
 	}
 	asm := s.clipIncoming
 	if asm == nil || asm.id != id || asm.total != chunk.Total || asm.next != chunk.Seq {
@@ -325,9 +331,11 @@ func (s *session) handleClipboardPasteChunk(channel *webrtc.DataChannel, device 
 	asm.next++
 	done := asm.next == asm.total
 	var fullText, anchor string
+	var writeOnly bool
 	if done {
 		fullText = asm.buf.String()
 		anchor = asm.anchor
+		writeOnly = asm.writeOnly
 		s.clipIncoming = nil
 	}
 	s.clipMu.Unlock()
@@ -339,9 +347,10 @@ func (s *session) handleClipboardPasteChunk(channel *webrtc.DataChannel, device 
 		result.Error = "被控设备不支持剪贴板。"
 	} else {
 		assembled, _ := json.Marshal(struct {
-			Text   string `json:"text"`
-			Anchor string `json:"anchor,omitempty"`
-		}{Text: fullText, Anchor: anchor})
+			Text      string `json:"text"`
+			Anchor    string `json:"anchor,omitempty"`
+			WriteOnly bool   `json:"writeOnly,omitempty"`
+		}{Text: fullText, Anchor: anchor, WriteOnly: writeOnly})
 		s.runClipboard(device, "clipboard-paste", assembled, &result)
 	}
 	s.sendClipboardResult(channel, result)
@@ -581,11 +590,23 @@ func (s *session) runClipboard(device clipboardDevice, action string, raw []byte
 		}
 		s.cancelClipboardCopy()
 		var request struct {
-			Text   *string `json:"text"`
-			Anchor string  `json:"anchor"`
+			Text      *string `json:"text"`
+			Anchor    string  `json:"anchor"`
+			WriteOnly bool    `json:"writeOnly"`
 		}
 		if json.Unmarshal(raw, &request) != nil || request.Text == nil {
 			result.Error = "请选择要粘贴的文本。"
+			return
+		}
+		if request.WriteOnly {
+			if writer, ok := device.(writeOnlyClipboardDevice); ok {
+				err = writer.ClipboardWrite(ctx, *request.Text)
+				if err == nil && hasSeq {
+					result.Seq = clipboardSeqValue(device, seqDev.ClipboardSeq())
+				}
+				break
+			}
+			result.Error = "被控设备不支持仅写入剪贴板。"
 			return
 		}
 		if request.Anchor != "" {
