@@ -30,17 +30,19 @@ type StreamOptions struct {
 	HeartbeatTimeout     time.Duration
 	OnReturn             func(Message)
 	OnClipboard          func(text string)
+	OnClipboardImage     func(Message)
 	OnDisconnect         func(error)
 }
 
 // StreamClient manages a single upgraded TLS 1.3 NDJSON stream to a KVM receiver.
 type StreamClient struct {
-	conn         net.Conn
-	br           *bufio.Reader
-	bw           *bufio.Writer
-	opts         StreamOptions
-	remoteScreen ScreenBounds
-	remoteOS     string
+	conn                   net.Conn
+	br                     *bufio.Reader
+	bw                     *bufio.Writer
+	opts                   StreamOptions
+	remoteScreen           ScreenBounds
+	remoteOS               string
+	supportsClipboardImage bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -187,9 +189,10 @@ func AttachStream(ctx context.Context, conn net.Conn, br *bufio.Reader, bw *bufi
 
 	_ = conn.SetDeadline(time.Now().Add(opts.HelloTimeout))
 	if err := c.Send(Message{
-		Type:    TypeHello,
-		Caller:  opts.Caller,
-		Version: ProtocolVersion,
+		Type:                    TypeHello,
+		Caller:                  opts.Caller,
+		Version:                 ProtocolVersion,
+		ClipboardImageSupported: true,
 	}); err != nil {
 		_ = conn.Close()
 		cancel()
@@ -216,6 +219,7 @@ func AttachStream(ctx context.Context, conn net.Conn, br *bufio.Reader, bw *bufi
 		Height: readyMsg.Height,
 	}
 	c.remoteOS = readyMsg.OS
+	c.supportsClipboardImage = readyMsg.ClipboardImageSupported
 	c.lastPongUnixNano.Store(time.Now().UnixNano())
 
 	go c.run()
@@ -228,6 +232,10 @@ func (c *StreamClient) RemoteScreen() ScreenBounds { return c.remoteScreen }
 // RemoteOS returns the operating system reported by the peer in ready.
 func (c *StreamClient) RemoteOS() string { return c.remoteOS }
 
+// SupportsClipboardImage reports whether the remote peer advertised support for
+// PNG image clipboard frames during hello/ready negotiation.
+func (c *StreamClient) SupportsClipboardImage() bool { return c.supportsClipboardImage }
+
 // Done is closed when the stream terminates.
 func (c *StreamClient) Done() <-chan struct{} { return c.done }
 
@@ -238,7 +246,11 @@ func (c *StreamClient) Send(msg Message) error {
 	if c.ctx.Err() != nil {
 		return net.ErrClosed
 	}
-	_ = c.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	writeTimeout := 2 * time.Second
+	if msg.hasImagePayload() {
+		writeTimeout = 10 * time.Second
+	}
+	_ = c.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 	if err := EncodeMessage(c.bw, msg); err != nil {
 		return err
 	}
@@ -295,6 +307,10 @@ func (c *StreamClient) run() {
 		case TypeClipboard:
 			if c.opts.OnClipboard != nil && msg.Text != "" {
 				c.opts.OnClipboard(msg.Text)
+			}
+		case TypeClipboardImage:
+			if c.opts.OnClipboardImage != nil && msg.ClipboardImage != "" {
+				c.opts.OnClipboardImage(msg)
 			}
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,6 +17,13 @@ import (
 type ClipboardProvider interface {
 	Read(ctx context.Context) (string, error)
 	Write(ctx context.Context, text string) error
+}
+
+// ImageClipboardProvider is an optional extension interface implemented alongside
+// ClipboardProvider to support bidirectional PNG image clipboard sync.
+type ImageClipboardProvider interface {
+	ReadImage(ctx context.Context) ([]byte, error)
+	WriteImage(ctx context.Context, png []byte) error
 }
 
 // PeerLinkState describes the connection state of a configured edge peer.
@@ -146,6 +154,14 @@ type Controller struct {
 	lastError string
 	closed    bool
 
+	// clipMu guards clipboard text/image dedup hashes across dispatch and async workers.
+	clipMu        sync.Mutex
+	lastTextHash  string
+	lastImageHash string
+	peerTextHash  map[string]string
+	peerImageHash map[string]string
+	clipImgWorker *clipboardImageWorker
+
 	outCh        chan outboundOp
 	dispatchDone chan struct{}
 }
@@ -173,15 +189,18 @@ func NewController(parentCtx context.Context, opts ControllerOptions) *Controlle
 
 	ctx, cancel := context.WithCancel(parentCtx)
 	c := &Controller{
-		opts:         opts,
-		supported:    supported,
-		ctx:          ctx,
-		cancel:       cancel,
-		router:       NewRouter(DefaultConfig()),
-		peers:        make(map[string]*peerRunner),
-		outCh:        make(chan outboundOp, 512),
-		dispatchDone: make(chan struct{}),
+		opts:          opts,
+		supported:     supported,
+		ctx:           ctx,
+		cancel:        cancel,
+		router:        NewRouter(DefaultConfig()),
+		peers:         make(map[string]*peerRunner),
+		peerTextHash:  make(map[string]string),
+		peerImageHash: make(map[string]string),
+		outCh:         make(chan outboundOp, 512),
+		dispatchDone:  make(chan struct{}),
 	}
+	c.clipImgWorker = newClipboardImageWorker(ctx, c.handleImageWrite, c.handleImageSend)
 	go c.dispatchLoop()
 	return c
 }
@@ -423,6 +442,7 @@ func (c *Controller) Close() {
 		<-r.done
 	}
 	<-c.dispatchDone
+	<-c.clipImgWorker.Done()
 }
 
 func (c *Controller) releaseHookLocked() {
@@ -591,27 +611,50 @@ func (c *Controller) sendOutboundOp(op outboundOp) {
 
 	switch op.kind {
 	case opEnter:
-		var clipText string
 		c.routerMu.Lock()
 		syncClip := c.router.Config().SyncClipboard
 		c.routerMu.Unlock()
+
+		var (
+			clipText    string
+			textChanged bool
+			observedTxt string
+		)
 		if syncClip && c.opts.Clipboard != nil {
 			rctx, cancel := context.WithTimeout(c.ctx, 180*time.Millisecond)
-			if raw, err := c.opts.Clipboard.Read(rctx); err == nil && raw != "" {
+			if raw, err := c.opts.Clipboard.Read(rctx); err == nil {
 				if clean, serr := SanitizeClipboardText(raw); serr == nil {
-					clipText = clean
+					observedTxt = clean
 				}
 			}
 			cancel()
+			clipText, textChanged = c.prepareOutboundText(op.deviceID, observedTxt)
 		}
 		_ = cl.Send(Message{
-			Type:          TypeEnter,
-			Edge:          op.remoteEdge,
-			Ratio:         op.ratio,
-			ClipboardText: clipText,
+			Type:            TypeEnter,
+			Edge:            op.remoteEdge,
+			Ratio:           op.ratio,
+			ClipboardText:   clipText,
+			NoClipboardSync: !syncClip,
 		})
+		if syncClip && !textChanged && cl.SupportsClipboardImage() {
+			if _, ok := c.imageClipboard(); ok {
+				c.clipImgWorker.enqueueSend(imageSendJob{
+					deviceID:  op.deviceID,
+					client:    cl,
+					textEmpty: observedTxt == "",
+				})
+			}
+		}
 	case opLeave:
-		_ = cl.Send(Message{Type: TypeLeave, Reason: op.reason})
+		c.routerMu.Lock()
+		syncClip := c.router.Config().SyncClipboard
+		c.routerMu.Unlock()
+		_ = cl.Send(Message{
+			Type:            TypeLeave,
+			Reason:          op.reason,
+			NoClipboardSync: !syncClip,
+		})
 	case opMoveRel:
 		_ = cl.Send(Message{Type: TypeMoveRel, DX: float64(op.dx), DY: float64(op.dy)})
 	case opButton:
@@ -661,7 +704,10 @@ func (c *Controller) runPeer(runner *peerRunner) {
 				c.handlePeerReturn(runner.deviceID, msg)
 			},
 			OnClipboard: func(text string) {
-				c.handlePeerClipboard(text)
+				c.handlePeerClipboard(runner.deviceID, text)
+			},
+			OnClipboardImage: func(msg Message) {
+				c.handlePeerClipboardImage(runner.deviceID, msg)
 			},
 			OnDisconnect: func(err error) {
 				c.handlePeerDisconnect(runner, err)
@@ -744,12 +790,50 @@ func (c *Controller) handlePeerReturn(deviceID string, msg Message) {
 		holder.hook.WarpAndRelease(wx, wy)
 	}
 
-	if syncClip && msg.ClipboardText != "" {
-		c.handlePeerClipboard(msg.ClipboardText)
+	if syncClip {
+		if msg.ClipboardText != "" {
+			c.handlePeerClipboard(deviceID, msg.ClipboardText)
+		}
+		if msg.ClipboardImage != "" {
+			c.handlePeerClipboardImage(deviceID, msg)
+		}
 	}
 }
 
-func (c *Controller) handlePeerClipboard(text string) {
+func (c *Controller) imageClipboard() (ImageClipboardProvider, bool) {
+	if c.opts.Clipboard == nil {
+		return nil, false
+	}
+	img, ok := c.opts.Clipboard.(ImageClipboardProvider)
+	return img, ok
+}
+
+func (c *Controller) prepareOutboundText(deviceID, cleanText string) (toSend string, textChanged bool) {
+	c.clipMu.Lock()
+	defer c.clipMu.Unlock()
+
+	if cleanText == "" {
+		c.lastTextHash = ""
+		return "", false
+	}
+
+	h := hashClipboardText(cleanText)
+	localChanged := h != c.lastTextHash
+	peerChanged := h != c.peerTextHash[deviceID]
+
+	if localChanged {
+		c.lastTextHash = h
+		c.lastImageHash = ""
+	}
+	if peerChanged {
+		c.peerTextHash[deviceID] = h
+		delete(c.peerImageHash, deviceID)
+		return cleanText, true
+	}
+	return "", false
+}
+
+func (c *Controller) handlePeerClipboard(deviceID, text string) {
 	if text == "" || c.opts.Clipboard == nil {
 		return
 	}
@@ -763,14 +847,157 @@ func (c *Controller) handlePeerClipboard(text string) {
 	if err != nil || clean == "" {
 		return
 	}
+	h := hashClipboardText(clean)
+	c.clipMu.Lock()
+	if h == c.lastTextHash {
+		if deviceID != "" {
+			c.peerTextHash[deviceID] = h
+		}
+		c.clipMu.Unlock()
+		return
+	}
+	c.lastTextHash = h
+	c.lastImageHash = ""
+	if deviceID != "" {
+		c.peerTextHash[deviceID] = h
+		delete(c.peerImageHash, deviceID)
+	}
+	c.clipMu.Unlock()
+
 	go func() {
 		wctx, cancel := context.WithTimeout(c.ctx, 400*time.Millisecond)
 		defer cancel()
-		_ = c.opts.Clipboard.Write(wctx, clean)
+		if err := c.opts.Clipboard.Write(wctx, clean); err != nil {
+			c.clipMu.Lock()
+			if c.lastTextHash == h {
+				c.lastTextHash = ""
+			}
+			if deviceID != "" && c.peerTextHash[deviceID] == h {
+				delete(c.peerTextHash, deviceID)
+			}
+			c.clipMu.Unlock()
+		}
 	}()
 }
 
+func (c *Controller) handlePeerClipboardImage(deviceID string, msg Message) {
+	if msg.ClipboardImage == "" {
+		return
+	}
+	c.routerMu.Lock()
+	syncClip := c.router.Config().SyncClipboard
+	c.routerMu.Unlock()
+	if !syncClip {
+		return
+	}
+	if _, ok := c.imageClipboard(); !ok {
+		return
+	}
+	c.clipImgWorker.enqueueWrite(imageWriteJob{
+		b64:      msg.ClipboardImage,
+		hash:     msg.ClipboardImageHash,
+		deviceID: deviceID,
+	})
+}
+
+func (c *Controller) handleImageWrite(ctx context.Context, job imageWriteJob) {
+	c.routerMu.Lock()
+	syncClip := c.router.Config().SyncClipboard
+	c.routerMu.Unlock()
+	if !syncClip || ctx.Err() != nil {
+		return
+	}
+	imgClip, ok := c.imageClipboard()
+	if !ok {
+		return
+	}
+	raw, imgHash, err := DecodeAndValidateClipboardPNG(job.b64)
+	if err != nil {
+		return
+	}
+	if job.hash != "" && !strings.EqualFold(job.hash, imgHash) {
+		return
+	}
+
+	c.clipMu.Lock()
+	if imgHash == c.lastImageHash {
+		if job.deviceID != "" {
+			c.peerImageHash[job.deviceID] = imgHash
+		}
+		c.clipMu.Unlock()
+		return
+	}
+	c.clipMu.Unlock()
+
+	if err := imgClip.WriteImage(ctx, raw); err != nil {
+		return
+	}
+
+	c.clipMu.Lock()
+	c.lastImageHash = imgHash
+	c.lastTextHash = ""
+	if job.deviceID != "" {
+		c.peerImageHash[job.deviceID] = imgHash
+		delete(c.peerTextHash, job.deviceID)
+	}
+	c.clipMu.Unlock()
+}
+
+func (c *Controller) handleImageSend(ctx context.Context, job imageSendJob) {
+	if job.client == nil || ctx.Err() != nil {
+		return
+	}
+	c.routerMu.Lock()
+	syncClip := c.router.Config().SyncClipboard
+	c.routerMu.Unlock()
+	if !syncClip {
+		return
+	}
+	imgClip, ok := c.imageClipboard()
+	if !ok {
+		return
+	}
+	raw, err := imgClip.ReadImage(ctx)
+	if err != nil || len(raw) == 0 || ctx.Err() != nil {
+		return
+	}
+	b64, imgHash, err := ValidateAndEncodeClipboardPNG(raw)
+	if err != nil || ctx.Err() != nil {
+		return
+	}
+
+	c.clipMu.Lock()
+	if imgHash == c.peerImageHash[job.deviceID] {
+		c.lastImageHash = imgHash
+		c.clipMu.Unlock()
+		return
+	}
+	c.clipMu.Unlock()
+
+	if err := job.client.Send(Message{
+		Type:               TypeClipboardImage,
+		ClipboardImage:     b64,
+		ClipboardImageHash: imgHash,
+	}); err != nil {
+		return
+	}
+
+	c.clipMu.Lock()
+	c.lastImageHash = imgHash
+	c.peerImageHash[job.deviceID] = imgHash
+	if job.textEmpty {
+		c.lastTextHash = ""
+		delete(c.peerTextHash, job.deviceID)
+	}
+	c.clipMu.Unlock()
+}
+
 func (c *Controller) handlePeerDisconnect(runner *peerRunner, err error) {
+	c.clipMu.Lock()
+	delete(c.peerTextHash, runner.deviceID)
+	delete(c.peerImageHash, runner.deviceID)
+	c.clipMu.Unlock()
+
 	c.routerMu.Lock()
 	_, forcedReturn := c.router.SetPeerReady(runner.deviceID, false, time.Now())
 	c.routerMu.Unlock()
