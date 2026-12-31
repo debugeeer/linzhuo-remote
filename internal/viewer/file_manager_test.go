@@ -580,3 +580,196 @@ func TestFileManagerTokenlessMutualTLSForTrustedLANPeer(t *testing.T) {
 		t.Fatal("expected mutual TLS client certificate to be sent on /fs/* request")
 	}
 }
+
+func TestFileManagerPreviewAndDirectUpload(t *testing.T) {
+	liveInv, fpHex := startTestTLSFSHost(t, false, nil)
+	shortID := fpHex[:12]
+
+	fm := newFileManagerWithOptions(context.Background(), nil, fileManagerOptions{
+		configDir: t.TempDir(),
+		resolvePeer: func(deviceID string) (pairing.Invite, string, bool) {
+			if deviceID == shortID || deviceID == fpHex {
+				return liveInv, "Studio-PC", true
+			}
+			return pairing.Invite{}, "", false
+		},
+	})
+	defer fm.Close()
+
+	work := t.TempDir()
+	pngBytes := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+		0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
+		0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+		0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+		0x42, 0x60, 0x82,
+	}
+	pngPath := filepath.Join(work, "shot.png")
+	txtPath := filepath.Join(work, "notes.md")
+	bigTxtPath := filepath.Join(work, "too-big.log")
+	binPath := filepath.Join(work, "app.bin")
+	secretPath := filepath.Join(work, "owner-invites.json")
+	if err := os.WriteFile(pngPath, pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(txtPath, []byte("# Hello\n中文测试\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bigTxtPath, bytes.Repeat([]byte("X"), host.MaxFSPreviewTextBytes+10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binPath, []byte{0x00, 0x01, 0x02, 0xff}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretPath, []byte(`["secret"]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Local preview: image, text, oversize (413), binary (415), blocked (403).
+	rec := httptest.NewRecorder()
+	fm.handleLocalPreview(rec, httptest.NewRequest(http.MethodGet, "/api/fs/local/preview?path="+url.QueryEscape(pngPath), nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || !bytes.Equal(rec.Body.Bytes(), pngBytes) {
+		t.Fatalf("local image preview = %d ct=%q len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+
+	rec = httptest.NewRecorder()
+	fm.handleLocalPreview(rec, httptest.NewRequest(http.MethodGet, "/api/fs/local/preview?path="+url.QueryEscape(txtPath), nil))
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") || rec.Body.String() != "# Hello\n中文测试\n" {
+		t.Fatalf("local text preview = %d ct=%q body=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	fm.handleLocalPreview(rec, httptest.NewRequest(http.MethodGet, "/api/fs/local/preview?path="+url.QueryEscape(bigTxtPath), nil))
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("local oversize preview = %d, want 413", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	fm.handleLocalPreview(rec, httptest.NewRequest(http.MethodGet, "/api/fs/local/preview?path="+url.QueryEscape(binPath), nil))
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("local binary preview = %d, want 415", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	fm.handleLocalPreview(rec, httptest.NewRequest(http.MethodGet, "/api/fs/local/preview?path="+url.QueryEscape(secretPath), nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("local blocked preview = %d, want 403", rec.Code)
+	}
+
+	// 2. Remote preview proxy over pinned TLS 1.3.
+	rec = httptest.NewRecorder()
+	fm.handleRemotePreview(rec, httptest.NewRequest(http.MethodGet, "/api/fs/remote/preview?deviceId="+shortID+"&path="+url.QueryEscape(pngPath), nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || !bytes.Equal(rec.Body.Bytes(), pngBytes) {
+		t.Fatalf("remote image preview = %d ct=%q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(rec.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("remote preview missing safety headers: nosniff=%q csp=%q", rec.Header().Get("X-Content-Type-Options"), rec.Header().Get("Content-Security-Policy"))
+	}
+
+	rec = httptest.NewRecorder()
+	fm.handleRemotePreview(rec, httptest.NewRequest(http.MethodGet, "/api/fs/remote/preview?deviceId="+shortID+"&path="+url.QueryEscape(txtPath), nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "# Hello\n中文测试\n" {
+		t.Fatalf("remote text preview = %d body=%q", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	fm.handleRemotePreview(rec, httptest.NewRequest(http.MethodGet, "/api/fs/remote/preview?deviceId="+shortID+"&path="+url.QueryEscape(bigTxtPath), nil))
+	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "文件过大，暂不支持预览，请直接下载") {
+		t.Fatalf("remote oversize preview = %d body=%q", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	fm.handleRemotePreview(rec, httptest.NewRequest(http.MethodGet, "/api/fs/remote/preview?deviceId="+shortID+"&path="+url.QueryEscape(binPath), nil))
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("remote binary preview = %d, want 415", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	fm.handleRemotePreview(rec, httptest.NewRequest(http.MethodGet, "/api/fs/remote/preview?deviceId="+shortID+"&path="+url.QueryEscape(secretPath), nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("remote blocked preview = %d, want 403", rec.Code)
+	}
+
+	// 3. Direct drag-drop upload streaming (POST /api/fs/remote/upload-direct).
+	uploadDir := t.TempDir()
+	payload := make([]byte, 2<<20+513)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatal(err)
+	}
+	wantHash := sha256.Sum256(payload)
+
+	upURL := "/api/fs/remote/upload-direct?deviceId=" + shortID + "&dir=" + url.QueryEscape(uploadDir) + "&name=" + url.QueryEscape("dropped.bin")
+	req := httptest.NewRequest(http.MethodPost, upURL, bytes.NewReader(payload))
+	req.ContentLength = int64(len(payload))
+	rec = httptest.NewRecorder()
+	fm.handleRemoteUploadDirect(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("direct upload = %d: %s", rec.Code, rec.Body.String())
+	}
+	var upRes host.FSUploadResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &upRes); err != nil {
+		t.Fatalf("decode direct upload response: %v", err)
+	}
+	if upRes.Name != "dropped.bin" || upRes.Size != int64(len(payload)) {
+		t.Fatalf("unexpected direct upload response: %+v", upRes)
+	}
+	gotDisk, err := os.ReadFile(filepath.Join(uploadDir, "dropped.bin"))
+	if err != nil || sha256.Sum256(gotDisk) != wantHash {
+		t.Fatalf("direct uploaded file hash mismatch: err=%v len=%d", err, len(gotDisk))
+	}
+
+	// Duplicate direct upload with overwrite=0 auto-suffixes.
+	req2 := httptest.NewRequest(http.MethodPost, upURL, strings.NewReader("second-copy"))
+	req2.ContentLength = int64(len("second-copy"))
+	rec2 := httptest.NewRecorder()
+	fm.handleRemoteUploadDirect(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("direct upload duplicate = %d: %s", rec2.Code, rec2.Body.String())
+	}
+	var upRes2 host.FSUploadResponse
+	_ = json.Unmarshal(rec2.Body.Bytes(), &upRes2)
+	if upRes2.Name != "dropped (1).bin" {
+		t.Fatalf("duplicate direct upload name = %q, want dropped (1).bin", upRes2.Name)
+	}
+
+	// Reject traversal & blocked filename on direct upload.
+	badURL := "/api/fs/remote/upload-direct?deviceId=" + shortID + "&dir=" + url.QueryEscape(uploadDir) + "&name=" + url.QueryEscape("../evil.txt")
+	recBad := httptest.NewRecorder()
+	fm.handleRemoteUploadDirect(recBad, httptest.NewRequest(http.MethodPost, badURL, strings.NewReader("x")))
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("direct upload bad name = %d, want 400", recBad.Code)
+	}
+
+	blockedURL := "/api/fs/remote/upload-direct?deviceId=" + shortID + "&dir=" + url.QueryEscape(uploadDir) + "&name=" + url.QueryEscape("owner-invites.json")
+	recBlocked := httptest.NewRecorder()
+	fm.handleRemoteUploadDirect(recBlocked, httptest.NewRequest(http.MethodPost, blockedURL, strings.NewReader("x")))
+	if recBlocked.Code != http.StatusForbidden {
+		t.Fatalf("direct upload blocked name = %d, want 403", recBlocked.Code)
+	}
+
+	// 4. Desktop auth guard blocks unauthenticated access to new preview & direct-upload endpoints.
+	d := &desktopEndpoints{key: "secret-desktop-key", files: fm}
+	mux := http.NewServeMux()
+	origin := "http://127.0.0.1:48733"
+	mux.HandleFunc("GET /api/fs/local/preview", d.authorized(origin, d.files.handleLocalPreview))
+	mux.HandleFunc("GET /api/fs/remote/preview", d.authorized(origin, d.files.handleRemotePreview))
+	mux.HandleFunc("POST /api/fs/remote/upload-direct", d.authorized(origin, d.files.handleRemoteUploadDirect))
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/fs/local/preview?path=" + url.QueryEscape(txtPath)},
+		{http.MethodGet, "/api/fs/remote/preview?deviceId=" + shortID + "&path=" + url.QueryEscape(txtPath)},
+		{http.MethodPost, upURL},
+	} {
+		r := httptest.NewRecorder()
+		mux.ServeHTTP(r, httptest.NewRequest(tc.method, tc.path, nil))
+		if r.Code != http.StatusForbidden {
+			t.Fatalf("unauthenticated %s %s = %d, want 403", tc.method, tc.path, r.Code)
+		}
+	}
+}

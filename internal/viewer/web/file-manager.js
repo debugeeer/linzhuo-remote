@@ -1,11 +1,111 @@
 import { timeoutSignal } from "./compat.js";
+import { createDragDepthTracker, hasDraggedFiles } from "./drag-drop.js";
 
 const FOLDER_ICON_SVG =
   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>';
 const FILE_ICON_SVG =
   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
+const PREVIEW_ICON_SVG =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
 
 const TRANSFER_POLL_MS = 400;
+const PREVIEW_MAX_RENDER_CHARS = 262144;
+
+export const PREVIEW_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+export const PREVIEW_MAX_TEXT_BYTES = 512 * 1024;
+
+const PREVIEW_IMAGE_EXTS = new Set([
+  ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico",
+]);
+
+const PREVIEW_TEXT_EXTS = new Set([
+  ".txt", ".log", ".md", ".markdown",
+  ".json", ".jsonl", ".yaml", ".yml",
+  ".toml", ".ini", ".conf", ".cfg",
+  ".env", ".csv", ".tsv", ".go",
+  ".js", ".mjs", ".cjs", ".ts",
+  ".tsx", ".jsx", ".py", ".sh",
+  ".bash", ".zsh", ".ps1", ".bat",
+  ".cmd", ".css", ".scss", ".less",
+  ".html", ".htm", ".xml", ".svg",
+  ".sql", ".c", ".h", ".cc",
+  ".cpp", ".hpp", ".rs", ".java",
+  ".kt", ".swift", ".rb", ".php",
+  ".lua", ".vue", ".svelte", ".diff",
+  ".patch", ".properties", ".mod", ".sum",
+  ".lock", ".gitignore", ".gitattributes", ".editorconfig",
+]);
+
+const PREVIEW_TEXT_BASENAMES = new Set([
+  "readme", "license", "makefile", "dockerfile",
+  ".gitignore", ".gitattributes", ".env", ".editorconfig",
+]);
+
+/**
+ * Classifies an entry or filename as "image", "text", or "" (not previewable).
+ */
+export function classifyPreviewKind(entryOrName) {
+  if (!entryOrName) {
+    return "";
+  }
+  let name = "";
+  let ext = "";
+  if (typeof entryOrName === "string") {
+    name = entryOrName.trim();
+  } else {
+    if (entryOrName.isDir) {
+      return "";
+    }
+    name = String(entryOrName.name || "").trim();
+    ext = String(entryOrName.ext || "").trim().toLowerCase();
+  }
+  const base = name.split(/[\\/]/).pop() || name;
+  const lowerBase = base.toLowerCase();
+  if (!ext) {
+    const dot = lowerBase.lastIndexOf(".");
+    if (dot > 0) {
+      ext = lowerBase.slice(dot);
+    }
+  } else if (!ext.startsWith(".")) {
+    ext = `.${ext}`;
+  }
+  if (PREVIEW_IMAGE_EXTS.has(ext)) {
+    return "image";
+  }
+  if (PREVIEW_TEXT_EXTS.has(ext) || PREVIEW_TEXT_BASENAMES.has(lowerBase)) {
+    return "text";
+  }
+  return "";
+}
+
+/**
+ * Reports whether a directory entry can be previewed inline as an image or UTF-8 text.
+ */
+export function isPreviewableEntry(entry) {
+  if (!entry || entry.isDir) {
+    return false;
+  }
+  return classifyPreviewKind(entry) !== "";
+}
+
+/**
+ * Formats a friendly Chinese oversize message when a file exceeds preview caps.
+ */
+export function formatPreviewTooLargeMessage(kind, sizeBytes) {
+  const hasSize = Number.isFinite(Number(sizeBytes)) && Number(sizeBytes) > 0;
+  const sizeLabel = hasSize ? formatFileSize(Number(sizeBytes)) : "";
+  if (kind === "image") {
+    return hasSize
+      ? `文件过大（${sizeLabel}，图片预览上限 4 MB），暂不支持预览，请直接下载`
+      : "文件过大（图片预览上限 4 MB），暂不支持预览，请直接下载";
+  }
+  if (kind === "text") {
+    return hasSize
+      ? `文件过大（${sizeLabel}，文本预览上限 512 KB），暂不支持预览，请直接下载`
+      : "文件过大（文本预览上限 512 KB），暂不支持预览，请直接下载";
+  }
+  return "文件过大，暂不支持预览，请直接下载";
+}
 
 /**
  * Splits a Windows or POSIX absolute path into clickable breadcrumb segments.
@@ -186,6 +286,7 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
 
   // Local pane elements
   const localCountEl = backdrop.querySelector("#fm-local-count");
+  const localPreviewBtn = backdrop.querySelector("#fm-local-preview");
   const localMkdirBtn = backdrop.querySelector("#fm-local-mkdir");
   const localRefreshBtn = backdrop.querySelector("#fm-local-refresh");
   const localRootsEl = backdrop.querySelector("#fm-local-roots");
@@ -205,8 +306,11 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
   const downloadBtn = backdrop.querySelector("#fm-download-btn");
 
   // Remote pane elements
+  const remotePaneEl = backdrop.querySelector("#fm-remote-pane");
+  const remoteDropOverlayEl = backdrop.querySelector("#fm-remote-drop-overlay");
   const remoteTitleEl = backdrop.querySelector("#fm-remote-title");
   const remoteCountEl = backdrop.querySelector("#fm-remote-count");
+  const remotePreviewBtn = backdrop.querySelector("#fm-remote-preview");
   const remoteMkdirBtn = backdrop.querySelector("#fm-remote-mkdir");
   const remoteRenameBtn = backdrop.querySelector("#fm-remote-rename");
   const remoteDeleteBtn = backdrop.querySelector("#fm-remote-delete");
@@ -231,6 +335,22 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
   const remoteNoticeEl = backdrop.querySelector("#fm-remote-notice");
   const remoteListEl = backdrop.querySelector("#fm-remote-list");
 
+  // Preview overlay elements
+  const previewOverlayEl = backdrop.querySelector("#fm-preview-overlay");
+  const previewTitleEl = backdrop.querySelector("#fm-preview-title");
+  const previewMetaEl = backdrop.querySelector("#fm-preview-meta");
+  const previewLinesEl = backdrop.querySelector("#fm-preview-lines");
+  const previewWrapBtn = backdrop.querySelector("#fm-preview-wrap");
+  const previewCopyBtn = backdrop.querySelector("#fm-preview-copy");
+  const previewDownloadBtn = backdrop.querySelector("#fm-preview-download");
+  const previewCloseBtn = backdrop.querySelector("#fm-preview-close");
+  const previewNoticeEl = backdrop.querySelector("#fm-preview-notice");
+  const previewLoadingEl = backdrop.querySelector("#fm-preview-loading");
+  const previewErrorEl = backdrop.querySelector("#fm-preview-error");
+  const previewImageWrapEl = backdrop.querySelector("#fm-preview-image-wrap");
+  const previewImageEl = backdrop.querySelector("#fm-preview-image");
+  const previewTextEl = backdrop.querySelector("#fm-preview-text");
+
   // Bottom transfer status bar
   const transferIdleEl = backdrop.querySelector("#fm-transfer-idle");
   const transferActiveEl = backdrop.querySelector("#fm-transfer-active");
@@ -248,6 +368,18 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
   let activeTransferId = "";
   let lastCompletedTransferId = "";
   let busyMutating = false;
+  let lastFocusedSide = "remote";
+
+  // Direct OS drag-and-drop upload state
+  const remoteDropTracker = createDragDepthTracker();
+  let directUploadState = null;
+
+  // Lightweight preview state
+  let previewAbort = null;
+  let previewObjectUrl = "";
+  let previewCurrent = null; // { side, entry, textContent, blobUrl }
+  let previewWrapEnabled = true;
+  let previewCopyFeedbackTimer = 0;
 
   const localState = {
     roots: [],
@@ -389,6 +521,19 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
     container.scrollLeft = container.scrollWidth;
   }
 
+  function isPreviewOpen() {
+    return Boolean(previewOverlayEl && !previewOverlayEl.hidden);
+  }
+
+  function singleSelectedFile(side) {
+    const state = side === "local" ? localState : remoteState;
+    if (state.selected.size !== 1) return null;
+    const targetPath = [...state.selected][0];
+    const entry = state.entries.find((e) => e.path === targetPath);
+    if (!entry || entry.isDir) return null;
+    return entry;
+  }
+
   function updateActionButtons() {
     const localCount = localState.selected.size;
     const remoteCount = remoteState.selected.size;
@@ -401,8 +546,14 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
       downloadBtn.disabled = remoteCount === 0 || !localState.path || localState.loading || Boolean(localState.error);
       downloadBtn.textContent = remoteCount > 0 ? `← 下载 (${remoteCount})` : "← 下载";
     }
+    if (localPreviewBtn) {
+      localPreviewBtn.disabled = !singleSelectedFile("local") || localState.loading;
+    }
     if (localMkdirBtn) {
       localMkdirBtn.disabled = !localState.path || localState.loading || busyMutating;
+    }
+    if (remotePreviewBtn) {
+      remotePreviewBtn.disabled = !singleSelectedFile("remote") || remoteState.loading || Boolean(remoteState.error);
     }
     if (remoteMkdirBtn) {
       remoteMkdirBtn.disabled = !remoteState.path || remoteState.loading || Boolean(remoteState.error) || busyMutating;
@@ -528,6 +679,21 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
       nameText.title = entry.name;
       nameCell.append(iconSpan, nameText);
 
+      const canPreview = isPreviewableEntry(entry);
+      if (canPreview) {
+        const previewQuickBtn = document.createElement("button");
+        previewQuickBtn.type = "button";
+        previewQuickBtn.className = "fm-row-preview-btn";
+        previewQuickBtn.title = "预览";
+        previewQuickBtn.setAttribute("aria-label", "预览");
+        previewQuickBtn.innerHTML = PREVIEW_ICON_SVG;
+        previewQuickBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          void openPreview(side, entry);
+        });
+        nameCell.append(previewQuickBtn);
+      }
+
       const sizeCell = document.createElement("span");
       sizeCell.className = "fm-col-size";
       sizeCell.setAttribute("data-i18n-ignore", "");
@@ -541,6 +707,7 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
       row.append(checkCell, nameCell, sizeCell, timeCell);
 
       row.addEventListener("click", () => {
+        lastFocusedSide = side;
         if (state.selected.has(entry.path)) state.selected.delete(entry.path);
         else state.selected.add(entry.path);
         if (side === "remote" && remoteDeleteConfirmBar && !remoteDeleteConfirmBar.hidden) {
@@ -557,6 +724,11 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
           } else {
             void loadRemoteDir(entry.path);
           }
+        });
+      } else if (canPreview) {
+        row.addEventListener("dblclick", (ev) => {
+          ev.preventDefault();
+          void openPreview(side, entry);
         });
       }
 
@@ -885,9 +1057,10 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
   }
 
   async function pollTransfers() {
-    if (!isOpen()) return;
+    if (!isOpen() || directUploadState) return;
     try {
       const data = await apiRequest("/api/fs/transfers", { timeoutMs: 6000 });
+      if (directUploadState) return;
       const list = Array.isArray(data.transfers) ? data.transfers : [];
       const activeJob = list.find((item) => item.status === "running" || item.status === "queued");
       const targetJob = activeJob || list.find((item) => activeDevice && item.deviceId === activeDevice.id) || list[0] || null;
@@ -908,18 +1081,17 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
         stopTransferPoll();
       }
     } catch {
-      if (activeTransferId) {
+      if (activeTransferId && !directUploadState) {
         scheduleTransferPoll();
       }
     }
   }
 
-  async function startTransfer(direction) {
-    if (!activeDevice) return;
+  async function startTransferForPaths(direction, sourcePaths) {
+    if (!activeDevice) return false;
     const isUpload = direction === "upload";
-    const sourcePaths = isUpload ? [...localState.selected] : [...remoteState.selected];
     const targetDir = isUpload ? remoteState.path : localState.path;
-    if (sourcePaths.length === 0 || !targetDir) return;
+    if (!Array.isArray(sourcePaths) || sourcePaths.length === 0 || !targetDir) return false;
 
     try {
       const snap = await apiRequest("/api/fs/transfer", {
@@ -933,16 +1105,10 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
           overwrite: false,
         },
       });
-      if (isUpload) {
-        localState.selected.clear();
-        renderPaneList("local");
-      } else {
-        remoteState.selected.clear();
-        renderPaneList("remote");
-      }
       renderTransferBar(snap);
       scheduleTransferPoll();
       onLog?.("file-manager", `started ${direction} (${sourcePaths.length} items) -> ${activeDevice.name}`);
+      return true;
     } catch (err) {
       const msg = err?.message || "启动文件传输失败";
       if (isUpload) {
@@ -952,10 +1118,34 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
         localState.error = msg;
         renderPaneList("local");
       }
+      return false;
+    }
+  }
+
+  async function startTransfer(direction) {
+    const isUpload = direction === "upload";
+    const sourcePaths = isUpload ? [...localState.selected] : [...remoteState.selected];
+    const ok = await startTransferForPaths(direction, sourcePaths);
+    if (!ok) return;
+    if (isUpload) {
+      localState.selected.clear();
+      renderPaneList("local");
+    } else {
+      remoteState.selected.clear();
+      renderPaneList("remote");
     }
   }
 
   async function cancelActiveTransfer() {
+    if (directUploadState) {
+      directUploadState.canceled = true;
+      try {
+        directUploadState.xhr?.abort();
+      } catch {
+        // Ignore abort errors.
+      }
+      return;
+    }
     if (!activeTransferId) return;
     if (transferCancelBtn) transferCancelBtn.disabled = true;
     try {
@@ -972,12 +1162,429 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
     }
   }
 
+  // --- Lightweight file preview ---
+
+  function revokePreviewUrl() {
+    if (previewObjectUrl) {
+      try {
+        URL.revokeObjectURL(previewObjectUrl);
+      } catch {
+        // Ignore revoke errors.
+      }
+      previewObjectUrl = "";
+    }
+  }
+
+  function resetPreviewCopyButton() {
+    if (previewCopyFeedbackTimer) {
+      clearTimeout(previewCopyFeedbackTimer);
+      previewCopyFeedbackTimer = 0;
+    }
+    if (previewCopyBtn) {
+      previewCopyBtn.textContent = "复制文本";
+    }
+  }
+
+  function closePreview() {
+    if (previewAbort) {
+      previewAbort.abort();
+      previewAbort = null;
+    }
+    revokePreviewUrl();
+    resetPreviewCopyButton();
+    previewCurrent = null;
+    if (previewImageEl) {
+      previewImageEl.onload = null;
+      previewImageEl.onerror = null;
+      previewImageEl.removeAttribute("src");
+    }
+    if (previewTextEl) {
+      previewTextEl.textContent = "";
+      previewTextEl.hidden = true;
+    }
+    if (previewImageWrapEl) previewImageWrapEl.hidden = true;
+    if (previewLoadingEl) previewLoadingEl.hidden = true;
+    if (previewErrorEl) {
+      previewErrorEl.textContent = "";
+      previewErrorEl.hidden = true;
+    }
+    if (previewNoticeEl) {
+      previewNoticeEl.textContent = "";
+      previewNoticeEl.hidden = true;
+    }
+    if (previewLinesEl) {
+      previewLinesEl.textContent = "";
+      previewLinesEl.hidden = true;
+    }
+    if (previewWrapBtn) previewWrapBtn.hidden = true;
+    if (previewCopyBtn) previewCopyBtn.hidden = true;
+    if (previewDownloadBtn) previewDownloadBtn.hidden = true;
+    if (previewOverlayEl) previewOverlayEl.hidden = true;
+  }
+
+  function showPreviewError(msg) {
+    if (previewLoadingEl) previewLoadingEl.hidden = true;
+    if (previewImageWrapEl) previewImageWrapEl.hidden = true;
+    if (previewTextEl) previewTextEl.hidden = true;
+    if (previewWrapBtn) previewWrapBtn.hidden = true;
+    if (previewCopyBtn) previewCopyBtn.hidden = true;
+    if (previewErrorEl) {
+      previewErrorEl.textContent = msg || "暂不支持预览此文件类型";
+      previewErrorEl.hidden = false;
+    }
+  }
+
+  async function writePreviewClipboard(text) {
+    if (!text) return false;
+    try {
+      if (authKey && typeof window !== "undefined" && typeof window.lanremoteClipboard === "function") {
+        await window.lanremoteClipboard(text);
+        return true;
+      }
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  async function openPreview(side, entry) {
+    if (!entry || entry.isDir || !previewOverlayEl) return;
+    if (side === "remote" && !activeDevice) return;
+
+    closePreview();
+    previewCurrent = { side, entry, textContent: "", blobUrl: "" };
+
+    if (previewTitleEl) previewTitleEl.textContent = entry.name || "";
+    if (previewMetaEl) previewMetaEl.textContent = formatFileSize(entry.size, false);
+    if (previewDownloadBtn) {
+      previewDownloadBtn.hidden = side !== "remote";
+      previewDownloadBtn.disabled = false;
+    }
+    previewOverlayEl.hidden = false;
+    previewCloseBtn?.focus();
+
+    const kindHint = classifyPreviewKind(entry);
+    if (kindHint === "image" && Number(entry.size) > PREVIEW_MAX_IMAGE_BYTES) {
+      showPreviewError(formatPreviewTooLargeMessage("image", entry.size));
+      return;
+    }
+    if (kindHint === "text" && Number(entry.size) > PREVIEW_MAX_TEXT_BYTES) {
+      showPreviewError(formatPreviewTooLargeMessage("text", entry.size));
+      return;
+    }
+
+    if (previewLoadingEl) previewLoadingEl.hidden = false;
+    const ctrl = new AbortController();
+    previewAbort = ctrl;
+    const timer = setTimeout(() => ctrl.abort(), 16000);
+
+    try {
+      const endpoint = side === "local"
+        ? `/api/fs/local/preview?path=${encodeURIComponent(entry.path)}`
+        : `/api/fs/remote/preview?deviceId=${encodeURIComponent(activeDevice.id)}&path=${encodeURIComponent(entry.path)}`;
+      const resp = await fetch(endpoint, {
+        method: "GET",
+        headers: { "X-LanRemote-Desktop": authKey },
+        signal: ctrl.signal,
+      });
+      if (previewAbort !== ctrl) return;
+
+      if (!resp.ok) {
+        let errMsg = `预览失败 (${resp.status})`;
+        try {
+          const errData = await resp.json();
+          if (errData?.error) errMsg = errData.error;
+        } catch {
+          // Use fallback error message.
+        }
+        showPreviewError(errMsg);
+        return;
+      }
+
+      const contentType = (resp.headers.get("Content-Type") || "").toLowerCase();
+      const headerKind = (resp.headers.get("X-Linzhuo-Preview-Kind") || "").toLowerCase();
+      const isImage = headerKind === "image" || (contentType.startsWith("image/") && !contentType.includes("svg"));
+
+      if (isImage) {
+        const blob = await resp.blob();
+        if (previewAbort !== ctrl) return;
+        const objectUrl = URL.createObjectURL(blob);
+        previewObjectUrl = objectUrl;
+        if (previewCurrent) previewCurrent.blobUrl = objectUrl;
+        if (previewLoadingEl) previewLoadingEl.hidden = true;
+        if (previewImageEl && previewImageWrapEl) {
+          previewImageEl.alt = entry.name || "";
+          previewImageEl.onload = () => {
+            if (previewMetaEl && previewImageEl.naturalWidth > 0 && previewImageEl.naturalHeight > 0) {
+              previewMetaEl.textContent = `${previewImageEl.naturalWidth} × ${previewImageEl.naturalHeight} · ${formatFileSize(entry.size, false)}`;
+            }
+          };
+          previewImageEl.onerror = () => {
+            showPreviewError("图片解码失败，请直接下载查看");
+          };
+          previewImageEl.src = objectUrl;
+          previewImageWrapEl.hidden = false;
+        }
+        return;
+      }
+
+      const rawText = await resp.text();
+      if (previewAbort !== ctrl) return;
+      if (previewCurrent) previewCurrent.textContent = rawText;
+
+      let displayText = rawText;
+      let truncated = resp.headers.get("X-Linzhuo-Preview-Truncated") === "1";
+      if (displayText.length > PREVIEW_MAX_RENDER_CHARS) {
+        displayText = displayText.slice(0, PREVIEW_MAX_RENDER_CHARS);
+        truncated = true;
+      }
+
+      const lineCount = rawText === "" ? 0 : rawText.split(/\r\n|\r|\n/).length;
+      if (previewLinesEl) {
+        previewLinesEl.textContent = `${lineCount} 行`;
+        previewLinesEl.hidden = false;
+      }
+      if (previewNoticeEl && truncated) {
+        previewNoticeEl.textContent = "内容较长，已截断显示；如需完整内容请下载查看";
+        previewNoticeEl.hidden = false;
+      }
+      if (previewLoadingEl) previewLoadingEl.hidden = true;
+      if (previewTextEl) {
+        previewTextEl.textContent = displayText;
+        previewTextEl.classList.toggle("is-wrapped", previewWrapEnabled);
+        previewTextEl.hidden = false;
+      }
+      if (previewWrapBtn) {
+        previewWrapBtn.hidden = false;
+        previewWrapBtn.setAttribute("aria-pressed", String(previewWrapEnabled));
+      }
+      if (previewCopyBtn) {
+        previewCopyBtn.hidden = false;
+        resetPreviewCopyButton();
+      }
+    } catch (err) {
+      if (previewAbort !== ctrl) return;
+      if (err?.name === "AbortError") {
+        showPreviewError("加载预览超时，请重试或直接下载");
+      } else {
+        showPreviewError(err?.message || "加载预览失败");
+      }
+    } finally {
+      clearTimeout(timer);
+      if (previewAbort === ctrl) {
+        previewAbort = null;
+      }
+    }
+  }
+
+  // --- Direct OS drag-and-drop upload onto remote pane ---
+
+  function setRemoteDropHighlight(active) {
+    if (remotePaneEl) remotePaneEl.classList.toggle("is-drop-target", active);
+    if (remoteDropOverlayEl) remoteDropOverlayEl.hidden = !active;
+  }
+
+  function clearRemoteDropHighlight() {
+    remoteDropTracker.reset();
+    setRemoteDropHighlight(false);
+  }
+
+  function canAcceptRemoteDrop() {
+    return Boolean(
+      isOpen()
+      && !isPreviewOpen()
+      && activeDevice
+      && remoteState.path
+      && !remoteState.loading
+      && !remoteState.error,
+    );
+  }
+
+  function extractDroppedRegularFiles(dataTransfer) {
+    const files = [];
+    let skippedDirs = 0;
+    const items = dataTransfer?.items;
+    if (items && items.length > 0) {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!item || item.kind !== "file") continue;
+        const entry = typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null;
+        if (entry && entry.isDirectory) {
+          skippedDirs++;
+          continue;
+        }
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    } else if (dataTransfer?.files && dataTransfer.files.length > 0) {
+      for (let i = 0; i < dataTransfer.files.length; i++) {
+        const f = dataTransfer.files[i];
+        if (f) files.push(f);
+      }
+    }
+    return { files, skippedDirs };
+  }
+
+  function uploadOneDirectFile(deviceId, remoteDir, file, state, completedBytesBefore, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      state.xhr = xhr;
+      const endpoint = `/api/fs/remote/upload-direct?deviceId=${encodeURIComponent(deviceId)}&dir=${encodeURIComponent(remoteDir)}&name=${encodeURIComponent(file.name)}&overwrite=0`;
+      xhr.open("POST", endpoint, true);
+      xhr.setRequestHeader("X-LanRemote-Desktop", authKey);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+
+      xhr.upload.onprogress = (ev) => {
+        if (state.canceled) return;
+        const loaded = ev.lengthComputable ? Math.min(ev.loaded, file.size || ev.total) : ev.loaded;
+        onProgress(completedBytesBefore + loaded);
+      };
+
+      xhr.onload = () => {
+        state.xhr = null;
+        let data = {};
+        try {
+          data = JSON.parse(xhr.responseText || "{}");
+        } catch {
+          data = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data);
+        } else {
+          reject(new Error(data?.error || `上传 ${file.name} 失败 (${xhr.status})`));
+        }
+      };
+
+      xhr.onerror = () => {
+        state.xhr = null;
+        reject(new Error(`上传 ${file.name} 中断，请检查网络连接`));
+      };
+
+      xhr.onabort = () => {
+        state.xhr = null;
+        const abortErr = new Error("文件上传已取消");
+        abortErr.canceled = true;
+        reject(abortErr);
+      };
+
+      xhr.send(file);
+    });
+  }
+
+  async function uploadDroppedOSFiles(files, skippedDirs) {
+    if (!activeDevice || !remoteState.path) return;
+    if (files.length === 0) {
+      if (skippedDirs > 0) {
+        remoteState.error = "暂不支持直接拖放文件夹，请从左侧本机栏勾选后点「上传 →」";
+        renderPaneList("remote");
+      }
+      return;
+    }
+    if (directUploadState) {
+      remoteState.error = "当前已有拖放上传正在进行，请等待完成或先取消";
+      renderPaneList("remote");
+      return;
+    }
+
+    stopTransferPoll();
+    const deviceId = activeDevice.id;
+    const deviceName = activeDevice.name;
+    const targetDir = remoteState.path;
+    const totalFiles = files.length;
+    const totalBytes = files.reduce((sum, f) => sum + Math.max(0, Number(f.size) || 0), 0);
+    const startedAt = Date.now();
+    let lastSampleAt = startedAt;
+    let lastSampleBytes = 0;
+    let speedBps = 0;
+    let doneFiles = 0;
+    let completedBytes = 0;
+
+    const state = { xhr: null, canceled: false };
+    directUploadState = state;
+
+    const emitSnap = (status, currentFile, bytesDone, errorMsg = "") => {
+      const now = Date.now();
+      if (status === "running") {
+        const dt = (now - lastSampleAt) / 1000;
+        if (dt >= 0.2) {
+          const inst = Math.max(0, bytesDone - lastSampleBytes) / dt;
+          speedBps = speedBps === 0 ? Math.round(inst) : Math.round(0.65 * inst + 0.35 * speedBps);
+          lastSampleAt = now;
+          lastSampleBytes = bytesDone;
+        }
+      } else if (status === "completed") {
+        const elapsed = (now - startedAt) / 1000;
+        speedBps = elapsed > 0 && bytesDone > 0 ? Math.round(bytesDone / elapsed) : 0;
+      } else {
+        speedBps = 0;
+      }
+      renderTransferBar({
+        id: "direct-upload",
+        deviceId,
+        deviceName,
+        direction: "upload",
+        currentFile,
+        doneFiles,
+        totalFiles,
+        bytesDone,
+        bytesTotal: totalBytes,
+        speedBps,
+        status,
+        error: errorMsg,
+      });
+    };
+
+    try {
+      for (const file of files) {
+        if (state.canceled) break;
+        emitSnap("running", file.name, completedBytes);
+        await uploadOneDirectFile(deviceId, targetDir, file, state, completedBytes, (curBytes) => {
+          emitSnap("running", file.name, curBytes);
+        });
+        completedBytes += Math.max(0, Number(file.size) || 0);
+        doneFiles++;
+        emitSnap("running", file.name, completedBytes);
+      }
+
+      if (state.canceled) {
+        emitSnap("canceled", "", completedBytes);
+      } else {
+        emitSnap("completed", "", completedBytes);
+        onLog?.("file-manager", `direct-uploaded ${doneFiles} dropped file(s) -> ${deviceName}`);
+      }
+    } catch (err) {
+      if (state.canceled || err?.canceled) {
+        emitSnap("canceled", "", completedBytes);
+      } else {
+        const msg = err?.message || "拖放上传失败";
+        emitSnap("failed", "", completedBytes, msg);
+        remoteState.error = msg;
+        renderPaneList("remote");
+      }
+    } finally {
+      directUploadState = null;
+      if (doneFiles > 0 && isOpen() && activeDevice?.id === deviceId && remoteState.path === targetDir) {
+        await loadRemoteDir(targetDir);
+      }
+      if (skippedDirs > 0 && isOpen() && activeDevice?.id === deviceId) {
+        remoteState.error = "已跳过拖放的文件夹；如需上传文件夹，请从左侧本机栏勾选后点「上传 →」";
+        renderPaneList("remote");
+      }
+    }
+  }
+
   function open(device) {
     if (!device || !device.id || !authKey) return;
     activeDevice = {
       id: device.id,
       name: device.displayName || device.name || device.address || "远程电脑",
     };
+    closePreview();
+    clearRemoteDropHighlight();
     hideInlineBars();
     localState.error = "";
     remoteState.error = "";
@@ -998,6 +1605,16 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
 
   function close() {
     if (!isOpen()) return;
+    closePreview();
+    clearRemoteDropHighlight();
+    if (directUploadState) {
+      directUploadState.canceled = true;
+      try {
+        directUploadState.xhr?.abort();
+      } catch {
+        // Ignore abort errors.
+      }
+    }
     hideInlineBars();
     stopTransferPoll();
     backdrop.hidden = true;
@@ -1005,6 +1622,10 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
 
   function handleEscape() {
     if (!isOpen()) return false;
+    if (isPreviewOpen()) {
+      closePreview();
+      return true;
+    }
     if (hasPendingConfirmation()) {
       remoteDeleteConfirmBar.hidden = true;
       return true;
@@ -1030,20 +1651,129 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
   });
 
   backdrop.addEventListener("click", (ev) => {
-    if (ev.target === backdrop && !hasPendingConfirmation()) {
+    if (ev.target === backdrop && !hasPendingConfirmation() && !isPreviewOpen()) {
       close();
     }
   });
 
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && isOpen()) {
+    if (!isOpen()) return;
+    if (ev.key === "Escape") {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       handleEscape();
+      return;
+    }
+    if (ev.key === " " && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT" || activeTag === "BUTTON") {
+        return;
+      }
+      if (isPreviewOpen()) {
+        ev.preventDefault();
+        closePreview();
+        return;
+      }
+      const primary = singleSelectedFile(lastFocusedSide);
+      const otherSide = lastFocusedSide === "remote" ? "local" : "remote";
+      const fallback = primary ? null : singleSelectedFile(otherSide);
+      const chosenSide = primary ? lastFocusedSide : (fallback ? otherSide : "");
+      const chosenEntry = primary || fallback;
+      if (chosenEntry && isPreviewableEntry(chosenEntry)) {
+        ev.preventDefault();
+        void openPreview(chosenSide, chosenEntry);
+      }
     }
   }, true);
 
+  // Preview overlay bindings
+  previewCloseBtn?.addEventListener("click", () => closePreview());
+  previewOverlayEl?.addEventListener("click", (ev) => {
+    if (ev.target === previewOverlayEl) {
+      closePreview();
+    }
+  });
+  previewWrapBtn?.addEventListener("click", () => {
+    previewWrapEnabled = !previewWrapEnabled;
+    previewWrapBtn.setAttribute("aria-pressed", String(previewWrapEnabled));
+    if (previewTextEl) {
+      previewTextEl.classList.toggle("is-wrapped", previewWrapEnabled);
+    }
+  });
+  previewCopyBtn?.addEventListener("click", async () => {
+    const text = previewCurrent?.textContent ?? "";
+    const ok = await writePreviewClipboard(text);
+    if (!previewCopyBtn) return;
+    resetPreviewCopyButton();
+    previewCopyBtn.textContent = ok ? "已复制" : "复制失败";
+    previewCopyFeedbackTimer = setTimeout(() => resetPreviewCopyButton(), 2000);
+  });
+  previewDownloadBtn?.addEventListener("click", async () => {
+    if (!previewCurrent || previewCurrent.side !== "remote") return;
+    const { entry, blobUrl } = previewCurrent;
+    if (localState.path) {
+      if (previewDownloadBtn) previewDownloadBtn.disabled = true;
+      const ok = await startTransferForPaths("download", [entry.path]);
+      if (ok) {
+        closePreview();
+      } else if (previewDownloadBtn) {
+        previewDownloadBtn.disabled = false;
+      }
+      return;
+    }
+    if (blobUrl) {
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = entry.name || "download";
+      document.body.append(a);
+      a.click();
+      a.remove();
+    }
+  });
+
+  // Remote pane OS drag-and-drop upload bindings
+  remotePaneEl?.addEventListener("dragenter", (ev) => {
+    if (!canAcceptRemoteDrop() || !hasDraggedFiles(ev.dataTransfer)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (remoteDropTracker.enter(true)) {
+      setRemoteDropHighlight(true);
+    }
+  });
+  remotePaneEl?.addEventListener("dragover", (ev) => {
+    if (!canAcceptRemoteDrop() || !hasDraggedFiles(ev.dataTransfer)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+    if (!remoteDropTracker.active) {
+      remoteDropTracker.enter(true);
+      setRemoteDropHighlight(true);
+    }
+  });
+  remotePaneEl?.addEventListener("dragleave", (ev) => {
+    if (!remoteDropTracker.active) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (!remoteDropTracker.leave()) {
+      setRemoteDropHighlight(false);
+    }
+  });
+  remotePaneEl?.addEventListener("drop", (ev) => {
+    if (!hasDraggedFiles(ev.dataTransfer)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const acceptable = canAcceptRemoteDrop();
+    clearRemoteDropHighlight();
+    if (!acceptable) return;
+    const { files, skippedDirs } = extractDroppedRegularFiles(ev.dataTransfer);
+    void uploadDroppedOSFiles(files, skippedDirs);
+  });
+
   // Local pane bindings
+  localPreviewBtn?.addEventListener("click", () => {
+    const entry = singleSelectedFile("local");
+    if (entry) void openPreview("local", entry);
+  });
   localUpBtn?.addEventListener("click", () => {
     if (localState.parent) void loadLocalDir(localState.parent);
   });
@@ -1083,6 +1813,10 @@ export function createFileManager({ authKey = "", backdrop = null, onLog = null 
   });
 
   // Remote pane bindings
+  remotePreviewBtn?.addEventListener("click", () => {
+    const entry = singleSelectedFile("remote");
+    if (entry) void openPreview("remote", entry);
+  });
   remoteUpBtn?.addEventListener("click", () => {
     if (remoteState.parent) void loadRemoteDir(remoteState.parent);
   });

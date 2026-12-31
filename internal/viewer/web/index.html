@@ -1824,6 +1824,7 @@
               <span id="fm-local-count" class="fm-pane-count"></span>
             </div>
             <div class="fm-pane-actions">
+              <button id="fm-local-preview" class="btn-subtle btn-xs" type="button" disabled>预览</button>
               <button id="fm-local-mkdir" class="btn-subtle btn-xs" type="button">新建文件夹</button>
               <button id="fm-local-refresh" class="btn-ghost btn-xs" type="button" title="刷新">刷新</button>
             </div>
@@ -1869,13 +1870,14 @@
         </div>
 
         <!-- 右侧：远端文件 -->
-        <div class="fm-pane" data-fm-pane="remote">
+        <div id="fm-remote-pane" class="fm-pane" data-fm-pane="remote">
           <div class="fm-pane-head">
             <div class="fm-pane-title-group">
               <h3 id="fm-remote-title">远端文件</h3>
               <span id="fm-remote-count" class="fm-pane-count"></span>
             </div>
             <div class="fm-pane-actions">
+              <button id="fm-remote-preview" class="btn-subtle btn-xs" type="button" disabled>预览</button>
               <button id="fm-remote-mkdir" class="btn-subtle btn-xs" type="button">新建文件夹</button>
               <button id="fm-remote-rename" class="btn-subtle btn-xs" type="button" disabled>重命名</button>
               <button id="fm-remote-delete" class="btn-ghost btn-xs fm-danger-btn" type="button" disabled>删除</button>
@@ -1927,6 +1929,16 @@
             <span class="fm-col-time">修改时间</span>
           </div>
           <div id="fm-remote-list" class="fm-list" role="region" aria-label="远端文件列表"></div>
+
+          <div id="fm-remote-drop-overlay" class="fm-drop-overlay" aria-hidden="true" hidden>
+            <div class="fm-drop-card">
+              <div class="fm-drop-icon" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+              </div>
+              <p class="fm-drop-title">松开即可上传到当前远程目录</p>
+              <p id="fm-remote-drop-sub" class="fm-drop-sub">支持拖拽本机文件直传到当前打开的远端文件夹</p>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1945,6 +1957,34 @@
           <progress id="fm-transfer-progress" class="fm-transfer-progress" max="100" value="0" aria-label="文件传输进度"></progress>
         </div>
       </footer>
+
+      <!-- 轻量文件预览浮层 -->
+      <div id="fm-preview-overlay" class="fm-preview-overlay" role="dialog" aria-modal="true" aria-labelledby="fm-preview-title" hidden>
+        <div class="fm-preview-panel">
+          <div class="fm-preview-header">
+            <div class="fm-preview-title-group">
+              <h3 id="fm-preview-title" data-i18n-ignore></h3>
+              <span id="fm-preview-meta" class="fm-preview-meta" data-i18n-ignore></span>
+              <span id="fm-preview-lines" class="fm-preview-meta" hidden></span>
+            </div>
+            <div class="fm-preview-actions">
+              <button id="fm-preview-wrap" class="btn-subtle btn-xs" type="button" aria-pressed="true" hidden>自动换行</button>
+              <button id="fm-preview-copy" class="btn-subtle btn-xs" type="button" hidden>复制文本</button>
+              <button id="fm-preview-download" class="btn-primary btn-xs" type="button" hidden>下载</button>
+              <button id="fm-preview-close" class="btn-ghost btn-xs" type="button">关闭</button>
+            </div>
+          </div>
+          <p id="fm-preview-notice" class="fm-preview-notice" role="status" hidden></p>
+          <div id="fm-preview-body" class="fm-preview-body">
+            <div id="fm-preview-loading" class="fm-preview-state" hidden>正在加载预览…</div>
+            <div id="fm-preview-error" class="fm-preview-state is-error" hidden></div>
+            <div id="fm-preview-image-wrap" class="fm-preview-image-wrap" hidden>
+              <img id="fm-preview-image" class="fm-preview-image" alt="">
+            </div>
+            <pre id="fm-preview-text" class="fm-preview-text is-wrapped" data-i18n-ignore hidden></pre>
+          </div>
+        </div>
+      </div>
     </section>
   </div>
 

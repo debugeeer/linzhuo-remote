@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +24,7 @@ import (
 	"lanremote/internal/host"
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
+	"lanremote/internal/transfer"
 )
 
 const (
@@ -332,6 +335,10 @@ func (m *fileManager) handleLocalMkdir(w http.ResponseWriter, r *http.Request) {
 	signaling.JSON(w, http.StatusOK, res)
 }
 
+func (m *fileManager) handleLocalPreview(w http.ResponseWriter, r *http.Request) {
+	host.FSServePreview(w, r, r.URL.Query().Get("path"))
+}
+
 // --- Remote pane proxy handlers ---
 
 func (m *fileManager) handleRemoteRoots(w http.ResponseWriter, r *http.Request) {
@@ -417,6 +424,191 @@ func (m *fileManager) handleRemoteDelete(w http.ResponseWriter, r *http.Request)
 		"path":      req.Path,
 		"recursive": req.Recursive,
 	})
+}
+
+func sanitizeFSPreviewContentType(raw string) (string, string, bool) {
+	mediaType, _, err := mime.ParseMediaType(raw)
+	if err != nil {
+		return "", "", false
+	}
+	switch strings.ToLower(strings.TrimSpace(mediaType)) {
+	case "image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp", "image/x-icon":
+		return strings.ToLower(strings.TrimSpace(mediaType)), "image", true
+	case "text/plain":
+		return "text/plain; charset=utf-8", "text", true
+	default:
+		return "", "", false
+	}
+}
+
+func (m *fileManager) handleRemotePreview(w http.ResponseWriter, r *http.Request) {
+	inv, _, err := m.resolvePeer(r.URL.Query().Get("deviceId"))
+	if err != nil {
+		signaling.Error(w, host.FSErrorStatus(err), err.Error())
+		return
+	}
+	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if rawPath == "" {
+		signaling.Error(w, http.StatusBadRequest, "文件路径无效")
+		return
+	}
+	endpoint := "https://" + inv.Authority() + "/fs/preview?path=" + url.QueryEscape(rawPath)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint, nil)
+	if err != nil {
+		signaling.Error(w, http.StatusBadRequest, "被控端地址无效")
+		return
+	}
+	setOptionalBearer(req, inv.Token)
+	resp, err := m.newFSPeerClient(inv, fsRemoteProxyTimeout).Do(req)
+	if err != nil {
+		if errors.Is(err, pairing.ErrFingerprint) {
+			signaling.Error(w, http.StatusBadGateway, pairing.ErrFingerprint.Error())
+			return
+		}
+		signaling.Error(w, http.StatusBadGateway, "无法连接目标设备，请确认对方在线且已开启被控")
+		return
+	}
+	defer resp.Body.Close()
+
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, host.MaxFSPreviewImageBytes+1))
+	if readErr != nil {
+		signaling.Error(w, http.StatusBadGateway, "读取远端预览内容中断")
+		return
+	}
+	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound && !json.Valid(data) {
+			signaling.Error(w, http.StatusNotImplemented, "对方设备的邻桌版本过旧，暂不支持在线预览")
+			return
+		}
+		if json.Valid(data) {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(resp.StatusCode)
+			_, _ = w.Write(data)
+			return
+		}
+		signaling.Error(w, resp.StatusCode, parseRemoteErrorBytes(data, resp.StatusCode, "无法预览远端文件"))
+		return
+	}
+	if len(data) > host.MaxFSPreviewImageBytes {
+		signaling.Error(w, http.StatusRequestEntityTooLarge, "文件过大，暂不支持预览，请直接下载")
+		return
+	}
+	contentType, kind, ok := sanitizeFSPreviewContentType(resp.Header.Get("Content-Type"))
+	if !ok {
+		signaling.Error(w, http.StatusUnsupportedMediaType, "暂不支持预览此文件类型")
+		return
+	}
+	if kind == "text" && len(data) > host.MaxFSPreviewTextBytes {
+		signaling.Error(w, http.StatusRequestEntityTooLarge, "文件过大，暂不支持预览，请直接下载")
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Linzhuo-Preview-Kind", kind)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead && len(data) > 0 {
+		_, _ = w.Write(data)
+	}
+}
+
+func beginViewerFSStream(parent context.Context, w http.ResponseWriter) (context.Context, func(io.Reader) io.Reader, func()) {
+	ctx, wrap, stop, err := transfer.HTTPStream(parent, w)
+	if err == nil {
+		return ctx, wrap, stop
+	}
+	return transfer.WithActivityTimeout(parent)
+}
+
+func (m *fileManager) handleRemoteUploadDirect(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	inv, _, err := m.resolvePeer(q.Get("deviceId"))
+	if err != nil {
+		signaling.Error(w, host.FSErrorStatus(err), err.Error())
+		return
+	}
+	dir := strings.TrimSpace(q.Get("dir"))
+	if dir == "" {
+		signaling.Error(w, http.StatusBadRequest, "请指定目标目录")
+		return
+	}
+	cleanName, err := host.ValidateSingleName(q.Get("name"))
+	if err != nil {
+		signaling.Error(w, host.FSErrorStatus(err), err.Error())
+		return
+	}
+	if r.ContentLength > transfer.MaxStreamBytes {
+		signaling.Error(w, http.StatusRequestEntityTooLarge, "文件大小超过传输上限")
+		return
+	}
+
+	overwriteVal := "0"
+	if q.Get("overwrite") == "1" || strings.EqualFold(q.Get("overwrite"), "true") {
+		overwriteVal = "1"
+	}
+
+	streamCtx, wrapReader, stop := beginViewerFSStream(r.Context(), w)
+	defer stop()
+
+	var body io.Reader = http.NoBody
+	if r.ContentLength > 0 {
+		body = wrapReader(r.Body)
+	} else if r.ContentLength < 0 {
+		body = io.LimitReader(wrapReader(r.Body), transfer.MaxStreamBytes+1)
+	}
+
+	targetURL := "https://" + inv.Authority() + "/fs/upload?dir=" + url.QueryEscape(dir) +
+		"&name=" + url.QueryEscape(cleanName) + "&overwrite=" + overwriteVal
+	upReq, err := http.NewRequestWithContext(streamCtx, http.MethodPost, targetURL, body)
+	if err != nil {
+		signaling.Error(w, http.StatusBadRequest, "被控端地址无效")
+		return
+	}
+	if r.ContentLength >= 0 {
+		upReq.ContentLength = r.ContentLength
+	}
+	setOptionalBearer(upReq, inv.Token)
+	upReq.Header.Set("Content-Type", "application/octet-stream")
+
+	client, closeIdle := newStreamingPeerClient(inv, m.clientCert)
+	defer closeIdle()
+
+	resp, err := client.Do(upReq)
+	if err != nil {
+		if streamCtx.Err() != nil {
+			signaling.Error(w, http.StatusConflict, "文件上传已取消")
+			return
+		}
+		if errors.Is(err, pairing.ErrFingerprint) {
+			signaling.Error(w, http.StatusBadGateway, pairing.ErrFingerprint.Error())
+			return
+		}
+		signaling.Error(w, http.StatusBadGateway, "无法连接目标设备，请确认对方在线且已开启被控")
+		return
+	}
+	defer resp.Body.Close()
+
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
+	if readErr != nil || len(data) > 64<<10 {
+		signaling.Error(w, http.StatusBadGateway, "远端返回的数据过大或读取中断")
+		return
+	}
+	if resp.StatusCode == http.StatusNotFound && !json.Valid(data) {
+		signaling.Error(w, http.StatusNotImplemented, "对方设备的邻桌版本过旧，请升级后使用无画面文件管理")
+		return
+	}
+	if !json.Valid(data) {
+		signaling.Error(w, http.StatusBadGateway, "对方设备返回了无效的文件管理响应")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(data)
 }
 
 func (m *fileManager) proxyRemoteJSON(w http.ResponseWriter, ctx context.Context, inv pairing.Invite, method, remotePath string, payload any) {

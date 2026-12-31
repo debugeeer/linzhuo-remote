@@ -468,3 +468,184 @@ func TestFSBrowseSecurityRejections(t *testing.T) {
 		t.Fatalf("delete Linzhuo appdata status = %d, want 403", rLz.StatusCode)
 	}
 }
+
+func TestFSBrowsePreview(t *testing.T) {
+	inv, _, client := newTestFSHost(t, false, false)
+	baseURL := "https://" + inv.Authority()
+	dir := t.TempDir()
+
+	// 1. Safe raster image preview (minimal valid 1x1 PNG).
+	pngBytes := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+		0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
+		0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+		0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+		0x42, 0x60, 0x82,
+	}
+	pngPath := filepath.Join(dir, "sample.png")
+	if err := os.WriteFile(pngPath, pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resp := doFSReq(t, client, inv, http.MethodGet, baseURL+"/fs/preview?path="+url.QueryEscape(pngPath), nil, "")
+	gotPNG, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PNG preview status = %d, want 200 (body=%s)", resp.StatusCode, gotPNG)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("PNG Content-Type = %q, want image/png", ct)
+	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("missing nosniff header: %q", resp.Header.Get("X-Content-Type-Options"))
+	}
+	if resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", resp.Header.Get("Cache-Control"))
+	}
+	if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("CSP = %q, want sandbox", resp.Header.Get("Content-Security-Policy"))
+	}
+	if resp.Header.Get("X-Linzhuo-Preview-Kind") != "image" {
+		t.Fatalf("preview kind = %q, want image", resp.Header.Get("X-Linzhuo-Preview-Kind"))
+	}
+	if !bytes.Equal(gotPNG, pngBytes) {
+		t.Fatalf("PNG body mismatch: got %d bytes, want %d", len(gotPNG), len(pngBytes))
+	}
+
+	// 2. SVG must never be served as executable image/svg+xml; served as text/plain + sandbox.
+	svgPath := filepath.Join(dir, "vector.svg")
+	svgBody := `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`
+	if err := os.WriteFile(svgPath, []byte(svgBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svgResp := doFSReq(t, client, inv, http.MethodGet, baseURL+"/fs/preview?path="+url.QueryEscape(svgPath), nil, "")
+	gotSVG, _ := io.ReadAll(svgResp.Body)
+	svgResp.Body.Close()
+	if svgResp.StatusCode != http.StatusOK {
+		t.Fatalf("SVG preview status = %d, want 200", svgResp.StatusCode)
+	}
+	if !strings.HasPrefix(svgResp.Header.Get("Content-Type"), "text/plain") {
+		t.Fatalf("SVG Content-Type = %q, want text/plain", svgResp.Header.Get("Content-Type"))
+	}
+	if !strings.Contains(svgResp.Header.Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("SVG CSP = %q, want sandbox", svgResp.Header.Get("Content-Security-Policy"))
+	}
+	if string(gotSVG) != svgBody {
+		t.Fatalf("SVG body mismatch")
+	}
+
+	// 3. UTF-8 text preview (including multi-byte Chinese crossing the 8 KiB sniff boundary).
+	utf8Chunk := strings.Repeat("邻桌局域网远控日志记录\n", 400) // ~13.2 KiB (> 8 KiB sniff window)
+	noExtPath := filepath.Join(dir, "Makefile")
+	if err := os.WriteFile(noExtPath, []byte(utf8Chunk), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	txtResp := doFSReq(t, client, inv, http.MethodGet, baseURL+"/fs/preview?path="+url.QueryEscape(noExtPath), nil, "")
+	gotTxt, _ := io.ReadAll(txtResp.Body)
+	txtResp.Body.Close()
+	if txtResp.StatusCode != http.StatusOK {
+		t.Fatalf("UTF-8 preview status = %d, want 200 (body=%s)", txtResp.StatusCode, gotTxt)
+	}
+	if !strings.HasPrefix(txtResp.Header.Get("Content-Type"), "text/plain") {
+		t.Fatalf("UTF-8 Content-Type = %q, want text/plain", txtResp.Header.Get("Content-Type"))
+	}
+	if string(gotTxt) != utf8Chunk {
+		t.Fatalf("UTF-8 body mismatch (got %d bytes, want %d)", len(gotTxt), len(utf8Chunk))
+	}
+
+	// 4. Oversize image (> 4 MiB) -> 413 with friendly Chinese message.
+	bigPNG := filepath.Join(dir, "huge.png")
+	if err := os.WriteFile(bigPNG, append(pngBytes, make([]byte, MaxFSPreviewImageBytes)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rBigImg := doFSReq(t, client, inv, http.MethodGet, baseURL+"/fs/preview?path="+url.QueryEscape(bigPNG), nil, "")
+	rawBigImg, _ := io.ReadAll(rBigImg.Body)
+	rBigImg.Body.Close()
+	if rBigImg.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize image status = %d, want 413 (body=%s)", rBigImg.StatusCode, rawBigImg)
+	}
+	if !strings.Contains(string(rawBigImg), "文件过大，暂不支持预览，请直接下载") {
+		t.Fatalf("oversize image body = %q", string(rawBigImg))
+	}
+
+	// 5. Oversize text (> 512 KiB) -> 413.
+	bigTxt := filepath.Join(dir, "huge.log")
+	if err := os.WriteFile(bigTxt, bytes.Repeat([]byte("A"), MaxFSPreviewTextBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rBigTxt := doFSReq(t, client, inv, http.MethodGet, baseURL+"/fs/preview?path="+url.QueryEscape(bigTxt), nil, "")
+	rawBigTxt, _ := io.ReadAll(rBigTxt.Body)
+	rBigTxt.Body.Close()
+	if rBigTxt.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize text status = %d, want 413 (body=%s)", rBigTxt.StatusCode, rawBigTxt)
+	}
+	if !strings.Contains(string(rawBigTxt), "文件过大，暂不支持预览，请直接下载") {
+		t.Fatalf("oversize text body = %q", string(rawBigTxt))
+	}
+
+	// 6. Binary non-image files -> 415.
+	binPath := filepath.Join(dir, "blob.bin")
+	if err := os.WriteFile(binPath, []byte{0x7f, 'E', 'L', 'F', 0x00, 0x01, 0xff}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pdfPath := filepath.Join(dir, "doc.pdf")
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{binPath, pdfPath} {
+		rb := doFSReq(t, client, inv, http.MethodGet, baseURL+"/fs/preview?path="+url.QueryEscape(p), nil, "")
+		rawB, _ := io.ReadAll(rb.Body)
+		rb.Body.Close()
+		if rb.StatusCode != http.StatusUnsupportedMediaType {
+			t.Fatalf("binary preview %s status = %d, want 415 (body=%s)", filepath.Base(p), rb.StatusCode, rawB)
+		}
+		if !strings.Contains(string(rawB), "暂不支持预览此文件类型") {
+			t.Fatalf("binary preview %s body = %q", filepath.Base(p), string(rawB))
+		}
+	}
+
+	// 7. Directory -> 400; relative/traversal -> 400; blocked Linzhuo file -> 403.
+	rDir := doFSReq(t, client, inv, http.MethodGet, baseURL+"/fs/preview?path="+url.QueryEscape(dir), nil, "")
+	rDir.Body.Close()
+	if rDir.StatusCode != http.StatusBadRequest {
+		t.Fatalf("preview dir status = %d, want 400", rDir.StatusCode)
+	}
+	rRel := doFSReq(t, client, inv, http.MethodGet, baseURL+"/fs/preview?path="+url.QueryEscape("../secret.txt"), nil, "")
+	rRel.Body.Close()
+	if rRel.StatusCode != http.StatusBadRequest {
+		t.Fatalf("preview relative path status = %d, want 400", rRel.StatusCode)
+	}
+	secretPath := filepath.Join(dir, "owner-invites.json")
+	if err := os.WriteFile(secretPath, []byte(`["secret"]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rSec := doFSReq(t, client, inv, http.MethodGet, baseURL+"/fs/preview?path="+url.QueryEscape(secretPath), nil, "")
+	rSec.Body.Close()
+	if rSec.StatusCode != http.StatusForbidden {
+		t.Fatalf("preview blocked file status = %d, want 403", rSec.StatusCode)
+	}
+
+	// 8. Auth, DenyFiles, and restrictedHost enforcement on /fs/preview.
+	badInv := inv
+	badInv.Token = "wrong-token"
+	rUnauth := doFSReq(t, client, badInv, http.MethodGet, baseURL+"/fs/preview?path="+url.QueryEscape(pngPath), nil, "")
+	rUnauth.Body.Close()
+	if rUnauth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("preview bad token status = %d, want 401", rUnauth.StatusCode)
+	}
+	invDeny, _, clientDeny := newTestFSHost(t, true, false)
+	rDeny := doFSReq(t, clientDeny, invDeny, http.MethodGet, "https://"+invDeny.Authority()+"/fs/preview?path="+url.QueryEscape(pngPath), nil, "")
+	rDeny.Body.Close()
+	if rDeny.StatusCode != http.StatusForbidden {
+		t.Fatalf("preview DenyFiles status = %d, want 403", rDeny.StatusCode)
+	}
+	invRestr, _, clientRestr := newTestFSHost(t, false, true)
+	rRestr := doFSReq(t, clientRestr, invRestr, http.MethodGet, "https://"+invRestr.Authority()+"/fs/preview?path="+url.QueryEscape(pngPath), nil, "")
+	rRestr.Body.Close()
+	if rRestr.StatusCode != http.StatusForbidden {
+		t.Fatalf("preview restrictedHost status = %d, want 403", rRestr.StatusCode)
+	}
+}

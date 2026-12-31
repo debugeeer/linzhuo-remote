@@ -5,13 +5,18 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
+  classifyPreviewKind,
   createFileManager,
   formatDeleteConfirmText,
   formatFileSize,
   formatModTime,
+  formatPreviewTooLargeMessage,
   formatTransferProgressPercent,
   formatTransferSpeed,
+  isPreviewableEntry,
   parseBreadcrumbs,
+  PREVIEW_MAX_IMAGE_BYTES,
+  PREVIEW_MAX_TEXT_BYTES,
   sortAndFilterEntries,
 } from "./web/file-manager.js";
 import { translateText, ZH_TO_EN } from "./web/i18n.js";
@@ -88,6 +93,54 @@ test("formatDeleteConfirmText and formatTransferProgressPercent behave accuratel
   assert.equal(formatTransferProgressPercent({ status: "running", bytesDone: 0, bytesTotal: 0, doneFiles: 2, totalFiles: 5 }), 40);
 });
 
+test("classifyPreviewKind, isPreviewableEntry, and formatPreviewTooLargeMessage behave safely", () => {
+  assert.equal(PREVIEW_MAX_IMAGE_BYTES, 4 * 1024 * 1024);
+  assert.equal(PREVIEW_MAX_TEXT_BYTES, 512 * 1024);
+
+  // Safe raster images
+  for (const name of ["shot.png", "PHOTO.JPG", "pic.jpeg", "anim.webp", "cat.gif", "bmp.bmp", "app.ico"]) {
+    assert.equal(classifyPreviewKind(name), "image", `Expected image for ${name}`);
+    assert.equal(isPreviewableEntry({ name, isDir: false }), true, `Expected previewable for ${name}`);
+  }
+
+  // Safe UTF-8 text/code/log files (including SVG as text, never inline image/svg+xml)
+  for (const name of ["notes.txt", "server.log", "README.md", "config.json", "main.go", "app.mjs", "script.ps1", "icon.svg", "Makefile", "Dockerfile", ".gitignore"]) {
+    assert.equal(classifyPreviewKind(name), "text", `Expected text for ${name}`);
+    assert.equal(isPreviewableEntry({ name, isDir: false }), true, `Expected previewable for ${name}`);
+  }
+
+  // Folders and binary/unsupported files
+  assert.equal(classifyPreviewKind({ name: "photo.png", isDir: true }), "");
+  assert.equal(isPreviewableEntry({ name: "photo.png", isDir: true }), false);
+  for (const name of ["archive.zip", "setup.exe", "manual.pdf", "video.mp4", "raw.bin"]) {
+    assert.equal(classifyPreviewKind(name), "", `Expected non-previewable for ${name}`);
+    assert.equal(isPreviewableEntry({ name, isDir: false }), false, `Expected non-previewable for ${name}`);
+  }
+  assert.equal(isPreviewableEntry(null), false);
+
+  // Oversize messages
+  assert.equal(
+    formatPreviewTooLargeMessage("image", 5 * 1024 * 1024),
+    "文件过大（5.0 MB，图片预览上限 4 MB），暂不支持预览，请直接下载",
+  );
+  assert.equal(
+    formatPreviewTooLargeMessage("image"),
+    "文件过大（图片预览上限 4 MB），暂不支持预览，请直接下载",
+  );
+  assert.equal(
+    formatPreviewTooLargeMessage("text", 800 * 1024),
+    "文件过大（800.0 KB，文本预览上限 512 KB），暂不支持预览，请直接下载",
+  );
+  assert.equal(
+    formatPreviewTooLargeMessage("text"),
+    "文件过大（文本预览上限 512 KB），暂不支持预览，请直接下载",
+  );
+  assert.equal(
+    formatPreviewTooLargeMessage(""),
+    "文件过大，暂不支持预览，请直接下载",
+  );
+});
+
 test("createFileManager degrades safely without DOM backdrop", () => {
   const fm = createFileManager({ authKey: "test", backdrop: null });
   assert.equal(fm.isOpen(), false);
@@ -109,28 +162,49 @@ test("index.html mounts dual-pane file manager controls and i18n covers all labe
     "fm-local-breadcrumbs",
     "fm-local-select-all",
     "fm-local-search",
+    "fm-local-preview",
     "fm-local-mkdir",
     "fm-local-list",
     "fm-upload-btn",
     "fm-download-btn",
+    "fm-remote-pane",
     "fm-remote-title",
     "fm-remote-roots",
     "fm-remote-up",
     "fm-remote-breadcrumbs",
     "fm-remote-select-all",
     "fm-remote-search",
+    "fm-remote-preview",
     "fm-remote-mkdir",
     "fm-remote-rename",
     "fm-remote-delete",
     "fm-remote-delete-confirm",
     "fm-remote-delete-confirm-btn",
     "fm-remote-list",
+    "fm-remote-drop-overlay",
     "fm-transfer-bar",
     "fm-transfer-progress",
     "fm-transfer-cancel",
+    "fm-preview-overlay",
+    "fm-preview-title",
+    "fm-preview-meta",
+    "fm-preview-wrap",
+    "fm-preview-copy",
+    "fm-preview-download",
+    "fm-preview-close",
+    "fm-preview-image",
+    "fm-preview-text",
   ]) {
     assert.match(html, new RegExp(`id="${id}"`), `Missing element #${id} in index.html`);
   }
+
+  // Verify preview overlay & drag-drop overlay live strictly inside #file-manager-modal.
+  const modalStart = html.indexOf('id="file-manager-modal"');
+  const modalEnd = html.indexOf('id="terminal-backdrop"');
+  assert.ok(modalStart > 0 && modalEnd > modalStart, "Expected #file-manager-modal before #terminal-backdrop");
+  const modalSection = html.slice(modalStart, modalEnd);
+  assert.match(modalSection, /id="fm-preview-overlay"/);
+  assert.match(modalSection, /id="fm-remote-drop-overlay"/);
 
   // Verify host.js keeps device cards clean (single Connect + More trigger, no inline tool buttons)
   // while marking online desktop peers so the More dropdown menu exposes File Manager & Terminal.
@@ -190,4 +264,16 @@ test("index.html mounts dual-pane file manager controls and i18n covers all labe
   assert.equal(translateText("排队中", "en"), "Queued");
   assert.equal(translateText("已取消", "en"), "Canceled");
   assert.equal(translateText("机主已关闭文件传输权限", "en"), "Host has disabled file transfer");
+  assert.equal(translateText("预览", "en"), "Preview");
+  assert.equal(translateText("自动换行", "en"), "Word Wrap");
+  assert.equal(translateText("复制文本", "en"), "Copy Text");
+  assert.equal(translateText("松开即可上传到当前远程目录", "en"), "Drop to upload to current remote folder");
+  assert.equal(translateText("文件过大，暂不支持预览，请直接下载", "en"), "File is too large to preview — please download it instead");
+  assert.equal(translateText("暂不支持预览此文件类型", "en"), "Preview is not supported for this file type");
+  assert.equal(
+    translateText("文件过大（5.0 MB，图片预览上限 4 MB），暂不支持预览，请直接下载", "en"),
+    "File is too large (5.0 MB; 4 MB image preview limit) — please download it instead",
+  );
+  assert.equal(translateText("128 行", "en"), "128 lines");
+  assert.equal(translateText("1 行", "en"), "1 line");
 });
