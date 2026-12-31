@@ -958,6 +958,7 @@ func forwardBrowserShareToService(ctx context.Context, inv pairing.Invite, req b
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+inv.Token)
 	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set(browserShareHeader, "1")
 	if req.DisplayMode != "" {
 		httpReq.Header.Set(displayModeHeader, req.DisplayMode)
 	}

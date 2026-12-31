@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
@@ -389,9 +391,9 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 			s.armDisconnectLock(bindDisconnectLock)
 			s.prepareAudioRouting()
 			micAvailable, micDevice, micProblem := s.host.micInfo()
-			clipboardEnabled := clipboard != nil && clipboard.ClipboardAvailable() && !s.restrictedInput
-			clipboardFilesEnabled := clipboardEnabled && !s.browserShare && s.host.options.approvals && s.host.allowFiles() && hasFileClipboard
-			clipboardImagesEnabled := clipboardEnabled && !s.browserShare && s.host.options.approvals && s.host.allowFiles() && hasImageClipboard
+			clipboardEnabled := clipboard != nil && clipboard.ClipboardAvailable() && !s.restrictedInput && !s.browserShare
+			clipboardFilesEnabled := clipboardEnabled && s.host.options.approvals && s.host.allowFiles() && hasFileClipboard
+			clipboardImagesEnabled := clipboardEnabled && s.host.options.approvals && s.host.allowFiles() && hasImageClipboard
 			filesEnabled := !s.restrictedInput && !s.browserShare && s.host.options.approvals && !s.host.options.restrictedHost && s.host.allowFiles()
 			canCurtain := !s.restrictedInput && !s.browserShare && curtainSupported() && s.host.curtainIdentityAllowed()
 			capabilities := struct {
@@ -506,6 +508,9 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 					// View-only / display-only sessions ignore all control-mutating and input messages.
 					return
 				}
+				if s.handleBrowserText(clipboard, header.Type, message.Data) {
+					return
+				}
 				// Browser share with input enabled still blocks privileged desktop management actions.
 				if strings.HasPrefix(header.Type, "clipboard-") ||
 					strings.HasPrefix(header.Type, "curtain-") ||
@@ -517,7 +522,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 					header.Type == "wall-mode" {
 					return
 				}
-			} else if s.handleCurtain(channel, header.Type, len(message.Data)) ||
+			} else if header.Type == "browser-text" ||
+				s.handleCurtain(channel, header.Type, len(message.Data)) ||
 				(s.curtainPending() && strings.HasPrefix(header.Type, "clipboard-")) ||
 				(strings.HasPrefix(header.Type, "clipboard-") && s.pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected) ||
 				s.handleClipboard(channel, clipboard, header, message.Data) ||
@@ -598,6 +604,78 @@ func (s *session) requestSAS(serviceMode bool) sasResult {
 type controlMessage struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
+}
+
+const (
+	browserTextMaxRunes = 256
+	browserTextMaxBytes = 4096
+)
+
+// sanitizeBrowserText validates and cleans a tightly scoped mobile/IME text
+// payload from an interactive LAN browser share session. Control characters
+// other than '\n' and '\t' are stripped, and payloads exceeding 256 UTF-8
+// characters are rejected.
+func sanitizeBrowserText(raw string) (string, bool) {
+	if !utf8.ValidString(raw) || utf8.RuneCountInString(raw) > browserTextMaxRunes {
+		return "", false
+	}
+	normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
+	var b strings.Builder
+	b.Grow(len(normalized))
+	for _, r := range normalized {
+		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	if out == "" {
+		return "", false
+	}
+	return out, true
+}
+
+// handleBrowserText handles {"type":"browser-text","text":"..."} strictly for
+// interactive browser-share sessions (s.browserShare && !s.restrictedInput).
+// It uses write-only ClipboardPaste so the browser can type Unicode/Chinese IME
+// text without ever reading host clipboard contents.
+func (s *session) handleBrowserText(device clipboardDevice, msgType string, raw []byte) bool {
+	if msgType != "browser-text" {
+		return false
+	}
+	if !s.browserShare || s.restrictedInput || len(raw) > browserTextMaxBytes {
+		return true
+	}
+	var req struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &req) != nil {
+		return true
+	}
+	text, ok := sanitizeBrowserText(req.Text)
+	if !ok {
+		return true
+	}
+	if device == nil || !device.ClipboardAvailable() {
+		return true
+	}
+	s.eventMu.Lock()
+	defer s.eventMu.Unlock()
+	if s.ctx.Err() != nil || s.recoveryTimer != nil || s.curtainPending() {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
+	defer cancel()
+	if err := device.ClipboardPaste(ctx, text); err != nil {
+		var selfProt input.SelfProtectedError
+		if errors.As(err, &selfProt) {
+			s.notifySelfProtectedBlocked(selfProt.App)
+		} else if errors.Is(err, input.ErrUIPIBlocked) {
+			s.notifyUIPIBlocked()
+		} else if s.host != nil && s.host.logger != nil {
+			s.host.logger.Printf("[web-share] 浏览器文本输入失败: %v", err)
+		}
+	}
+	return true
 }
 
 func drainRTCP(sender *webrtc.RTPSender) {

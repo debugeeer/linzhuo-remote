@@ -39,8 +39,9 @@ const (
 	// DefaultPort carries both TLS signaling and WebRTC media on the host.
 	DefaultPort uint16 = 48731
 
-	displayModeHeader = "X-Linzhuo-Display-Mode"
-	inputModeHeader   = "X-Linzhuo-Input-Mode"
+	displayModeHeader  = "X-Linzhuo-Display-Mode"
+	inputModeHeader    = "X-Linzhuo-Input-Mode"
+	browserShareHeader = "X-Linzhuo-Browser-Share"
 )
 
 func parseDisplayModeHeader(raw string) string {
@@ -56,6 +57,11 @@ func parseDisplayModeHeader(raw string) string {
 
 func parseRestrictedInputHeader(raw string) bool {
 	return strings.EqualFold(strings.TrimSpace(raw), "none")
+}
+
+func parseBrowserShareHeader(raw string) bool {
+	v := strings.TrimSpace(raw)
+	return v == "1" || strings.EqualFold(v, "true")
 }
 
 type Options struct {
@@ -495,13 +501,14 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 	preferChroma := parsePreferredChromaHeader(r.Header.Get(chromaHeader))
 	displayMode := parseDisplayModeHeader(r.Header.Get(displayModeHeader))
 	restrictedInput := parseRestrictedInputHeader(r.Header.Get(inputModeHeader))
+	browserShare := parseBrowserShareHeader(r.Header.Get(browserShareHeader))
 	config.HideCursor = wantLocalCursor
 	ctx, cancel := context.WithCancel(h.ctx)
 	s := &session{host: h, id: rand.Text(), ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		connected: make(chan struct{}), control: make(chan *webrtc.DataChannel, 1), bgWake: make(chan struct{}, 1),
 		keyFrameReq: make(chan struct{}, 1), localCursor: wantLocalCursor, cursorWake: make(chan struct{}, 1),
 		source: source, token: token, preset: request.Preset, preferCodec: preferCodec, preferChroma: preferChroma, viewerW: viewerW, viewerH: viewerH, link: link,
-		displayMode: displayMode, restrictedInput: restrictedInput}
+		displayMode: displayMode, restrictedInput: restrictedInput, browserShare: browserShare}
 	h.mu.Lock()
 	if h.ctx.Err() != nil {
 		h.mu.Unlock()
