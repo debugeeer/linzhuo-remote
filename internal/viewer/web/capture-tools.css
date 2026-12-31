@@ -1,0 +1,479 @@
+/* Remote HUD compact capture strip, recording pill, and ephemeral annotation overlay. */
+
+/* ===== Compact 3-button Capture Strip inside #remote-hud ===== */
+.hud-capture-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  margin-bottom: 3px;
+}
+
+.hud-capture-split {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 74px;
+  min-width: 74px;
+  border: 1px solid var(--hud-line);
+  border-radius: 9px;
+  background: var(--hud-surface);
+  overflow: hidden;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.hud-capture-split:hover {
+  border-color: var(--hud-line-strong);
+}
+
+.hud-cap-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 30px;
+  min-width: 0;
+  padding: 0 6px;
+  border: 1px solid var(--hud-line);
+  border-radius: 9px;
+  background: var(--hud-surface);
+  color: var(--hud-ink);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, flex-grow 0.18s ease;
+}
+
+.hud-cap-btn svg {
+  flex: none;
+  color: #9cb3d6;
+  transition: color 0.14s ease;
+}
+
+.hud-cap-btn:not(:disabled):hover {
+  background: var(--hud-surface-hover);
+  border-color: var(--hud-line-strong);
+  color: #ffffff;
+}
+
+.hud-cap-btn:not(:disabled):hover svg {
+  color: #dbe9ff;
+}
+
+.hud-cap-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.hud-cap-shot,
+.hud-cap-save {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.hud-cap-shot {
+  flex: 1 1 auto;
+  gap: 3px;
+  padding: 0 4px 0 6px;
+}
+
+.hud-cap-save {
+  flex: none;
+  width: 22px;
+  padding: 0;
+  border-left: 1px solid var(--hud-line);
+}
+
+.hud-cap-shot[data-flash="true"],
+.hud-cap-save[data-flash="true"] {
+  background: rgba(48, 209, 88, 0.22);
+  color: #8bf0a8;
+}
+
+.hud-cap-shot[data-flash="true"] svg,
+.hud-cap-save[data-flash="true"] svg {
+  color: #8bf0a8;
+}
+
+.hud-cap-rec {
+  flex: 1.15 1 0;
+}
+
+.hud-cap-rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #ff453a;
+  flex: none;
+  opacity: 0.85;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.hud-cap-rec[data-recording="true"] {
+  flex-grow: 1.35;
+  background: rgba(255, 69, 58, 0.24);
+  border-color: rgba(255, 69, 58, 0.58);
+  color: #ffd5d2;
+  font-weight: 600;
+}
+
+.hud-cap-rec[data-recording="true"]:hover {
+  background: rgba(255, 69, 58, 0.34);
+  border-color: rgba(255, 69, 58, 0.78);
+  color: #ffffff;
+}
+
+.hud-cap-rec[data-recording="true"] .hud-cap-rec-dot {
+  opacity: 1;
+  background: #ff453a;
+  box-shadow: 0 0 8px rgba(255, 69, 58, 0.85);
+  animation: capture-rec-pulse 1.2s ease-in-out infinite;
+}
+
+.hud-cap-ann {
+  flex: 0.9 1 0;
+}
+
+.hud-cap-ann[aria-pressed="true"],
+.hud-cap-ann[data-active="true"] {
+  background: var(--hud-accent-wash);
+  border-color: rgba(10, 132, 255, 0.62);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.hud-cap-ann[aria-pressed="true"] svg,
+.hud-cap-ann[data-active="true"] svg {
+  color: #8fc0ff;
+}
+
+.hud-hotzone[data-recording="true"] .hud-hotzone-dot {
+  opacity: 1;
+  background: #ff453a;
+  box-shadow: 0 0 8px rgba(255, 69, 58, 0.9);
+}
+
+/* ===== Floating Recording Pill (top-right of #screen) ===== */
+.recording-pill {
+  position: absolute;
+  z-index: 18;
+  top: 12px;
+  right: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 6px 5px 11px;
+  border: 1px solid rgba(255, 69, 58, 0.56);
+  border-radius: 999px;
+  background: var(--hud-bg);
+  color: var(--hud-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: auto;
+  -webkit-user-select: none;
+  user-select: none;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.44);
+}
+
+.recording-pill[hidden] {
+  display: none;
+}
+
+#audio-handoff:not([hidden]) ~ .recording-pill {
+  top: 52px;
+}
+
+.recording-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ff3b30;
+  box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.25);
+  flex: none;
+  animation: capture-rec-pulse 1.2s ease-in-out infinite;
+}
+
+.recording-pill-tag {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #ff9c95;
+}
+
+.recording-pill-time {
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  min-width: 3.1em;
+}
+
+.recording-pill-stop {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 69, 58, 0.55);
+  border-radius: 999px;
+  background: rgba(255, 69, 58, 0.26);
+  color: #ffe2df;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.recording-pill-stop:hover {
+  background: #d92d20;
+  border-color: #ff564d;
+  color: #ffffff;
+}
+
+.recording-pill-stop:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ===== Transparent Ephemeral Annotation Canvas Overlay ===== */
+.annotation-overlay {
+  position: absolute;
+  z-index: 12;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.annotation-overlay[hidden] {
+  display: none;
+}
+
+.annotation-overlay[data-active="true"] {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+/* ===== Floating Annotation Mini-Toolbar (bottom-center of #screen) ===== */
+.annotation-toolbar {
+  position: absolute;
+  z-index: 19;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 28px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid var(--hud-line-strong);
+  border-radius: 999px;
+  background: var(--hud-bg);
+  color: var(--hud-ink);
+  font-size: 12px;
+  pointer-events: auto;
+  -webkit-user-select: none;
+  user-select: none;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+}
+
+.annotation-toolbar[hidden] {
+  display: none;
+}
+
+.annotation-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.annotation-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--hud-line);
+  margin-inline: 2px;
+  flex: none;
+}
+
+.annotation-tool-btn,
+.annotation-mode-btn,
+.annotation-action-btn,
+.annotation-exit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--hud-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.annotation-tool-btn:hover,
+.annotation-mode-btn:hover,
+.annotation-action-btn:hover {
+  background: var(--hud-surface-hover);
+  color: #ffffff;
+}
+
+.annotation-tool-btn[aria-pressed="true"] {
+  background: var(--hud-accent-wash);
+  border-color: rgba(10, 132, 255, 0.58);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.annotation-color-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.annotation-color-btn:hover {
+  background: var(--hud-surface-hover);
+  transform: scale(1.08);
+}
+
+.annotation-color-btn[aria-pressed="true"] {
+  border-color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.annotation-color-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  display: block;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.annotation-color-dot[data-color="red"] {
+  background: #ff3b30;
+}
+
+.annotation-color-dot[data-color="amber"] {
+  background: #ffcc00;
+}
+
+.annotation-color-dot[data-color="cyan"] {
+  background: #38bdf8;
+}
+
+.annotation-mode-btn {
+  border-color: var(--hud-line);
+  background: var(--hud-surface);
+  color: var(--hud-ink);
+  font-size: 11.5px;
+}
+
+.annotation-mode-btn[data-autofade="true"] {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+}
+
+.annotation-mode-btn[data-autofade="false"] {
+  border-color: rgba(255, 204, 0, 0.48);
+  background: rgba(255, 204, 0, 0.16);
+  color: #ffe58f;
+}
+
+.annotation-action-btn {
+  color: #c8d7ee;
+}
+
+.annotation-exit-btn {
+  border-color: var(--hud-line-strong);
+  background: var(--hud-surface);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.annotation-exit-btn:hover {
+  background: var(--hud-surface-hover);
+}
+
+.annotation-kbd {
+  padding: 1px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #d6e4fa;
+  font-family: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.annotation-toolbar button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@keyframes capture-rec-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-cap-rec[data-recording="true"] .hud-cap-rec-dot,
+  .recording-pill-dot {
+    animation: none;
+  }
+}
+
+@media (pointer: coarse) {
+  #remote-hud .hud-cap-btn,
+  .recording-pill-stop,
+  .annotation-tool-btn,
+  .annotation-mode-btn,
+  .annotation-action-btn,
+  .annotation-exit-btn {
+    min-height: 44px;
+  }
+  .annotation-color-btn {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+@media (max-width: 640px) {
+  .annotation-toolbar {
+    border-radius: 16px;
+    bottom: 10px;
+    padding: 6px 8px;
+  }
+  .annotation-sep {
+    display: none;
+  }
+}
