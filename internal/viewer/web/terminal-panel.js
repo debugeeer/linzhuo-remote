@@ -1,153 +1,19 @@
-import { timeoutSignal } from "./compat.js";
+import { randomUUID, timeoutSignal } from "./compat.js";
+import {
+  DEFAULT_STYLE,
+  VT100Terminal,
+  applySgrParams,
+  cloneStyle,
+  escapeHtml,
+  styleToCss,
+} from "./vt100.js";
 
-const STANDARD_COLORS = Object.freeze([
-  "#1c2128", "#f85149", "#3fb950", "#d29922",
-  "#58a6ff", "#bc8cff", "#39c5cf", "#b1bac4",
-]);
+export { escapeHtml, styleToCss };
 
-const BRIGHT_COLORS = Object.freeze([
-  "#6e7681", "#ff7b72", "#56d364", "#e3b341",
-  "#79c0ff", "#d2a8ff", "#56d4dd", "#f0f6fc",
-]);
-
-const DEFAULT_STYLE = Object.freeze({
-  fg: "",
-  bg: "",
-  bold: false,
-  dim: false,
-  italic: false,
-  underline: false,
-  inverse: false,
-});
-
-export function escapeHtml(text) {
-  return String(text ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function ansi256ToHex(index) {
-  const n = Number(index);
-  if (!Number.isInteger(n) || n < 0 || n > 255) return "";
-  if (n < 8) return STANDARD_COLORS[n];
-  if (n < 16) return BRIGHT_COLORS[n - 8];
-  if (n < 232) {
-    const idx = n - 16;
-    const r = Math.floor(idx / 36);
-    const g = Math.floor((idx % 36) / 6);
-    const b = idx % 6;
-    const levels = [0, 95, 135, 175, 215, 255];
-    return `rgb(${levels[r]},${levels[g]},${levels[b]})`;
-  }
-  const gray = 8 + (n - 232) * 10;
-  return `rgb(${gray},${gray},${gray})`;
-}
-
-function cloneStyle(style) {
-  return {
-    fg: style?.fg || "",
-    bg: style?.bg || "",
-    bold: Boolean(style?.bold),
-    dim: Boolean(style?.dim),
-    italic: Boolean(style?.italic),
-    underline: Boolean(style?.underline),
-    inverse: Boolean(style?.inverse),
-  };
-}
-
-function applySgrParams(style, paramStr) {
-  const next = cloneStyle(style);
-  const raw = paramStr === "" ? ["0"] : paramStr.split(";");
-  const codes = raw.map((part) => {
-    const n = Number.parseInt(part, 10);
-    return Number.isNaN(n) ? 0 : n;
-  });
-
-  for (let i = 0; i < codes.length; i++) {
-    const code = codes[i];
-    if (code === 0) {
-      next.fg = "";
-      next.bg = "";
-      next.bold = false;
-      next.dim = false;
-      next.italic = false;
-      next.underline = false;
-      next.inverse = false;
-    } else if (code === 1) {
-      next.bold = true;
-    } else if (code === 2) {
-      next.dim = true;
-    } else if (code === 3) {
-      next.italic = true;
-    } else if (code === 4) {
-      next.underline = true;
-    } else if (code === 7) {
-      next.inverse = true;
-    } else if (code === 22) {
-      next.bold = false;
-      next.dim = false;
-    } else if (code === 23) {
-      next.italic = false;
-    } else if (code === 24) {
-      next.underline = false;
-    } else if (code === 27) {
-      next.inverse = false;
-    } else if (code >= 30 && code <= 37) {
-      next.fg = STANDARD_COLORS[code - 30];
-    } else if (code === 39) {
-      next.fg = "";
-    } else if (code >= 40 && code <= 47) {
-      next.bg = STANDARD_COLORS[code - 40];
-    } else if (code === 49) {
-      next.bg = "";
-    } else if (code >= 90 && code <= 97) {
-      next.fg = BRIGHT_COLORS[code - 90];
-    } else if (code >= 100 && code <= 107) {
-      next.bg = BRIGHT_COLORS[code - 100];
-    } else if (code === 38 || code === 48) {
-      const isBg = code === 48;
-      const mode = codes[i + 1];
-      if (mode === 5 && i + 2 < codes.length) {
-        const color = ansi256ToHex(codes[i + 2]);
-        if (color) {
-          if (isBg) next.bg = color;
-          else next.fg = color;
-        }
-        i += 2;
-      } else if (mode === 2 && i + 4 < codes.length) {
-        const r = Math.max(0, Math.min(255, codes[i + 2]));
-        const g = Math.max(0, Math.min(255, codes[i + 3]));
-        const b = Math.max(0, Math.min(255, codes[i + 4]));
-        const color = `rgb(${r},${g},${b})`;
-        if (isBg) next.bg = color;
-        else next.fg = color;
-        i += 4;
-      }
-    }
-  }
-  return next;
-}
-
-export function styleToCss(style) {
-  if (!style) return "";
-  const parts = [];
-  const fg = style.inverse ? (style.bg || "#0d1117") : style.fg;
-  const bg = style.inverse ? (style.fg || "#e6edf3") : style.bg;
-  if (fg) parts.push(`color:${fg}`);
-  if (bg) parts.push(`background-color:${bg}`);
-  if (style.bold) parts.push("font-weight:700");
-  if (style.dim) parts.push("opacity:0.72");
-  if (style.italic) parts.push("font-style:italic");
-  if (style.underline) parts.push("text-decoration:underline");
-  return parts.join(";");
-}
+export const SNIPPET_STORAGE_KEY = "linzhuo.terminal.snippets.v1";
 
 /**
- * Parses ANSI escape codes into strictly HTML-escaped styled segments and
- * clear-screen markers while stripping OSC titles and unsupported CSI codes.
+ * Backward-compatible linear ANSI segment parser (preserved for existing callers & tests).
  */
 export function parseAnsiSegments(input, initialState = DEFAULT_STYLE) {
   const text = String(input ?? "");
@@ -175,7 +41,6 @@ export function parseAnsiSegments(input, initialState = DEFAULT_STYLE) {
       flushPlain(i);
       const next = text[i + 1];
       if (next === "[") {
-        // CSI sequence: ESC [ <params> <final byte 0x40..0x7E>
         let j = i + 2;
         while (j < text.length) {
           const code = text.charCodeAt(j);
@@ -195,7 +60,6 @@ export function parseAnsiSegments(input, initialState = DEFAULT_STYLE) {
           continue;
         }
       } else if (next === "]") {
-        // OSC sequence: ESC ] ... (BEL or ST)
         let j = i + 2;
         while (j < text.length) {
           if (text.charCodeAt(j) === 0x07) {
@@ -221,14 +85,12 @@ export function parseAnsiSegments(input, initialState = DEFAULT_STYLE) {
         continue;
       }
     } else if (ch === 0x0c) {
-      // Form feed (Ctrl+L) triggers clear screen.
       flushPlain(i);
       segments.push({ type: "clear" });
       i += 1;
       plainStart = i;
       continue;
     } else if (ch === 0x07) {
-      // Strip bare BEL characters.
       flushPlain(i);
       i += 1;
       plainStart = i;
@@ -272,7 +134,47 @@ export function computeTerminalSize(widthPx, heightPx, charWidth = 8.4, lineHeig
   };
 }
 
-export function encodeTerminalKeyEvent(event, hasSelection = false) {
+function xtermModifierParam(shift, alt, ctrl) {
+  return 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
+}
+
+const FUNCTION_TILDE_CODES = Object.freeze({
+  Insert: 2,
+  Delete: 3,
+  PageUp: 5,
+  PageDown: 6,
+  F5: 15,
+  F6: 17,
+  F7: 18,
+  F8: 19,
+  F9: 20,
+  F10: 21,
+  F11: 23,
+  F12: 24,
+});
+
+const FUNCTION_SS3_CODES = Object.freeze({
+  F1: "P",
+  F2: "Q",
+  F3: "R",
+  F4: "S",
+});
+
+const CURSOR_KEY_CODES = Object.freeze({
+  ArrowUp: "A",
+  ArrowDown: "B",
+  ArrowRight: "C",
+  ArrowLeft: "D",
+  Home: "H",
+  End: "F",
+});
+
+/**
+ * Encodes a DOM KeyboardEvent into terminal input bytes with full TUI fidelity:
+ * Ctrl+A..Z, Alt+key, Application Cursor Keys (?1h/l), Shift+Tab, F1-F12,
+ * Home/End/PgUp/PgDn/Insert/Delete, and smart selection-aware Ctrl+C copy.
+ */
+export function encodeTerminalKeyEvent(event, hasSelection = false, options = {}) {
   if (!event || event.isComposing || event.key === "Process") {
     return { action: "ignore", data: null };
   }
@@ -281,8 +183,17 @@ export function encodeTerminalKeyEvent(event, hasSelection = false) {
   const shift = Boolean(event.shiftKey);
   const alt = Boolean(event.altKey);
   const meta = Boolean(event.metaKey);
+  const appCursor = Boolean(options?.applicationCursorKeys);
 
-  if (key === "Shift" || key === "Control" || key === "Alt" || key === "Meta" || key === "CapsLock") {
+  if (
+    key === "Shift" ||
+    key === "Control" ||
+    key === "Alt" ||
+    key === "Meta" ||
+    key === "CapsLock" ||
+    key === "NumLock" ||
+    key === "ScrollLock"
+  ) {
     return { action: "ignore", data: null };
   }
 
@@ -300,58 +211,336 @@ export function encodeTerminalKeyEvent(event, hasSelection = false) {
     return { action: "ignore", data: null };
   }
 
-  if (ctrl && !alt) {
-    if (key.length === 1) {
-      const upper = key.toUpperCase();
-      const code = upper.charCodeAt(0);
-      if (code >= 65 && code <= 90) {
-        return { action: "send", data: String.fromCharCode(code - 64) };
-      }
-      if (key === "[") return { action: "send", data: "\x1b" };
-      if (key === "\\") return { action: "send", data: "\x1c" };
-      if (key === "]") return { action: "send", data: "\x1d" };
-      if (key === " ") return { action: "send", data: "\x00" };
+  const mod = xtermModifierParam(shift, alt, ctrl);
+
+  // Cursor & Home/End keys (respecting DECCKM application cursor mode).
+  if (Object.prototype.hasOwnProperty.call(CURSOR_KEY_CODES, key)) {
+    const code = CURSOR_KEY_CODES[key];
+    if (mod > 1) {
+      return { action: "send", data: `\x1b[1;${mod}${code}` };
     }
+    return { action: "send", data: appCursor ? `\x1bO${code}` : `\x1b[${code}` };
+  }
+
+  // F1-F4 (SS3 when unmodified, CSI 1;mod when modified).
+  if (Object.prototype.hasOwnProperty.call(FUNCTION_SS3_CODES, key)) {
+    const code = FUNCTION_SS3_CODES[key];
+    if (mod > 1) {
+      return { action: "send", data: `\x1b[1;${mod}${code}` };
+    }
+    return { action: "send", data: `\x1bO${code}` };
+  }
+
+  // Insert / Delete / PageUp / PageDown / F5-F12.
+  if (Object.prototype.hasOwnProperty.call(FUNCTION_TILDE_CODES, key)) {
+    const num = FUNCTION_TILDE_CODES[key];
+    if (mod > 1) {
+      return { action: "send", data: `\x1b[${num};${mod}~` };
+    }
+    return { action: "send", data: `\x1b[${num}~` };
   }
 
   switch (key) {
     case "Enter":
-      return { action: "send", data: "\r" };
+      return { action: "send", data: alt && !ctrl ? "\x1b\r" : "\r" };
     case "Backspace":
+      if (alt && !ctrl) return { action: "send", data: "\x1b\x7f" };
+      if (ctrl && !alt) return { action: "send", data: "\x08" };
       return { action: "send", data: "\x7f" };
     case "Tab":
+      if (shift && !ctrl && !alt) return { action: "send", data: "\x1b[Z" };
       return { action: "send", data: "\t" };
     case "Escape":
       return { action: "send", data: "\x1b" };
-    case "ArrowUp":
-      return { action: "send", data: "\x1b[A" };
-    case "ArrowDown":
-      return { action: "send", data: "\x1b[B" };
-    case "ArrowRight":
-      return { action: "send", data: "\x1b[C" };
-    case "ArrowLeft":
-      return { action: "send", data: "\x1b[D" };
-    case "Home":
-      return { action: "send", data: "\x1b[H" };
-    case "End":
-      return { action: "send", data: "\x1b[F" };
-    case "Delete":
-      return { action: "send", data: "\x1b[3~" };
-    case "Insert":
-      return { action: "send", data: "\x1b[2~" };
-    case "PageUp":
-      return { action: "send", data: "\x1b[5~" };
-    case "PageDown":
-      return { action: "send", data: "\x1b[6~" };
     default:
       break;
   }
 
+  // Ctrl+A..Z and Ctrl punctuation (optionally with Alt prefix).
+  if (ctrl && key.length === 1) {
+    const upper = key.toUpperCase();
+    const code = upper.charCodeAt(0);
+    let ctrlByte = "";
+    if (code >= 65 && code <= 90) {
+      ctrlByte = String.fromCharCode(code - 64);
+    } else if (key === "[") {
+      ctrlByte = "\x1b";
+    } else if (key === "\\") {
+      ctrlByte = "\x1c";
+    } else if (key === "]") {
+      ctrlByte = "\x1d";
+    } else if (key === "^" || (shift && key === "6")) {
+      ctrlByte = "\x1e";
+    } else if (key === "_" || key === "/" || (shift && key === "-")) {
+      ctrlByte = "\x1f";
+    } else if (key === " " || key === "@") {
+      ctrlByte = "\x00";
+    }
+    if (ctrlByte) {
+      return { action: "send", data: alt ? `\x1b${ctrlByte}` : ctrlByte };
+    }
+  }
+
+  // Alt+key (meta prefix ESC + char for bash/zsh/emacs/vim/codex/claude).
+  if (!ctrl && alt && key.length === 1) {
+    return { action: "send", data: `\x1b${key}` };
+  }
+
+  // Ordinary printable character.
   if (!ctrl && !alt && key.length === 1) {
     return { action: "send", data: key };
   }
+
   return { action: "ignore", data: null };
 }
+
+/**
+ * Normalizes clipboard text for terminal paste, wrapping in bracketed paste
+ * delimiters (ESC[200~ ... ESC[201~) when the remote app enabled ?2004h.
+ */
+export function encodeBracketedPaste(text, bracketedPaste = false) {
+  const raw = String(text ?? "");
+  if (!raw) return "";
+  const normalized = raw.replace(/\r\n/g, "\r").replace(/\n/g, "\r");
+  if (!bracketedPaste) return normalized;
+  const safe = normalized.replace(/\x1b\[201~/g, "");
+  return `\x1b[200~${safe}\x1b[201~`;
+}
+
+// --- Quick Command Snippets (Built-in + LocalStorage Persistence) ---
+
+export function getBuiltinSnippets(os = "") {
+  const isWin = /^win(?:dows|32|64)?\b/i.test(String(os || "").trim());
+  return [
+    {
+      id: "builtin-ctrl-c",
+      name: "Ctrl+C",
+      command: "\x03",
+      raw: true,
+      builtin: true,
+      kind: "danger",
+      title: "发送中断信号 (Ctrl+C)",
+    },
+    {
+      id: "builtin-clear",
+      name: "清屏",
+      command: "\x0c",
+      raw: true,
+      builtin: true,
+      kind: "control",
+      title: "向终端发送清屏/重绘 (Ctrl+L)",
+    },
+    {
+      id: "builtin-ps",
+      name: "查看进程",
+      command: isWin
+        ? "Get-Process | Sort-Object CPU -Descending | Select-Object -First 15"
+        : "ps aux | head -n 20",
+      raw: false,
+      builtin: true,
+      kind: "command",
+      title: isWin ? "查看占用最高的进程 (PowerShell)" : "查看前 20 个运行进程",
+    },
+    {
+      id: "builtin-disk",
+      name: "磁盘空间",
+      command: isWin ? "Get-PSDrive -PSProvider FileSystem" : "df -h",
+      raw: false,
+      builtin: true,
+      kind: "command",
+      title: isWin ? "查看各磁盘分区剩余空间" : "查看磁盘挂载与可用空间 (df -h)",
+    },
+  ];
+}
+
+export function formatSnippetInput(snippet) {
+  if (!snippet || typeof snippet.command !== "string" || snippet.command.length === 0) {
+    return "";
+  }
+  if (snippet.raw) return snippet.command;
+  const normalized = snippet.command.replace(/\r\n/g, "\r").replace(/\n/g, "\r");
+  return normalized.endsWith("\r") ? normalized : `${normalized}\r`;
+}
+
+function defaultStorage() {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadCustomSnippets(storage = defaultStorage()) {
+  if (!storage || typeof storage.getItem !== "function") return [];
+  try {
+    const raw = storage.getItem(SNIPPET_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const name = String(item.name || "").trim().slice(0, 32);
+      const command = String(item.command || "").trim().slice(0, 512);
+      if (!name || !command) continue;
+      const id = String(item.id || "").trim() || `snip-${randomUUID()}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, name, command, raw: false, builtin: false, kind: "custom" });
+      if (out.length >= 40) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomSnippets(snippets, storage = defaultStorage()) {
+  if (!storage || typeof storage.setItem !== "function") return false;
+  try {
+    const payload = (Array.isArray(snippets) ? snippets : [])
+      .filter((s) => s && !s.builtin && String(s.name || "").trim() && String(s.command || "").trim())
+      .slice(0, 40)
+      .map((s) => ({
+        id: String(s.id || `snip-${randomUUID()}`),
+        name: String(s.name).trim().slice(0, 32),
+        command: String(s.command).trim().slice(0, 512),
+      }));
+    storage.setItem(SNIPPET_STORAGE_KEY, JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function addCustomSnippet(snippets, input) {
+  const list = Array.isArray(snippets) ? snippets.slice() : [];
+  const name = String(input?.name || "").trim().slice(0, 32);
+  const command = String(input?.command || "").trim().slice(0, 512);
+  if (!name) {
+    return { ok: false, error: "请输入快捷命令名称", snippets: list };
+  }
+  if (!command) {
+    return { ok: false, error: "请输入要执行的命令内容", snippets: list };
+  }
+  if (list.length >= 40) {
+    return { ok: false, error: "最多可收藏 40 条常用命令，请先删除旧条目", snippets: list };
+  }
+  const snippet = {
+    id: `snip-${randomUUID()}`,
+    name,
+    command,
+    raw: false,
+    builtin: false,
+    kind: "custom",
+  };
+  list.push(snippet);
+  return { ok: true, snippet, snippets: list };
+}
+
+export function removeCustomSnippet(snippets, id) {
+  const target = String(id || "");
+  return (Array.isArray(snippets) ? snippets : []).filter((item) => item && item.id !== target);
+}
+
+// --- Pure Multi-Tab Registry (Shared between UI & unit tests) ---
+
+export function createTabRegistry() {
+  let tabs = [];
+  let activeId = "";
+  let tabSeq = 0;
+  const deviceCounters = new Map();
+
+  function deviceDisplayName(device) {
+    return String(device?.displayName || device?.name || device?.id?.slice(0, 12) || "终端");
+  }
+
+  return {
+    list() {
+      return tabs.slice();
+    },
+    size() {
+      return tabs.length;
+    },
+    get(id) {
+      return tabs.find((t) => t.id === id) || null;
+    },
+    getActiveId() {
+      return activeId;
+    },
+    getActive() {
+      return tabs.find((t) => t.id === activeId) || null;
+    },
+    createTab(device, extra = {}) {
+      tabSeq += 1;
+      const devKey = String(device?.id || "unknown");
+      const devNum = (deviceCounters.get(devKey) || 0) + 1;
+      deviceCounters.set(devKey, devNum);
+      const baseLabel = deviceDisplayName(device);
+      const tab = {
+        id: `tab-${tabSeq}`,
+        device,
+        baseLabel,
+        seqOnDevice: devNum,
+        oscTitle: "",
+        sessionId: "",
+        status: "connecting",
+        statusLabel: "连接中…",
+        bannerMessage: "",
+        bannerDisabled: false,
+        hasUnread: false,
+        autoFollow: true,
+        scrollTop: 0,
+        lastSentCols: 0,
+        lastSentRows: 0,
+        connectSeq: 0,
+        sseAbort: null,
+        inputQueue: Promise.resolve(),
+        ...extra,
+      };
+      tabs.push(tab);
+      activeId = tab.id;
+      return tab;
+    },
+    selectTab(id) {
+      const target = tabs.find((t) => t.id === id) || null;
+      if (!target) return null;
+      activeId = target.id;
+      target.hasUnread = false;
+      return target;
+    },
+    removeTab(id) {
+      const idx = tabs.findIndex((t) => t.id === id);
+      if (idx === -1) return { removed: null, nextActive: this.getActive() };
+      const [removed] = tabs.splice(idx, 1);
+      if (activeId === id) {
+        const next = tabs[Math.min(idx, tabs.length - 1)] || null;
+        activeId = next ? next.id : "";
+        if (next) next.hasUnread = false;
+      }
+      return { removed, nextActive: this.getActive() };
+    },
+    clearAll() {
+      const prev = tabs;
+      tabs = [];
+      activeId = "";
+      deviceCounters.clear();
+      return prev;
+    },
+    formatTabTitle(tab) {
+      if (!tab) return "";
+      if (tab.oscTitle) return tab.oscTitle;
+      const sameDeviceCount = tabs.filter((t) => t.device?.id === tab.device?.id).length;
+      if (sameDeviceCount > 1 || tab.seqOnDevice > 1) {
+        return `${tab.baseLabel} #${tab.seqOnDevice}`;
+      }
+      return tab.baseLabel;
+    },
+  };
+}
+
+// --- Network Transport ---
 
 function terminalAuthKey() {
   if (typeof location === "undefined") return "";
@@ -386,7 +575,8 @@ async function terminalRequest(path, payload, signal) {
   return body;
 }
 
-const MAX_TERMINAL_LINES = 1500;
+// --- Terminal Modal Controller ---
+
 let panelController = null;
 
 export function mountTerminalPanel() {
@@ -403,36 +593,237 @@ export function mountTerminalPanel() {
   const clearBtn = modal.querySelector("#terminal-clear");
   const reconnectBtn = modal.querySelector("#terminal-reconnect");
   const closeBtn = modal.querySelector("#terminal-close");
+
+  const tabsEl = modal.querySelector("#terminal-tabs");
+  const newTabBtn = modal.querySelector("#terminal-new-tab");
+
+  const snippetsListEl = modal.querySelector("#terminal-snippets-list");
+  const snippetAddToggleBtn = modal.querySelector("#terminal-snippet-add-toggle");
+  const snippetFormEl = modal.querySelector("#terminal-snippet-form");
+  const snippetNameInput = modal.querySelector("#terminal-snippet-name");
+  const snippetCmdInput = modal.querySelector("#terminal-snippet-cmd");
+  const snippetCancelBtn = modal.querySelector("#terminal-snippet-cancel");
+  const snippetErrorEl = modal.querySelector("#terminal-snippet-error");
+
   const bannerEl = modal.querySelector("#terminal-banner");
   const bannerTextEl = modal.querySelector("#terminal-banner-text");
   const bannerRetryBtn = modal.querySelector("#terminal-banner-retry");
   const viewportEl = modal.querySelector("#terminal-viewport");
   const outputEl = modal.querySelector("#terminal-output");
+  const probeEl = modal.querySelector("#terminal-measure-probe");
+  const scrollBottomBtn = modal.querySelector("#terminal-scroll-bottom");
   const imeInput = modal.querySelector("#terminal-ime-input");
+  const modeBadgesEl = modal.querySelector("#terminal-mode-badges");
 
-  let activeDevice = null;
-  let sessionId = "";
-  let sseAbort = null;
-  let ansiState = cloneStyle(DEFAULT_STYLE);
-  let lines = [[]]; // Array of lines, each line is an array of { text, style }
-  let cursorAtLineStart = false;
-  let resizeTimer = 0;
-  let lastSentCols = 0;
-  let lastSentRows = 0;
+  const registry = createTabRegistry();
+  let customSnippets = loadCustomSnippets();
+  let lastDevice = null;
+  let terminalFocused = false;
   let renderPending = false;
-  let inputQueue = Promise.resolve();
+  let resizeTimer = 0;
   let resizeObserver = null;
 
-  function setStatus(state, label) {
-    if (statusDot) statusDot.dataset.state = state;
-    if (statusText) statusText.textContent = label;
+  function isNearBottom() {
+    if (!viewportEl) return true;
+    return viewportEl.scrollHeight - viewportEl.scrollTop - viewportEl.clientHeight <= 28;
   }
 
-  function showBanner(message = "", isDisabled = false) {
-    if (!bannerEl) return;
-    bannerEl.hidden = !message;
-    bannerEl.dataset.disabled = String(Boolean(isDisabled));
-    if (bannerTextEl) bannerTextEl.textContent = message;
+  function updateScrollBottomHint() {
+    if (!scrollBottomBtn || !viewportEl) return;
+    const active = registry.getActive();
+    const show = Boolean(active && !active.vt.isAltScreen && !isNearBottom());
+    scrollBottomBtn.hidden = !show;
+  }
+
+  function updateModeBadges() {
+    if (!modeBadgesEl) return;
+    const active = registry.getActive();
+    if (!active?.vt) {
+      modeBadgesEl.replaceChildren();
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    const sizePill = document.createElement("span");
+    sizePill.className = "terminal-mode-pill";
+    sizePill.setAttribute("data-i18n-ignore", "");
+    sizePill.textContent = `${active.vt.cols}×${active.vt.rows}`;
+    frag.append(sizePill);
+
+    if (active.vt.isAltScreen) {
+      const tuiPill = document.createElement("span");
+      tuiPill.className = "terminal-mode-pill is-tui";
+      tuiPill.textContent = "全屏应用";
+      frag.append(tuiPill);
+    }
+    if (active.vt.bracketedPaste) {
+      const pastePill = document.createElement("span");
+      pastePill.className = "terminal-mode-pill";
+      pastePill.textContent = "粘贴保护";
+      frag.append(pastePill);
+    }
+    modeBadgesEl.replaceChildren(frag);
+  }
+
+  function syncHeaderAndBanner() {
+    const active = registry.getActive();
+    if (!active) {
+      if (titleNameEl) titleNameEl.textContent = "";
+      if (statusDot) statusDot.dataset.state = "offline";
+      if (statusText) statusText.textContent = "已断开";
+      if (bannerEl) bannerEl.hidden = true;
+      updateModeBadges();
+      return;
+    }
+    if (titleNameEl) titleNameEl.textContent = active.baseLabel;
+    if (statusDot) statusDot.dataset.state = active.status;
+    if (statusText) statusText.textContent = active.statusLabel;
+    if (bannerEl) {
+      bannerEl.hidden = !active.bannerMessage;
+      bannerEl.dataset.disabled = String(Boolean(active.bannerDisabled));
+      if (bannerTextEl) bannerTextEl.textContent = active.bannerMessage;
+    }
+    updateModeBadges();
+  }
+
+  function renderTabs() {
+    if (!tabsEl) return;
+    const list = registry.list();
+    const activeId = registry.getActiveId();
+    const frag = document.createDocumentFragment();
+
+    for (const tab of list) {
+      const tabEl = document.createElement("div");
+      tabEl.className = tab.id === activeId ? "terminal-tab is-active" : "terminal-tab";
+      tabEl.setAttribute("role", "tab");
+      tabEl.setAttribute("aria-selected", String(tab.id === activeId));
+      tabEl.dataset.tabId = tab.id;
+      tabEl.title = tab.oscTitle ? `${tab.baseLabel} · ${tab.oscTitle}` : registry.formatTabTitle(tab);
+
+      const dot = document.createElement("span");
+      dot.className = "terminal-tab-dot";
+      dot.dataset.state = tab.status;
+      dot.setAttribute("aria-hidden", "true");
+      tabEl.append(dot);
+
+      const label = document.createElement("span");
+      label.className = "terminal-tab-label";
+      label.setAttribute("data-i18n-ignore", "");
+      label.textContent = registry.formatTabTitle(tab);
+      tabEl.append(label);
+
+      if (tab.hasUnread && tab.id !== activeId) {
+        const unread = document.createElement("span");
+        unread.className = "terminal-tab-unread";
+        unread.setAttribute("aria-hidden", "true");
+        tabEl.append(unread);
+      }
+
+      const closeTabBtn = document.createElement("button");
+      closeTabBtn.type = "button";
+      closeTabBtn.className = "terminal-tab-close";
+      closeTabBtn.setAttribute("aria-label", "关闭标签页");
+      closeTabBtn.title = "关闭标签页";
+      closeTabBtn.textContent = "×";
+      closeTabBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void closeTab(tab.id);
+      });
+      tabEl.append(closeTabBtn);
+
+      tabEl.addEventListener("click", () => {
+        switchToTab(tab.id);
+      });
+
+      frag.append(tabEl);
+    }
+
+    tabsEl.replaceChildren(frag);
+  }
+
+  function renderSnippets() {
+    if (!snippetsListEl) return;
+    const active = registry.getActive();
+    const builtins = getBuiltinSnippets(active?.device?.os || lastDevice?.os || "");
+    const frag = document.createDocumentFragment();
+
+    for (const snip of builtins) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "terminal-snippet-chip";
+      btn.dataset.kind = snip.kind;
+      btn.title = snip.title || snip.command;
+      btn.textContent = snip.name;
+      btn.addEventListener("click", () => {
+        runSnippet(snip);
+      });
+      frag.append(btn);
+    }
+
+    for (const snip of customSnippets) {
+      const group = document.createElement("span");
+      group.className = "terminal-snippet-group";
+
+      const runBtn = document.createElement("button");
+      runBtn.type = "button";
+      runBtn.className = "terminal-snippet-chip";
+      runBtn.dataset.kind = "custom";
+      runBtn.setAttribute("data-i18n-ignore", "");
+      runBtn.title = snip.command;
+      runBtn.textContent = snip.name;
+      runBtn.addEventListener("click", () => {
+        runSnippet(snip);
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "terminal-snippet-del";
+      delBtn.setAttribute("aria-label", "删除收藏命令");
+      delBtn.title = "删除收藏命令";
+      delBtn.textContent = "×";
+      delBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        customSnippets = removeCustomSnippet(customSnippets, snip.id);
+        saveCustomSnippets(customSnippets);
+        renderSnippets();
+        focusTerminal();
+      });
+
+      group.append(runBtn, delBtn);
+      frag.append(group);
+    }
+
+    snippetsListEl.replaceChildren(frag);
+  }
+
+  function runSnippet(snippet) {
+    const active = registry.getActive();
+    if (!active || !active.sessionId) {
+      focusTerminal();
+      return;
+    }
+    const payload = formatSnippetInput(snippet);
+    if (payload) {
+      active.autoFollow = true;
+      sendTabInput(active, payload);
+    }
+    focusTerminal();
+  }
+
+  function setSnippetFormOpen(open) {
+    if (!snippetFormEl) return;
+    const show = Boolean(open);
+    snippetFormEl.hidden = !show;
+    if (snippetErrorEl) {
+      snippetErrorEl.hidden = true;
+      snippetErrorEl.textContent = "";
+    }
+    if (show) {
+      if (snippetNameInput) snippetNameInput.value = "";
+      if (snippetCmdInput) snippetCmdInput.value = "";
+      snippetNameInput?.focus({ preventScroll: true });
+    } else {
+      focusTerminal();
+    }
   }
 
   function scheduleRender() {
@@ -441,141 +832,69 @@ export function mountTerminalPanel() {
     const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
     raf(() => {
       renderPending = false;
-      renderBuffer();
+      renderActiveTab();
     });
   }
 
-  function renderBuffer() {
+  function renderActiveTab() {
     if (!outputEl) return;
-    const frag = document.createDocumentFragment();
-    for (let i = 0; i < lines.length; i++) {
-      const lineDiv = document.createElement("div");
-      lineDiv.className = "terminal-line";
-      const segs = lines[i];
-      if (!segs || segs.length === 0) {
-        lineDiv.textContent = "\u200b";
-      } else {
-        for (const seg of segs) {
-          const css = styleToCss(seg.style);
-          if (css) {
-            const span = document.createElement("span");
-            span.setAttribute("style", css);
-            span.textContent = seg.text;
-            lineDiv.append(span);
-          } else {
-            lineDiv.append(document.createTextNode(seg.text));
-          }
-        }
-      }
-      frag.append(lineDiv);
+    const active = registry.getActive();
+    if (!active?.vt) {
+      outputEl.replaceChildren();
+      return;
     }
-    outputEl.replaceChildren(frag);
+    const wasFollowing = active.vt.isAltScreen || active.autoFollow || isNearBottom();
+    active.vt.renderToDom(outputEl, {
+      focused: terminalFocused,
+      includeScrollback: true,
+    });
     if (viewportEl) {
-      viewportEl.scrollTop = viewportEl.scrollHeight;
+      viewportEl.dataset.altScreen = String(Boolean(active.vt.isAltScreen));
+      if (active.vt.isAltScreen) {
+        viewportEl.scrollTop = 0;
+      } else if (wasFollowing) {
+        viewportEl.scrollTop = viewportEl.scrollHeight;
+        active.autoFollow = true;
+      }
     }
-  }
-
-  function resetBuffer() {
-    lines = [[]];
-    ansiState = cloneStyle(DEFAULT_STYLE);
-    cursorAtLineStart = false;
-    renderBuffer();
-  }
-
-  function appendStyledText(text, style) {
-    let i = 0;
-    while (i < text.length) {
-      const ch = text[i];
-      if (ch === "\r") {
-        if (text[i + 1] === "\n") {
-          lines.push([]);
-          cursorAtLineStart = false;
-          i += 2;
-        } else {
-          cursorAtLineStart = true;
-          i += 1;
-        }
-        continue;
-      }
-      if (ch === "\n") {
-        lines.push([]);
-        cursorAtLineStart = false;
-        i += 1;
-        continue;
-      }
-      if (ch === "\b") {
-        const cur = lines[lines.length - 1];
-        if (cur.length > 0) {
-          const last = cur[cur.length - 1];
-          const chars = Array.from(last.text);
-          chars.pop();
-          if (chars.length === 0) cur.pop();
-          else last.text = chars.join("");
-        }
-        i += 1;
-        continue;
-      }
-
-      // Collect a contiguous run of ordinary characters.
-      let j = i + 1;
-      while (j < text.length && text[j] !== "\r" && text[j] !== "\n" && text[j] !== "\b") {
-        j++;
-      }
-      const run = text.slice(i, j);
-      if (cursorAtLineStart) {
-        lines[lines.length - 1] = [];
-        cursorAtLineStart = false;
-      }
-      const cur = lines[lines.length - 1];
-      const prev = cur[cur.length - 1];
-      if (prev && styleToCss(prev.style) === styleToCss(style)) {
-        prev.text += run;
-      } else {
-        cur.push({ text: run, style: cloneStyle(style) });
-      }
-      i = j;
-    }
-
-    if (lines.length > MAX_TERMINAL_LINES) {
-      lines = lines.slice(lines.length - MAX_TERMINAL_LINES);
-    }
-  }
-
-  function appendOutput(rawText) {
-    const parsed = parseAnsiSegments(rawText, ansiState);
-    ansiState = parsed.state;
-    for (const seg of parsed.segments) {
-      if (seg.type === "clear") {
-        lines = [[]];
-        cursorAtLineStart = false;
-        continue;
-      }
-      appendStyledText(seg.text, seg.style);
-    }
-    scheduleRender();
+    updateModeBadges();
+    updateScrollBottomHint();
   }
 
   function measureSize() {
     if (!viewportEl) return { cols: 100, rows: 30 };
     const rect = viewportEl.getBoundingClientRect();
     const cs = typeof getComputedStyle === "function" ? getComputedStyle(viewportEl) : null;
-    const padX = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 24;
+    const padX = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 28;
     const padY = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 20;
     const fontSize = cs ? (parseFloat(cs.fontSize) || 13) : 13;
-    const lineHeight = cs ? (parseFloat(cs.lineHeight) || fontSize * 1.45) : 19;
+    let charWidth = fontSize * 0.61;
+    let lineHeight = cs ? (parseFloat(cs.lineHeight) || fontSize * 1.46) : 19;
+
+    if (probeEl) {
+      const probeRect = probeEl.getBoundingClientRect();
+      if (probeRect.width > 10) {
+        charWidth = probeRect.width / 10;
+      }
+      if (probeRect.height > 6) {
+        lineHeight = probeRect.height;
+      }
+    }
+
+    // Reserve 10px horizontally for scrollbar gutter so lines never trigger accidental h-scroll.
     return computeTerminalSize(
-      Math.max(160, rect.width - padX),
+      Math.max(160, rect.width - padX - 10),
       Math.max(120, rect.height - padY),
-      fontSize * 0.61,
+      charWidth,
       lineHeight,
     );
   }
 
-  function sendInput(data) {
-    if (!sessionId || !data) return;
-    const targetSession = sessionId;
-    inputQueue = inputQueue.then(async () => {
-      if (sessionId !== targetSession) return;
+  function sendTabInput(tab, data) {
+    if (!tab || !tab.sessionId || !data) return;
+    const targetSession = tab.sessionId;
+    tab.inputQueue = tab.inputQueue.then(async () => {
+      if (tab.sessionId !== targetSession) return;
       try {
         await terminalRequest("input", { id: targetSession, data }, timeoutSignal(4000));
       } catch {
@@ -584,26 +903,37 @@ export function mountTerminalPanel() {
     });
   }
 
-  function sendResize(force = false) {
-    if (!sessionId || backdrop.hidden) return;
+  function sendTabResize(tab, force = false) {
+    if (!tab || backdrop.hidden) return;
     const { cols, rows } = measureSize();
-    if (!force && cols === lastSentCols && rows === lastSentRows) return;
-    lastSentCols = cols;
-    lastSentRows = rows;
-    const targetSession = sessionId;
+    tab.vt.resize(cols, rows);
+    if (tab.id === registry.getActiveId()) {
+      scheduleRender();
+    }
+    if (!tab.sessionId) return;
+    if (!force && cols === tab.lastSentCols && rows === tab.lastSentRows) return;
+    tab.lastSentCols = cols;
+    tab.lastSentRows = rows;
+    const targetSession = tab.sessionId;
     void terminalRequest("resize", { id: targetSession, cols, rows }, timeoutSignal(4000)).catch(() => {});
   }
 
-  async function stopSession({ notifyServer = true } = {}) {
-    clearTimeout(resizeTimer);
-    if (sseAbort) {
-      sseAbort.abort();
-      sseAbort = null;
+  function resizeAllTabs(force = false) {
+    for (const tab of registry.list()) {
+      sendTabResize(tab, force);
     }
-    const prevId = sessionId;
-    sessionId = "";
-    lastSentCols = 0;
-    lastSentRows = 0;
+  }
+
+  async function stopTabSession(tab, { notifyServer = true } = {}) {
+    if (!tab) return;
+    if (tab.sseAbort) {
+      tab.sseAbort.abort();
+      tab.sseAbort = null;
+    }
+    const prevId = tab.sessionId;
+    tab.sessionId = "";
+    tab.lastSentCols = 0;
+    tab.lastSentRows = 0;
     if (notifyServer && prevId) {
       try {
         await terminalRequest("close", { id: prevId }, timeoutSignal(3000));
@@ -613,9 +943,9 @@ export function mountTerminalPanel() {
     }
   }
 
-  async function streamEvents(id) {
+  async function streamTabEvents(tab, id) {
     const controller = new AbortController();
-    sseAbort = controller;
+    tab.sseAbort = controller;
     const key = terminalAuthKey();
     try {
       const response = await fetch(`/api/terminal/events?id=${encodeURIComponent(id)}`, {
@@ -632,7 +962,7 @@ export function mountTerminalPanel() {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
-      while (sessionId === id && !controller.signal.aborted) {
+      while (tab.sessionId === id && !controller.signal.aborted) {
         const chunk = await reader.read();
         if (chunk.done) break;
         buf += decoder.decode(chunk.value, { stream: true });
@@ -654,66 +984,192 @@ export function mountTerminalPanel() {
             continue;
           }
           if (ev.type === "stdout" && typeof ev.data === "string") {
-            appendOutput(ev.data);
+            tab.vt.write(ev.data);
+            if (tab.id === registry.getActiveId()) {
+              scheduleRender();
+            } else if (!tab.hasUnread) {
+              tab.hasUnread = true;
+              renderTabs();
+            }
           } else if (ev.type === "exit") {
             const msg = ev.error
               ? `\r\n[终端会话已结束：${ev.error}]\r\n`
               : `\r\n[进程已退出，退出码 ${Number(ev.code || 0)}]\r\n`;
-            appendOutput(msg);
-            if (sessionId === id) {
-              sessionId = "";
-              setStatus("offline", "已断开");
+            tab.vt.write(msg);
+            if (tab.sessionId === id) {
+              tab.sessionId = "";
+              tab.status = "offline";
+              tab.statusLabel = "已断开";
+              renderTabs();
+              if (tab.id === registry.getActiveId()) {
+                syncHeaderAndBanner();
+                scheduleRender();
+              }
             }
             return;
           }
         }
       }
-      if (sessionId === id) {
-        sessionId = "";
-        setStatus("offline", "已断开");
+      if (tab.sessionId === id) {
+        tab.sessionId = "";
+        tab.status = "offline";
+        tab.statusLabel = "已断开";
+        renderTabs();
+        if (tab.id === registry.getActiveId()) {
+          syncHeaderAndBanner();
+        }
       }
     } catch (err) {
       if (controller.signal.aborted) return;
-      if (sessionId === id) {
-        sessionId = "";
-        setStatus("offline", "已断开");
-        appendOutput(`\r\n[终端连接已中断：${err?.message || "连接关闭"}]\r\n`);
+      if (tab.sessionId === id) {
+        tab.sessionId = "";
+        tab.status = "offline";
+        tab.statusLabel = "已断开";
+        tab.vt.write(`\r\n[终端连接已中断：${err?.message || "连接关闭"}]\r\n`);
+        renderTabs();
+        if (tab.id === registry.getActiveId()) {
+          syncHeaderAndBanner();
+          scheduleRender();
+        }
       }
     } finally {
-      if (sseAbort === controller) sseAbort = null;
+      if (tab.sseAbort === controller) tab.sseAbort = null;
     }
   }
 
-  async function connectDevice(device) {
-    if (!device?.id) return;
-    activeDevice = device;
-    await stopSession({ notifyServer: true });
-    resetBuffer();
-    showBanner("");
-    if (titleNameEl) {
-      titleNameEl.textContent = device.displayName || device.name || device.id.slice(0, 12);
+  async function connectTab(tab) {
+    if (!tab?.device?.id) return;
+    const seq = (tab.connectSeq || 0) + 1;
+    tab.connectSeq = seq;
+    await stopTabSession(tab, { notifyServer: true });
+    if (tab.connectSeq !== seq || !registry.get(tab.id)) return;
+    tab.vt.reset();
+    tab.oscTitle = "";
+    tab.bannerMessage = "";
+    tab.bannerDisabled = false;
+    tab.status = "connecting";
+    tab.statusLabel = "连接中…";
+    renderTabs();
+    if (tab.id === registry.getActiveId()) {
+      syncHeaderAndBanner();
+      renderActiveTab();
     }
-    setStatus("connecting", "连接中…");
 
     const { cols, rows } = measureSize();
-    lastSentCols = cols;
-    lastSentRows = rows;
+    tab.vt.resize(cols, rows);
+    tab.lastSentCols = cols;
+    tab.lastSentRows = rows;
+
     try {
-      const opened = await terminalRequest("open", { deviceId: device.id, cols, rows }, timeoutSignal(8000));
-      if (backdrop.hidden || activeDevice?.id !== device.id) {
+      const opened = await terminalRequest("open", { deviceId: tab.device.id, cols, rows }, timeoutSignal(8000));
+      // If modal was closed, tab was removed, or a newer reconnect started while dialing, close the newly opened backend session cleanly.
+      if (backdrop.hidden || !registry.get(tab.id) || tab.connectSeq !== seq) {
         if (opened?.sessionId) {
           void terminalRequest("close", { id: opened.sessionId }, timeoutSignal(2500)).catch(() => {});
         }
         return;
       }
-      sessionId = opened.sessionId;
-      setStatus("ok", "已连接");
-      focusTerminal();
-      void streamEvents(sessionId);
+      tab.sessionId = opened.sessionId;
+      tab.status = "ok";
+      tab.statusLabel = "已连接";
+      renderTabs();
+      if (tab.id === registry.getActiveId()) {
+        syncHeaderAndBanner();
+        focusTerminal();
+      }
+      void streamTabEvents(tab, tab.sessionId);
     } catch (err) {
+      if (!registry.get(tab.id) || tab.connectSeq !== seq) return;
       const disabled = err?.code === "terminal_disabled" || err?.status === 403;
-      setStatus("offline", disabled ? "未开启" : "连接失败");
-      showBanner(err?.message || "无法连接远程终端，请检查设备状态。", disabled);
+      tab.status = "offline";
+      tab.statusLabel = disabled ? "未开启" : "连接失败";
+      tab.bannerMessage = err?.message || "无法连接远程终端，请检查设备状态。";
+      tab.bannerDisabled = disabled;
+      renderTabs();
+      if (tab.id === registry.getActiveId()) {
+        syncHeaderAndBanner();
+      }
+    }
+  }
+
+  function createAndConnectTab(device) {
+    if (!device?.id) return null;
+    lastDevice = device;
+    const { cols, rows } = measureSize();
+    const tab = registry.createTab(device, { vt: null });
+    tab.vt = new VT100Terminal({
+      cols,
+      rows,
+      maxScrollback: 2000,
+      onTitleChange: (title) => {
+        tab.oscTitle = title;
+        renderTabs();
+      },
+      onResponse: (seq) => {
+        sendTabInput(tab, seq);
+      },
+    });
+    renderTabs();
+    renderSnippets();
+    syncHeaderAndBanner();
+    renderActiveTab();
+    void connectTab(tab);
+    return tab;
+  }
+
+  function switchToTab(tabId) {
+    const prev = registry.getActive();
+    if (prev && viewportEl) {
+      prev.scrollTop = viewportEl.scrollTop;
+      prev.autoFollow = prev.vt.isAltScreen || isNearBottom();
+    }
+    const next = registry.selectTab(tabId);
+    if (!next) return;
+    renderTabs();
+    renderSnippets();
+    syncHeaderAndBanner();
+    sendTabResize(next, false);
+    renderActiveTab();
+    if (viewportEl && !next.vt.isAltScreen) {
+      viewportEl.scrollTop = next.autoFollow ? viewportEl.scrollHeight : next.scrollTop;
+      updateScrollBottomHint();
+    }
+    focusTerminal();
+  }
+
+  async function closeTab(tabId) {
+    const { removed, nextActive } = registry.removeTab(tabId);
+    if (!removed) return;
+    await stopTabSession(removed, { notifyServer: true });
+    if (!nextActive) {
+      closeModal();
+      return;
+    }
+    renderTabs();
+    renderSnippets();
+    syncHeaderAndBanner();
+    renderActiveTab();
+    if (viewportEl && !nextActive.vt.isAltScreen) {
+      viewportEl.scrollTop = nextActive.autoFollow ? viewportEl.scrollHeight : nextActive.scrollTop;
+      updateScrollBottomHint();
+    }
+    focusTerminal();
+  }
+
+  function closeModal() {
+    clearTimeout(resizeTimer);
+    backdrop.hidden = true;
+    terminalFocused = false;
+    if (snippetFormEl) snippetFormEl.hidden = true;
+    const allTabs = registry.clearAll();
+    if (outputEl) {
+      delete outputEl._vtRenderState;
+      outputEl.replaceChildren();
+    }
+    renderTabs();
+    syncHeaderAndBanner();
+    for (const tab of allTabs) {
+      void stopTabSession(tab, { notifyServer: true });
     }
   }
 
@@ -733,8 +1189,19 @@ export function mountTerminalPanel() {
     }
   }
 
+  function sendPasteText(rawText) {
+    const active = registry.getActive();
+    if (!active || !active.sessionId || !rawText) return;
+    const encoded = encodeBracketedPaste(rawText, active.vt.bracketedPaste);
+    if (encoded) {
+      active.autoFollow = true;
+      sendTabInput(active, encoded);
+    }
+  }
+
   async function pasteFromClipboard() {
-    if (!sessionId) return;
+    const active = registry.getActive();
+    if (!active || !active.sessionId) return;
     let text = "";
     try {
       const key = terminalAuthKey();
@@ -746,9 +1213,7 @@ export function mountTerminalPanel() {
     } catch {
       text = "";
     }
-    if (text) {
-      sendInput(text.replace(/\r?\n/g, "\r"));
-    }
+    if (text) sendPasteText(text);
   }
 
   function focusTerminal() {
@@ -759,10 +1224,19 @@ export function mountTerminalPanel() {
     }
   }
 
+  function setFocusedState(isFocused) {
+    if (terminalFocused === isFocused) return;
+    terminalFocused = isFocused;
+    scheduleRender();
+  }
+
   function handleKeyDown(event) {
     if (backdrop.hidden) return;
+    const active = registry.getActive();
     const sel = typeof window !== "undefined" ? String(window.getSelection?.() || "") : "";
-    const encoded = encodeTerminalKeyEvent(event, sel.length > 0);
+    const encoded = encodeTerminalKeyEvent(event, sel.length > 0, {
+      applicationCursorKeys: Boolean(active?.vt?.applicationCursorKeys),
+    });
     if (encoded.action === "ignore") return;
     if (encoded.action === "copy") {
       event.preventDefault();
@@ -779,13 +1253,13 @@ export function mountTerminalPanel() {
     if (encoded.action === "send" && encoded.data) {
       event.preventDefault();
       event.stopPropagation();
-      sendInput(encoded.data);
+      if (active) {
+        active.autoFollow = true;
+        sendTabInput(active, encoded.data);
+      }
     }
   }
 
-  viewportEl?.addEventListener("mousedown", () => {
-    // Allow users to drag-select text to copy without losing selection.
-  });
   viewportEl?.addEventListener("click", () => {
     const sel = typeof window !== "undefined" ? String(window.getSelection?.() || "") : "";
     if (!sel) focusTerminal();
@@ -800,43 +1274,118 @@ export function mountTerminalPanel() {
       void pasteFromClipboard();
     }
   });
+  viewportEl?.addEventListener("scroll", () => {
+    const active = registry.getActive();
+    if (active && !active.vt.isAltScreen) {
+      active.autoFollow = isNearBottom();
+      active.scrollTop = viewportEl.scrollTop;
+    }
+    updateScrollBottomHint();
+  });
+  scrollBottomBtn?.addEventListener("click", () => {
+    const active = registry.getActive();
+    if (active && viewportEl) {
+      active.autoFollow = true;
+      viewportEl.scrollTop = viewportEl.scrollHeight;
+      updateScrollBottomHint();
+    }
+    focusTerminal();
+  });
+
   viewportEl?.addEventListener("keydown", handleKeyDown);
+  viewportEl?.addEventListener("focus", () => setFocusedState(true));
+  viewportEl?.addEventListener("blur", () => {
+    if (document.activeElement !== imeInput) setFocusedState(false);
+  });
+
   imeInput?.addEventListener("keydown", handleKeyDown);
+  imeInput?.addEventListener("focus", () => setFocusedState(true));
+  imeInput?.addEventListener("blur", () => {
+    if (document.activeElement !== viewportEl) setFocusedState(false);
+  });
   imeInput?.addEventListener("compositionend", () => {
     const val = imeInput.value;
     imeInput.value = "";
-    if (val) sendInput(val);
+    const active = registry.getActive();
+    if (val && active) {
+      active.autoFollow = true;
+      sendTabInput(active, val);
+    }
   });
   imeInput?.addEventListener("input", (event) => {
     if (event.isComposing) return;
     const val = imeInput.value;
     imeInput.value = "";
-    if (val) sendInput(val);
-  });
-  modal.addEventListener("paste", (event) => {
-    if (!sessionId) return;
-    const text = event.clipboardData?.getData("text/plain");
-    if (text) {
-      event.preventDefault();
-      sendInput(text.replace(/\r?\n/g, "\r"));
+    const active = registry.getActive();
+    if (val && active) {
+      active.autoFollow = true;
+      sendTabInput(active, val);
     }
   });
 
+  modal.addEventListener("paste", (event) => {
+    // Never hijack paste inside the inline snippet editor form.
+    if (event.target && typeof event.target.closest === "function" && event.target.closest("#terminal-snippet-form")) {
+      return;
+    }
+    const active = registry.getActive();
+    if (!active || !active.sessionId) return;
+    const text = event.clipboardData?.getData("text/plain");
+    if (text) {
+      event.preventDefault();
+      sendPasteText(text);
+    }
+  });
+
+  newTabBtn?.addEventListener("click", () => {
+    const targetDevice = registry.getActive()?.device || lastDevice;
+    if (targetDevice) createAndConnectTab(targetDevice);
+  });
+
+  snippetAddToggleBtn?.addEventListener("click", () => {
+    if (!snippetFormEl) return;
+    setSnippetFormOpen(snippetFormEl.hidden);
+  });
+
+  snippetCancelBtn?.addEventListener("click", () => {
+    setSnippetFormOpen(false);
+  });
+
+  snippetFormEl?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const res = addCustomSnippet(customSnippets, {
+      name: snippetNameInput?.value || "",
+      command: snippetCmdInput?.value || "",
+    });
+    if (!res.ok) {
+      if (snippetErrorEl) {
+        snippetErrorEl.textContent = res.error;
+        snippetErrorEl.hidden = false;
+      }
+      return;
+    }
+    customSnippets = res.snippets;
+    saveCustomSnippets(customSnippets);
+    renderSnippets();
+    setSnippetFormOpen(false);
+  });
+
   clearBtn?.addEventListener("click", () => {
-    resetBuffer();
+    const active = registry.getActive();
+    if (active?.vt) {
+      active.vt.clearScreenAndScrollback();
+      renderActiveTab();
+    }
     focusTerminal();
   });
   reconnectBtn?.addEventListener("click", () => {
-    if (activeDevice) void connectDevice(activeDevice);
+    const active = registry.getActive();
+    if (active) void connectTab(active);
   });
   bannerRetryBtn?.addEventListener("click", () => {
-    if (activeDevice) void connectDevice(activeDevice);
+    const active = registry.getActive();
+    if (active) void connectTab(active);
   });
-
-  function closeModal() {
-    backdrop.hidden = true;
-    void stopSession({ notifyServer: true });
-  }
 
   closeBtn?.addEventListener("click", closeModal);
   backdrop.addEventListener("click", (event) => {
@@ -845,22 +1394,31 @@ export function mountTerminalPanel() {
 
   if (typeof ResizeObserver === "function" && viewportEl) {
     resizeObserver = new ResizeObserver(() => {
-      if (backdrop.hidden || !sessionId) return;
+      if (backdrop.hidden || registry.size() === 0) return;
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => sendResize(false), 120);
+      resizeTimer = setTimeout(() => resizeAllTabs(false), 100);
     });
     resizeObserver.observe(viewportEl);
   }
 
   window.addEventListener("pagehide", () => {
-    void stopSession({ notifyServer: true });
+    const allTabs = registry.clearAll();
+    for (const tab of allTabs) {
+      void stopTabSession(tab, { notifyServer: true });
+    }
   });
 
   panelController = {
     open(device) {
       if (!device?.id) return;
       backdrop.hidden = false;
-      void connectDevice(device);
+      createAndConnectTab(device);
+    },
+    openNewTab(device) {
+      const target = device || registry.getActive()?.device || lastDevice;
+      if (!target?.id) return;
+      backdrop.hidden = false;
+      createAndConnectTab(target);
     },
     close: closeModal,
     isOpen() {
