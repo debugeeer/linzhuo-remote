@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 
 import {
@@ -319,4 +320,19 @@ test("computeFrameDiffRatio, normalizeMouseButton, and chunked writeOnly clipboa
   assert.ok(sent.length >= 2);
   assert.equal(sent[0].writeOnly, true);
   assert.equal(sent[1].writeOnly, undefined);
+});
+
+test("app.js routes all control messages through hubAgent.handleControlMessage before type filtering", () => {
+  const src = fs.readFileSync(new URL("./web/app.js", import.meta.url), "utf8");
+  const listenerIdx = src.indexOf('session.control.addEventListener("message"');
+  assert.ok(listenerIdx > 0, "control message listener must exist");
+  const slice = src.slice(listenerIdx, listenerIdx + 600);
+  const hubIdx = slice.indexOf("hubAgent?.handleControlMessage(session, message, event.data)");
+  const firstBranchIdx = slice.indexOf('if (message.type === "curtain-state")');
+  assert.ok(hubIdx > 0, "hubAgent.handleControlMessage must be invoked inside control listener");
+  assert.ok(firstBranchIdx > 0, "curtain-state branch must exist");
+  assert.ok(
+    hubIdx < firstBranchIdx,
+    "hubAgent.handleControlMessage must run before type-specific if/else branches so mcp-*, foreground-check-result, hub-trust-result, and display waiters are delivered",
+  );
 });

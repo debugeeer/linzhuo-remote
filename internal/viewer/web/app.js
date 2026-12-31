@@ -1916,6 +1916,9 @@ function monitorSession(session) {
     }
     try {
       const message = JSON.parse(event.data);
+      if (hubAgent?.handleControlMessage(session, message, event.data)) {
+        return;
+      }
       if (message.type === "curtain-state") {
         curtain.receive(session, message);
       } else if (message.type === "displays" || message.type === "display-result") {
@@ -2082,9 +2085,6 @@ function monitorSession(session) {
           });
           hubAgent?.onSessionsChanged();
           deskWall?.onSessionsChanged();
-        }
-        if (hubAgent?.handleControlMessage(session, message, event.data)) {
-          return;
         }
         clipboardMessage(session.control, message, event.data);
       }
