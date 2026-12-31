@@ -86,7 +86,7 @@ try {
     $index = Join-Path $assets 'index.html'
     $html = [IO.File]::ReadAllText($index)
     if (!$html.Contains('<head>') -or !$html.Contains('</head>')) { throw 'Viewer index has no head.' }
-    foreach ($name in 'bridge.js','android.js','android.css') {
+    foreach ($name in 'bridge.js','android.js','android.css','touchpad.js') {
         if (!(Test-Path -LiteralPath (Join-Path $assets $name))) { throw "Missing Android asset: $name" }
     }
     $tail = @'

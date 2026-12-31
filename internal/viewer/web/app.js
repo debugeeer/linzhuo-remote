@@ -722,6 +722,7 @@ function renderCapabilityHints(session) {
   const viewOnly = isEffectiveViewOnly(session);
   remote.dataset.viewOnly = String(viewOnly);
   remote.dataset.localViewOnly = String(isLocalViewOnly(session));
+  remote.dataset.hostOs = session.hostOS || "";
   if (hudDeviceName) {
     hudDeviceName.textContent = session.name || "远程设备";
   }
@@ -1314,6 +1315,7 @@ function showHome(message = "") {
   attachFiles(null);
   attachInbox(null);
   remote.hidden = true;
+  delete remote.dataset.hostOs;
   workspace.hidden = false;
   delete document.body.dataset.remote;
   if (message) {
@@ -2814,9 +2816,88 @@ function phoneViewer() {
 }
 
 export function setTouchMode(mode) {
-  if (!["left", "right", "scroll"].includes(mode) || mode === touchMode) return;
+  if (!["left", "right", "scroll", "touchpad"].includes(mode) || mode === touchMode) return;
   if (captured) releaseInput();
   touchMode = mode;
+}
+
+export function canSendRemoteInput() {
+  return canCapture() && !clipboardReading();
+}
+
+export function releaseRemoteInput() {
+  if (captured || pressedKeys.size > 0 || pressedButtons.size > 0) {
+    releaseInput();
+  }
+}
+
+export function sendRemotePointer(action) {
+  if (!action || !canCapture() || clipboardReading()) {
+    return false;
+  }
+  const pos = {
+    x: Math.min(1, Math.max(0, Number(action.x) || 0)),
+    y: Math.min(1, Math.max(0, Number(action.y) || 0)),
+  };
+  if (action.type === "move") {
+    return sendPosition("move", pos, {}, Boolean(action.reliable || pressedButtons.size));
+  }
+  if (action.type === "button") {
+    const button = Number(action.button);
+    const down = Boolean(action.down);
+    if (![0, 1, 2].includes(button)) {
+      return false;
+    }
+    if (!captured) {
+      captureInput();
+    }
+    const sent = sendPosition("button", pos, { button, down }, true);
+    if (!sent) {
+      releaseInput();
+      return false;
+    }
+    if (down) {
+      pressedButtons.add(button);
+    } else {
+      pressedButtons.delete(button);
+    }
+    return true;
+  }
+  if (action.type === "wheel") {
+    const deltaX = Number(action.deltaX) || 0;
+    const deltaY = Number(action.deltaY) || 0;
+    if (!deltaX && !deltaY) {
+      return false;
+    }
+    sendWheel(pos, deltaX, deltaY);
+    return true;
+  }
+  return false;
+}
+
+export function sendRemoteKeyCombo(codes) {
+  if (!Array.isArray(codes) || codes.length === 0 || !canCapture() || clipboardReading()) {
+    return false;
+  }
+  const clean = codes.filter((code) => typeof code === "string" && code.length > 0);
+  if (clean.length === 0) {
+    return false;
+  }
+  const channel = active?.control;
+  if (channel?.readyState !== "open") {
+    return false;
+  }
+  for (const code of clean) {
+    if (!sendRemoteKey(channel, code, true)) {
+      return false;
+    }
+  }
+  for (let i = clean.length - 1; i >= 0; i--) {
+    if (!sendRemoteKey(channel, clean[i], false)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function synchronizeButtons(buttons, position) {
@@ -3261,7 +3342,7 @@ screen.addEventListener("pointerdown", (event) => {
       || (dragPointer !== null && dragPointer !== event.pointerId)) {
     return;
   }
-  const touch = event.pointerType === "touch" && active.picture.contains(event.target);
+  const touch = event.pointerType === "touch" && touchMode !== "touchpad" && active.picture.contains(event.target);
   const mouse = event.pointerType === "mouse" && mouseButtons.some(([button]) => button === event.button);
   if (!touch && !mouse) {
     return;
