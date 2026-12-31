@@ -61,6 +61,58 @@ export function computeCaptureSize(videoWidth, videoHeight, maxWidth = 1280) {
   return { width: vw, height: vh };
 }
 
+export function resolveCaptureRegion(region, videoWidth, videoHeight) {
+  const vw = Math.max(0, Math.round(Number(videoWidth) || 0));
+  const vh = Math.max(0, Math.round(Number(videoHeight) || 0));
+  if (!vw || !vh || !region || typeof region !== "object") return null;
+
+  const rx = Number(region.x);
+  const ry = Number(region.y);
+  const rw = Number(region.width);
+  const rh = Number(region.height);
+  if (![rx, ry, rw, rh].every(Number.isFinite) || rw <= 0 || rh <= 0) return null;
+
+  const space = String(region.coordinateSpace || region.coordinate_space || "auto").toLowerCase();
+  const isNorm = space === "normalized" || (space !== "pixels" && rx >= 0 && ry >= 0 && rx <= 1 && ry <= 1 && rw <= 1 && rh <= 1);
+
+  let sx = isNorm ? Math.round(rx * vw) : Math.round(rx);
+  let sy = isNorm ? Math.round(ry * vh) : Math.round(ry);
+  let sw = isNorm ? Math.round(rw * vw) : Math.round(rw);
+  let sh = isNorm ? Math.round(rh * vh) : Math.round(rh);
+
+  sx = Math.max(0, Math.min(vw - 1, sx));
+  sy = Math.max(0, Math.min(vh - 1, sy));
+  sw = Math.max(1, Math.min(vw - sx, sw));
+  sh = Math.max(1, Math.min(vh - sy, sh));
+  return {
+    x: sx,
+    y: sy,
+    width: sw,
+    height: sh,
+    normX: sx / vw,
+    normY: sy / vh,
+    normW: sw / vw,
+    normH: sh / vh,
+  };
+}
+
+export function computeFrameDiffRatio(bufA, bufB) {
+  if (!bufA || !bufB || bufA.length !== bufB.length || bufA.length < 4) return 0;
+  let sum = 0;
+  const pixels = Math.floor(bufA.length / 4);
+  for (let i = 0; i < bufA.length; i += 4) {
+    sum += (Math.abs(bufA[i] - bufB[i]) + Math.abs(bufA[i + 1] - bufB[i + 1]) + Math.abs(bufA[i + 2] - bufB[i + 2])) / (3 * 255);
+  }
+  return pixels > 0 ? sum / pixels : 0;
+}
+
+export function normalizeMouseButton(raw, fallback = 0) {
+  if (raw === 1 || raw === "1" || String(raw || "").toLowerCase() === "middle") return 1;
+  if (raw === 2 || raw === "2" || String(raw || "").toLowerCase() === "right") return 2;
+  if (raw === 0 || raw === "0" || String(raw || "").toLowerCase() === "left") return 0;
+  return fallback;
+}
+
 export function mapPointerCoordinates(params, videoWidth, videoHeight) {
   if (!params || typeof params !== "object") return null;
   const vw = Math.max(0, Number(videoWidth) || 0);
@@ -376,6 +428,12 @@ function formatOverlayActionLabel(action, params) {
   if (action === "clipboard_write") return "写入剪贴板";
   if (action === "send_file") return "发送文件到远端";
   if (action === "fetch_file") return "获取远端文件";
+  if (action === "list_files") return "查询远端目录";
+  if (action === "list_displays") return "查询显示器列表";
+  if (action === "switch_display") return "切换远端显示器";
+  if (action === "list_windows") return "查询可见窗口";
+  if (action === "focus_window") return "切换窗口焦点";
+  if (action === "wait_for_change") return "等待画面变化";
   return "";
 }
 
@@ -417,6 +475,9 @@ export function createHubAgent(deps) {
   const pendingHubTrustJobs = new Map(); // hub-trust request id -> { resolve, reject, timer }
   const pendingForegroundJobs = new Map(); // foreground-check request id -> { resolve, reject, timer }
   const pendingFetchJobs = new Map(); // mcp-fetch-file request id -> { resolve, reject, timer, chunks, expectedSeq, total, bytes }
+  const pendingListFilesJobs = new Map(); // mcp-list-files request id -> { resolve, reject, timer }
+  const pendingWindowsJobs = new Map(); // mcp-list-windows / mcp-focus-window id -> { resolve, reject, timer }
+  const pendingDisplayWaiters = new Map(); // session.key -> Set<{ resolve, timer }>
   const bgVideoMirrors = new Map(); // session.key -> HTMLVideoElement
   const doubleEsc = createDoubleEscDetector(600);
 
@@ -767,8 +828,52 @@ export function createHubAgent(deps) {
   }
 
   function handleControlMessage(session, message, rawData) {
-    if (!message || typeof message.id !== "string") {
+    if (!message || typeof message !== "object") {
       return false;
+    }
+    if ((message.type === "displays" || message.type === "display-result") && pendingDisplayWaiters.has(session.key)) {
+      const waiters = pendingDisplayWaiters.get(session.key);
+      if (waiters && waiters.size) {
+        for (const w of [...waiters]) {
+          if (!w.wantType || w.wantType === message.type) {
+            clearTimeout(w.timer);
+            waiters.delete(w);
+            w.resolve(message);
+          }
+        }
+        if (waiters.size === 0) pendingDisplayWaiters.delete(session.key);
+      }
+      // Return false so displays.js also processes the message and updates session.displays.
+      return false;
+    }
+    if (typeof message.id !== "string") {
+      return false;
+    }
+    if (message.type === "mcp-list-files-result" && pendingListFilesJobs.has(message.id)) {
+      const job = pendingListFilesJobs.get(message.id);
+      clearTimeout(job.timer);
+      pendingListFilesJobs.delete(message.id);
+      if (message.ok) {
+        job.resolve({
+          dir: typeof message.dir === "string" ? message.dir : "",
+          entries: Array.isArray(message.entries) ? message.entries : [],
+          truncated: Boolean(message.truncated),
+        });
+      } else {
+        job.reject(new Error(typeof message.error === "string" && message.error ? message.error : "读取远端目录失败"));
+      }
+      return true;
+    }
+    if ((message.type === "mcp-list-windows-result" || message.type === "mcp-focus-window-result") && pendingWindowsJobs.has(message.id)) {
+      const job = pendingWindowsJobs.get(message.id);
+      clearTimeout(job.timer);
+      pendingWindowsJobs.delete(message.id);
+      if (message.ok) {
+        job.resolve(message);
+      } else {
+        job.reject(new Error(typeof message.error === "string" && message.error ? message.error : "窗口操作失败"));
+      }
+      return true;
     }
     if (message.type === "hub-trust-result" && pendingHubTrustJobs.has(message.id)) {
       const job = pendingHubTrustJobs.get(message.id);
@@ -877,7 +982,7 @@ export function createHubAgent(deps) {
     return true;
   }
 
-  function sendForegroundCheckOverSession(session) {
+  function sendForegroundCheckOverSession(session, params = null) {
     if (!session?.control || session.control.readyState !== "open") {
       return Promise.resolve({ supported: false, sensitive: false });
     }
@@ -895,7 +1000,14 @@ export function createHubAgent(deps) {
       }, 1800);
       pendingForegroundJobs.set(id, job);
       try {
-        session.control.send(JSON.stringify({ type: "foreground-check", id }));
+        const wire = { type: "foreground-check", id };
+        if (Array.isArray(params?.extraKeywords) && params.extraKeywords.length) {
+          wire.extraKeywords = params.extraKeywords;
+        }
+        if (Array.isArray(params?.allowKeywords) && params.allowKeywords.length) {
+          wire.allowKeywords = params.allowKeywords;
+        }
+        session.control.send(JSON.stringify(wire));
       } catch {
         clearTimeout(job.timer);
         pendingForegroundJobs.delete(id);
@@ -1073,7 +1185,7 @@ export function createHubAgent(deps) {
     });
   }
 
-  function sendHubClipboardPaste(session, text) {
+  function sendHubClipboardPaste(session, text, { writeOnly = false } = {}) {
     if (session.control?.readyState !== "open") {
       return Promise.reject(new Error("远程控制通道尚未就绪"));
     }
@@ -1089,7 +1201,7 @@ export function createHubAgent(deps) {
       }, 8000);
       pendingClipboardJobs.set(id, job);
       try {
-        const request = { type: "clipboard-paste", id, text: str };
+        const request = { type: "clipboard-paste", id, text: str, ...(writeOnly ? { writeOnly: true } : {}) };
         const encoded = str.length > sizeLimit ? null : JSON.stringify(request);
         if (!encoded || encoder.encode(encoded).length > sizeLimit) {
           sendChunkedPaste(session.control, request);
@@ -1101,7 +1213,7 @@ export function createHubAgent(deps) {
         pendingClipboardJobs.delete(id);
         reject(new Error(err?.message || "发送剪贴板写入请求失败"));
       }
-    }).then(() => ({ bytes: encoder.encode(str).length }));
+    }).then(() => ({ bytes: encoder.encode(str).length, writeOnly: Boolean(writeOnly) }));
   }
 
   function sendReliablePos(session, type, x, y, fields = {}) {
@@ -1167,7 +1279,16 @@ export function createHubAgent(deps) {
       throw new Error("远程视频帧尚未就绪，请稍后重试");
     }
     const maxWidth = Number(params?.max_width) > 0 ? Number(params.max_width) : 1280;
-    const size = computeCaptureSize(video.videoWidth, video.videoHeight, maxWidth);
+    const crop = params?.region ? resolveCaptureRegion(params.region, video.videoWidth, video.videoHeight) : null;
+    if (params?.region && !crop) {
+      throw new Error("无效的局部截图区域 region 参数");
+    }
+    const srcX = crop ? crop.x : 0;
+    const srcY = crop ? crop.y : 0;
+    const srcW = crop ? crop.width : video.videoWidth;
+    const srcH = crop ? crop.height : video.videoHeight;
+
+    const size = computeCaptureSize(srcW, srcH, maxWidth);
     if (!size) {
       throw new Error("无法计算截图尺寸");
     }
@@ -1180,7 +1301,7 @@ export function createHubAgent(deps) {
     if (!ctx) {
       throw new Error("浏览器 Canvas 上下文不可用");
     }
-    ctx.drawImage(video, 0, 0, size.width, size.height);
+    ctx.drawImage(video, srcX, srcY, srcW, srcH, 0, 0, size.width, size.height);
     const dataUrl = format === "png" ? canvas.toDataURL(mime) : canvas.toDataURL(mime, 0.85);
     const comma = dataUrl.indexOf(",");
     const imageBase64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
@@ -1191,7 +1312,252 @@ export function createHubAgent(deps) {
       height: size.height,
       frameWidth: video.videoWidth,
       frameHeight: video.videoHeight,
+      ...(crop ? { crop } : {}),
     };
+  }
+
+  async function execWaitForChange(session, params) {
+    const timeoutMs = Math.max(200, Math.min(30000, Number(params?.timeout_ms) || 5000));
+    const pollMs = Math.max(80, Math.min(1000, Number(params?.poll_interval_ms) || 200));
+    const threshold = Math.max(0.002, Math.min(0.5, Number(params?.threshold) || 0.015));
+
+    const video = getCaptureVideoElement(session);
+    if (!video || video.readyState < 2 || !video.videoWidth) {
+      await waitForFreshFrame(session, video, 1500);
+    }
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      throw new Error("远程视频帧尚未就绪，请稍后重试");
+    }
+    const crop = params?.region ? resolveCaptureRegion(params.region, video.videoWidth, video.videoHeight) : null;
+    if (params?.region && !crop) {
+      throw new Error("无效的等待监测区域 region 参数");
+    }
+    const srcX = crop ? crop.x : 0;
+    const srcY = crop ? crop.y : 0;
+    const srcW = crop ? crop.width : video.videoWidth;
+    const srcH = crop ? crop.height : video.videoHeight;
+
+    const sampleW = 160;
+    const sampleH = Math.max(16, Math.min(160, Math.round((srcH / Math.max(1, srcW)) * sampleW)));
+    const sampleCanvas = document.createElement("canvas");
+    sampleCanvas.width = sampleW;
+    sampleCanvas.height = sampleH;
+    const sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+    if (!sampleCtx) {
+      throw new Error("浏览器 Canvas 上下文不可用");
+    }
+    const samplePixels = () => {
+      sampleCtx.drawImage(video, srcX, srcY, srcW, srcH, 0, 0, sampleW, sampleH);
+      return new Uint8ClampedArray(sampleCtx.getImageData(0, 0, sampleW, sampleH).data);
+    };
+
+    const startedAt = Date.now();
+    const baseline = samplePixels();
+    let changed = false;
+    let diffRatio = 0;
+
+    while (Date.now() - startedAt < timeoutMs) {
+      await sleep(Math.min(pollMs, Math.max(50, timeoutMs - (Date.now() - startedAt))));
+      if (!getSessions().has(session.key)) {
+        throw new Error("目标设备远控会话已断开");
+      }
+      const current = samplePixels();
+      diffRatio = computeFrameDiffRatio(baseline, current);
+      if (diffRatio >= threshold) {
+        changed = true;
+        break;
+      }
+    }
+
+    const captured = await execCaptureScreen(session, {
+      max_width: params?.max_width,
+      format: params?.format,
+      ...(params?.region ? { region: params.region } : {}),
+    });
+    return {
+      ...captured,
+      changed,
+      elapsedMs: Date.now() - startedAt,
+      diffRatio: Number(diffRatio.toFixed(4)),
+    };
+  }
+
+  function waitDisplayMessage(session, wantType, timeoutMs = 4000) {
+    return new Promise((resolve, reject) => {
+      let set = pendingDisplayWaiters.get(session.key);
+      if (!set) {
+        set = new Set();
+        pendingDisplayWaiters.set(session.key, set);
+      }
+      const entry = { wantType, resolve, timer: 0 };
+      entry.timer = setTimeout(() => {
+        set.delete(entry);
+        if (set.size === 0) pendingDisplayWaiters.delete(session.key);
+        reject(new Error("等待显示器列表响应超时"));
+      }, timeoutMs);
+      set.add(entry);
+    });
+  }
+
+  async function execListDisplays(session) {
+    if (!session?.control || session.control.readyState !== "open") {
+      throw new Error("目标设备控制通道未就绪");
+    }
+    showVisualOverlay(session, { label: formatOverlayActionLabel("list_displays", {}) });
+    const waiter = waitDisplayMessage(session, "displays", 3500).catch(() => null);
+    sendChannel(session.control, { type: "display-list" });
+    const msg = await waiter;
+    if (msg && Array.isArray(msg.displays)) {
+      return {
+        active: msg.active || "",
+        canSwitchDisplay: Boolean(msg.canSwitchDisplay && msg.displays.length > 1),
+        displays: msg.displays,
+      };
+    }
+    if (session.displays && Array.isArray(session.displays.displays)) {
+      return {
+        active: session.displays.active || "",
+        canSwitchDisplay: Boolean(session.displays.canSwitchDisplay),
+        displays: session.displays.displays,
+      };
+    }
+    throw new Error("被控端未返回显示器信息或版本过旧");
+  }
+
+  async function execSwitchDisplay(session, params) {
+    if (!session?.control || session.control.readyState !== "open") {
+      throw new Error("目标设备控制通道未就绪");
+    }
+    const displayId = String(params?.display || "").trim();
+    if (!displayId) {
+      throw new Error("switch_display 需要提供 display ID");
+    }
+    showVisualOverlay(session, { label: formatOverlayActionLabel("switch_display", {}) });
+    const resWaiter = waitDisplayMessage(session, "display-result", 5000);
+    const listWaiter = waitDisplayMessage(session, "displays", 5000).catch(() => null);
+    sendChannel(session.control, { type: "display-set", display: displayId });
+    const res = await resWaiter;
+    if (!res?.ok) {
+      throw new Error(typeof res?.message === "string" && res.message ? res.message : "切换显示器失败");
+    }
+    const updated = await listWaiter;
+    const video = getCaptureVideoElement(session);
+    await waitForFreshFrame(session, video, 1500);
+    return {
+      ok: true,
+      display: res.display || displayId,
+      message: res.message || "",
+      active: updated?.active || res.display || displayId,
+      displays: Array.isArray(updated?.displays) ? updated.displays : (session.displays?.displays || []),
+    };
+  }
+
+  function execListWindows(session, params) {
+    if (!session?.control || session.control.readyState !== "open") {
+      return Promise.reject(new Error("目标设备控制通道未就绪"));
+    }
+    if (session.capabilitiesReceived && !session.mcpWindowsSupported) {
+      return Promise.reject(new Error("对方设备的邻桌版本过旧或不支持窗口列表查询"));
+    }
+    showVisualOverlay(session, { label: formatOverlayActionLabel("list_windows", {}) });
+    const id = "win-" + randomUUID();
+    return new Promise((resolve, reject) => {
+      const job = { resolve, reject, timer: 0 };
+      job.timer = setTimeout(() => {
+        if (pendingWindowsJobs.get(id) === job) {
+          pendingWindowsJobs.delete(id);
+          reject(new Error("查询远端窗口列表超时"));
+        }
+      }, 6000);
+      pendingWindowsJobs.set(id, job);
+      try {
+        const wire = { type: "mcp-list-windows", id };
+        if (Array.isArray(params?.extraKeywords) && params.extraKeywords.length) wire.extraKeywords = params.extraKeywords;
+        if (Array.isArray(params?.allowKeywords) && params.allowKeywords.length) wire.allowKeywords = params.allowKeywords;
+        session.control.send(JSON.stringify(wire));
+      } catch (err) {
+        clearTimeout(job.timer);
+        pendingWindowsJobs.delete(id);
+        reject(new Error(err?.message || "发送窗口列表请求失败"));
+      }
+    }).then((msg) => ({
+      windows: Array.isArray(msg?.windows) ? msg.windows : [],
+    }));
+  }
+
+  function execFocusWindow(session, params) {
+    if (!session?.control || session.control.readyState !== "open") {
+      return Promise.reject(new Error("目标设备控制通道未就绪"));
+    }
+    if (session.inputSupported === false) {
+      return Promise.reject(new Error("被控端当前限制为仅观看，无法切换窗口"));
+    }
+    if (session.capabilitiesReceived && !session.mcpWindowsSupported) {
+      return Promise.reject(new Error("对方设备的邻桌版本过旧或不支持窗口切换"));
+    }
+    showVisualOverlay(session, { label: formatOverlayActionLabel("focus_window", {}) });
+    const id = "fwin-" + randomUUID();
+    return new Promise((resolve, reject) => {
+      const job = { resolve, reject, timer: 0 };
+      job.timer = setTimeout(() => {
+        if (pendingWindowsJobs.get(id) === job) {
+          pendingWindowsJobs.delete(id);
+          reject(new Error("切换远端窗口超时"));
+        }
+      }, 6000);
+      pendingWindowsJobs.set(id, job);
+      try {
+        const wire = {
+          type: "mcp-focus-window",
+          id,
+          ...(params?.windowId ? { windowId: String(params.windowId) } : {}),
+          ...(params?.app ? { app: String(params.app) } : {}),
+          ...(params?.titleContains ? { titleContains: String(params.titleContains) } : {}),
+        };
+        if (Array.isArray(params?.extraKeywords) && params.extraKeywords.length) wire.extraKeywords = params.extraKeywords;
+        if (Array.isArray(params?.allowKeywords) && params.allowKeywords.length) wire.allowKeywords = params.allowKeywords;
+        session.control.send(JSON.stringify(wire));
+      } catch (err) {
+        clearTimeout(job.timer);
+        pendingWindowsJobs.delete(id);
+        reject(new Error(err?.message || "发送切换窗口请求失败"));
+      }
+    }).then((msg) => ({
+      window: msg?.window || null,
+    }));
+  }
+
+  function execListFiles(session, params) {
+    if (!session?.control || session.control.readyState !== "open") {
+      return Promise.reject(new Error("目标设备控制通道未就绪"));
+    }
+    if (session.capabilitiesReceived && !session.mcpFilesSupported) {
+      return Promise.reject(new Error("对方设备的邻桌版本过旧或已关闭文件传输，无法列举远端目录"));
+    }
+    showVisualOverlay(session, { label: formatOverlayActionLabel("list_files", {}) });
+    const id = "ls-" + randomUUID();
+    return new Promise((resolve, reject) => {
+      const job = { resolve, reject, timer: 0 };
+      job.timer = setTimeout(() => {
+        if (pendingListFilesJobs.get(id) === job) {
+          pendingListFilesJobs.delete(id);
+          reject(new Error("查询远端目录超时"));
+        }
+      }, 8000);
+      pendingListFilesJobs.set(id, job);
+      try {
+        session.control.send(JSON.stringify({
+          type: "mcp-list-files",
+          id,
+          dir: typeof params?.dir === "string" ? params.dir : "",
+          limit: Number(params?.limit) || 100,
+        }));
+      } catch (err) {
+        clearTimeout(job.timer);
+        pendingListFilesJobs.delete(id);
+        reject(new Error(err?.message || "发送目录查询请求失败"));
+      }
+    });
   }
 
   function jitterMs(base, spread) {
@@ -1259,6 +1625,7 @@ export function createHubAgent(deps) {
       throw new Error("无效的鼠标坐标参数");
     }
     const label = formatOverlayActionLabel("mouse_action", { op, pixelX: mapped.pixelX, pixelY: mapped.pixelY });
+    const clickButton = normalizeMouseButton(params?.button, op === "right_click" ? 2 : 0);
     switch (op) {
       case "move":
         await smoothGlideTo(session, mapped.x, mapped.y, { label });
@@ -1267,24 +1634,24 @@ export function createHubAgent(deps) {
         await smoothGlideTo(session, mapped.x, mapped.y, { label });
         await sleep(jitterMs(45, 15));
         if (!isAIRunningOnSession(session)) throw new Error("AI 控制已暂停或终止");
-        sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: true });
+        sendReliablePos(session, "button", mapped.x, mapped.y, { button: clickButton, down: true });
         await sleep(jitterMs(58, 16));
-        sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: false });
-        showVisualOverlay(session, { normX: mapped.x, normY: mapped.y, rippleKind: "click", label });
-        return { summary: `click (${mapped.pixelX}, ${mapped.pixelY})` };
+        sendReliablePos(session, "button", mapped.x, mapped.y, { button: clickButton, down: false });
+        showVisualOverlay(session, { normX: mapped.x, normY: mapped.y, rippleKind: clickButton === 2 ? "right_click" : "click", label });
+        return { summary: `click btn=${clickButton} (${mapped.pixelX}, ${mapped.pixelY})` };
       case "double_click":
         await smoothGlideTo(session, mapped.x, mapped.y, { label });
         await sleep(jitterMs(45, 15));
         if (!isAIRunningOnSession(session)) throw new Error("AI 控制已暂停或终止");
-        sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: true });
+        sendReliablePos(session, "button", mapped.x, mapped.y, { button: clickButton, down: true });
         await sleep(jitterMs(46, 12));
-        sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: false });
+        sendReliablePos(session, "button", mapped.x, mapped.y, { button: clickButton, down: false });
         await sleep(jitterMs(85, 18));
-        sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: true });
+        sendReliablePos(session, "button", mapped.x, mapped.y, { button: clickButton, down: true });
         await sleep(jitterMs(46, 12));
-        sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: false });
+        sendReliablePos(session, "button", mapped.x, mapped.y, { button: clickButton, down: false });
         showVisualOverlay(session, { normX: mapped.x, normY: mapped.y, rippleKind: "double_click", label });
-        return { summary: `double_click (${mapped.pixelX}, ${mapped.pixelY})` };
+        return { summary: `double_click btn=${clickButton} (${mapped.pixelX}, ${mapped.pixelY})` };
       case "right_click":
         await smoothGlideTo(session, mapped.x, mapped.y, { label });
         await sleep(jitterMs(45, 15));
@@ -1301,17 +1668,17 @@ export function createHubAgent(deps) {
         await smoothGlideTo(session, mapped.x, mapped.y, { label });
         await sleep(jitterMs(45, 15));
         if (!isAIRunningOnSession(session)) throw new Error("AI 控制已暂停或终止");
-        sendReliablePos(session, "button", mapped.x, mapped.y, { button: 0, down: true });
+        sendReliablePos(session, "button", mapped.x, mapped.y, { button: clickButton, down: true });
         showVisualOverlay(session, { normX: mapped.x, normY: mapped.y, rippleKind: "click", label });
         await sleep(jitterMs(40, 10));
         try {
           await smoothGlideTo(session, mapped.toX, mapped.toY, { label, minSteps: 10, maxSteps: 28 });
           await sleep(jitterMs(35, 10));
         } finally {
-          sendReliablePos(session, "button", mapped.toX, mapped.toY, { button: 0, down: false });
+          sendReliablePos(session, "button", mapped.toX, mapped.toY, { button: clickButton, down: false });
         }
         showVisualOverlay(session, { normX: mapped.toX, normY: mapped.toY, rippleKind: "click", label });
-        return { summary: `drag (${mapped.pixelX}, ${mapped.pixelY})->(${mapped.toPixelX}, ${mapped.toPixelY})` };
+        return { summary: `drag btn=${clickButton} (${mapped.pixelX}, ${mapped.pixelY})->(${mapped.toPixelX}, ${mapped.toPixelY})` };
       }
       default:
         throw new Error(`不支持的鼠标操作: ${op}`);
@@ -1328,12 +1695,12 @@ export function createHubAgent(deps) {
       const charCount = [...text].length;
       if (!text) return { summary: "type_text (0 chars)" };
       showVisualOverlay(session, { label: formatOverlayActionLabel("keyboard_action", { op: "type_text", text }) });
-      if (needsClipboardPasteForText(text)) {
+      if (params?.useClipboard === true || needsClipboardPasteForText(text)) {
         if (!session.clipboardSupported) {
           throw new Error("被控端不支持剪贴板粘贴，无法输入非 ASCII/Unicode 文本");
         }
-        await sendHubClipboardPaste(session, text);
-        return { summary: `type_text (${charCount} chars)` };
+        await sendHubClipboardPaste(session, text, { writeOnly: false });
+        return { summary: `type_text (${charCount} chars, clipboard)` };
       }
       const steps = buildTypeKeySteps(text);
       for (const step of steps) {
@@ -1455,9 +1822,13 @@ export function createHubAgent(deps) {
         activeTab: session === getActive(),
         capabilities: {
           clipboard: session.clipboardSupported === true,
+          clipboardWriteOnly: session.clipboardWriteOnlySupported === true,
           input: session.inputSupported !== false,
           foregroundGuard: session.foregroundGuardSupported === true,
           mcpFiles: session.mcpFilesSupported === true,
+          mcpFileStream: session.mcpFileStreamSupported === true,
+          mcpWindows: session.mcpWindowsSupported === true,
+          multiDisplay: session.multiDisplaySupported === true,
         },
       });
     } catch (err) {
@@ -1497,6 +1868,9 @@ export function createHubAgent(deps) {
           case "capture_screen":
             data = await execCaptureScreen(session, ev.params || {});
             break;
+          case "wait_for_change":
+            data = await execWaitForChange(session, ev.params || {});
+            break;
           case "mouse_action":
             data = await execMouseAction(session, ev.params || {});
             break;
@@ -1509,7 +1883,22 @@ export function createHubAgent(deps) {
             break;
           case "clipboard_write":
             showVisualOverlay(session, { label: formatOverlayActionLabel("clipboard_write", {}) });
-            data = await sendHubClipboardPaste(session, ev.params?.text ?? "");
+            data = await sendHubClipboardPaste(session, ev.params?.text ?? "", { writeOnly: ev.params?.paste === false });
+            break;
+          case "list_displays":
+            data = await execListDisplays(session);
+            break;
+          case "switch_display":
+            data = await execSwitchDisplay(session, ev.params || {});
+            break;
+          case "list_windows":
+            data = await execListWindows(session, ev.params || {});
+            break;
+          case "focus_window":
+            data = await execFocusWindow(session, ev.params || {});
+            break;
+          case "list_files":
+            data = await execListFiles(session, ev.params || {});
             break;
           default:
             throw new Error(`不支持的命令: ${ev.action}`);
@@ -1545,7 +1934,7 @@ export function createHubAgent(deps) {
       return;
     }
     try {
-      const res = await sendForegroundCheckOverSession(session);
+      const res = await sendForegroundCheckOverSession(session, ev.params || null);
       await postReply(ev.reqId, true, res);
     } catch {
       await postReply(ev.reqId, true, { supported: false, sensitive: false });
@@ -1570,6 +1959,15 @@ export function createHubAgent(deps) {
     const session = findSessionForTarget(ev.device);
     if (!session) {
       await postReply(ev.reqId, false, null, "目标设备尚未在 Host 上建立远控会话");
+      return;
+    }
+    if (session.mcpFileStreamSupported && session.invite && session.id) {
+      showVisualOverlay(session, { label: formatOverlayActionLabel("fetch_file", {}) });
+      await postReply(ev.reqId, true, {
+        stream: true,
+        invite: session.invite,
+        sessionId: session.id,
+      });
       return;
     }
     try {
@@ -1665,8 +2063,12 @@ export function createHubAgent(deps) {
         activeTab: s === activeSession && !isRemoteHidden(),
         inputSupported: s.inputSupported !== false,
         clipboardSupported: s.clipboardSupported === true,
+        clipboardWriteOnlySupported: s.clipboardWriteOnlySupported === true,
         foregroundGuardSupported: s.foregroundGuardSupported === true,
         mcpFilesSupported: s.mcpFilesSupported === true,
+        mcpFileStreamSupported: s.mcpFileStreamSupported === true,
+        mcpWindowsSupported: s.mcpWindowsSupported === true,
+        multiDisplaySupported: s.multiDisplaySupported === true,
       });
     }
     const devicesList = (getDevices() || []).map((d) => ({
@@ -1819,6 +2221,20 @@ export function createHubAgent(deps) {
       job.reject(new Error("页面正在关闭"));
     }
     pendingFetchJobs.clear();
+    for (const job of pendingListFilesJobs.values()) {
+      clearTimeout(job.timer);
+      job.reject(new Error("页面正在关闭"));
+    }
+    pendingListFilesJobs.clear();
+    for (const job of pendingWindowsJobs.values()) {
+      clearTimeout(job.timer);
+      job.reject(new Error("页面正在关闭"));
+    }
+    pendingWindowsJobs.clear();
+    for (const set of pendingDisplayWaiters.values()) {
+      for (const w of set) clearTimeout(w.timer);
+    }
+    pendingDisplayWaiters.clear();
     for (const mirror of bgVideoMirrors.values()) {
       mirror.srcObject = null;
       mirror.remove();

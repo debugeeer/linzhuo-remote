@@ -432,6 +432,9 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				HighRefresh120         bool   `json:"highRefresh120"`
 				ForegroundGuard        bool   `json:"foregroundGuard,omitempty"`
 				MCPFiles               bool   `json:"mcpFiles,omitempty"`
+				MCPFileStream          bool   `json:"mcpFileStream,omitempty"`
+				MCPWindows             bool   `json:"mcpWindows,omitempty"`
+				ClipboardWriteOnly     bool   `json:"clipboardWriteOnly,omitempty"`
 				SystemActionsSupported bool   `json:"systemActionsSupported"`
 				SASSupported           bool   `json:"sasSupported"`
 				InputAllowed           bool   `json:"inputAllowed"`
@@ -460,6 +463,9 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				HighRefresh120:         s.host.highRefreshAvailable(),
 				ForegroundGuard:        !s.restrictedInput && !s.browserShare && !s.host.options.restrictedHost,
 				MCPFiles:               !s.restrictedInput && !s.browserShare && !s.host.options.restrictedHost && s.host.allowFiles(),
+				MCPFileStream:          !s.restrictedInput && !s.browserShare && !s.host.options.restrictedHost && s.host.allowFiles(),
+				MCPWindows:             !s.restrictedInput && !s.browserShare && !s.host.options.restrictedHost,
+				ClipboardWriteOnly:     clipboardEnabled,
 				SystemActionsSupported: !s.restrictedInput && !s.browserShare && s.systemActionsSupported(),
 				SASSupported:           !s.restrictedInput && !s.browserShare && s.sasSupported(),
 				InputAllowed:           !s.restrictedInput,
@@ -518,6 +524,8 @@ func (s *session) handleChannel(channel *webrtc.DataChannel) {
 				s.handleHubTrust(channel, header.Type, message.Data) ||
 				s.handleForegroundCheck(channel, header.Type, message.Data) ||
 				s.handleMCPFetchFile(channel, header.Type, message.Data) ||
+				s.handleMCPListFiles(channel, header.Type, message.Data) ||
+				s.handleMCPWindows(channel, header.Type, message.Data) ||
 				s.handleSystemAction(channel, header.Type, message.Data) ||
 				s.handleAudio(channel, header.Type, len(message.Data)) ||
 				s.handleMic(channel, header.Type, len(message.Data)) ||

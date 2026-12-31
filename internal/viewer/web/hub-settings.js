@@ -154,6 +154,12 @@ export function mountHubSettings() {
 
   const portInput = pane.querySelector("#aihub-port");
   const savePortBtn = pane.querySelector("#aihub-save-port");
+  const sensitiveExtraInput = pane.querySelector("#aihub-sensitive-extra");
+  const sensitiveAllowInput = pane.querySelector("#aihub-sensitive-allow");
+  const saveGuardRulesBtn = pane.querySelector("#aihub-save-guard-rules");
+  const auditRefreshBtn = pane.querySelector("#aihub-audit-refresh");
+  const auditList = pane.querySelector("#aihub-audit-list");
+  const auditEmpty = pane.querySelector("#aihub-audit-empty");
   const rotateBtn = pane.querySelector("#aihub-rotate");
   const manualUriBox = pane.querySelector("#aihub-manual-uri-box");
   const manualCmdEl = pane.querySelector("#aihub-manual-cmd");
@@ -697,6 +703,12 @@ export function mountHubSettings() {
     if (portInput && document.activeElement !== portInput && snap.port) {
       portInput.value = String(snap.port);
     }
+    if (sensitiveExtraInput && document.activeElement !== sensitiveExtraInput) {
+      sensitiveExtraInput.value = Array.isArray(snap.sensitiveExtraApps) ? snap.sensitiveExtraApps.join(", ") : "";
+    }
+    if (sensitiveAllowInput && document.activeElement !== sensitiveAllowInput) {
+      sensitiveAllowInput.value = Array.isArray(snap.sensitiveAllowApps) ? snap.sensitiveAllowApps.join(", ") : "";
+    }
 
     if (statusBadge) {
       if (snap.running) {
@@ -886,6 +898,57 @@ export function mountHubSettings() {
     });
   });
 
+  function parseKeywordList(raw) {
+    return String(raw || "")
+      .split(/[,，;\n]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2);
+  }
+
+  function renderAuditEntries(entries) {
+    if (!auditList || !auditEmpty) return;
+    const list = Array.isArray(entries) ? entries : [];
+    auditEmpty.hidden = list.length > 0;
+    const frag = new DocumentFragment();
+    for (const item of list.slice(0, 30)) {
+      const li = document.createElement("li");
+      li.className = "aihub-audit-item";
+      li.dataset.outcome = item.outcome || "ok";
+      const timeStr = typeof item.timestamp === "string" ? item.timestamp.replace("T", " ").replace("Z", "") : "";
+      const who = item.caller || "ai";
+      const target = item.deviceName || item.deviceId || "";
+      const text = [timeStr.slice(5, 19), who, target ? `→ ${target}` : "", item.summary || item.action || "", item.detail ? `(${item.detail})` : ""]
+        .filter(Boolean)
+        .join(" · ");
+      li.textContent = text;
+      frag.append(li);
+    }
+    auditList.replaceChildren(frag);
+  }
+
+  async function fetchAuditLog() {
+    if (!auditList) return;
+    try {
+      const res = await hubRequest("audit?limit=30", null, timeoutSignal(5000));
+      renderAuditEntries(res?.entries);
+    } catch {
+      // Ignore transient errors when panel is closed.
+    }
+  }
+
+  saveGuardRulesBtn?.addEventListener("click", () => {
+    const sensitiveExtraApps = parseKeywordList(sensitiveExtraInput?.value);
+    const sensitiveAllowApps = parseKeywordList(sensitiveAllowInput?.value);
+    void syncHub(
+      { sensitiveExtraApps, sensitiveAllowApps },
+      "已更新自定义敏感应用保护规则。",
+    );
+  });
+
+  auditRefreshBtn?.addEventListener("click", () => {
+    void fetchAuditLog();
+  });
+
   savePortBtn?.addEventListener("click", () => {
     const port = Number(portInput?.value);
     if (!Number.isInteger(port) || port < 1 || port > 65535 || (port >= 48731 && port <= 48735) || port === 48738) {
@@ -945,6 +1008,7 @@ export function mountHubSettings() {
     load() {
       void syncHub(null);
       void fetchLocalMCP({ quiet: true });
+      void fetchAuditLog();
     },
   };
   return mountedInstance;

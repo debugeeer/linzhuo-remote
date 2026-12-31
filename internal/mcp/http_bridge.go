@@ -63,6 +63,29 @@ type LocalMCPBridgeOptions struct {
 	LogOut io.Writer
 }
 
+type mcpSessionCtxKey struct{}
+
+// WithMCPSessionID binds a logical MCP client session ID to ctx so multiple
+// Streamable HTTP clients sharing one LocalMCPBridge maintain isolated remote
+// device sessions without kicking or hijacking each other.
+func WithMCPSessionID(ctx context.Context, sessionID string) context.Context {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, mcpSessionCtxKey{}, sid)
+}
+
+func mcpSessionIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if sid, ok := ctx.Value(mcpSessionCtxKey{}).(string); ok {
+		return strings.TrimSpace(sid)
+	}
+	return ""
+}
+
 // LocalMCPBridge exposes Linzhuo's native MCP server over a strict loopback
 // Streamable HTTP endpoint (http://127.0.0.1:48738/mcp). It listens ONLY while
 // valid saved Hub credentials exist, hot-reloads on credential updates, and
@@ -84,6 +107,10 @@ type LocalMCPBridge struct {
 	hasActiveCfg  bool
 	sessionIDs    map[string]time.Time
 	delegatedHost bool // true when another local Linzhuo process (e.g. LinzhuoService) owns 127.0.0.1:48738
+
+	sseMu      sync.Mutex
+	nextSSEID  uint64
+	sseClients map[uint64]chan []byte
 }
 
 // NewLocalMCPBridge creates a stopped bridge; call Sync() to bind when ready.
@@ -109,6 +136,7 @@ func NewLocalMCPBridge(opts LocalMCPBridgeOptions) *LocalMCPBridge {
 		resolveConfig: resolve,
 		logOut:        logOut,
 		sessionIDs:    make(map[string]time.Time),
+		sseClients:    make(map[uint64]chan []byte),
 	}
 }
 
@@ -195,11 +223,16 @@ func (b *LocalMCPBridge) Sync() error {
 	if err != nil {
 		return err
 	}
+	auditPath := ""
+	if b.listenAddr == DefaultLocalMCPAddr {
+		auditPath = DefaultAuditLogPath()
+	}
 	srv, err := NewServer(ServerConfig{
-		Version:     b.version,
-		MonitorAddr: "127.0.0.1:0",
-		LogOut:      b.logOut,
-		Hub:         hubClient,
+		Version:      b.version,
+		MonitorAddr:  "127.0.0.1:0",
+		AuditLogPath: auditPath,
+		LogOut:       b.logOut,
+		Hub:          hubClient,
 	})
 	if err != nil {
 		hubClient.Close()
@@ -253,8 +286,27 @@ func (b *LocalMCPBridge) Sync() error {
 	b.delegatedHost = false
 	if prev != nil {
 		go func() { _ = prev.Close() }()
+		go b.NotifyToolsChanged()
 	}
 	return nil
+}
+
+// NotifyToolsChanged pushes an MCP notifications/tools/list_changed event to
+// all connected Streamable HTTP SSE clients so they refresh tool definitions
+// (e.g. after Hub credential reload or read-only policy change).
+func (b *LocalMCPBridge) NotifyToolsChanged() {
+	if b == nil {
+		return
+	}
+	payload := []byte(`{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`)
+	b.sseMu.Lock()
+	for _, ch := range b.sseClients {
+		select {
+		case ch <- payload:
+		default:
+		}
+	}
+	b.sseMu.Unlock()
 }
 
 // Close shuts down the loopback MCP HTTP server and active session cleanly.
@@ -279,6 +331,13 @@ func (b *LocalMCPBridge) stopLocked() {
 	b.hasActiveCfg = false
 	b.delegatedHost = false
 	b.sessionIDs = make(map[string]time.Time)
+
+	b.sseMu.Lock()
+	for id, ch := range b.sseClients {
+		close(ch)
+		delete(b.sseClients, id)
+	}
+	b.sseMu.Unlock()
 
 	if srv != nil {
 		_ = srv.Close()
@@ -384,26 +443,91 @@ func (b *LocalMCPBridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(health)
 }
 
+func (b *LocalMCPBridge) handleMCPSSE(w http.ResponseWriter, r *http.Request) {
+	if !strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
+		w.Header().Set("Allow", "POST, DELETE, GET")
+		http.Error(w, "GET /mcp requires Accept: text/event-stream", http.StatusMethodNotAllowed)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "SSE streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	if sid := strings.TrimSpace(r.Header.Get("Mcp-Session-Id")); sid != "" {
+		w.Header().Set("Mcp-Session-Id", sid)
+	}
+	w.WriteHeader(http.StatusOK)
+
+	ch := make(chan []byte, 8)
+	b.sseMu.Lock()
+	b.nextSSEID++
+	id := b.nextSSEID
+	if b.sseClients == nil {
+		b.sseClients = make(map[uint64]chan []byte)
+	}
+	b.sseClients[id] = ch
+	b.sseMu.Unlock()
+
+	defer func() {
+		b.sseMu.Lock()
+		delete(b.sseClients, id)
+		b.sseMu.Unlock()
+	}()
+
+	_, _ = io.WriteString(w, ": connected\n\n")
+	flusher.Flush()
+
+	ticker := time.NewTicker(25 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case msg, open := <-ch:
+			if !open {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "event: message\ndata: %s\n\n", msg); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-ticker.C:
+			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
+
 func (b *LocalMCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		// Per MCP Streamable HTTP 2025-03-26, servers that do not offer a
-		// standalone SSE notification stream return 405 Method Not Allowed.
-		w.Header().Set("Allow", "POST, DELETE")
-		http.Error(w, "SSE stream not supported on GET /mcp; use POST /mcp", http.StatusMethodNotAllowed)
+		b.handleMCPSSE(w, r)
 		return
 	case http.MethodDelete:
 		if sid := strings.TrimSpace(r.Header.Get("Mcp-Session-Id")); sid != "" {
 			b.mu.Lock()
 			delete(b.sessionIDs, sid)
+			srv := b.mcpServer
 			b.mu.Unlock()
+			if srv != nil {
+				srv.CloseClientSession(context.Background(), sid)
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case http.MethodPost:
 		// Handled below.
 	default:
-		w.Header().Set("Allow", "POST, DELETE")
+		w.Header().Set("Allow", "POST, DELETE, GET")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -464,18 +588,23 @@ func (b *LocalMCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		reqSID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
 		responses := make([]RPCResponse, 0, len(batch))
 		var newSessionID string
 		for _, req := range batch {
 			if req.Method == "initialize" && newSessionID == "" {
 				newSessionID = b.issueSessionID()
+				reqSID = newSessionID
 			}
-			if resp := transport.HandleRequest(r.Context(), req); resp != nil {
+			reqCtx := WithMCPSessionID(r.Context(), reqSID)
+			if resp := transport.HandleRequest(reqCtx, req); resp != nil {
 				responses = append(responses, *resp)
 			}
 		}
 		if newSessionID != "" {
 			w.Header().Set("Mcp-Session-Id", newSessionID)
+		} else if reqSID != "" {
+			w.Header().Set("Mcp-Session-Id", reqSID)
 		}
 		if len(responses) == 0 {
 			w.WriteHeader(http.StatusAccepted)
@@ -498,13 +627,17 @@ func (b *LocalMCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	reqSID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
 	if req.Method == "initialize" {
-		w.Header().Set("Mcp-Session-Id", b.issueSessionID())
-	} else if sid := strings.TrimSpace(r.Header.Get("Mcp-Session-Id")); sid != "" {
-		w.Header().Set("Mcp-Session-Id", sid)
+		reqSID = b.issueSessionID()
+		w.Header().Set("Mcp-Session-Id", reqSID)
+	} else if reqSID != "" {
+		w.Header().Set("Mcp-Session-Id", reqSID)
+		b.touchSessionID(reqSID)
 	}
 
-	resp := transport.HandleRequest(r.Context(), req)
+	reqCtx := WithMCPSessionID(r.Context(), reqSID)
+	resp := transport.HandleRequest(reqCtx, req)
 	if resp == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return
@@ -513,22 +646,42 @@ func (b *LocalMCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+func (b *LocalMCPBridge) touchSessionID(sid string) {
+	if sid == "" {
+		return
+	}
+	b.mu.Lock()
+	b.sessionIDs[sid] = time.Now()
+	b.mu.Unlock()
+}
+
 func (b *LocalMCPBridge) issueSessionID() string {
 	var raw [16]byte
 	_, _ = rand.Read(raw[:])
 	sid := "lz-" + hex.EncodeToString(raw[:])
 	now := time.Now()
+	var expired []string
+	var srv *Server
 	b.mu.Lock()
 	if len(b.sessionIDs) > 128 {
 		cutoff := now.Add(-24 * time.Hour)
 		for k, ts := range b.sessionIDs {
 			if ts.Before(cutoff) {
 				delete(b.sessionIDs, k)
+				expired = append(expired, k)
 			}
 		}
+		srv = b.mcpServer
 	}
 	b.sessionIDs[sid] = now
 	b.mu.Unlock()
+	if srv != nil && len(expired) > 0 {
+		go func() {
+			for _, id := range expired {
+				srv.CloseClientSession(context.Background(), id)
+			}
+		}()
+	}
 	return sid
 }
 

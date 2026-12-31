@@ -2169,7 +2169,11 @@ function monitorSession(session) {
           session.wallModeSupported = message.wallMode === true;
           session.foregroundGuardSupported = message.foregroundGuard === true;
           session.mcpFilesSupported = message.mcpFiles === true;
+          session.mcpFileStreamSupported = message.mcpFileStream === true;
+          session.mcpWindowsSupported = message.mcpWindows === true;
+          session.multiDisplaySupported = message.multiDisplay === true;
           session.clipboardSupported = message.clipboard === true;
+          session.clipboardWriteOnlySupported = message.clipboardWriteOnly === true;
           session.clipboardFilesSupported = message.clipboardFiles === true;
           session.micSupported = message.mic === true;
           syncSessionVisibility();

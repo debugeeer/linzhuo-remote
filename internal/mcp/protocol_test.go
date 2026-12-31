@@ -102,12 +102,18 @@ func TestMCPProtocolLifecycleAndStdioSeparation(t *testing.T) {
 		"disconnect_device",
 		"agent_status",
 		"capture_screen",
+		"wait_for_change",
 		"mouse_action",
 		"keyboard_action",
 		"clipboard_read",
 		"clipboard_write",
 		"send_file",
 		"fetch_file",
+		"list_files",
+		"list_displays",
+		"switch_display",
+		"list_windows",
+		"focus_window",
 	}
 	if len(listRes.Tools) != len(wantTools) {
 		t.Fatalf("tools/list returned %d tools, want %d", len(listRes.Tools), len(wantTools))
@@ -117,6 +123,9 @@ func TestMCPProtocolLifecycleAndStdioSeparation(t *testing.T) {
 		gotNames[tool.Name] = true
 		if tool.InputSchema == nil || tool.InputSchema["type"] != "object" {
 			t.Errorf("tool %q missing valid object inputSchema", tool.Name)
+		}
+		if tool.Annotations == nil || tool.Annotations.ReadOnlyHint == nil {
+			t.Errorf("tool %q missing MCP annotations", tool.Name)
 		}
 	}
 	for _, want := range wantTools {

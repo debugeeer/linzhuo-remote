@@ -10,8 +10,10 @@ import (
 )
 
 const (
-	maxForegroundCheckRequestBytes = 2 << 10
+	maxForegroundCheckRequestBytes = 8 << 10
 	maxForegroundCheckIDLen        = 128
+	maxForegroundCustomRules       = 64
+	maxForegroundRuleLen           = 64
 )
 
 // ForegroundGuardResult holds a strictly sanitized classification of the active
@@ -23,20 +25,128 @@ type ForegroundGuardResult struct {
 	Category  string `json:"category,omitempty"`
 }
 
+// foregroundAppRawInfo stays strictly local to the host OS and is NEVER
+// serialized, logged, or sent over the network.
+type foregroundAppRawInfo struct {
+	ExeName     string
+	WindowTitle string
+	BundleID    string
+}
+
 // detectForegroundAppFunc is overridden only in unit tests so control-channel
 // foreground-check behavior can be verified deterministically on any OS.
-var detectForegroundAppFunc = detectForegroundApp
+var detectForegroundAppFunc func() ForegroundGuardResult
+
+// detectForegroundAppInfoFunc is overridden only in unit tests to verify custom
+// extraKeywords / allowKeywords classification on any OS.
+var detectForegroundAppInfoFunc = detectForegroundAppInfo
+
+// NormalizeForegroundKeywords trims, lowercases, deduplicates, and bounds
+// user-supplied sensitive-app or allowlist keyword entries.
+func NormalizeForegroundKeywords(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		s := strings.ToLower(strings.TrimSpace(item))
+		if s == "" || len(s) < 2 {
+			continue
+		}
+		if len(s) > maxForegroundRuleLen {
+			s = s[:maxForegroundRuleLen]
+		}
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+		if len(out) >= maxForegroundCustomRules {
+			break
+		}
+	}
+	return out
+}
 
 // ClassifyForegroundApp maps an active window's executable name, window title,
 // and/or macOS bundle identifier into a strictly sanitized canonical label.
 // The raw windowTitle is used solely for local keyword classification and is
 // NEVER copied into the returned ForegroundGuardResult.
 func ClassifyForegroundApp(exeName, windowTitle, bundleID string) ForegroundGuardResult {
+	return ClassifyForegroundAppWithRules(exeName, windowTitle, bundleID, nil, nil)
+}
+
+// ClassifyForegroundAppWithRules applies both built-in sensitive-app rules and
+// optional user-configured extra sensitive keywords / allowlist keywords.
+// OS UAC dialogs cannot be bypassed by allowKeywords. Raw windowTitle is NEVER
+// copied into the returned result.
+func ClassifyForegroundAppWithRules(exeName, windowTitle, bundleID string, extraKeywords, allowKeywords []string) ForegroundGuardResult {
 	exe := extractNormalizedExeName(exeName)
 	exeStem := strings.TrimSuffix(exe, ".exe")
 	bundle := strings.ToLower(strings.TrimSpace(bundleID))
 	title := strings.ToLower(strings.TrimSpace(windowTitle))
+	allow := NormalizeForegroundKeywords(allowKeywords)
+	extra := NormalizeForegroundKeywords(extraKeywords)
 
+	// Built-in UAC dialog is never allowlisted.
+	if exe == "consent.exe" {
+		return ForegroundGuardResult{Sensitive: true, App: "UAC", Category: "uac"}
+	}
+
+	isAllowed := func(canonicalApp string) bool {
+		if len(allow) == 0 {
+			return false
+		}
+		appLower := strings.ToLower(strings.TrimSpace(canonicalApp))
+		for _, kw := range allow {
+			if (appLower != "" && (appLower == kw || strings.Contains(appLower, kw))) ||
+				(exeStem != "" && (exeStem == kw || strings.Contains(exeStem, kw))) ||
+				(bundle != "" && strings.Contains(bundle, kw)) {
+				return true
+			}
+		}
+		return false
+	}
+
+	base := classifyBuiltInForegroundApp(exe, exeStem, bundle, title)
+	if base.Sensitive {
+		if isAllowed(base.App) {
+			return ForegroundGuardResult{}
+		}
+		return base
+	}
+
+	for _, kw := range extra {
+		matched := false
+		if len(kw) <= 3 && isAllASCIIAlphaNum(kw) {
+			matched = hasASCIIToken(exeStem, kw) || hasASCIIToken(bundle, kw) || hasASCIIToken(title, kw)
+		} else {
+			matched = strings.Contains(exeStem, kw) || strings.Contains(bundle, kw) || strings.Contains(title, kw)
+		}
+		if matched {
+			if isAllowed(kw) {
+				return ForegroundGuardResult{}
+			}
+			return ForegroundGuardResult{Sensitive: true, App: kw, Category: "custom"}
+		}
+	}
+	return ForegroundGuardResult{}
+}
+
+func isAllASCIIAlphaNum(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isASCIIAlphaNum(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func classifyBuiltInForegroundApp(exe, exeStem, bundle, title string) ForegroundGuardResult {
 	// 1. OS security dialogs, UAC, and self-protected antivirus UIs.
 	switch exe {
 	case "consent.exe":
@@ -168,8 +278,10 @@ func isASCIIAlphaNum(b byte) bool {
 }
 
 type foregroundCheckRequest struct {
-	Type string `json:"type"`
-	ID   string `json:"id"`
+	Type          string   `json:"type"`
+	ID            string   `json:"id"`
+	ExtraKeywords []string `json:"extraKeywords,omitempty"`
+	AllowKeywords []string `json:"allowKeywords,omitempty"`
 }
 
 type foregroundCheckResponse struct {
@@ -178,6 +290,14 @@ type foregroundCheckResponse struct {
 	Sensitive bool   `json:"sensitive"`
 	App       string `json:"app,omitempty"`
 	Category  string `json:"category,omitempty"`
+}
+
+func detectForegroundWithRules(extraKeywords, allowKeywords []string) ForegroundGuardResult {
+	if detectForegroundAppFunc != nil {
+		return detectForegroundAppFunc()
+	}
+	info := detectForegroundAppInfoFunc()
+	return ClassifyForegroundAppWithRules(info.ExeName, info.WindowTitle, info.BundleID, extraKeywords, allowKeywords)
 }
 
 func (s *session) handleForegroundCheck(channel *webrtc.DataChannel, msgType string, data []byte) bool {
@@ -220,9 +340,12 @@ func (s *session) handleForegroundCheck(channel *webrtc.DataChannel, msgType str
 		return true
 	}
 
+	extra := NormalizeForegroundKeywords(req.ExtraKeywords)
+	allow := NormalizeForegroundKeywords(req.AllowKeywords)
+
 	// Run asynchronously so OS window inspection never stalls Pion's control callback.
 	go func() {
-		res := detectForegroundAppFunc()
+		res := detectForegroundWithRules(extra, allow)
 		sendResp(res)
 	}()
 	return true

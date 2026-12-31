@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,20 +11,33 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/pion/webrtc/v4"
 
+	"lanremote/internal/signaling"
 	"lanremote/internal/transfer"
 )
 
 const (
-	// MaxMCPFetchFileBytes caps files transferred over the control DataChannel.
+	// MaxMCPFetchFileBytes caps files transferred over the legacy control DataChannel.
 	MaxMCPFetchFileBytes = 32 << 20 // 32 MiB
+
+	// MaxMCPStreamFetchFileBytes caps files streamed over the HTTPS /mcp/file endpoint.
+	MaxMCPStreamFetchFileBytes = 128 << 20 // 128 MiB
+
+	// MCPFileDownloadPath is the session-bound HTTPS endpoint for streaming MCP fetch_file downloads.
+	MCPFileDownloadPath = "/mcp/file"
+
+	// MCPFilePathHeader carries the URL-escaped remote path for GET /mcp/file.
+	MCPFilePathHeader = "X-Linzhuo-Path"
 
 	// mcpFetchRawChunkBytes is 36 KiB raw -> exactly 48 KiB base64, comfortably
 	// below Pion's 64 KiB SCTP max message size after JSON envelope overhead.
@@ -32,6 +46,8 @@ const (
 	maxMCPFetchRequestBytes = 8 << 10
 	maxMCPFetchPathLen      = 4096
 	maxMCPFetchIDLen        = 128
+	defaultMCPListFilesCap  = 100
+	maxMCPListFilesCap      = 200
 
 	mcpFetchBufferedHighWater = 512 << 10
 )
@@ -239,13 +255,22 @@ func matchesSubtree(lowerPath, needle string) bool {
 // resolves symlinks, enforces the security blocklist on both input and resolved
 // paths, and opens the target regular file if within MaxMCPFetchFileBytes.
 func ResolveMCPFetchFile(rawPath string, downloadsOverride string, serviceMode bool) (*os.File, os.FileInfo, string, error) {
+	return ResolveMCPFetchFileWithLimit(rawPath, downloadsOverride, serviceMode, MaxMCPFetchFileBytes)
+}
+
+// ResolveMCPFetchFileWithLimit validates rawPath (or shorthand "latest-download")
+// and opens the target regular file if its size does not exceed maxBytes.
+func ResolveMCPFetchFileWithLimit(rawPath string, downloadsOverride string, serviceMode bool, maxBytes int64) (*os.File, os.FileInfo, string, error) {
+	if maxBytes <= 0 {
+		maxBytes = MaxMCPFetchFileBytes
+	}
 	trimmed := strings.TrimSpace(rawPath)
 	if trimmed == "" || len(trimmed) > maxMCPFetchPathLen || strings.ContainsRune(trimmed, 0) {
 		return nil, nil, "", errors.New("远程文件路径无效")
 	}
 
 	if strings.EqualFold(trimmed, "latest-download") || strings.EqualFold(trimmed, "latest_download") {
-		return openLatestDownloadFile(downloadsOverride, serviceMode)
+		return openLatestDownloadFile(downloadsOverride, serviceMode, maxBytes)
 	}
 
 	candidate := trimmed
@@ -290,8 +315,8 @@ func ResolveMCPFetchFile(rawPath string, downloadsOverride string, serviceMode b
 	if !linfo.Mode().IsRegular() {
 		return nil, nil, "", errors.New("仅允许读取普通文件，不支持目录或特殊文件")
 	}
-	if linfo.Size() > MaxMCPFetchFileBytes {
-		return nil, nil, "", fmt.Errorf("文件大小超过单次读取上限（最大 %d MiB）", MaxMCPFetchFileBytes>>20)
+	if linfo.Size() > maxBytes {
+		return nil, nil, "", fmt.Errorf("文件大小超过单次读取上限（最大 %d MiB）", maxBytes>>20)
 	}
 
 	f, err := os.Open(resolved)
@@ -307,9 +332,9 @@ func ResolveMCPFetchFile(rawPath string, downloadsOverride string, serviceMode b
 		_ = f.Close()
 		return nil, nil, "", errors.New("仅允许读取普通文件")
 	}
-	if finfo.Size() > MaxMCPFetchFileBytes {
+	if finfo.Size() > maxBytes {
 		_ = f.Close()
-		return nil, nil, "", fmt.Errorf("文件大小超过单次读取上限（最大 %d MiB）", MaxMCPFetchFileBytes>>20)
+		return nil, nil, "", fmt.Errorf("文件大小超过单次读取上限（最大 %d MiB）", maxBytes>>20)
 	}
 	return f, finfo, filepath.Base(resolved), nil
 }
@@ -331,7 +356,7 @@ func isIgnoredDownloadEntry(name string) bool {
 	return false
 }
 
-func openLatestDownloadFile(downloadsOverride string, serviceMode bool) (*os.File, os.FileInfo, string, error) {
+func openLatestDownloadFile(downloadsOverride string, serviceMode bool, maxBytes int64) (*os.File, os.FileInfo, string, error) {
 	dir := strings.TrimSpace(downloadsOverride)
 	if dir == "" {
 		var err error
@@ -366,7 +391,7 @@ func openLatestDownloadFile(downloadsOverride string, serviceMode bool) (*os.Fil
 			continue
 		}
 		info, err := os.Lstat(resolved)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > MaxMCPFetchFileBytes {
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
 			continue
 		}
 		if bestPath == "" || info.ModTime().After(bestMod) {
@@ -377,7 +402,307 @@ func openLatestDownloadFile(downloadsOverride string, serviceMode bool) (*os.Fil
 	if bestPath == "" {
 		return nil, nil, "", errors.New("远程 Downloads 目录中没有可读取的最新文件")
 	}
-	return ResolveMCPFetchFile(bestPath, downloadsOverride, serviceMode)
+	return ResolveMCPFetchFileWithLimit(bestPath, downloadsOverride, serviceMode, maxBytes)
+}
+
+// MCPFileEntry describes one safe entry returned by mcp-list-files.
+type MCPFileEntry struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	IsDir   bool   `json:"isDir"`
+	Size    int64  `json:"size"`
+	ModTime string `json:"modTime"`
+}
+
+type mcpListFilesRequest struct {
+	Type  string `json:"type"`
+	ID    string `json:"id"`
+	Dir   string `json:"dir,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+}
+
+type mcpListFilesResponse struct {
+	Type      string         `json:"type"`
+	ID        string         `json:"id"`
+	OK        bool           `json:"ok"`
+	Dir       string         `json:"dir,omitempty"`
+	Entries   []MCPFileEntry `json:"entries,omitempty"`
+	Truncated bool           `json:"truncated,omitempty"`
+	Error     string         `json:"error,omitempty"`
+}
+
+// ListMCPFiles safely lists non-sensitive entries inside rawDir (or shorthands
+// "" / "downloads" / "linzhuo"), enforcing the same path and symlink blocklist
+// as ResolveMCPFetchFile.
+func ListMCPFiles(rawDir, downloadsOverride string, serviceMode bool, limit int) (string, []MCPFileEntry, bool, error) {
+	if limit <= 0 {
+		limit = defaultMCPListFilesCap
+	}
+	if limit > maxMCPListFilesCap {
+		limit = maxMCPListFilesCap
+	}
+	trimmed := strings.TrimSpace(rawDir)
+	if len(trimmed) > maxMCPFetchPathLen || strings.ContainsRune(trimmed, 0) {
+		return "", nil, false, errors.New("远程目录路径无效")
+	}
+
+	resolveDownloads := func() (string, error) {
+		if d := strings.TrimSpace(downloadsOverride); d != "" {
+			return d, nil
+		}
+		if d, err := resolveMCPDownloadsDirFunc(serviceMode); err == nil && strings.TrimSpace(d) != "" {
+			return d, nil
+		}
+		return transfer.Downloads()
+	}
+
+	var candidate string
+	switch strings.ToLower(trimmed) {
+	case "", "downloads":
+		d, err := resolveDownloads()
+		if err != nil || strings.TrimSpace(d) == "" {
+			return "", nil, false, errors.New("无法定位远程 Downloads 目录")
+		}
+		candidate = d
+	case "linzhuo", "downloads/linzhuo":
+		d, err := resolveDownloads()
+		if err != nil || strings.TrimSpace(d) == "" {
+			return "", nil, false, errors.New("无法定位远程 Downloads 目录")
+		}
+		candidate = filepath.Join(d, "Linzhuo")
+	default:
+		candidate = trimmed
+		if candidate == "~" || strings.HasPrefix(candidate, "~/") || strings.HasPrefix(candidate, `~\`) {
+			home, err := resolveMCPHomeDirFunc(serviceMode)
+			if err != nil || strings.TrimSpace(home) == "" {
+				return "", nil, false, errors.New("无法定位远程用户主目录")
+			}
+			candidate = filepath.Join(home, strings.TrimLeft(candidate[1:], `/\`))
+		}
+	}
+
+	if !filepath.IsAbs(candidate) {
+		return "", nil, false, errors.New("请提供远程目录的绝对路径，或使用 \"downloads\" / \"linzhuo\"")
+	}
+	if blocked, reason := IsBlockedMCPFetchPath(candidate); blocked {
+		return "", nil, false, fmt.Errorf("安全策略拒绝访问敏感目录（%s）", reason)
+	}
+	cleaned := filepath.Clean(candidate)
+	if blocked, reason := IsBlockedMCPFetchPath(cleaned); blocked {
+		return "", nil, false, fmt.Errorf("安全策略拒绝访问敏感目录（%s）", reason)
+	}
+	resolvedDir, err := evalMCPSymlinksFunc(cleaned)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil, false, errors.New("远程目录不存在")
+		}
+		return "", nil, false, errors.New("无法访问目标远程目录")
+	}
+	if blocked, reason := IsBlockedMCPFetchPath(resolvedDir); blocked {
+		return "", nil, false, fmt.Errorf("安全策略拒绝访问敏感目标目录（%s）", reason)
+	}
+	dinfo, err := os.Stat(resolvedDir)
+	if err != nil || !dinfo.IsDir() {
+		return "", nil, false, errors.New("目标路径不是目录")
+	}
+
+	dirEntries, err := os.ReadDir(resolvedDir)
+	if err != nil {
+		return "", nil, false, errors.New("无法读取远程目录内容")
+	}
+
+	type sortableEntry struct {
+		entry   MCPFileEntry
+		modTime time.Time
+	}
+	items := make([]sortableEntry, 0, len(dirEntries))
+	for _, de := range dirEntries {
+		name := de.Name()
+		if isIgnoredDownloadEntry(name) {
+			continue
+		}
+		full := filepath.Join(resolvedDir, name)
+		if blocked, _ := IsBlockedMCPFetchPath(full); blocked {
+			continue
+		}
+		resolvedEntry, err := evalMCPSymlinksFunc(full)
+		if err != nil {
+			continue
+		}
+		if blocked, _ := IsBlockedMCPFetchPath(resolvedEntry); blocked {
+			continue
+		}
+		info, err := os.Lstat(resolvedEntry)
+		if err != nil {
+			continue
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			continue
+		}
+		items = append(items, sortableEntry{
+			entry: MCPFileEntry{
+				Name:    name,
+				Path:    full,
+				IsDir:   info.IsDir(),
+				Size:    info.Size(),
+				ModTime: info.ModTime().UTC().Format(time.RFC3339),
+			},
+			modTime: info.ModTime(),
+		})
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		if !items[i].modTime.Equal(items[j].modTime) {
+			return items[i].modTime.After(items[j].modTime)
+		}
+		return strings.ToLower(items[i].entry.Name) < strings.ToLower(items[j].entry.Name)
+	})
+
+	truncated := false
+	if len(items) > limit {
+		items = items[:limit]
+		truncated = true
+	}
+	out := make([]MCPFileEntry, len(items))
+	for i := range items {
+		out[i] = items[i].entry
+	}
+	return resolvedDir, out, truncated, nil
+}
+
+func (s *session) handleMCPListFiles(channel *webrtc.DataChannel, msgType string, data []byte) bool {
+	if msgType != "mcp-list-files" {
+		return false
+	}
+	if channel == nil || channel != s.controlDC.Load() || s.ctx.Err() != nil {
+		return true
+	}
+	sendResp := func(resp mcpListFilesResponse) {
+		resp.Type = "mcp-list-files-result"
+		if s.ctx.Err() != nil || channel.ReadyState() != webrtc.DataChannelStateOpen {
+			return
+		}
+		if raw, err := json.Marshal(resp); err == nil {
+			_ = channel.SendText(string(raw))
+		}
+	}
+	if len(data) > maxMCPFetchRequestBytes {
+		sendResp(mcpListFilesResponse{OK: false, Error: "目录查询请求过大"})
+		return true
+	}
+	var req mcpListFilesRequest
+	if json.Unmarshal(data, &req) != nil {
+		sendResp(mcpListFilesResponse{OK: false, Error: "目录查询参数无效"})
+		return true
+	}
+	id := strings.TrimSpace(req.ID)
+	if id == "" || len(id) > maxMCPFetchIDLen {
+		sendResp(mcpListFilesResponse{OK: false, Error: "目录查询请求 ID 无效"})
+		return true
+	}
+	if s.host == nil || s.host.options.restrictedHost || !s.host.allowFiles() {
+		sendResp(mcpListFilesResponse{ID: id, OK: false, Error: "被控端已关闭文件传输或当前模式不允许读取目录"})
+		return true
+	}
+	if s.restrictedInput || s.browserShare {
+		sendResp(mcpListFilesResponse{ID: id, OK: false, Error: "当前会话模式不允许查看目录"})
+		return true
+	}
+	if s.curtainPending() {
+		sendResp(mcpListFilesResponse{ID: id, OK: false, Error: "请先完成当前桌面连接后再查看目录"})
+		return true
+	}
+
+	go func() {
+		dir, entries, truncated, err := ListMCPFiles(req.Dir, s.host.options.downloads, s.host.options.serviceMode, req.Limit)
+		if err != nil {
+			sendResp(mcpListFilesResponse{ID: id, OK: false, Error: err.Error()})
+			return
+		}
+		sendResp(mcpListFilesResponse{
+			ID:        id,
+			OK:        true,
+			Dir:       dir,
+			Entries:   entries,
+			Truncated: truncated,
+		})
+	}()
+	return true
+}
+
+// mcpFileDownload streams a validated remote file directly over HTTPS for MCP
+// fetch_file (up to MaxMCPStreamFetchFileBytes), avoiding WebRTC DataChannel
+// Base64 overhead and control-channel contention.
+func (h *host) mcpFileDownload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		signaling.Error(w, http.StatusMethodNotAllowed, "文件下载须使用 GET")
+		return
+	}
+	s := h.shareSession(w, r)
+	if s == nil {
+		return
+	}
+	if s.restrictedInput || s.browserShare {
+		signaling.Error(w, http.StatusForbidden, "当前会话模式不允许读取远端文件")
+		return
+	}
+	if s.curtainPending() {
+		signaling.Error(w, http.StatusConflict, "请先完成当前桌面连接后再读取文件")
+		return
+	}
+
+	rawPath := strings.TrimSpace(r.Header.Get(MCPFilePathHeader))
+	if rawPath != "" {
+		if unescaped, err := url.PathUnescape(rawPath); err == nil {
+			rawPath = unescaped
+		}
+	} else {
+		rawPath = strings.TrimSpace(r.URL.Query().Get("path"))
+	}
+
+	f, info, filename, err := ResolveMCPFetchFileWithLimit(rawPath, h.options.downloads, h.options.serviceMode, MaxMCPStreamFetchFileBytes)
+	if err != nil {
+		signaling.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	defer f.Close()
+
+	size := info.Size()
+	mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(filename)))
+	var sniffBuf [512]byte
+	if mimeType == "" && size > 0 {
+		n, _ := f.ReadAt(sniffBuf[:], 0)
+		if n > 0 {
+			mimeType = http.DetectContentType(sniffBuf[:n])
+		}
+	}
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+
+	controller := http.NewResponseController(w)
+	parent, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(s.ctx, cancel)()
+	_, track, stop, err := transfer.HTTPStream(parent, w)
+	if err != nil {
+		signaling.Error(w, http.StatusServiceUnavailable, "无法启动流式文件传输")
+		return
+	}
+	defer stop()
+
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.Header().Set("X-Linzhuo-Filename", url.PathEscape(filename))
+	w.Header().Set("X-Linzhuo-Mime-Type", mimeType)
+	w.WriteHeader(http.StatusOK)
+
+	if size > 0 {
+		_, _ = io.CopyN(w, track(f), size)
+	}
+	_ = controller.Flush()
 }
 
 func (s *session) handleMCPFetchFile(channel *webrtc.DataChannel, msgType string, data []byte) bool {
@@ -412,6 +737,10 @@ func (s *session) handleMCPFetchFile(channel *webrtc.DataChannel, msgType string
 	}
 	if s.host == nil || s.host.options.restrictedHost || !s.host.allowFiles() {
 		sendDone(mcpFetchFileDone{ID: id, OK: false, Error: "被控端已关闭文件传输或当前模式不允许读取文件"})
+		return true
+	}
+	if s.restrictedInput || s.browserShare {
+		sendDone(mcpFetchFileDone{ID: id, OK: false, Error: "当前会话模式不允许读取远端文件"})
 		return true
 	}
 	if s.curtainPending() {

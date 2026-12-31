@@ -61,11 +61,22 @@ type RPCError struct {
 	Data    any    `json:"data,omitempty"`
 }
 
+// ToolAnnotations provides standardized MCP 2025-03-26+ behavioral hints so
+// clients can auto-approve read-only inspection tools cleanly.
+type ToolAnnotations struct {
+	Title           string `json:"title,omitempty"`
+	ReadOnlyHint    *bool  `json:"readOnlyHint,omitempty"`
+	DestructiveHint *bool  `json:"destructiveHint,omitempty"`
+	IdempotentHint  *bool  `json:"idempotentHint,omitempty"`
+	OpenWorldHint   *bool  `json:"openWorldHint,omitempty"`
+}
+
 // ToolDefinition describes one MCP tool exposed via tools/list.
 type ToolDefinition struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	InputSchema map[string]any   `json:"inputSchema"`
+	Annotations *ToolAnnotations `json:"annotations,omitempty"`
 }
 
 // ContentBlock represents a single MCP tool output block (text or base64 image).
@@ -323,7 +334,7 @@ func (t *Transport) HandleRequest(ctx context.Context, req RPCRequest) *RPCRespo
 		}
 		res := initializeResult{
 			ProtocolVersion: negotiated,
-			Capabilities:    serverCapabilities{Tools: map[string]any{}},
+			Capabilities:    serverCapabilities{Tools: map[string]any{"listChanged": true}},
 			ServerInfo: serverInfo{
 				Name:    t.serverName,
 				Version: t.serverVersion,

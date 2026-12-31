@@ -54,21 +54,25 @@ const (
 	maxGOPFrames = 60
 	maxGOPBytes  = 6 << 20
 
-	maxMCPSendFileBytes  = 64 << 20
-	maxMCPFetchFileBytes = 32 << 20
-	maxMCPFetchChunks    = 1024
+	maxMCPSendFileBytes         = 64 << 20
+	maxMCPFetchFileBytes        = 128 << 20
+	maxMCPDataChannelFetchBytes = 32 << 20
+	maxMCPFetchChunks           = 1024
 )
 
 // Capabilities mirrors the remote Linzhuo host's capabilities message sent
 // when the control DataChannel opens.
 type Capabilities struct {
-	Clipboard       bool   `json:"clipboard"`
-	PositionedWheel bool   `json:"positionedWheel"`
-	HostOS          string `json:"hostOS,omitempty"`
-	HostLink        string `json:"hostLink,omitempty"`
-	MultiDisplay    bool   `json:"multiDisplay,omitempty"`
-	ForegroundGuard bool   `json:"foregroundGuard,omitempty"`
-	MCPFiles        bool   `json:"mcpFiles,omitempty"`
+	Clipboard          bool   `json:"clipboard"`
+	ClipboardWriteOnly bool   `json:"clipboardWriteOnly,omitempty"`
+	PositionedWheel    bool   `json:"positionedWheel"`
+	HostOS             string `json:"hostOS,omitempty"`
+	HostLink           string `json:"hostLink,omitempty"`
+	MultiDisplay       bool   `json:"multiDisplay,omitempty"`
+	ForegroundGuard    bool   `json:"foregroundGuard,omitempty"`
+	MCPFiles           bool   `json:"mcpFiles,omitempty"`
+	MCPFileStream      bool   `json:"mcpFileStream,omitempty"`
+	MCPWindows         bool   `json:"mcpWindows,omitempty"`
 }
 
 // SendFileResult describes a completed file upload to a remote Linzhuo host.
@@ -91,11 +95,14 @@ type FetchedFile struct {
 // CapturedFrame holds a decoded screen image ready for MCP image transport
 // and the local human monitor preview.
 type CapturedFrame struct {
-	Data     []byte
-	MimeType string
-	Width    int
-	Height   int
-	Captured time.Time
+	Data        []byte
+	MimeType    string
+	Width       int
+	Height      int
+	FrameWidth  int
+	FrameHeight int
+	Crop        *CropMeta
+	Captured    time.Time
 }
 
 // SessionBackend abstracts a live remote control session so MCP tool handlers
@@ -214,6 +221,36 @@ type WebRTCSession struct {
 
 	fetchMu      sync.Mutex
 	fetchPending map[string]*fetchFileWaiter
+
+	rpcMu           sync.Mutex
+	fgPending       map[string]chan ForegroundStatus
+	listFilesPend   map[string]chan listFilesReply
+	listWinPend     map[string]chan listWindowsReply
+	focusWinPend    map[string]chan focusWindowReply
+	displayWaiters  []chan DisplayListResult
+	dispResWaiters  []chan displayResultMsg
+	latestDisplays  *DisplayListResult
+}
+
+type listFilesReply struct {
+	res FileListResult
+	err error
+}
+
+type listWindowsReply struct {
+	windows []RemoteWindow
+	err     error
+}
+
+type focusWindowReply struct {
+	window *RemoteWindow
+	err    error
+}
+
+type displayResultMsg struct {
+	OK      bool   `json:"ok"`
+	Display string `json:"display"`
+	Message string `json:"message"`
 }
 
 type fetchFileWaiter struct {
@@ -680,6 +717,16 @@ func (s *WebRTCSession) ClipboardRead(ctx context.Context) (string, error) {
 // ClipboardWrite writes UTF-8 text to the remote host via Linzhuo's
 // clipboard-paste protocol (splitting into chunks when > 60 KiB).
 func (s *WebRTCSession) ClipboardWrite(ctx context.Context, text string) error {
+	return s.clipboardWriteInternal(ctx, text, false)
+}
+
+// ClipboardWriteOnly places UTF-8 text into the remote host clipboard without
+// synthesizing a paste shortcut.
+func (s *WebRTCSession) ClipboardWriteOnly(ctx context.Context, text string) error {
+	return s.clipboardWriteInternal(ctx, text, true)
+}
+
+func (s *WebRTCSession) clipboardWriteInternal(ctx context.Context, text string, writeOnly bool) error {
 	if !s.Capabilities().Clipboard {
 		return errors.New("remote host does not advertise clipboard support")
 	}
@@ -698,10 +745,11 @@ func (s *WebRTCSession) ClipboardWrite(ctx context.Context, text string) error {
 	defer s.unregisterClipboardWaiter(id)
 
 	single, err := json.Marshal(struct {
-		Type string `json:"type"`
-		ID   string `json:"id"`
-		Text string `json:"text"`
-	}{Type: "clipboard-paste", ID: id, Text: text})
+		Type      string `json:"type"`
+		ID        string `json:"id"`
+		Text      string `json:"text"`
+		WriteOnly bool   `json:"writeOnly,omitempty"`
+	}{Type: "clipboard-paste", ID: id, Text: text, WriteOnly: writeOnly})
 	if err != nil {
 		return err
 	}
@@ -710,7 +758,7 @@ func (s *WebRTCSession) ClipboardWrite(ctx context.Context, text string) error {
 			return err
 		}
 	} else {
-		if err := sendChunkedClipboardPaste(s.control.SendText, id, text); err != nil {
+		if err := sendChunkedClipboardPaste(s.control.SendText, id, text, writeOnly); err != nil {
 			return err
 		}
 	}
@@ -787,10 +835,17 @@ func (s *WebRTCSession) SendFile(ctx context.Context, filename, localPath string
 	}, nil
 }
 
-// FetchFile retrieves a bounded, security-checked file from the remote host
-// over the encrypted WebRTC control DataChannel.
+// FetchFile retrieves a bounded, security-checked file from the remote host.
+// Prefers HTTPS streaming over /mcp/file (up to 128 MiB) when supported and
+// falls back seamlessly to the WebRTC control DataChannel (up to 32 MiB).
 func (s *WebRTCSession) FetchFile(ctx context.Context, remotePath string) (FetchedFile, error) {
-	if s.ctx.Err() != nil || s.control == nil || s.control.ReadyState() != webrtc.DataChannelStateOpen {
+	if s.ctx.Err() != nil {
+		return FetchedFile{}, errors.New("remote session is closed")
+	}
+	if s.Capabilities().MCPFileStream && s.sessionID != "" && s.target.Invite.Token != "" {
+		return s.fetchFileViaHTTPS(ctx, remotePath)
+	}
+	if s.control == nil || s.control.ReadyState() != webrtc.DataChannelStateOpen {
 		return FetchedFile{}, errors.New("remote control channel is not open")
 	}
 	id := randomClipboardID()
@@ -846,6 +901,318 @@ func (s *WebRTCSession) FetchFile(ctx context.Context, remotePath string) (Fetch
 	}
 }
 
+func (s *WebRTCSession) fetchFileViaHTTPS(ctx context.Context, remotePath string) (FetchedFile, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+s.target.Invite.Authority()+"/mcp/file", nil)
+	if err != nil {
+		return FetchedFile{}, errors.New("invalid remote host file download URL")
+	}
+	req.Header.Set("Authorization", "Bearer "+s.target.Invite.Token)
+	req.Header.Set(transfer.SessionHeader, s.sessionID)
+	req.Header.Set("X-Linzhuo-Path", url.PathEscape(remotePath))
+
+	resp, err := newPinnedHTTPClient(s.target.Invite, 120*time.Second).Do(req)
+	if err != nil {
+		if errors.Is(err, pairing.ErrFingerprint) {
+			return FetchedFile{}, errors.New("remote TLS certificate fingerprint mismatch during file fetch")
+		}
+		return FetchedFile{}, fmt.Errorf("file fetch failed: %s", redactError(s.redactor, err))
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+		var errBody struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(rawErr, &errBody)
+		if msg := strings.TrimSpace(s.redactText(errBody.Error)); msg != "" {
+			return FetchedFile{}, fmt.Errorf("remote host rejected file fetch (HTTP %d): %s", resp.StatusCode, msg)
+		}
+		return FetchedFile{}, fmt.Errorf("remote host rejected file fetch (HTTP %d)", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMCPFetchFileBytes+1))
+	if err != nil {
+		return FetchedFile{}, fmt.Errorf("read remote file stream: %s", redactError(s.redactor, err))
+	}
+	if len(data) > maxMCPFetchFileBytes {
+		return FetchedFile{}, fmt.Errorf("remote file exceeded maximum %d MiB limit", maxMCPFetchFileBytes>>20)
+	}
+	rawName := strings.TrimSpace(resp.Header.Get("X-Linzhuo-Filename"))
+	filename, _ := url.PathUnescape(rawName)
+	if strings.TrimSpace(filename) == "" {
+		filename = "fetched-file"
+	}
+	mimeType := strings.TrimSpace(resp.Header.Get("X-Linzhuo-Mime-Type"))
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	sum := sha256.Sum256(data)
+	return FetchedFile{
+		Filename: filename,
+		Data:     data,
+		Size:     int64(len(data)),
+		SHA256:   hex.EncodeToString(sum[:]),
+		MimeType: mimeType,
+	}, nil
+}
+
+// CheckForeground queries the remote host's foreground sensitive-app guard.
+func (s *WebRTCSession) CheckForeground(ctx context.Context) (ForegroundStatus, error) {
+	if !s.Capabilities().ForegroundGuard {
+		return ForegroundStatus{Supported: false}, nil
+	}
+	if s.ctx.Err() != nil || s.control == nil || s.control.ReadyState() != webrtc.DataChannelStateOpen {
+		return ForegroundStatus{Supported: false}, nil
+	}
+	id := randomClipboardID()
+	ch := make(chan ForegroundStatus, 1)
+	s.rpcMu.Lock()
+	if s.fgPending == nil {
+		s.fgPending = make(map[string]chan ForegroundStatus)
+	}
+	s.fgPending[id] = ch
+	s.rpcMu.Unlock()
+	defer func() {
+		s.rpcMu.Lock()
+		delete(s.fgPending, id)
+		s.rpcMu.Unlock()
+	}()
+
+	payload, _ := json.Marshal(map[string]string{"type": "foreground-check", "id": id})
+	if err := s.control.SendText(string(payload)); err != nil {
+		return ForegroundStatus{Supported: false}, nil
+	}
+	timer := time.NewTimer(1800 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		return res, nil
+	case <-timer.C:
+		return ForegroundStatus{Supported: false}, nil
+	case <-ctx.Done():
+		return ForegroundStatus{Supported: false}, ctx.Err()
+	case <-s.ctx.Done():
+		return ForegroundStatus{Supported: false}, nil
+	}
+}
+
+// ListDisplays requests the remote monitor list via the control DataChannel.
+func (s *WebRTCSession) ListDisplays(ctx context.Context) (DisplayListResult, error) {
+	if s.ctx.Err() != nil || s.control == nil || s.control.ReadyState() != webrtc.DataChannelStateOpen {
+		return DisplayListResult{}, errors.New("remote control channel is not open")
+	}
+	ch := make(chan DisplayListResult, 1)
+	s.rpcMu.Lock()
+	s.displayWaiters = append(s.displayWaiters, ch)
+	s.rpcMu.Unlock()
+
+	if err := s.control.SendText(`{"type":"display-list"}`); err != nil {
+		return DisplayListResult{}, err
+	}
+	timer := time.NewTimer(4 * time.Second)
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		return res, nil
+	case <-timer.C:
+		s.rpcMu.Lock()
+		cached := s.latestDisplays
+		s.rpcMu.Unlock()
+		if cached != nil {
+			return *cached, nil
+		}
+		return DisplayListResult{}, errors.New("timed out waiting for remote display list")
+	case <-ctx.Done():
+		return DisplayListResult{}, ctx.Err()
+	case <-s.ctx.Done():
+		return DisplayListResult{}, errors.New("remote session closed")
+	}
+}
+
+// SwitchDisplay switches the active remote display over the control DataChannel.
+func (s *WebRTCSession) SwitchDisplay(ctx context.Context, displayID string) (SwitchDisplayResult, error) {
+	if s.ctx.Err() != nil || s.control == nil || s.control.ReadyState() != webrtc.DataChannelStateOpen {
+		return SwitchDisplayResult{}, errors.New("remote control channel is not open")
+	}
+	resCh := make(chan displayResultMsg, 1)
+	listCh := make(chan DisplayListResult, 1)
+	s.rpcMu.Lock()
+	s.dispResWaiters = append(s.dispResWaiters, resCh)
+	s.displayWaiters = append(s.displayWaiters, listCh)
+	s.rpcMu.Unlock()
+
+	payload, _ := json.Marshal(map[string]string{"type": "display-set", "display": displayID})
+	if err := s.control.SendText(string(payload)); err != nil {
+		return SwitchDisplayResult{}, err
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case res := <-resCh:
+		if !res.OK {
+			msg := strings.TrimSpace(s.redactText(res.Message))
+			if msg == "" {
+				msg = "remote host rejected display switch"
+			}
+			return SwitchDisplayResult{}, errors.New(msg)
+		}
+		out := SwitchDisplayResult{
+			Display: res.Display,
+			Active:  res.Display,
+			Message: s.redactText(res.Message),
+		}
+		select {
+		case list := <-listCh:
+			if list.Active != "" {
+				out.Active = list.Active
+			}
+			out.Displays = list.Displays
+		case <-time.After(1200 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		return out, nil
+	case <-timer.C:
+		return SwitchDisplayResult{}, errors.New("timed out waiting for display switch confirmation")
+	case <-ctx.Done():
+		return SwitchDisplayResult{}, ctx.Err()
+	case <-s.ctx.Done():
+		return SwitchDisplayResult{}, errors.New("remote session closed")
+	}
+}
+
+// ListWindows returns sanitized visible top-level windows on the remote desktop.
+func (s *WebRTCSession) ListWindows(ctx context.Context) ([]RemoteWindow, error) {
+	if s.ctx.Err() != nil || s.control == nil || s.control.ReadyState() != webrtc.DataChannelStateOpen {
+		return nil, errors.New("remote control channel is not open")
+	}
+	id := randomClipboardID()
+	ch := make(chan listWindowsReply, 1)
+	s.rpcMu.Lock()
+	if s.listWinPend == nil {
+		s.listWinPend = make(map[string]chan listWindowsReply)
+	}
+	s.listWinPend[id] = ch
+	s.rpcMu.Unlock()
+	defer func() {
+		s.rpcMu.Lock()
+		delete(s.listWinPend, id)
+		s.rpcMu.Unlock()
+	}()
+
+	payload, _ := json.Marshal(map[string]string{"type": "mcp-list-windows", "id": id})
+	if err := s.control.SendText(string(payload)); err != nil {
+		return nil, err
+	}
+	timer := time.NewTimer(6 * time.Second)
+	defer timer.Stop()
+	select {
+	case rep := <-ch:
+		return rep.windows, rep.err
+	case <-timer.C:
+		return nil, errors.New("timed out waiting for remote window list")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.ctx.Done():
+		return nil, errors.New("remote session closed")
+	}
+}
+
+// FocusWindow activates a non-sensitive window on the remote desktop.
+func (s *WebRTCSession) FocusWindow(ctx context.Context, req FocusWindowRequest) (*RemoteWindow, error) {
+	if s.ctx.Err() != nil || s.control == nil || s.control.ReadyState() != webrtc.DataChannelStateOpen {
+		return nil, errors.New("remote control channel is not open")
+	}
+	id := randomClipboardID()
+	ch := make(chan focusWindowReply, 1)
+	s.rpcMu.Lock()
+	if s.focusWinPend == nil {
+		s.focusWinPend = make(map[string]chan focusWindowReply)
+	}
+	s.focusWinPend[id] = ch
+	s.rpcMu.Unlock()
+	defer func() {
+		s.rpcMu.Lock()
+		delete(s.focusWinPend, id)
+		s.rpcMu.Unlock()
+	}()
+
+	payload, _ := json.Marshal(struct {
+		Type          string `json:"type"`
+		ID            string `json:"id"`
+		WindowID      string `json:"windowId,omitempty"`
+		App           string `json:"app,omitempty"`
+		TitleContains string `json:"titleContains,omitempty"`
+	}{
+		Type:          "mcp-focus-window",
+		ID:            id,
+		WindowID:      req.WindowID,
+		App:           req.App,
+		TitleContains: req.TitleContains,
+	})
+	if err := s.control.SendText(string(payload)); err != nil {
+		return nil, err
+	}
+	timer := time.NewTimer(6 * time.Second)
+	defer timer.Stop()
+	select {
+	case rep := <-ch:
+		return rep.window, rep.err
+	case <-timer.C:
+		return nil, errors.New("timed out waiting for focus_window response")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.ctx.Done():
+		return nil, errors.New("remote session closed")
+	}
+}
+
+// ListFiles lists non-sensitive entries inside a remote directory.
+func (s *WebRTCSession) ListFiles(ctx context.Context, dir string, limit int) (FileListResult, error) {
+	if s.ctx.Err() != nil || s.control == nil || s.control.ReadyState() != webrtc.DataChannelStateOpen {
+		return FileListResult{}, errors.New("remote control channel is not open")
+	}
+	id := randomClipboardID()
+	ch := make(chan listFilesReply, 1)
+	s.rpcMu.Lock()
+	if s.listFilesPend == nil {
+		s.listFilesPend = make(map[string]chan listFilesReply)
+	}
+	s.listFilesPend[id] = ch
+	s.rpcMu.Unlock()
+	defer func() {
+		s.rpcMu.Lock()
+		delete(s.listFilesPend, id)
+		s.rpcMu.Unlock()
+	}()
+
+	payload, _ := json.Marshal(struct {
+		Type  string `json:"type"`
+		ID    string `json:"id"`
+		Dir   string `json:"dir,omitempty"`
+		Limit int    `json:"limit,omitempty"`
+	}{
+		Type:  "mcp-list-files",
+		ID:    id,
+		Dir:   dir,
+		Limit: limit,
+	})
+	if err := s.control.SendText(string(payload)); err != nil {
+		return FileListResult{}, err
+	}
+	timer := time.NewTimer(8 * time.Second)
+	defer timer.Stop()
+	select {
+	case rep := <-ch:
+		return rep.res, rep.err
+	case <-timer.C:
+		return FileListResult{}, errors.New("timed out waiting for remote directory listing")
+	case <-ctx.Done():
+		return FileListResult{}, ctx.Err()
+	case <-s.ctx.Done():
+		return FileListResult{}, errors.New("remote session closed")
+	}
+}
+
 func (s *WebRTCSession) failAllFetches(err error) {
 	s.fetchMu.Lock()
 	defer s.fetchMu.Unlock()
@@ -858,16 +1225,17 @@ func (s *WebRTCSession) failAllFetches(err error) {
 	}
 }
 
-func sendChunkedClipboardPaste(send func(string) error, id, text string) error {
+func sendChunkedClipboardPaste(send func(string) error, id, text string, writeOnly bool) error {
 	type chunkFrame struct {
-		Type  string `json:"type"`
-		ID    string `json:"id"`
-		Seq   int    `json:"seq"`
-		Total int    `json:"total"`
-		Data  string `json:"data"`
+		Type      string `json:"type"`
+		ID        string `json:"id"`
+		Seq       int    `json:"seq"`
+		Total     int    `json:"total"`
+		Data      string `json:"data"`
+		WriteOnly bool   `json:"writeOnly,omitempty"`
 	}
 	envelope, _ := json.Marshal(chunkFrame{
-		Type: "clipboard-paste-chunk", ID: id, Seq: maxClipboardChunks - 1, Total: maxClipboardChunks,
+		Type: "clipboard-paste-chunk", ID: id, Seq: maxClipboardChunks - 1, Total: maxClipboardChunks, WriteOnly: writeOnly,
 	})
 	budget := clipboardMessageLimit - len(envelope) - 16
 	if budget < 64 {
@@ -879,11 +1247,12 @@ func sendChunkedClipboardPaste(send func(string) error, id, text string) error {
 	}
 	for i, part := range chunks {
 		frame, _ := json.Marshal(chunkFrame{
-			Type:  "clipboard-paste-chunk",
-			ID:    id,
-			Seq:   i,
-			Total: len(chunks),
-			Data:  part,
+			Type:      "clipboard-paste-chunk",
+			ID:        id,
+			Seq:       i,
+			Total:     len(chunks),
+			Data:      part,
+			WriteOnly: i == 0 && writeOnly,
 		})
 		if err := send(string(frame)); err != nil {
 			return err
@@ -1078,10 +1447,10 @@ func (s *WebRTCSession) onControlMessage(msg webrtc.DataChannelMessage) {
 			w.ch <- fetchFileReply{err: errors.New("invalid base64 in remote file chunk")}
 			return
 		}
-		if w.buf.Len()+len(raw) > maxMCPFetchFileBytes {
+		if w.buf.Len()+len(raw) > maxMCPDataChannelFetchBytes {
 			delete(s.fetchPending, chunk.ID)
 			s.fetchMu.Unlock()
-			w.ch <- fetchFileReply{err: fmt.Errorf("remote file exceeded maximum %d MiB limit", maxMCPFetchFileBytes>>20)}
+			w.ch <- fetchFileReply{err: fmt.Errorf("remote file exceeded maximum %d MiB limit", maxMCPDataChannelFetchBytes>>20)}
 			return
 		}
 		w.total = chunk.Total
@@ -1138,6 +1507,144 @@ func (s *WebRTCSession) onControlMessage(msg webrtc.DataChannelMessage) {
 			SHA256:   gotSHA,
 			MimeType: done.MimeType,
 		}}
+	case "foreground-check-result":
+		var res struct {
+			ID        string `json:"id"`
+			Sensitive bool   `json:"sensitive"`
+			App       string `json:"app"`
+			Category  string `json:"category"`
+		}
+		if json.Unmarshal(msg.Data, &res) != nil || res.ID == "" {
+			return
+		}
+		s.rpcMu.Lock()
+		ch := s.fgPending[res.ID]
+		delete(s.fgPending, res.ID)
+		s.rpcMu.Unlock()
+		if ch != nil {
+			ch <- ForegroundStatus{Supported: true, Sensitive: res.Sensitive, App: res.App, Category: res.Category}
+		}
+	case "displays":
+		var payload struct {
+			Active           string        `json:"active"`
+			CanSwitchDisplay bool          `json:"canSwitchDisplay"`
+			Displays         []DisplayInfo `json:"displays"`
+		}
+		if json.Unmarshal(msg.Data, &payload) != nil {
+			return
+		}
+		out := DisplayListResult{
+			Active:           payload.Active,
+			CanSwitchDisplay: payload.CanSwitchDisplay && len(payload.Displays) > 1,
+			Displays:         payload.Displays,
+		}
+		s.rpcMu.Lock()
+		s.latestDisplays = &out
+		waiters := s.displayWaiters
+		s.displayWaiters = nil
+		s.rpcMu.Unlock()
+		for _, ch := range waiters {
+			select {
+			case ch <- out:
+			default:
+			}
+		}
+	case "display-result":
+		var res displayResultMsg
+		if json.Unmarshal(msg.Data, &res) != nil {
+			return
+		}
+		s.rpcMu.Lock()
+		waiters := s.dispResWaiters
+		s.dispResWaiters = nil
+		s.rpcMu.Unlock()
+		for _, ch := range waiters {
+			select {
+			case ch <- res:
+			default:
+			}
+		}
+	case "mcp-list-windows-result":
+		var res struct {
+			ID      string         `json:"id"`
+			OK      bool           `json:"ok"`
+			Windows []RemoteWindow `json:"windows"`
+			Error   string         `json:"error"`
+		}
+		if json.Unmarshal(msg.Data, &res) != nil || res.ID == "" {
+			return
+		}
+		s.rpcMu.Lock()
+		ch := s.listWinPend[res.ID]
+		delete(s.listWinPend, res.ID)
+		s.rpcMu.Unlock()
+		if ch != nil {
+			if !res.OK {
+				ch <- listWindowsReply{err: errors.New(s.redactText(res.Error))}
+			} else {
+				ch <- listWindowsReply{windows: res.Windows}
+			}
+		}
+	case "mcp-focus-window-result":
+		var res struct {
+			ID     string        `json:"id"`
+			OK     bool          `json:"ok"`
+			Window *RemoteWindow `json:"window"`
+			Error  string        `json:"error"`
+		}
+		if json.Unmarshal(msg.Data, &res) != nil || res.ID == "" {
+			return
+		}
+		s.rpcMu.Lock()
+		ch := s.focusWinPend[res.ID]
+		delete(s.focusWinPend, res.ID)
+		s.rpcMu.Unlock()
+		if ch != nil {
+			if !res.OK {
+				ch <- focusWindowReply{err: errors.New(s.redactText(res.Error))}
+			} else {
+				ch <- focusWindowReply{window: res.Window}
+			}
+		}
+	case "mcp-list-files-result":
+		var res struct {
+			ID        string `json:"id"`
+			OK        bool   `json:"ok"`
+			Dir       string `json:"dir"`
+			Truncated bool   `json:"truncated"`
+			Error     string `json:"error"`
+			Entries   []struct {
+				Name    string `json:"name"`
+				Path    string `json:"path"`
+				IsDir   bool   `json:"isDir"`
+				Size    int64  `json:"size"`
+				ModTime string `json:"modTime"`
+			} `json:"entries"`
+		}
+		if json.Unmarshal(msg.Data, &res) != nil || res.ID == "" {
+			return
+		}
+		s.rpcMu.Lock()
+		ch := s.listFilesPend[res.ID]
+		delete(s.listFilesPend, res.ID)
+		s.rpcMu.Unlock()
+		if ch != nil {
+			if !res.OK {
+				ch <- listFilesReply{err: errors.New(s.redactText(res.Error))}
+			} else {
+				entries := make([]RemoteFileEntry, len(res.Entries))
+				for i, e := range res.Entries {
+					entries[i] = RemoteFileEntry{
+						Name:    e.Name,
+						Path:    e.Path,
+						IsDir:   e.IsDir,
+						Size:    e.Size,
+						ModTime: e.ModTime,
+					}
+				}
+				ch <- listFilesReply{res: FileListResult{Dir: res.Dir, Entries: entries, Truncated: res.Truncated}}
+			}
+		}
 	}
 }
 

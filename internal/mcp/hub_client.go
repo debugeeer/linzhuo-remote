@@ -526,10 +526,14 @@ type HubStatusResponse struct {
 
 // HubCapabilities mirrors the capabilities object returned by POST /hub/v1/connect.
 type HubCapabilities struct {
-	Clipboard       bool `json:"clipboard"`
-	Input           bool `json:"input"`
-	ForegroundGuard bool `json:"foregroundGuard,omitempty"`
-	MCPFiles        bool `json:"mcpFiles,omitempty"`
+	Clipboard          bool `json:"clipboard"`
+	ClipboardWriteOnly bool `json:"clipboardWriteOnly,omitempty"`
+	Input              bool `json:"input"`
+	ForegroundGuard    bool `json:"foregroundGuard,omitempty"`
+	MCPFiles           bool `json:"mcpFiles,omitempty"`
+	MCPFileStream      bool `json:"mcpFileStream,omitempty"`
+	MCPWindows         bool `json:"mcpWindows,omitempty"`
+	MultiDisplay       bool `json:"multiDisplay,omitempty"`
 }
 
 type hubConnectRequest struct {
@@ -577,6 +581,7 @@ type hubCommandResponse struct {
 // HubMouseParams matches the pinned POST /hub/v1/command mouse_action params.
 type HubMouseParams struct {
 	Op          string   `json:"op"`
+	Button      *int     `json:"button,omitempty"`
 	X           *float64 `json:"x,omitempty"`
 	Y           *float64 `json:"y,omitempty"`
 	ToX         *float64 `json:"toX,omitempty"`
@@ -590,10 +595,11 @@ type HubMouseParams struct {
 
 // HubKeyboardParams matches the pinned POST /hub/v1/command keyboard_action params.
 type HubKeyboardParams struct {
-	Op   string   `json:"op"`
-	Text string   `json:"text,omitempty"`
-	Key  string   `json:"key,omitempty"`
-	Keys []string `json:"keys,omitempty"`
+	Op           string   `json:"op"`
+	Text         string   `json:"text,omitempty"`
+	Key          string   `json:"key,omitempty"`
+	Keys         []string `json:"keys,omitempty"`
+	UseClipboard bool     `json:"useClipboard,omitempty"`
 }
 
 // HubCommandError represents a structured control-state rejection from the Hub
@@ -1019,10 +1025,14 @@ func (c *HubClient) Connect(ctx context.Context, device string, readOnly bool) (
 		State:   "connected",
 	}
 	caps := Capabilities{
-		Clipboard:       resp.Capabilities.Clipboard,
-		HostOS:          pub.OS,
-		ForegroundGuard: resp.Capabilities.ForegroundGuard,
-		MCPFiles:        resp.Capabilities.MCPFiles,
+		Clipboard:          resp.Capabilities.Clipboard,
+		ClipboardWriteOnly: resp.Capabilities.ClipboardWriteOnly,
+		HostOS:             pub.OS,
+		ForegroundGuard:    resp.Capabilities.ForegroundGuard,
+		MCPFiles:           resp.Capabilities.MCPFiles,
+		MCPFileStream:      resp.Capabilities.MCPFileStream,
+		MCPWindows:         resp.Capabilities.MCPWindows,
+		MultiDisplay:       resp.Capabilities.MultiDisplay,
 	}
 	return &HubSession{
 		client:        c,
@@ -1061,7 +1071,20 @@ func (c *HubClient) Disconnect(ctx context.Context, device string) error {
 // Command sends one POST /hub/v1/command request and checks for structured Host
 // pause, termination, or read-only outcomes.
 func (c *HubClient) Command(ctx context.Context, device, action string, params any) (json.RawMessage, error) {
-	status, raw, err := c.doJSON(ctx, http.MethodPost, "/hub/v1/command", hubCommandRequest{
+	return c.commandWithHTTP(ctx, c.http, device, action, params)
+}
+
+// LongCommand sends a POST /hub/v1/command request using the long-timeout HTTP
+// client (suitable for wait_for_change up to 30s).
+func (c *HubClient) LongCommand(ctx context.Context, device, action string, params any) (json.RawMessage, error) {
+	return c.commandWithHTTP(ctx, c.fileHTTP, device, action, params)
+}
+
+func (c *HubClient) commandWithHTTP(ctx context.Context, client *http.Client, device, action string, params any) (json.RawMessage, error) {
+	if client == nil {
+		client = c.http
+	}
+	encoded, err := json.Marshal(hubCommandRequest{
 		Device: device,
 		Caller: c.caller,
 		Action: action,
@@ -1069,6 +1092,25 @@ func (c *HubClient) Command(ctx context.Context, device, action string, params a
 	})
 	if err != nil {
 		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/hub/v1/command", bytes.NewReader(encoded))
+	if err != nil {
+		return nil, errors.New("invalid hub command URL")
+	}
+	req.Header.Set("Authorization", "Bearer "+c.cfg.Token)
+	req.Header.Set("Content-Type", "application/json")
+	httpResp, err := client.Do(req)
+	if err != nil {
+		if errors.Is(err, ErrHubFingerprint) {
+			return nil, ErrHubFingerprint
+		}
+		return nil, fmt.Errorf("hub command failed: %s", c.redact(err.Error()))
+	}
+	defer httpResp.Body.Close()
+	status := httpResp.StatusCode
+	raw, err := io.ReadAll(io.LimitReader(httpResp.Body, maxHubResponseBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read hub command response: %s", c.redact(err.Error()))
 	}
 	if status == http.StatusUnauthorized {
 		return nil, c.statusError(status, raw, "Hub command failed")
@@ -1387,16 +1429,36 @@ func (s *HubSession) checkCommandErr(err error) error {
 
 // CaptureFrame executes capture_screen via POST /hub/v1/command.
 func (s *HubSession) CaptureFrame(ctx context.Context, maxWidth int, format string) (CapturedFrame, error) {
+	return s.CaptureRegion(ctx, maxWidth, format, nil)
+}
+
+// CaptureRegion executes capture_screen with an optional native crop region on Host.
+func (s *HubSession) CaptureRegion(ctx context.Context, maxWidth int, format string, region *CaptureRegion) (CapturedFrame, error) {
 	maxWidth = clampCaptureWidth(maxWidth)
 	format = normalizeCaptureFormat(format)
 
-	rawData, err := s.client.Command(ctx, s.deviceKey, "capture_screen", map[string]any{
+	params := map[string]any{
 		"max_width": maxWidth,
 		"format":    format,
-	})
+	}
+	if region != nil {
+		params["region"] = map[string]any{
+			"x":                region.X,
+			"y":                region.Y,
+			"width":            region.Width,
+			"height":           region.Height,
+			"coordinate_space": region.CoordinateSpace,
+		}
+	}
+
+	rawData, err := s.client.Command(ctx, s.deviceKey, "capture_screen", params)
 	if err != nil {
 		return CapturedFrame{}, s.checkCommandErr(err)
 	}
+	return s.decodeCapturedPayload(rawData, format, region != nil)
+}
+
+func (s *HubSession) decodeCapturedPayload(rawData json.RawMessage, format string, isCropped bool) (CapturedFrame, error) {
 	var payload struct {
 		Mime        string `json:"mime"`
 		ImageBase64 string `json:"imageBase64"`
@@ -1404,6 +1466,16 @@ func (s *HubSession) CaptureFrame(ctx context.Context, maxWidth int, format stri
 		Height      int    `json:"height"`
 		FrameWidth  int    `json:"frameWidth"`
 		FrameHeight int    `json:"frameHeight"`
+		Crop        *struct {
+			X      int     `json:"x"`
+			Y      int     `json:"y"`
+			Width  int     `json:"width"`
+			Height int     `json:"height"`
+			NormX  float64 `json:"normX"`
+			NormY  float64 `json:"normY"`
+			NormW  float64 `json:"normW"`
+			NormH  float64 `json:"normH"`
+		} `json:"crop"`
 	}
 	if err := json.Unmarshal(rawData, &payload); err != nil {
 		return CapturedFrame{}, errors.New("Hub returned invalid capture_screen payload")
@@ -1440,7 +1512,7 @@ func (s *HubSession) CaptureFrame(ctx context.Context, maxWidth int, format stri
 	}
 
 	s.mu.Lock()
-	if w > 0 && h > 0 {
+	if !isCropped && w > 0 && h > 0 {
 		s.frameW = w
 		s.frameH = h
 	} else if payload.FrameWidth > 0 && payload.FrameHeight > 0 {
@@ -1449,12 +1521,69 @@ func (s *HubSession) CaptureFrame(ctx context.Context, maxWidth int, format stri
 	}
 	s.mu.Unlock()
 
+	var cropMeta *CropMeta
+	if payload.Crop != nil {
+		cropMeta = &CropMeta{
+			X:      payload.Crop.X,
+			Y:      payload.Crop.Y,
+			Width:  payload.Crop.Width,
+			Height: payload.Crop.Height,
+			NormX:  payload.Crop.NormX,
+			NormY:  payload.Crop.NormY,
+			NormW:  payload.Crop.NormW,
+			NormH:  payload.Crop.NormH,
+		}
+	}
 	return CapturedFrame{
-		Data:     imgBytes,
-		MimeType: mimeType,
-		Width:    w,
-		Height:   h,
-		Captured: time.Now(),
+		Data:        imgBytes,
+		MimeType:    mimeType,
+		Width:       w,
+		Height:      h,
+		FrameWidth:  payload.FrameWidth,
+		FrameHeight: payload.FrameHeight,
+		Crop:        cropMeta,
+		Captured:    time.Now(),
+	}, nil
+}
+
+// WaitForChange polls the remote video stream inside Host Hub until visual change
+// exceeds threshold or timeout expires, then returns the fresh frame.
+func (s *HubSession) WaitForChange(ctx context.Context, opts WaitForChangeOptions) (WaitForChangeResult, error) {
+	params := map[string]any{
+		"timeout_ms":       opts.TimeoutMs,
+		"poll_interval_ms": opts.PollIntervalMs,
+		"threshold":        opts.Threshold,
+		"max_width":        clampCaptureWidth(opts.MaxWidth),
+		"format":           normalizeCaptureFormat(opts.Format),
+	}
+	if opts.Region != nil {
+		params["region"] = map[string]any{
+			"x":                opts.Region.X,
+			"y":                opts.Region.Y,
+			"width":            opts.Region.Width,
+			"height":           opts.Region.Height,
+			"coordinate_space": opts.Region.CoordinateSpace,
+		}
+	}
+	rawData, err := s.client.LongCommand(ctx, s.deviceKey, "wait_for_change", params)
+	if err != nil {
+		return WaitForChangeResult{}, s.checkCommandErr(err)
+	}
+	frame, err := s.decodeCapturedPayload(rawData, normalizeCaptureFormat(opts.Format), opts.Region != nil)
+	if err != nil {
+		return WaitForChangeResult{}, err
+	}
+	var meta struct {
+		Changed   bool    `json:"changed"`
+		ElapsedMs int64   `json:"elapsedMs"`
+		DiffRatio float64 `json:"diffRatio"`
+	}
+	_ = json.Unmarshal(rawData, &meta)
+	return WaitForChangeResult{
+		Frame:     frame,
+		Changed:   meta.Changed,
+		ElapsedMs: meta.ElapsedMs,
+		DiffRatio: meta.DiffRatio,
 	}, nil
 }
 
@@ -1532,9 +1661,121 @@ func (s *HubSession) ClipboardRead(ctx context.Context) (string, error) {
 // ClipboardWrite executes clipboard_write via POST /hub/v1/command.
 func (s *HubSession) ClipboardWrite(ctx context.Context, text string) error {
 	_, err := s.client.Command(ctx, s.deviceKey, "clipboard_write", map[string]any{
-		"text": text,
+		"text":  text,
+		"paste": true,
 	})
 	return s.checkCommandErr(err)
+}
+
+// ClipboardWriteOnly places text in the remote clipboard without pasting.
+func (s *HubSession) ClipboardWriteOnly(ctx context.Context, text string) error {
+	_, err := s.client.Command(ctx, s.deviceKey, "clipboard_write", map[string]any{
+		"text":  text,
+		"paste": false,
+	})
+	return s.checkCommandErr(err)
+}
+
+// ListDisplays enumerates remote displays via POST /hub/v1/command.
+func (s *HubSession) ListDisplays(ctx context.Context) (DisplayListResult, error) {
+	rawData, err := s.client.Command(ctx, s.deviceKey, "list_displays", map[string]any{})
+	if err != nil {
+		return DisplayListResult{}, s.checkCommandErr(err)
+	}
+	var res struct {
+		Active           string        `json:"active"`
+		CanSwitchDisplay bool          `json:"canSwitchDisplay"`
+		Displays         []DisplayInfo `json:"displays"`
+	}
+	if err := json.Unmarshal(rawData, &res); err != nil {
+		return DisplayListResult{}, errors.New("Hub returned invalid list_displays payload")
+	}
+	return DisplayListResult{
+		Active:           res.Active,
+		CanSwitchDisplay: res.CanSwitchDisplay,
+		Displays:         res.Displays,
+	}, nil
+}
+
+// SwitchDisplay switches the active remote display via POST /hub/v1/command.
+func (s *HubSession) SwitchDisplay(ctx context.Context, displayID string) (SwitchDisplayResult, error) {
+	rawData, err := s.client.Command(ctx, s.deviceKey, "switch_display", map[string]any{
+		"display": displayID,
+	})
+	if err != nil {
+		return SwitchDisplayResult{}, s.checkCommandErr(err)
+	}
+	var res SwitchDisplayResult
+	if err := json.Unmarshal(rawData, &res); err != nil {
+		return SwitchDisplayResult{}, errors.New("Hub returned invalid switch_display payload")
+	}
+	return res, nil
+}
+
+// ListWindows returns sanitized visible remote windows via POST /hub/v1/command.
+func (s *HubSession) ListWindows(ctx context.Context) ([]RemoteWindow, error) {
+	rawData, err := s.client.Command(ctx, s.deviceKey, "list_windows", map[string]any{})
+	if err != nil {
+		return nil, s.checkCommandErr(err)
+	}
+	var res struct {
+		Windows []RemoteWindow `json:"windows"`
+	}
+	if err := json.Unmarshal(rawData, &res); err != nil {
+		return nil, errors.New("Hub returned invalid list_windows payload")
+	}
+	return res.Windows, nil
+}
+
+// FocusWindow activates a non-sensitive remote window via POST /hub/v1/command.
+func (s *HubSession) FocusWindow(ctx context.Context, req FocusWindowRequest) (*RemoteWindow, error) {
+	rawData, err := s.client.Command(ctx, s.deviceKey, "focus_window", req)
+	if err != nil {
+		return nil, s.checkCommandErr(err)
+	}
+	var res struct {
+		Window *RemoteWindow `json:"window"`
+	}
+	if err := json.Unmarshal(rawData, &res); err != nil {
+		return nil, errors.New("Hub returned invalid focus_window payload")
+	}
+	return res.Window, nil
+}
+
+// ListFiles lists non-sensitive entries inside a remote directory via POST /hub/v1/command.
+func (s *HubSession) ListFiles(ctx context.Context, dir string, limit int) (FileListResult, error) {
+	rawData, err := s.client.Command(ctx, s.deviceKey, "list_files", map[string]any{
+		"dir":   dir,
+		"limit": limit,
+	})
+	if err != nil {
+		return FileListResult{}, s.checkCommandErr(err)
+	}
+	var res struct {
+		Dir       string `json:"dir"`
+		Truncated bool   `json:"truncated"`
+		Entries   []struct {
+			Name    string `json:"name"`
+			Path    string `json:"path"`
+			IsDir   bool   `json:"isDir"`
+			Size    int64  `json:"size"`
+			ModTime string `json:"modTime"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(rawData, &res); err != nil {
+		return FileListResult{}, errors.New("Hub returned invalid list_files payload")
+	}
+	entries := make([]RemoteFileEntry, len(res.Entries))
+	for i, e := range res.Entries {
+		entries[i] = RemoteFileEntry{
+			Name:    e.Name,
+			Path:    e.Path,
+			IsDir:   e.IsDir,
+			Size:    e.Size,
+			ModTime: e.ModTime,
+		}
+	}
+	return FileListResult{Dir: res.Dir, Entries: entries, Truncated: res.Truncated}, nil
 }
 
 // SendFile uploads localPath to the delegated remote device via POST /hub/v1/send-file.

@@ -11,13 +11,14 @@ function jsonBytes(cp) {
   return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
 }
 
-export function sendChunkedPaste(channel, { id, anchor, text }) {
+export function sendChunkedPaste(channel, { id, anchor, text, writeOnly }) {
   if (text.length > maxTextLimit || encoder.encode(text).length > maxTextLimit) {
     throw new RangeError("单次剪贴板传输上限为 4 MiB");
   }
-  // Reserve the largest possible envelope, including the first frame's anchor.
+  // Reserve the largest possible envelope, including the first frame's anchor/writeOnly.
   const frame = { type: "clipboard-paste-chunk", id, seq: maxChunks - 1, total: maxChunks, data: "" };
   if (anchor) frame.anchor = anchor;
+  if (writeOnly) frame.writeOnly = true;
   const budget = sizeLimit - encoder.encode(JSON.stringify(frame)).length;
   if (budget < 6) throw new RangeError("剪贴板分片头过长");
 
@@ -43,7 +44,10 @@ export function sendChunkedPaste(channel, { id, anchor, text }) {
     frame.seq = i;
     frame.data = text.slice(i ? ends[i - 1] : 0, ends[i]);
     channel.send(JSON.stringify(frame));
-    if (i === 0) delete frame.anchor;
+    if (i === 0) {
+      delete frame.anchor;
+      delete frame.writeOnly;
+    }
   }
 }
 

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -12,14 +13,18 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	maxAuditEntries = 100
-	csrfHeaderName  = "X-Linzhuo-CSRF"
+	maxAuditEntries       = 200
+	maxAuditFileBytes     = 2 << 20 // 2 MiB rolling cap
+	csrfHeaderName        = "X-Linzhuo-CSRF"
+	defaultAuditFileName  = "mcp-audit.jsonl"
 )
 
 // AuditEntry records one sanitized MCP tool or local human operator action.
@@ -57,6 +62,7 @@ type SupervisorConfig struct {
 	StartPaused     bool
 	ReadOnly        bool
 	AllowlistActive bool
+	AuditLogPath    string
 	Redactor        *SecretRedactor
 	OnPause         func(ctx context.Context)
 	OnDisconnect    func(ctx context.Context)
@@ -65,12 +71,13 @@ type SupervisorConfig struct {
 // Supervisor hosts the loopback-only human takeover web monitor and enforces
 // live pause/resume/disconnect controls across all MCP tool calls.
 type Supervisor struct {
-	server   *http.Server
-	listener net.Listener
-	addr     string
-	origin   string
-	csrf     string
-	redactor *SecretRedactor
+	server       *http.Server
+	listener     net.Listener
+	addr         string
+	origin       string
+	csrf         string
+	auditLogPath string
+	redactor     *SecretRedactor
 
 	onPause      func(ctx context.Context)
 	onDisconnect func(ctx context.Context)
@@ -130,6 +137,7 @@ func StartSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
 		addr:            bound,
 		origin:          "http://" + bound,
 		csrf:            hex.EncodeToString(csrfRaw),
+		auditLogPath:    strings.TrimSpace(cfg.AuditLogPath),
 		redactor:        redactor,
 		onPause:         cfg.OnPause,
 		onDisconnect:    cfg.OnDisconnect,
@@ -138,6 +146,7 @@ func StartSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
 		allowlistActive: cfg.AllowlistActive,
 		audit:           make([]AuditEntry, 0, 32),
 	}
+	s.loadAuditFromDisk()
 	if cfg.StartPaused {
 		s.pausedReason = "Started in paused mode (--start-paused); click Resume in the local monitor to grant AI control"
 		s.pausedAt = time.Now()
@@ -376,9 +385,83 @@ func (s *Supervisor) appendAuditLocked(entry AuditEntry) {
 	if len(s.audit) >= maxAuditEntries {
 		copy(s.audit, s.audit[1:])
 		s.audit[len(s.audit)-1] = entry
+	} else {
+		s.audit = append(s.audit, entry)
+	}
+	s.persistAuditLocked(entry)
+}
+
+func (s *Supervisor) loadAuditFromDisk() {
+	if s.auditLogPath == "" {
 		return
 	}
-	s.audit = append(s.audit, entry)
+	f, err := os.Open(s.auditLogPath)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 16<<10), 64<<10)
+	var loaded []AuditEntry
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var entry AuditEntry
+		if json.Unmarshal([]byte(line), &entry) == nil && entry.Action != "" {
+			loaded = append(loaded, entry)
+			if len(loaded) > maxAuditEntries {
+				loaded = loaded[len(loaded)-maxAuditEntries:]
+			}
+		}
+	}
+	if len(loaded) > 0 {
+		s.audit = loaded
+	}
+}
+
+func (s *Supervisor) persistAuditLocked(entry AuditEntry) {
+	if s.auditLogPath == "" {
+		return
+	}
+	line, err := json.Marshal(entry)
+	if err != nil {
+		return
+	}
+	line = append(line, '\n')
+	if err := os.MkdirAll(filepath.Dir(s.auditLogPath), 0o700); err != nil {
+		return
+	}
+	if info, err := os.Stat(s.auditLogPath); err == nil && info.Size()+int64(len(line)) > maxAuditFileBytes {
+		var buf strings.Builder
+		for _, e := range s.audit {
+			if raw, mErr := json.Marshal(e); mErr == nil {
+				buf.Write(raw)
+				buf.WriteByte('\n')
+			}
+		}
+		tmp := s.auditLogPath + ".tmp"
+		if os.WriteFile(tmp, []byte(buf.String()), 0o600) == nil {
+			_ = os.Rename(tmp, s.auditLogPath)
+		}
+		return
+	}
+	f, err := os.OpenFile(s.auditLogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.Write(line)
+	_ = f.Close()
+}
+
+// DefaultAuditLogPath returns the default per-user persistent MCP audit log path.
+func DefaultAuditLogPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil || strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	return filepath.Join(dir, "Linzhuo", defaultAuditFileName)
 }
 
 // Snapshot returns a thread-safe copy of the current supervisor state.
