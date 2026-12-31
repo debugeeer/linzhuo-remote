@@ -135,6 +135,7 @@ test("index.html contains Borderless KVM 4-layer anti-mis-trigger UI in topbar t
   assert.match(html, /id="kvm-pause-btn"/);
   assert.match(html, /id="kvm-return-btn"/);
   assert.match(html, /id="kvm-unsupported-banner"/);
+  assert.match(html, /来自 Windows \/ macOS 主控的跨屏键鼠/);
   assert.match(html, /class="kvm-link-error"/);
   for (const edge of KVM_EDGES) {
     assert.match(html, new RegExp(`data-kvm-edge-select="${edge}"`));
@@ -165,6 +166,8 @@ test("index.html contains Borderless KVM 4-layer anti-mis-trigger UI in topbar t
     "立即回到本机",
     "待命 · 当前在本机",
     "紧急返回快捷键：Ctrl + Alt + Home 或连按 3 次 Esc",
+    "当前系统暂不支持作为无界漫游主控端；本机仍可保持开启被控，作为被控漫游目标接收来自 Windows / macOS 主控的跨屏键鼠。",
+    "需要在「系统设置 → 隐私与安全性 → 辅助功能」中授予邻桌权限后，才能将此 Mac 作为无界漫游主控端",
   ]) {
     assert.ok(Object.prototype.hasOwnProperty.call(ZH_TO_EN, zh), `Missing ZH_TO_EN entry for ${zh}`);
   }

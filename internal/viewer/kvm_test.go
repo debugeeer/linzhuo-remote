@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -212,5 +213,65 @@ func TestKVMManagerUnsupportedPlatformRejectsEnable(t *testing.T) {
 	mgr.handleLocalConfig(rec, req)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("expected 409 when enabling on unsupported platform, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Windows / macOS 主控") {
+		t.Fatalf("expected unsupported message to mention Windows / macOS, got %s", rec.Body.String())
+	}
+}
+
+func TestKVMManagerHookPermissionErrorSurfacesCleanly(t *testing.T) {
+	const axErr = "需要在「系统设置 → 隐私与安全性 → 辅助功能」中授予邻桌权限后，才能将此 Mac 作为无界漫游主控端"
+
+	supported := true
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	mgr := newKVMManagerWithOptions(ctx, nil, kvmManagerOptions{
+		configDir: t.TempDir(),
+		supported: &supported,
+		startHookFn: func(kvm.HookCallbacks) (kvm.InputHook, error) {
+			return nil, errors.New(axErr)
+		},
+		listPeers: func() []host.HubSyncPeerInfo {
+			return []host.HubSyncPeerInfo{
+				{ID: "aabbccddeeff", FullID: "aabbccddeeff00112233445566778899", Name: "Workstation", OS: "windows", Address: "192.168.1.50:48731", Online: true, HasOwnerInvite: true},
+			}
+		},
+	})
+	defer mgr.Close()
+
+	// POST /api/kvm/config with enabled=true and an assigned edge fails with 409
+	// carrying the exact Accessibility guidance plus a full intact status snapshot.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/kvm/config", bytes.NewBufferString(`{"enabled":true,"edges":{"right":"aabbccddeeff"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	mgr.handleLocalConfig(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("POST config = %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+	var errSnap KVMStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &errSnap); err != nil {
+		t.Fatalf("unmarshal 409 snapshot: %v", err)
+	}
+	if errSnap.Error != axErr {
+		t.Fatalf("409 error = %q, want %q", errSnap.Error, axErr)
+	}
+	if !errSnap.Supported || errSnap.Enabled || len(errSnap.Peers) != 1 {
+		t.Fatalf("expected intact status snapshot on 409, got %+v", errSnap)
+	}
+
+	// GET /api/kvm/status continues surfacing lastError cleanly until resolved.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/kvm/status", nil)
+	mgr.handleLocalStatus(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET status = %d, want 200", rec.Code)
+	}
+	var st KVMStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("unmarshal status: %v", err)
+	}
+	if st.Error != axErr || st.Enabled {
+		t.Fatalf("expected GET status to surface lastError with enabled=false, got %+v", st)
 	}
 }

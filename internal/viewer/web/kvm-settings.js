@@ -158,7 +158,7 @@ async function kvmRequest(path, payload, signal) {
   if (!response.ok) {
     const err = new Error(result?.error || "无界漫游请求失败。");
     err.status = response.status;
-    err.snapshot = result;
+    err.snapshot = result && typeof result === "object" && typeof result.supported === "boolean" ? result : null;
     throw err;
   }
   return result;
@@ -377,7 +377,7 @@ export function mountKvmSettings() {
     try {
       const snap = await kvmRequest("status", null, timeoutSignal(5000));
       renderStatus(snap);
-      if (snap.error && !quiet) {
+      if (snap.error && (visible || !quiet)) {
         showMsg(snap.error, true);
       } else if (!quiet) {
         showMsg("");
