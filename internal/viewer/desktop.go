@@ -51,6 +51,8 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 		hub:          newHubManagerWithOptions(ctx, dHost, hubManagerOptions{onBringToFront: opts.OnBringToFront}),
 		kvm:          newKVMManager(ctx, dHost),
 		files:        newFileManager(ctx, dHost),
+		terminal:     newTerminalManager(ctx, dHost),
+		tunnels:      newTunnelEndpoints(ctx, dHost),
 		linuxDesktop: runtime.GOOS == "linux",
 	}
 	desktop.reportRelay = opts.ReportRelay
@@ -62,6 +64,8 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 	}
 	if err != nil {
 		cancel()
+		desktop.tunnels.Close()
+		desktop.terminal.Close()
 		desktop.files.Close()
 		desktop.kvm.Close()
 		desktop.hub.Close()
@@ -73,10 +77,13 @@ func StartDesktopWithOptions(ctx context.Context, opts DesktopOptions) (launchUR
 	desktop.hub.StartIfEnabled()
 	desktop.hub.StartLocalMCPAndWatch()
 	desktop.kvm.StartIfEnabled()
+	desktop.tunnels.StartEnabled()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer cancel()
+		defer desktop.tunnels.Close()
+		defer desktop.terminal.Close()
 		defer desktop.files.Close()
 		defer desktop.kvm.Close()
 		defer desktop.hub.Close()
@@ -106,6 +113,8 @@ type desktopEndpoints struct {
 	hub              *hubManager
 	kvm              *kvmManager
 	files            *fileManager
+	terminal         *terminalManager
+	tunnels          *tunnelEndpoints
 	linuxDesktop     bool
 }
 
@@ -191,6 +200,37 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 		routes.HandleFunc("POST /api/fs/transfer", d.authorized(origin, d.files.handleTransferStart))
 		routes.HandleFunc("GET /api/fs/transfers", d.authorized(origin, d.files.handleTransferList))
 		routes.HandleFunc("POST /api/fs/transfer/cancel", d.authorized(origin, d.files.handleTransferCancel))
+	}
+	for _, method := range []string{"GET", "POST"} {
+		routes.HandleFunc(method+" /api/host/tools-policy", d.authorized(origin, func(w http.ResponseWriter, r *http.Request) {
+			var change *host.ToolsPolicyChange
+			if r.Method == http.MethodPost {
+				r.Body = http.MaxBytesReader(w, r.Body, 1024)
+				if signaling.ReadJSON(w, r, &change) != nil || change == nil {
+					signaling.Error(w, http.StatusBadRequest, "被控工具权限参数无效")
+					return
+				}
+			}
+			result, err := d.host.ManageToolsPolicy(r.Context(), change)
+			if err != nil {
+				signaling.Error(w, http.StatusConflict, err.Error())
+				return
+			}
+			signaling.JSON(w, http.StatusOK, result)
+		}))
+	}
+	if d.terminal != nil {
+		routes.HandleFunc("POST /api/terminal/open", d.authorized(origin, d.terminal.handleOpen))
+		routes.HandleFunc("GET /api/terminal/events", d.authorized(origin, d.terminal.handleEvents))
+		routes.HandleFunc("POST /api/terminal/input", d.authorized(origin, d.terminal.handleInput))
+		routes.HandleFunc("POST /api/terminal/resize", d.authorized(origin, d.terminal.handleResize))
+		routes.HandleFunc("POST /api/terminal/close", d.authorized(origin, d.terminal.handleClose))
+	}
+	if d.tunnels != nil {
+		routes.HandleFunc("GET /api/tunnels", d.authorized(origin, d.tunnels.handleList))
+		routes.HandleFunc("POST /api/tunnels", d.authorized(origin, d.tunnels.handleCreate))
+		routes.HandleFunc("POST /api/tunnels/toggle", d.authorized(origin, d.tunnels.handleToggle))
+		routes.HandleFunc("DELETE /api/tunnels", d.authorized(origin, d.tunnels.handleDelete))
 	}
 	if !d.linuxDesktop || runtime.GOOS == "linux" {
 		d.registerRelay(routes, origin)

@@ -144,11 +144,16 @@ func localServer(port uint16, desktop *desktopEndpoints) (*http.Server, *net.TCP
 	routes.Handle("GET /brand/", http.FileServerFS(brand.Brand))
 	routes.Handle("GET /", http.FileServerFS(web))
 	server := signaling.Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if desktop == nil && (strings.HasPrefix(r.URL.Path, "/api/host/") || strings.HasPrefix(r.URL.Path, "/api/hub/") || strings.HasPrefix(r.URL.Path, "/api/fs/") || strings.HasPrefix(r.URL.Path, "/api/kvm/")) {
+		if desktop == nil && (strings.HasPrefix(r.URL.Path, "/api/host/") ||
+			strings.HasPrefix(r.URL.Path, "/api/hub/") ||
+			strings.HasPrefix(r.URL.Path, "/api/fs/") ||
+			strings.HasPrefix(r.URL.Path, "/api/kvm/") ||
+			strings.HasPrefix(r.URL.Path, "/api/terminal/") ||
+			strings.HasPrefix(r.URL.Path, "/api/tunnels")) {
 			http.NotFound(w, r)
 			return
 		}
-		if r.Host != address || (r.Method == http.MethodPost && r.Header.Get("Origin") != origin) {
+		if r.Host != address || ((r.Method == http.MethodPost || r.Method == http.MethodDelete) && r.Header.Get("Origin") != origin) {
 			signaling.Error(w, http.StatusForbidden, "请从主控端终端显示的本机地址打开界面")
 			return
 		}

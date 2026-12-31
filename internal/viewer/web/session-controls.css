@@ -2083,24 +2083,27 @@ body[data-platform="android"] #audio-toggle-state { padding-inline: 4px; }
   }
 }
 
-/* ===== Headless Dual-Pane File Manager ===== */
-.device-item.has-file-manager {
-  grid-template-columns: minmax(0, 1fr) auto auto;
+/* ===== Paired Device Card Quick Tools (Files + Terminal) & Dual-Pane File Manager ===== */
+.device-item-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-right: 2px;
 }
-.device-files-btn {
+.device-files-btn,
+.device-terminal-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
   min-height: 26px;
   padding: 0 8px;
-  margin-right: 2px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--surface);
   color: var(--muted);
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -2110,12 +2113,14 @@ body[data-platform="android"] #audio-toggle-state { padding-inline: 4px; }
   flex: none;
   opacity: 0.85;
 }
-.device-files-btn:hover {
+.device-files-btn:hover,
+.device-terminal-btn:hover {
   background: var(--accent-wash);
   border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
   color: var(--accent-text);
 }
-.device-files-btn:focus-visible {
+.device-files-btn:focus-visible,
+.device-terminal-btn:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
@@ -2644,4 +2649,278 @@ body[data-platform="android"] #audio-toggle-state { padding-inline: 4px; }
   .fm-row {
     grid-template-columns: 26px minmax(0, 1fr) 74px;
   }
+}
+
+/* Encrypted TCP Port Forwarding settings */
+.tunnel-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.tunnel-presets-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-right: 2px;
+}
+.tunnel-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 25px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+.tunnel-preset-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent-text);
+}
+.tunnel-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tunnel-form-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tunnel-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 130px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tunnel-field input,
+.tunnel-field select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+.tunnel-arrow {
+  align-self: flex-end;
+  padding-bottom: 6px;
+  color: var(--subtle-ink);
+  font-weight: 600;
+}
+.tunnel-submit-btn {
+  flex: none;
+  height: 32px;
+}
+.tunnel-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tunnel-rule-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.tunnel-rule-item[data-listening="true"] {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+}
+.tunnel-rule-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.tunnel-rule-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tunnel-rule-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.tunnel-rule-device {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.tunnel-rule-mapping {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.tunnel-rule-mapping code {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+.tunnel-rule-stats {
+  color: var(--subtle-ink);
+  font-variant-numeric: tabular-nums;
+}
+.tunnel-rule-error {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--danger);
+}
+.tunnel-rule-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+/* Zero-SSH Remote Terminal modal */
+.terminal-modal {
+  width: min(880px, calc(100vw - 32px));
+  max-height: min(640px, calc(100vh - 36px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.terminal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.terminal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.terminal-title-wrap h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.terminal-device-name {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.terminal-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--subtle-ink);
+}
+.terminal-status-dot[data-state="ok"] { background: var(--success-dot); }
+.terminal-status-dot[data-state="connecting"] { background: #d97706; }
+.terminal-status-dot[data-state="offline"] { background: #dc2626; }
+.terminal-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.terminal-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  background: rgba(217, 119, 6, 0.14);
+  border-bottom: 1px solid rgba(217, 119, 6, 0.32);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.terminal-banner[hidden] {
+  display: none;
+}
+.terminal-banner-text {
+  margin: 0;
+  line-height: 1.4;
+}
+.terminal-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 360px;
+  height: 460px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 14px;
+  background: #0d1117;
+  color: #e6edf3;
+  font-family: "JetBrains Mono", "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.46;
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.terminal-viewport:focus {
+  outline: none;
+}
+.terminal-output {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.terminal-line {
+  min-height: 1.46em;
+}
+.terminal-ime-input {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.terminal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 11.5px;
+  color: var(--muted);
 }

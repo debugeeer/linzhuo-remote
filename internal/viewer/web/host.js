@@ -7,6 +7,7 @@ import { updateTargetShare } from "./file-inbox.js";
 import { initializeUpdates, setSyncPeerCount, setUpdateBusy } from "./updates.js";
 import { initializeLanLogs, logClient } from "./logs.js";
 import { mountAccess } from "./access-settings.js";
+import { openRemoteTerminal } from "./terminal-panel.js";
 import { initLibrary, decorateDevice, arrange, rememberSeen, applyLibraryFilter, prepareDeviceEditor } from "./device-library.js";
 import { createRelayControls } from "./relay.js";
 import {
@@ -686,17 +687,32 @@ function updateDevices(next, forceRender = false) {
     renameBtn.setAttribute("aria-haspopup", "dialog");
     renameBtn.setAttribute("aria-label", device.displayName + " · " + renameBtn.title);
 
-    if (library && device.paired === true) {
-      item.classList.add("has-file-manager");
-      const filesBtn = document.createElement("button");
-      filesBtn.className = "device-files-btn";
-      filesBtn.type = "button";
-      filesBtn.dataset.filesDevice = device.id;
-      filesBtn.innerHTML = FILES_FOLDER_SVG + "<span>文件</span>";
-      filesBtn.title = "打开无画面双栏文件管理器（不占视频和显卡）";
-      filesBtn.setAttribute("aria-haspopup", "dialog");
-      filesBtn.setAttribute("aria-label", device.displayName + " · 文件管理（无画面）");
-      item.append(button, filesBtn, renameBtn);
+    if (device.paired === true && (library || desktopKey)) {
+      const tools = document.createElement("div");
+      tools.className = "device-item-tools";
+      if (library) {
+        const filesBtn = document.createElement("button");
+        filesBtn.className = "device-files-btn";
+        filesBtn.type = "button";
+        filesBtn.dataset.filesDevice = device.id;
+        filesBtn.innerHTML = FILES_FOLDER_SVG + "<span>文件</span>";
+        filesBtn.title = "打开无画面双栏文件管理器（不占视频和显卡）";
+        filesBtn.setAttribute("aria-haspopup", "dialog");
+        filesBtn.setAttribute("aria-label", device.displayName + " · 文件管理（无画面）");
+        tools.append(filesBtn);
+      }
+      if (desktopKey) {
+        const termBtn = document.createElement("button");
+        termBtn.className = "device-terminal-btn";
+        termBtn.type = "button";
+        termBtn.dataset.terminalDevice = device.id;
+        termBtn.textContent = "终端";
+        termBtn.title = "打开免 SSH 远程终端";
+        termBtn.setAttribute("aria-label", device.displayName + " · 打开远程终端");
+        tools.append(termBtn);
+      }
+      tools.append(renameBtn);
+      item.append(button, tools);
     } else {
       item.append(button, renameBtn);
     }
@@ -1933,6 +1949,15 @@ function initializeNearby(connect) {
       const target = devices.find(({ id }) => id === filesBtn.dataset.filesDevice);
       if (target) {
         onOpenFileManager?.(target);
+      }
+      return;
+    }
+    const termBtn = event.target.closest(".device-terminal-btn");
+    if (termBtn) {
+      event.stopPropagation();
+      const target = devices.find(({ id }) => id === termBtn.dataset.terminalDevice);
+      if (target) {
+        openRemoteTerminal(target);
       }
       return;
     }

@@ -102,6 +102,7 @@ type DesktopStatus struct {
 // Desktop manages the discoverable host listener and its current session.
 type Desktop struct {
 	policy           *policyStore
+	toolsPolicy      *toolsPolicyStore
 	relay            relayRuntime
 	ctx              context.Context
 	cancel           context.CancelFunc
@@ -155,6 +156,7 @@ func NewDesktop(ctx context.Context) *Desktop {
 	custom := loadCustomDeviceName(false)
 	d := &Desktop{
 		policy:       newPolicyStore(false),
+		toolsPolicy:  newToolsPolicyStore(),
 		ctx:          ctx,
 		cancel:       cancel,
 		defaultName:  defName,
@@ -234,6 +236,7 @@ func (d *Desktop) SetServiceMode(enabled bool) {
 	d.mu.Lock()
 	d.serviceMode = enabled
 	d.policy = newPolicyStore(enabled)
+	d.toolsPolicy = newToolsPolicyStore()
 	if enabled {
 		d.ownerInvitesPath = ""
 		d.ownerInvites = nil
@@ -1078,6 +1081,7 @@ func (d *Desktop) runHost(run *desktopRun) string {
 		confirmRequests: runtime.GOOS == "linux",
 		remembered:      d.remembered,
 		policy:          d.policy,
+		toolsPolicy:     d.toolsPolicy,
 		serviceMode:     serviceMode,
 		requireInvite:   elevatedDesktop(),
 		restrictedHost:  runtime.GOOS == "linux",
