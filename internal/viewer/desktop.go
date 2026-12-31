@@ -157,6 +157,9 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 		routes.HandleFunc("POST /api/kvm/config", d.authorized(origin, d.kvm.handleLocalConfig))
 		routes.HandleFunc("POST /api/kvm/return", d.authorized(origin, d.kvm.handleLocalReturn))
 	}
+	routes.HandleFunc("GET /api/web-share/status", d.authorized(origin, d.handleWebShareStatus))
+	routes.HandleFunc("POST /api/web-share/start", d.authorized(origin, d.handleWebShareStart))
+	routes.HandleFunc("POST /api/web-share/stop", d.authorized(origin, d.handleWebShareStop))
 	if !d.linuxDesktop || runtime.GOOS == "linux" {
 		d.registerRelay(routes, origin)
 	} else {

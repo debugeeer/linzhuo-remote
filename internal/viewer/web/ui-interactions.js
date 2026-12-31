@@ -1,5 +1,6 @@
 // Shared by the desktop viewer, browser and embedded mobile viewers.
 import { initializeI18n } from "./i18n.js";
+import { mountBrowserShare } from "./browser-share.js";
 import { mountHubSettings } from "./hub-settings.js";
 import { mountKvmSettings } from "./kvm-settings.js";
 import { mountVideoCodecSettings } from "./video-codec.js";
@@ -112,6 +113,7 @@ export function initializeInteractions() {
 
   const hubSettings = mountHubSettings();
   const kvmSettings = mountKvmSettings();
+  mountBrowserShare();
   const settingsBackdrop = document.querySelector("#settings-backdrop");
   const nav = document.querySelector("#settings-nav");
   if (nav) {

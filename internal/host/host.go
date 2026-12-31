@@ -33,8 +33,28 @@ import (
 	"lanremote/internal/transfer"
 )
 
-// DefaultPort carries both TLS signaling and WebRTC media on the host.
-const DefaultPort uint16 = 48731
+const (
+	// DefaultPort carries both TLS signaling and WebRTC media on the host.
+	DefaultPort uint16 = 48731
+
+	displayModeHeader = "X-Linzhuo-Display-Mode"
+	inputModeHeader   = "X-Linzhuo-Input-Mode"
+)
+
+func parseDisplayModeHeader(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "extend":
+		return "extend"
+	case "mirror":
+		return "mirror"
+	default:
+		return ""
+	}
+}
+
+func parseRestrictedInputHeader(raw string) bool {
+	return strings.EqualFold(strings.TrimSpace(raw), "none")
+}
 
 type Options struct {
 	policy  *policyStore
@@ -410,12 +430,15 @@ func (h *host) connect(w http.ResponseWriter, r *http.Request) {
 	viewerW, viewerH := parseScreenHeader(r.Header.Get("X-Linzhuo-Screen"))
 	wantLocalCursor := strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Linzhuo-Cursor")), "local") && h.cursorSupported()
 	preferCodec := parsePreferredCodecHeader(r.Header.Get(codecHeader))
+	displayMode := parseDisplayModeHeader(r.Header.Get(displayModeHeader))
+	restrictedInput := parseRestrictedInputHeader(r.Header.Get(inputModeHeader))
 	config.HideCursor = wantLocalCursor
 	ctx, cancel := context.WithCancel(h.ctx)
 	s := &session{host: h, id: rand.Text(), ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		connected: make(chan struct{}), control: make(chan *webrtc.DataChannel, 1), bgWake: make(chan struct{}, 1),
 		keyFrameReq: make(chan struct{}, 1), localCursor: wantLocalCursor, cursorWake: make(chan struct{}, 1),
-		source: source, token: token, preset: request.Preset, preferCodec: preferCodec, viewerW: viewerW, viewerH: viewerH, link: link}
+		source: source, token: token, preset: request.Preset, preferCodec: preferCodec, viewerW: viewerW, viewerH: viewerH, link: link,
+		displayMode: displayMode, restrictedInput: restrictedInput}
 	h.mu.Lock()
 	if h.ctx.Err() != nil {
 		h.mu.Unlock()
@@ -524,6 +547,117 @@ func (h *host) disconnect(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type browserShareOffer struct {
+	Source           netip.Addr
+	Local            netip.AddrPort
+	Preset           string
+	Offer            webrtc.SessionDescription
+	ViewerWidth      int
+	ViewerHeight     int
+	PreferCodec      string
+	DisplayMode      string
+	AllowInput       bool
+	OnSessionClosed  func(sessionID string)
+	AttachExtendedFn attachExtendedFunc
+}
+
+// connectBrowserShare negotiates a WebRTC session for an already-authenticated
+// opt-in LAN browser share client, strictly enforcing server-side display mode
+// and input permissions.
+func (h *host) connectBrowserShare(parent context.Context, req browserShareOffer) (signaling.Answer, int, string) {
+	preset := strings.TrimSpace(req.Preset)
+	if preset == "" {
+		preset = "auto"
+	}
+	link := h.link
+	if req.Local.IsValid() && req.Source.IsValid() {
+		link = netinfo.PeerLink(req.Local.Addr(), req.Source)
+	}
+	config, err := h.profileForLink(preset, link)
+	if err != nil || req.Offer.Type != webrtc.SDPTypeOffer || req.Offer.SDP == "" {
+		return signaling.Answer{}, http.StatusBadRequest, "画质选项或连接描述无效"
+	}
+	ctx, cancel := context.WithCancel(h.ctx)
+	s := &session{
+		host:             h,
+		id:               rand.Text(),
+		ctx:              ctx,
+		cancel:           cancel,
+		done:             make(chan struct{}),
+		connected:        make(chan struct{}),
+		control:          make(chan *webrtc.DataChannel, 1),
+		bgWake:           make(chan struct{}, 1),
+		keyFrameReq:      make(chan struct{}, 1),
+		cursorWake:       make(chan struct{}, 1),
+		source:           req.Source,
+		preset:           preset,
+		preferCodec:      parsePreferredCodecHeader(req.PreferCodec),
+		viewerW:          req.ViewerWidth,
+		viewerH:          req.ViewerHeight,
+		link:             link,
+		displayMode:      parseDisplayModeHeader(req.DisplayMode),
+		restrictedInput:  !req.AllowInput,
+		browserShare:     true,
+		onClose:          req.OnSessionClosed,
+		attachExtendedFn: req.AttachExtendedFn,
+	}
+	h.mu.Lock()
+	if h.ctx.Err() != nil {
+		h.mu.Unlock()
+		cancel()
+		return signaling.Answer{}, http.StatusServiceUnavailable, "被控端正在停止，请重新开启后连接"
+	}
+	if h.interactive != nil && h.interactive.reserved {
+		h.mu.Unlock()
+		cancel()
+		return signaling.Answer{}, http.StatusConflict, "被控端已有桌面连接，请先断开该连接"
+	}
+	if h.active != nil {
+		h.mu.Unlock()
+		cancel()
+		return signaling.Answer{}, http.StatusConflict, "被控端已有连接，请先断开该连接"
+	}
+	if h.interactive != nil {
+		h.interactive.cancel()
+	}
+	h.grant = nil
+	if h.pending != nil {
+		h.pending.result <- approvalResult{occupied: true}
+		h.pending = nil
+	}
+	h.active = s
+	h.mu.Unlock()
+
+	answer, err := s.negotiate(parent, req.Offer, &config)
+	if err != nil {
+		if h.logger != nil {
+			h.logger.Printf("[web-share] 连接协商失败: %v", err)
+		}
+		s.close()
+		return signaling.Answer{}, http.StatusBadRequest, "连接协商失败，请检查浏览器的 H.264 和局域网连接支持"
+	}
+	go s.run(config)
+	return signaling.Answer{Session: s.id, Answer: answer}, http.StatusOK, ""
+}
+
+// disconnectBrowserShare terminates the active browser-share session matching sessionID.
+func (h *host) disconnectBrowserShare(ctx context.Context, sessionID string) {
+	if h == nil || sessionID == "" {
+		return
+	}
+	h.mu.Lock()
+	s := h.active
+	h.mu.Unlock()
+	if s == nil || !s.browserShare || s.id != sessionID {
+		return
+	}
+	s.cancel()
+	select {
+	case <-s.done:
+	case <-ctx.Done():
+	}
 }
 
 func parseScreenHeader(raw string) (int, int) {

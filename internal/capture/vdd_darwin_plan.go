@@ -302,15 +302,17 @@ func waitForDarwinDisplayID(
 // reference counting across concurrent/reconnecting sessions, and clean
 // teardown on last lease release.
 type darwinVirtualDisplayManager struct {
-	mu         sync.Mutex
-	driver     darwinVirtualDisplayDriver
-	active     bool
-	handle     uintptr
-	displayID  uint32
-	plan       darwinVirtualDisplayPlan
-	refCount   int
-	generation uint64
-	onEvent    func(event string, displayID uint32, plan darwinVirtualDisplayPlan, refCount int)
+	mu              sync.Mutex
+	driver          darwinVirtualDisplayDriver
+	active          bool
+	handle          uintptr
+	displayID       uint32
+	plan            darwinVirtualDisplayPlan
+	refCount        int
+	generation      uint64
+	extendedSeq     uint64
+	extendedHandles map[uint64]uintptr
+	onEvent         func(event string, displayID uint32, plan darwinVirtualDisplayPlan, refCount int)
 }
 
 func newDarwinVirtualDisplayManager(driver darwinVirtualDisplayDriver) *darwinVirtualDisplayManager {
@@ -361,6 +363,82 @@ func (m *darwinVirtualDisplayManager) Attach(ctx context.Context, target Display
 // host (never when a physical display exists) and creates a fresh one.
 func (m *darwinVirtualDisplayManager) ResetAndAttach(ctx context.Context, target DisplayModeSpec) (*darwinVirtualDisplayLease, error) {
 	return m.acquire(ctx, target, true, true)
+}
+
+// AttachExtended creates an independent CGVirtualDisplay even when one or more
+// physical displays are already attached, returning a dedicated lease that
+// destroys that display cleanly on Release or Close.
+func (m *darwinVirtualDisplayManager) AttachExtended(ctx context.Context, target DisplayModeSpec) (*darwinVirtualDisplayLease, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if m == nil || m.driver == nil {
+		return nil, errDarwinVirtualDisplayUnsupported
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	supported, _ := m.driver.Supported()
+	if !supported {
+		return nil, errDarwinVirtualDisplayUnsupported
+	}
+
+	plan := planDarwinVirtualDisplay(NormalizeExtendedDisplayTarget(target))
+	created, err := m.driver.Create(plan)
+	if err != nil {
+		return nil, err
+	}
+	if created.Handle == 0 {
+		return nil, errors.New("创建 macOS 扩展虚拟显示器未返回有效句柄")
+	}
+
+	observedID, err := m.driver.WaitForDisplay(ctx, created.DisplayID)
+	if err != nil {
+		_ = m.driver.Destroy(created.Handle)
+		return nil, err
+	}
+	if observedID == 0 {
+		observedID = created.DisplayID
+	}
+
+	if m.extendedHandles == nil {
+		m.extendedHandles = make(map[uint64]uintptr)
+	}
+	m.extendedSeq++
+	extID := m.extendedSeq
+	m.extendedHandles[extID] = created.Handle
+	m.emitLocked("create-extended", observedID, plan, len(m.extendedHandles))
+
+	return &darwinVirtualDisplayLease{
+		Width:         plan.PixelWidth,
+		Height:        plan.PixelHeight,
+		LogicalWidth:  plan.LogicalWidth,
+		LogicalHeight: plan.LogicalHeight,
+		Scale:         plan.Scale,
+		Hz:            plan.Hz,
+		DisplayID:     observedID,
+		releaseFn: func() {
+			m.releaseExtended(extID, observedID, plan)
+		},
+	}, nil
+}
+
+func (m *darwinVirtualDisplayManager) releaseExtended(extID uint64, displayID uint32, plan darwinVirtualDisplayPlan) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	handle, ok := m.extendedHandles[extID]
+	if !ok {
+		return
+	}
+	delete(m.extendedHandles, extID)
+	if handle != 0 && m.driver != nil {
+		_ = m.driver.Destroy(handle)
+	}
+	m.emitLocked("destroy-extended", displayID, plan, len(m.extendedHandles))
 }
 
 func (m *darwinVirtualDisplayManager) acquire(ctx context.Context, target DisplayModeSpec, strict bool, reset bool) (*darwinVirtualDisplayLease, error) {

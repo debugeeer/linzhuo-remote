@@ -35,3 +35,7 @@ func EnsureVirtualDisplay(context.Context, DisplayModeSpec) (*VirtualDisplayLeas
 func ResetAndAttachVirtualDisplay(context.Context, DisplayModeSpec) (*VirtualDisplayLease, error) {
 	return nil, errDarwinVDDRequiresCGO
 }
+
+func AttachExtendedDisplay(context.Context, DisplayModeSpec) (*VirtualDisplayLease, int, error) {
+	return nil, -1, errDarwinVDDRequiresCGO
+}

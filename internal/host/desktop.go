@@ -139,6 +139,7 @@ type Desktop struct {
 	lastSvcState     string
 	lastSvcPeer      string
 	headlessBusy     bool
+	webShare         *webShareManager
 }
 
 type desktopRun struct {
@@ -903,6 +904,7 @@ func (d *Desktop) statusFor(state string) DesktopStatus {
 }
 
 func (d *Desktop) Close() {
+	d.closeWebShare()
 	d.closeRelay()
 	d.cancel()
 	d.mu.Lock()

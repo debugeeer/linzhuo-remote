@@ -195,6 +195,14 @@ func (s *session) handleDisplays(channel *webrtc.DataChannel, msgType string, da
 		if len(data) > 512 {
 			return true
 		}
+		if s.restrictedInput {
+			sendDisplayResult(channel, "display-set", "", false, "当前会话为仅显示模式，不能切换显示器")
+			return true
+		}
+		if s.extendedActive.Load() {
+			sendDisplayResult(channel, "display-set", s.currentDisplayID(), false, "无线扩展副屏已锁定到虚拟副屏")
+			return true
+		}
 		if !s.multiDisplaySupported() {
 			sendDisplayResult(channel, "display-set", "", false, "当前被控端不支持多显示器切换")
 			return true
@@ -245,6 +253,10 @@ func (s *session) handleDisplays(channel *webrtc.DataChannel, msgType string, da
 
 	case "resolution-set":
 		if len(data) > 512 {
+			return true
+		}
+		if s.restrictedInput {
+			sendDisplayResult(channel, "resolution-set", "", false, "当前会话为仅显示模式，不能修改分辨率")
 			return true
 		}
 		if !s.resolutionSwitchSupported() {
@@ -325,6 +337,10 @@ func (s *session) handleDisplays(channel *webrtc.DataChannel, msgType string, da
 
 	case "resolution-reset":
 		if len(data) > 512 {
+			return true
+		}
+		if s.restrictedInput {
+			sendDisplayResult(channel, "resolution-reset", "", false, "当前会话为仅显示模式，不能修改分辨率")
 			return true
 		}
 		var req struct {

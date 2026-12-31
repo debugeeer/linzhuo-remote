@@ -449,6 +449,11 @@ var darwinVDDManager = func() *darwinVirtualDisplayManager {
 			log.Printf("[vdd-macos] 已释放一个虚拟显示器租约，仍有活跃会话保留 displayID=%d (refs=%d)", displayID, refCount)
 		case "destroy":
 			log.Printf("[vdd-macos] 最后一个会话已结束，已销毁内置虚拟显示器 displayID=%d", displayID)
+		case "create-extended":
+			log.Printf("[vdd-macos] 已创建扩展虚拟副屏 displayID=%d 逻辑=%dx%d 像素=%dx%d@%dHz scale=%dx (activeExt=%d)",
+				displayID, plan.LogicalWidth, plan.LogicalHeight, plan.PixelWidth, plan.PixelHeight, plan.Hz, plan.Scale, refCount)
+		case "destroy-extended":
+			log.Printf("[vdd-macos] 已卸载扩展虚拟副屏 displayID=%d (remainingExt=%d)", displayID, refCount)
 		}
 	}
 	return mgr
