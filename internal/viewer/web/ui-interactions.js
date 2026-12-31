@@ -6,6 +6,7 @@ import { mountKvmSettings } from "./kvm-settings.js";
 import { mountTerminalPanel } from "./terminal-panel.js";
 import { mountHostToolsPolicy, mountTunnelSettings } from "./tunnel-settings.js";
 import { mountVideoCodecSettings } from "./video-codec.js";
+import { mountAutoMatchResSetting } from "./display-scale.js";
 
 export function initializeInteractions(options = {}) {
   const maskLinks = [];
@@ -362,9 +363,12 @@ export function initializeInteractions(options = {}) {
     onPreferenceChange: options.onVideoCodecPreferenceChange,
   });
 
+  // Opt-in auto-match host resolution on connect (Settings -> General)
+  const autoMatchRes = mountAutoMatchResSetting(document, globalThis.localStorage);
+
   // Language switcher (system / zh-CN / en)
   initializeI18n();
-  return { videoCodec };
+  return { videoCodec, autoMatchRes };
 }
 
 // Small viewers do not have the full library. Filter mounted cards without
