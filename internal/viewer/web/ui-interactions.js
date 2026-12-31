@@ -2,6 +2,8 @@
 import { initializeI18n } from "./i18n.js";
 import { mountHubSettings } from "./hub-settings.js";
 import { mountKvmSettings } from "./kvm-settings.js";
+import { mountTerminalPanel } from "./terminal-panel.js";
+import { mountHostToolsPolicy, mountTunnelSettings } from "./tunnel-settings.js";
 import { mountVideoCodecSettings } from "./video-codec.js";
 
 export function initializeInteractions() {
@@ -112,6 +114,9 @@ export function initializeInteractions() {
 
   const hubSettings = mountHubSettings();
   const kvmSettings = mountKvmSettings();
+  const hostToolsPolicy = mountHostToolsPolicy();
+  const tunnelSettings = mountTunnelSettings();
+  mountTerminalPanel();
   const settingsBackdrop = document.querySelector("#settings-backdrop");
   const nav = document.querySelector("#settings-nav");
   if (nav) {
@@ -119,6 +124,8 @@ export function initializeInteractions() {
     const content = document.querySelector("#settings-modal .settings-content");
     let aiHubWasVisible = false;
     let kvmWasVisible = false;
+    let hostWasVisible = false;
+    let tunnelsWasVisible = false;
     function syncSelection() {
       const active = buttons.find(btn => btn.getAttribute("aria-selected") === "true");
       const aiHubVisible = Boolean(settingsBackdrop && !settingsBackdrop.hidden && active?.dataset.settingsTab === "ai-hub");
@@ -130,6 +137,16 @@ export function initializeInteractions() {
       if (kvmVisible !== kvmWasVisible) {
         kvmSettings?.setVisible(kvmVisible);
         kvmWasVisible = kvmVisible;
+      }
+      const hostVisible = Boolean(settingsBackdrop && !settingsBackdrop.hidden && active?.dataset.settingsTab === "host");
+      if (hostVisible && !hostWasVisible) {
+        hostToolsPolicy?.load();
+      }
+      hostWasVisible = hostVisible;
+      const tunnelsVisible = Boolean(settingsBackdrop && !settingsBackdrop.hidden && active?.dataset.settingsTab === "tunnels");
+      if (tunnelsVisible !== tunnelsWasVisible) {
+        tunnelSettings?.setVisible(tunnelsVisible);
+        tunnelsWasVisible = tunnelsVisible;
       }
       if (!active) return;
       for (const btn of buttons) btn.tabIndex = btn === active ? 0 : -1;

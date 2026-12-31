@@ -30,15 +30,20 @@ import (
 	"lanremote/internal/netinfo"
 	"lanremote/internal/pairing"
 	"lanremote/internal/signaling"
+	"lanremote/internal/terminal"
 	"lanremote/internal/transfer"
+	"lanremote/internal/tunnel"
 )
 
 // DefaultPort carries both TLS signaling and WebRTC media on the host.
 const DefaultPort uint16 = 48731
 
 type Options struct {
-	policy  *policyStore
-	Listen  netip.AddrPort
+	policy             *policyStore
+	toolsPolicy        *toolsPolicyStore
+	terminalStart      func(terminal.StartOptions) (terminal.PTY, error)
+	tunnelBlockedPorts []uint16
+	Listen             netip.AddrPort
 	FFmpeg  string
 	Encoder string
 
@@ -100,8 +105,9 @@ type host struct {
 	active     *session
 	pending    *pendingApproval
 	grant      *approvalGrant
-	kvmSeq     uint64
-	kvmCancel  context.CancelFunc
+	kvmSeq          uint64
+	kvmCancel       context.CancelFunc
+	activeTerminals int
 
 	interactive *interactiveRequest
 }
@@ -239,10 +245,14 @@ func serve(ctx context.Context, options Options, device inputDevice, runCapture 
 	routes := http.NewServeMux()
 	routes.HandleFunc("POST /connect", h.connect)
 	routes.HandleFunc("POST /disconnect", h.disconnect)
+	routes.HandleFunc("POST "+terminal.StreamPath, h.handleTerminal)
+	routes.HandleFunc("POST "+tunnel.ConnectPath, h.handleTunnel)
 	if !options.restrictedHost {
 		if options.serviceMode {
 			routes.HandleFunc("GET /local-access", h.localServicePolicy)
 			routes.HandleFunc("POST /local-access", h.localServicePolicy)
+			routes.HandleFunc("GET /local-tools-policy", h.localServiceToolsPolicy)
+			routes.HandleFunc("POST /local-tools-policy", h.localServiceToolsPolicy)
 		}
 		routes.HandleFunc("GET /logs", h.logs)
 		h.registerTrialChecks(routes)

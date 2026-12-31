@@ -7,6 +7,7 @@ import { updateTargetShare } from "./file-inbox.js";
 import { initializeUpdates, setSyncPeerCount, setUpdateBusy } from "./updates.js";
 import { initializeLanLogs, logClient } from "./logs.js";
 import { mountAccess } from "./access-settings.js";
+import { openRemoteTerminal } from "./terminal-panel.js";
 import { initLibrary, decorateDevice, arrange, rememberSeen, applyLibraryFilter, prepareDeviceEditor } from "./device-library.js";
 import { createRelayControls } from "./relay.js";
 import {
@@ -651,7 +652,21 @@ function updateDevices(next, forceRender = false) {
     renameBtn.setAttribute("aria-haspopup", "dialog");
     renameBtn.setAttribute("aria-label", device.displayName + " · " + renameBtn.title);
 
-    item.append(button, renameBtn);
+    if (desktopKey && device.paired) {
+      const tools = document.createElement("div");
+      tools.className = "device-item-tools";
+      const termBtn = document.createElement("button");
+      termBtn.className = "device-terminal-btn";
+      termBtn.type = "button";
+      termBtn.dataset.terminalDevice = device.id;
+      termBtn.textContent = "终端";
+      termBtn.title = "打开免 SSH 远程终端";
+      termBtn.setAttribute("aria-label", device.displayName + " · 打开远程终端");
+      tools.append(termBtn, renameBtn);
+      item.append(button, tools);
+    } else {
+      item.append(button, renameBtn);
+    }
     if (library) decorateDevice(item, label, device);
     cards.push(item);
   }
@@ -1844,6 +1859,15 @@ function initializeNearby(connect) {
     }
   }, true);
   deviceList.addEventListener("click", (event) => {
+    const termBtn = event.target.closest(".device-terminal-btn");
+    if (termBtn) {
+      event.stopPropagation();
+      const target = devices.find(({ id }) => id === termBtn.dataset.terminalDevice);
+      if (target) {
+        openRemoteTerminal(target);
+      }
+      return;
+    }
     const renameBtn = event.target.closest(".device-rename");
     if (renameBtn) {
       event.stopPropagation();
