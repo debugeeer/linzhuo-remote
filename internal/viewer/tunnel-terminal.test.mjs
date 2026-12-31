@@ -100,9 +100,13 @@ test("index.html wires host tools policy switches, tunnels tab, terminal modal, 
   assert.match(html, /<input id="host-allow-terminal" type="checkbox">/);
   assert.match(html, /<input id="host-allow-tunnel" type="checkbox" checked>/);
 
-  // Port Forwarding settings tab & presets.
-  assert.match(html, /data-settings-tab="tunnels"/);
+  // Port Forwarding standalone tool modal entry & presets (moved out of Settings tabs into topbar tools menu).
+  assert.match(html, /id="open-tools-menu"/);
+  assert.match(html, /data-tool-action="tunnels"/);
+  assert.match(html, /data-tool-pane="tunnels"/);
   assert.match(html, /data-settings-pane="tunnels"/);
+  assert.doesNotMatch(html, /data-settings-tab="tunnels"/);
+  assert.doesNotMatch(html, /data-settings-tab="ai-hub"/);
   for (const preset of TUNNEL_PRESETS) {
     assert.match(html, new RegExp(`data-tunnel-preset="${preset.id}"`));
   }
@@ -141,6 +145,7 @@ test("index.html wires host tools policy switches, tunnels tab, terminal modal, 
   assert.equal(translateText("eagle · 已配对（离线）", "en"), "eagle · Paired (Offline)");
 
   const deviceLibraryJS = readFileSync(join(here, "web", "device-library.js"), "utf8");
-  assert.match(deviceLibraryJS, /\.device-terminal-btn/);
-  assert.match(deviceLibraryJS, /打开远程终端/);
+  assert.match(deviceLibraryJS, /远程终端/);
+  assert.match(deviceLibraryJS, /端口转发…/);
+  assert.match(deviceLibraryJS, /无界漫游布局…/);
 });

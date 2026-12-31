@@ -8,7 +8,7 @@ import { initializeUpdates, setSyncPeerCount, setUpdateBusy } from "./updates.js
 import { initializeLanLogs, logClient } from "./logs.js";
 import { mountAccess } from "./access-settings.js";
 import { openRemoteTerminal } from "./terminal-panel.js";
-import { initLibrary, decorateDevice, arrange, rememberSeen, applyLibraryFilter, prepareDeviceEditor } from "./device-library.js";
+import { initLibrary, decorateDevice, arrange, rememberSeen, applyLibraryFilter, prepareDeviceEditor, openCardMenu } from "./device-library.js";
 import { createRelayControls } from "./relay.js";
 import {
   SHORTCUT_LABELS, SHORTCUT_SLOTS, formatShortcut, loadShortcuts, platformShortcuts,
@@ -103,6 +103,7 @@ const dragRegion = document.querySelector("#title-drag");
 const brandDragRegion = document.querySelector("#brand-drag");
 
 
+const openToolsMenuWrap = document.querySelector("#tools-menu-wrap");
 const openSettingsBtn = document.querySelector("#open-settings");
 const closeSettingsBtn = document.querySelector("#close-settings");
 const settingsBackdrop = document.querySelector("#settings-backdrop");
@@ -614,7 +615,27 @@ function updateDevices(next, forceRender = false) {
   const progressChanged = showingRuntimeProgress !== Boolean(status.runtimeProgress);
   showingRuntimeProgress = Boolean(status.runtimeProgress);
   if (library) {
-    initLibrary(deviceList, showNearbyCount, openAliasModal);
+    initLibrary(deviceList, showNearbyCount, openAliasModal, {
+      hasDesktopKey: Boolean(desktopKey),
+      openFiles: (id) => {
+        const target = devices.find((d) => d.id === id);
+        if (target) onOpenFileManager?.(target);
+      },
+      openTerminal: (id) => {
+        const target = devices.find((d) => d.id === id);
+        if (target) openRemoteTerminal(target);
+      },
+      openTunnels: (id) => {
+        window.dispatchEvent(new CustomEvent("linzhuo:open-tool", { detail: { tool: "tunnels", deviceId: id } }));
+      },
+      openKvm: (id) => {
+        window.dispatchEvent(new CustomEvent("linzhuo:open-tool", { detail: { tool: "kvm", deviceId: id } }));
+      },
+      editAlias: (id) => {
+        const target = devices.find((d) => d.id === id);
+        if (target) openAliasModal(target);
+      },
+    });
     rememberSeen(next);
   }
   const labeled = next.map((device) => ({
@@ -689,40 +710,14 @@ function updateDevices(next, forceRender = false) {
     renameBtn.type = "button";
     renameBtn.dataset.renameDevice = device.id;
     renameBtn.innerHTML = MORE_DOTS_SVG;
-    renameBtn.title = library ? "编辑备注、分组和设备偏好" : "编辑备注名";
-    renameBtn.setAttribute("aria-haspopup", "dialog");
+    renameBtn.title = library ? "更多操作" : "编辑备注名";
+    renameBtn.setAttribute("aria-haspopup", library ? "menu" : "dialog");
+    renameBtn.setAttribute("aria-expanded", "false");
     renameBtn.setAttribute("aria-label", device.displayName + " · " + renameBtn.title);
 
     const isDesktopPeer = Boolean(device.id) && device.os !== "android" && device.os !== "ios";
-    if (isDesktopPeer && (device.paired === true || Boolean(device.address)) && (library || desktopKey)) {
-      const tools = document.createElement("div");
-      tools.className = "device-item-tools";
-      if (library) {
-        const filesBtn = document.createElement("button");
-        filesBtn.className = "device-files-btn";
-        filesBtn.type = "button";
-        filesBtn.dataset.filesDevice = device.id;
-        filesBtn.innerHTML = FILES_FOLDER_SVG + "<span>文件</span>";
-        filesBtn.title = "打开无画面双栏文件管理器（不占视频和显卡）";
-        filesBtn.setAttribute("aria-haspopup", "dialog");
-        filesBtn.setAttribute("aria-label", device.displayName + " · 文件管理（无画面）");
-        tools.append(filesBtn);
-      }
-      if (desktopKey) {
-        const termBtn = document.createElement("button");
-        termBtn.className = "device-terminal-btn";
-        termBtn.type = "button";
-        termBtn.dataset.terminalDevice = device.id;
-        termBtn.textContent = "终端";
-        termBtn.title = "打开免 SSH 远程终端";
-        termBtn.setAttribute("aria-label", device.displayName + " · 打开远程终端");
-        tools.append(termBtn);
-      }
-      tools.append(renameBtn);
-      item.append(button, tools);
-    } else {
-      item.append(button, renameBtn);
-    }
+    item.dataset.desktopPeer = isDesktopPeer && (device.paired === true || Boolean(device.address)) ? "1" : "0";
+    item.append(button, renameBtn);
     if (library) decorateDevice(item, label, device);
     cards.push(item);
   }
@@ -1554,8 +1549,13 @@ function initializeViewerSettings() {
       btn.addEventListener("click", () => setSettingsTab(btn.dataset.settingsTab));
     }
   }
+  if (openToolsMenuWrap && desktopKey) {
+    openToolsMenuWrap.hidden = false;
+  }
   openSettingsBtn.hidden = false;
   openSettingsBtn.addEventListener("click", () => setSettingsOpen(true));
+  window.addEventListener("linzhuo:open-manual", () => setManualOpen(true));
+  window.addEventListener("linzhuo:open-local-logs", () => windowAction("open-logs"));
   window.addEventListener("linzhuo:open-shortcuts-settings", () => setSettingsOpen(true, "input"));
   closeSettingsBtn.addEventListener("click", () => setSettingsOpen(false));
   settingsBackdrop.addEventListener("click", (event) => {
@@ -1958,27 +1958,14 @@ function initializeNearby(connect) {
     }
   }, true);
   deviceList.addEventListener("click", (event) => {
-    const filesBtn = event.target.closest(".device-files-btn");
-    if (filesBtn) {
-      event.stopPropagation();
-      const target = devices.find(({ id }) => id === filesBtn.dataset.filesDevice);
-      if (target) {
-        onOpenFileManager?.(target);
-      }
-      return;
-    }
-    const termBtn = event.target.closest(".device-terminal-btn");
-    if (termBtn) {
-      event.stopPropagation();
-      const target = devices.find(({ id }) => id === termBtn.dataset.terminalDevice);
-      if (target) {
-        openRemoteTerminal(target);
-      }
-      return;
-    }
     const renameBtn = event.target.closest(".device-rename");
     if (renameBtn) {
       event.stopPropagation();
+      const card = renameBtn.closest("li.device-item");
+      const hasLibrary = !nearbyOnly && Boolean(desktopKey || shareKey);
+      if (hasLibrary && card && openCardMenu(renameBtn, card, "online")) {
+        return;
+      }
       const target = devices.find(({ id }) => id === renameBtn.dataset.renameDevice);
       if (target) {
         openAliasModal(target);

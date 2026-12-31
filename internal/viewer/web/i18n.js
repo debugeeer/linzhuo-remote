@@ -961,6 +961,16 @@ export const ZH_TO_EN = Object.freeze({
   "无法读取浏览器直连状态。": "Unable to read browser share status.",
   "开启浏览器直连失败，请重试。": "Failed to start browser share; please try again.",
   "停止共享失败。": "Failed to stop browser share.",
+
+  // Topbar Tools Menu & Simplified Card Menu
+  "工具与更多": "Tools & More",
+  "更多操作": "More Actions",
+  "AI 枢纽（MCP）": "AI Hub (MCP)",
+  "加密端口转发": "Encrypted Port Forwarding",
+  "手动连接 / 配对链接": "Manual Connect / Pairing Link",
+  "远程终端": "Remote Terminal",
+  "端口转发…": "Port Forwarding…",
+  "无界漫游布局…": "Borderless KVM Layout…",
 });
 
 const TEMPLATE_RULES = [

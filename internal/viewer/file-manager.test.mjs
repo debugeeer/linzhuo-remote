@@ -132,13 +132,17 @@ test("index.html mounts dual-pane file manager controls and i18n covers all labe
     assert.match(html, new RegExp(`id="${id}"`), `Missing element #${id} in index.html`);
   }
 
-  // Verify host.js renders quick "文件" / "终端" buttons for online desktop peers (paired OR LAN discovered)
-  // while excluding mobile-only devices (android / ios).
+  // Verify host.js keeps device cards clean (single Connect + More trigger, no inline tool buttons)
+  // while marking online desktop peers so the More dropdown menu exposes File Manager & Terminal.
   const hostJS = readFileSync(join(here, "web", "host.js"), "utf8");
-  assert.match(hostJS, /device-files-btn/);
-  assert.match(hostJS, /device-terminal-btn/);
+  assert.doesNotMatch(hostJS, /device-files-btn/);
+  assert.doesNotMatch(hostJS, /device-terminal-btn/);
+  assert.match(hostJS, /openCardMenu/);
   assert.match(hostJS, /device\.os !== "android" && device\.os !== "ios"/);
   assert.match(hostJS, /device\.paired === true/);
+  const deviceLibraryJS = readFileSync(join(here, "web", "device-library.js"), "utf8");
+  assert.match(deviceLibraryJS, /文件管理（无画面）/);
+  assert.match(deviceLibraryJS, /openCardMenu/);
 
   // Verify static dictionary entries.
   for (const zh of [

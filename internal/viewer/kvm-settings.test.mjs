@@ -122,10 +122,13 @@ test("matchKvmRemoteConflict detects same-peer conflict only when remote window 
   );
 });
 
-test("index.html contains Borderless KVM 4-layer anti-mis-trigger UI and i18n translations", () => {
+test("index.html contains Borderless KVM 4-layer anti-mis-trigger UI in topbar tools modal and i18n translations", () => {
   const html = readFileSync(join(here, "web", "index.html"), "utf8");
-  assert.match(html, /data-settings-tab="kvm"/);
+  assert.match(html, /id="open-tools-menu"/);
+  assert.match(html, /data-tool-action="kvm"/);
+  assert.match(html, /data-tool-pane="kvm"/);
   assert.match(html, /data-settings-pane="kvm"/);
+  assert.doesNotMatch(html, /data-settings-tab="kvm"/);
   assert.match(html, /id="kvm-enabled"/);
   assert.match(html, /id="kvm-corner-dead-zone"/);
   assert.match(html, /id="kvm-block-dragging"/);

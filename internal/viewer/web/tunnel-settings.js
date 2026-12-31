@@ -267,11 +267,25 @@ export function mountTunnelSettings() {
   let visible = false;
   let pollTimer = 0;
 
+  let pendingDeviceId = "";
+
   function showMsg(text = "", isError = false) {
     if (!msgEl) return;
     msgEl.textContent = text;
     msgEl.dataset.error = String(Boolean(isError));
     msgEl.hidden = !text;
+  }
+
+  function matchPeerId(targetId) {
+    const want = String(targetId || "").trim().toLowerCase();
+    if (!want) return "";
+    const exact = peers.find((p) => String(p.id || "").toLowerCase() === want);
+    if (exact) return exact.id;
+    const prefix = peers.find((p) => {
+      const pid = String(p.id || "").toLowerCase();
+      return pid && (want.startsWith(pid) || pid.startsWith(want));
+    });
+    return prefix ? prefix.id : "";
   }
 
   function renderPeers() {
@@ -292,7 +306,11 @@ export function mountTunnelSettings() {
       }
     }
     deviceSelect.replaceChildren(frag);
-    if (prev && peers.some((p) => p.id === prev)) {
+    const wanted = matchPeerId(pendingDeviceId);
+    if (wanted) {
+      deviceSelect.value = wanted;
+      pendingDeviceId = "";
+    } else if (prev && peers.some((p) => p.id === prev)) {
       deviceSelect.value = prev;
     } else if (peers.length > 0) {
       deviceSelect.value = peers[0].id;
@@ -537,6 +555,14 @@ export function mountTunnelSettings() {
   mountedTunnels = {
     load() {
       void fetchTunnels({ quiet: true });
+    },
+    selectDevice(deviceId) {
+      pendingDeviceId = String(deviceId || "").trim();
+      const matched = matchPeerId(pendingDeviceId);
+      if (matched && deviceSelect) {
+        deviceSelect.value = matched;
+        pendingDeviceId = "";
+      }
     },
     setVisible(isVisible) {
       const next = Boolean(isVisible);

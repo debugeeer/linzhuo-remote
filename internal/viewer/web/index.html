@@ -61,6 +61,63 @@
         <input id="target-file-input" type="file" multiple aria-label="选择发送给主控的文件" hidden>
       </div>
       <button id="open-local-logs" class="btn-ghost btn-sm" type="button" hidden>本机日志</button>
+      <div id="tools-menu-wrap" class="tools-menu-wrap" hidden>
+        <button id="open-tools-menu" class="icon-btn tools-menu-btn" type="button" title="工具与更多" aria-label="工具与更多" aria-haspopup="menu" aria-expanded="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+          </svg>
+          <span id="tools-menu-dot" class="tools-menu-dot" aria-hidden="true" hidden></span>
+        </button>
+        <div id="tools-menu-popover" class="tools-menu-popover" role="menu" aria-label="工具与更多" hidden>
+          <button type="button" class="tools-menu-item" role="menuitem" data-tool-action="kvm">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="5" width="8" height="12" rx="1.5"></rect>
+              <rect x="14" y="5" width="8" height="12" rx="1.5"></rect>
+              <path d="M9 11h6"></path>
+              <polyline points="12.5 8.5 15 11 12.5 13.5"></polyline>
+            </svg>
+            <span class="tools-menu-label">无界漫游</span>
+            <span id="nav-kvm-dot" class="nav-dot" aria-hidden="true" hidden></span>
+          </button>
+          <button type="button" class="tools-menu-item" role="menuitem" data-tool-action="tunnels">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 12h16"></path>
+              <polyline points="14 6 20 12 14 18"></polyline>
+              <circle cx="5" cy="12" r="2.2" fill="currentColor"></circle>
+            </svg>
+            <span class="tools-menu-label">端口转发</span>
+            <span id="nav-tunnels-dot" class="nav-dot" aria-hidden="true" hidden></span>
+          </button>
+          <button type="button" class="tools-menu-item" role="menuitem" data-tool-action="ai-hub">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l2.1 5.1L19.2 10.2l-5.1 2.1L12 17.4l-2.1-5.1L4.8 10.2l5.1-2.1L12 3z"></path>
+              <path d="M19 15.5l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8.8-1.9z"></path>
+            </svg>
+            <span class="tools-menu-label">AI 枢纽（MCP）</span>
+            <span id="nav-aihub-dot" class="nav-dot nav-dot-ai" aria-hidden="true" hidden></span>
+          </button>
+          <div class="tools-menu-sep" role="separator"></div>
+          <button type="button" class="tools-menu-item" role="menuitem" data-tool-action="manual">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+            </svg>
+            <span class="tools-menu-label">手动连接 / 配对链接</span>
+          </button>
+          <button type="button" class="tools-menu-item" role="menuitem" data-tool-action="logs" id="tools-menu-logs">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+            </svg>
+            <span class="tools-menu-label">本机日志</span>
+          </button>
+        </div>
+      </div>
       <button id="open-settings" class="icon-btn" type="button" title="设置与更新" aria-label="设置与更新" hidden>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3"></circle>
@@ -845,33 +902,6 @@
             </svg>
             <span>网络出口</span>
           </button>
-          <button class="settings-nav-item" type="button" role="tab" data-settings-tab="ai-hub" aria-selected="false">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 3l2.1 5.1L19.2 10.2l-5.1 2.1L12 17.4l-2.1-5.1L4.8 10.2l5.1-2.1L12 3z"></path>
-              <path d="M19 15.5l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8.8-1.9z"></path>
-            </svg>
-            <span>AI 枢纽</span>
-            <span id="nav-aihub-dot" class="nav-dot nav-dot-ai" aria-hidden="true" hidden></span>
-          </button>
-          <button class="settings-nav-item" type="button" role="tab" data-settings-tab="kvm" aria-selected="false">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="2" y="5" width="8" height="12" rx="1.5"></rect>
-              <rect x="14" y="5" width="8" height="12" rx="1.5"></rect>
-              <path d="M9 11h6"></path>
-              <polyline points="12.5 8.5 15 11 12.5 13.5"></polyline>
-            </svg>
-            <span>无界漫游</span>
-            <span id="nav-kvm-dot" class="nav-dot" aria-hidden="true" hidden></span>
-          </button>
-          <button class="settings-nav-item" type="button" role="tab" data-settings-tab="tunnels" aria-selected="false">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 12h16"></path>
-              <polyline points="14 6 20 12 14 18"></polyline>
-              <circle cx="5" cy="12" r="2.2" fill="currentColor"></circle>
-            </svg>
-            <span>端口转发</span>
-            <span id="nav-tunnels-dot" class="nav-dot" aria-hidden="true" hidden></span>
-          </button>
           <button class="settings-nav-item" type="button" role="tab" data-settings-tab="about" aria-selected="false">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="23 4 23 10 17 10"></polyline>
@@ -1275,8 +1305,74 @@
             </section>
           </div>
 
+          <!-- 更新与诊断 -->
+          <div class="settings-pane" data-settings-pane="about" role="tabpanel" hidden>
+            <section id="software-update" class="settings-block" aria-labelledby="update-title">
+              <div class="settings-block-head">
+                <h3 id="update-title">软件更新</h3>
+                <span id="software-version" class="version-tag"></span>
+              </div>
+              <p id="update-status" class="update-status" role="status">正在准备更新检查…</p>
+              <div id="update-notes" class="update-notes" hidden></div>
+              <div id="update-details" class="update-details" hidden>
+                <progress id="update-progress" max="100" aria-label="更新下载进度"></progress>
+                <span id="update-progress-label"></span>
+              </div>
+              <p id="update-error" class="alert-banner alert-error" role="alert" hidden></p>
+              <div class="update-actions">
+                <button id="update-action" class="btn-primary btn-sm" type="button">检查更新</button>
+                <button id="update-reopen" class="btn-subtle btn-sm" type="button" hidden>切换到新版</button>
+                <button id="update-sync-all" class="btn-subtle btn-sm" type="button" hidden>选择更新设备</button>
+                <button id="update-reveal" class="btn-subtle btn-sm" type="button" hidden>打开安装包位置</button>
+                <button id="update-manual-download" class="btn-ghost btn-sm" type="button">官网手动下载</button>
+              </div>
+              <label id="update-beta-row" class="toggle-row" hidden>
+                <span class="toggle-copy">
+                  <strong>接收测试版更新（Beta 通道）</strong>
+                  <span>仅用于局域网测试机预先试装新版本，不影响正式版用户；无人值守服务会同步切换。</span>
+                </span>
+                <input id="update-beta-channel" type="checkbox">
+              </label>
+              <p id="update-summary" class="update-status" role="status" hidden></p>
+              <ul id="update-peers" class="update-peers" hidden></ul>
+              <div id="update-selection" class="update-actions" hidden>
+                <label><input id="update-include-local" type="checkbox"> 同时更新本机</label>
+                <button id="update-apply" class="btn-primary btn-sm" type="button" disabled>更新选中设备</button>
+                <button id="update-cancel" class="btn-ghost btn-sm" type="button">取消</button>
+              </div>
+            </section>
+
+            <section id="diagnostics-settings" class="settings-block" aria-labelledby="diagnostics-title">
+              <div class="settings-block-head">
+                <h3 id="diagnostics-title">诊断与日志</h3>
+              </div>
+              <p class="section-desc">排查连接、画质或延迟问题时，可一键查看本机与已配对设备日志。</p>
+              <div class="update-actions">
+                <button id="open-lan-logs" class="btn-subtle btn-sm" type="button">全网诊断日志</button>
+                <button id="open-logs" class="btn-subtle btn-sm" type="button">打开本机日志</button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 独立功能工具弹窗（无界漫游 / 端口转发 / AI 枢纽） -->
+  <div id="tool-modal-backdrop" class="modal-backdrop" hidden>
+    <section id="tool-modal" class="modal modal-tool" role="dialog" aria-modal="true" aria-labelledby="tool-modal-title">
+      <div class="modal-header">
+        <h2 id="tool-modal-title">工具</h2>
+        <button id="close-tool-modal" class="icon-btn" type="button" aria-label="关闭">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div id="tool-modal-body" class="modal-body tool-modal-body">
           <!-- AI 枢纽 -->
-          <div class="settings-pane" data-settings-pane="ai-hub" role="tabpanel" hidden>
+          <div class="settings-pane" data-settings-pane="ai-hub" data-tool-pane="ai-hub" hidden>
             <section id="aihub-active-card" class="settings-block aihub-active-card" aria-labelledby="aihub-active-title" hidden>
               <div class="settings-block-head">
                 <h3 id="aihub-active-title">正在进行的 AI 任务</h3>
@@ -1413,7 +1509,7 @@
           </div>
 
           <!-- 无界漫游 -->
-          <div class="settings-pane" data-settings-pane="kvm" role="tabpanel" hidden>
+          <div class="settings-pane" data-settings-pane="kvm" data-tool-pane="kvm" hidden>
             <section id="kvm-main-card" class="settings-block" aria-labelledby="kvm-main-title">
               <div class="settings-block-head">
                 <h3 id="kvm-main-title">无界漫游</h3>
@@ -1563,7 +1659,7 @@
           </div>
 
           <!-- 端口转发 -->
-          <div class="settings-pane" data-settings-pane="tunnels" role="tabpanel" hidden>
+          <div class="settings-pane" data-settings-pane="tunnels" data-tool-pane="tunnels" hidden>
             <section id="tunnels-header-card" class="settings-block" aria-labelledby="tunnels-title">
               <div class="settings-block-head">
                 <h3 id="tunnels-title">加密端口转发</h3>
@@ -1623,55 +1719,6 @@
             </section>
           </div>
 
-          <!-- 更新与诊断 -->
-          <div class="settings-pane" data-settings-pane="about" role="tabpanel" hidden>
-            <section id="software-update" class="settings-block" aria-labelledby="update-title">
-              <div class="settings-block-head">
-                <h3 id="update-title">软件更新</h3>
-                <span id="software-version" class="version-tag"></span>
-              </div>
-              <p id="update-status" class="update-status" role="status">正在准备更新检查…</p>
-              <div id="update-notes" class="update-notes" hidden></div>
-              <div id="update-details" class="update-details" hidden>
-                <progress id="update-progress" max="100" aria-label="更新下载进度"></progress>
-                <span id="update-progress-label"></span>
-              </div>
-              <p id="update-error" class="alert-banner alert-error" role="alert" hidden></p>
-              <div class="update-actions">
-                <button id="update-action" class="btn-primary btn-sm" type="button">检查更新</button>
-                <button id="update-reopen" class="btn-subtle btn-sm" type="button" hidden>切换到新版</button>
-                <button id="update-sync-all" class="btn-subtle btn-sm" type="button" hidden>选择更新设备</button>
-                <button id="update-reveal" class="btn-subtle btn-sm" type="button" hidden>打开安装包位置</button>
-                <button id="update-manual-download" class="btn-ghost btn-sm" type="button">官网手动下载</button>
-              </div>
-              <label id="update-beta-row" class="toggle-row" hidden>
-                <span class="toggle-copy">
-                  <strong>接收测试版更新（Beta 通道）</strong>
-                  <span>仅用于局域网测试机预先试装新版本，不影响正式版用户；无人值守服务会同步切换。</span>
-                </span>
-                <input id="update-beta-channel" type="checkbox">
-              </label>
-              <p id="update-summary" class="update-status" role="status" hidden></p>
-              <ul id="update-peers" class="update-peers" hidden></ul>
-              <div id="update-selection" class="update-actions" hidden>
-                <label><input id="update-include-local" type="checkbox"> 同时更新本机</label>
-                <button id="update-apply" class="btn-primary btn-sm" type="button" disabled>更新选中设备</button>
-                <button id="update-cancel" class="btn-ghost btn-sm" type="button">取消</button>
-              </div>
-            </section>
-
-            <section id="diagnostics-settings" class="settings-block" aria-labelledby="diagnostics-title">
-              <div class="settings-block-head">
-                <h3 id="diagnostics-title">诊断与日志</h3>
-              </div>
-              <p class="section-desc">排查连接、画质或延迟问题时，可一键查看本机与已配对设备日志。</p>
-              <div class="update-actions">
-                <button id="open-lan-logs" class="btn-subtle btn-sm" type="button">全网诊断日志</button>
-                <button id="open-logs" class="btn-subtle btn-sm" type="button">打开本机日志</button>
-              </div>
-            </section>
-          </div>
-        </div>
       </div>
     </section>
   </div>

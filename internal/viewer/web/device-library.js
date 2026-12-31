@@ -18,7 +18,8 @@ const HIDE_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" st
 const DESKTOP_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 20h8M12 17v3"></path></svg>';
 
 let toolbar, filter, groupAction, pending, notice, redrawList, showCount, saveError = "";
-let deviceList, wakeSection, wakeList, saved, savedHeading, scroller, editSaved, contextMenu, hiddenToggleBtn, filterSep;
+let deviceList, wakeSection, wakeList, saved, savedHeading, scroller, editSaved, contextMenu, contextMenuAnchor, hiddenToggleBtn, filterSep;
+let cardMenuActions = {};
 let filters, clear, groupBox, groupStrip, expand, reset, summary, bottom;
 let selected = { tab: "", group: "", status: "" };
 let allRows = [], index = [];
@@ -478,16 +479,21 @@ function closeContextMenu() {
     contextMenu.remove();
     contextMenu = null;
   }
+  if (contextMenuAnchor) {
+    contextMenuAnchor.setAttribute("aria-expanded", "false");
+    contextMenuAnchor = null;
+  }
 }
 
-function openContextMenu(event, card, source) {
-  const id = card?.dataset?.peerKey;
-  if (!id || !/^[a-f0-9]{64}$/.test(id)) return;
-  event.preventDefault();
+function buildAndOpenCardMenu(card, source, pos) {
+  const id = card?.dataset?.peerKey || card?.querySelector(".device-rename")?.dataset?.renameDevice || "";
+  if (!id) return false;
+  const canPersistProfile = /^[a-f0-9]{64}$/.test(id);
   closeContextMenu();
-  const row = records.get(id);
+  const row = canPersistProfile ? records.get(id) : null;
   const isWake = source === "wake";
   const isOnline = source === "online";
+  const isDesktopPeer = card.dataset.desktopPeer === "1";
   const displayName = card.querySelector(".device-name")?.textContent || row?.name || "远程电脑";
   const device = {
     id,
@@ -517,19 +523,27 @@ function openContextMenu(event, card, source) {
     sep.setAttribute("role", "separator");
     menu.append(sep);
   };
-  if (isOnline) {
-    const connectBtn = card.querySelector(".device-card");
-    const isConnected = card.classList.contains("is-connected");
-    addItem(isConnected ? "切换到此设备" : "连接", () => connectBtn?.click());
-    const filesBtn = card.querySelector(".device-files-btn");
-    if (filesBtn) {
-      addItem("文件管理（无画面）", () => filesBtn.click());
+  if (isOnline && isDesktopPeer) {
+    let addedTools = false;
+    if (cardMenuActions.openFiles) {
+      addItem("文件管理（无画面）", () => cardMenuActions.openFiles(id));
+      addedTools = true;
     }
-    const termBtn = card.querySelector(".device-terminal-btn");
-    if (termBtn) {
-      addItem("打开远程终端", () => termBtn.click());
+    if (cardMenuActions.hasDesktopKey) {
+      if (cardMenuActions.openTerminal) {
+        addItem("远程终端", () => cardMenuActions.openTerminal(id));
+        addedTools = true;
+      }
+      if (cardMenuActions.openTunnels) {
+        addItem("端口转发…", () => cardMenuActions.openTunnels(id));
+        addedTools = true;
+      }
+      if (cardMenuActions.openKvm) {
+        addItem("无界漫游布局…", () => cardMenuActions.openKvm(id));
+        addedTools = true;
+      }
     }
-    addSep();
+    if (addedTools) addSep();
   } else if (isWake) {
     const wakeBtn = card.querySelector('button[data-wake-action="wake"]');
     if (wakeBtn) {
@@ -537,25 +551,64 @@ function openContextMenu(event, card, source) {
       addSep();
     }
   }
-  addItem(row?.favorite ? "取消收藏" : "收藏", () => toggleDeviceFlag(device, "favorite"));
-  addItem(row?.pin ? "取消置顶" : "置顶", () => toggleDeviceFlag(device, "pin"));
+  if (canPersistProfile) {
+    addItem(row?.favorite ? "取消收藏" : "收藏", () => toggleDeviceFlag(device, "favorite"));
+    addItem(row?.pin ? "取消置顶" : "置顶", () => toggleDeviceFlag(device, "pin"));
+  }
   addItem("编辑备注与分组…", () => {
-    const trigger = card.querySelector(".device-rename, .offline-rename, .device-more");
-    trigger?.click();
+    if (isOnline && cardMenuActions.editAlias) {
+      cardMenuActions.editAlias(id);
+    } else if (source === "saved") {
+      const known = row && row.name !== getDeviceAlias(row);
+      editSaved?.({ ...(row || device), name: known ? row.name : "远程电脑" }, { offline: true, saved: true });
+    } else {
+      const trigger = card.querySelector(".offline-rename, .device-more, .device-rename");
+      trigger?.click();
+    }
   });
-  addSep();
-  addItem(row?.hidden ? "取消隐藏" : "隐藏设备", () => toggleDeviceFlag(device, "hidden"), !row?.hidden);
+  if (canPersistProfile) {
+    addSep();
+    addItem(row?.hidden ? "取消隐藏" : "隐藏设备", () => toggleDeviceFlag(device, "hidden"), !row?.hidden);
+  }
   document.body.append(menu);
   contextMenu = menu;
   const rect = menu.getBoundingClientRect();
-  const x = Math.max(8, Math.min(event.clientX, window.innerWidth - rect.width - 8));
-  const y = Math.max(8, Math.min(event.clientY, window.innerHeight - rect.height - 8));
+  let x, y;
+  if (pos.anchor) {
+    const ar = pos.anchor.getBoundingClientRect();
+    x = Math.max(8, Math.min(ar.right - rect.width, window.innerWidth - rect.width - 8));
+    y = ar.bottom + 6;
+    if (y + rect.height > window.innerHeight - 8) {
+      y = Math.max(8, ar.top - rect.height - 6);
+    }
+    contextMenuAnchor = pos.anchor;
+    pos.anchor.setAttribute("aria-expanded", "true");
+  } else {
+    x = Math.max(8, Math.min(pos.x, window.innerWidth - rect.width - 8));
+    y = Math.max(8, Math.min(pos.y, window.innerHeight - rect.height - 8));
+  }
   menu.style.left = x + "px";
   menu.style.top = y + "px";
   menu.querySelector("button")?.focus({ preventScroll: true });
+  return true;
 }
 
-export function initLibrary(list, updateCount, edit) {
+export function openCardMenu(anchorEl, card, source = "online") {
+  if (contextMenu && contextMenuAnchor === anchorEl) {
+    closeContextMenu();
+    return false;
+  }
+  return buildAndOpenCardMenu(card, source, { anchor: anchorEl });
+}
+
+function openContextMenu(event, card, source) {
+  if (!card) return;
+  event.preventDefault();
+  buildAndOpenCardMenu(card, source, { x: event.clientX, y: event.clientY });
+}
+
+export function initLibrary(list, updateCount, edit, menuActions = {}) {
+  cardMenuActions = menuActions || {};
   if (toolbar) return;
   showCount = updateCount;
   editSaved = edit;
@@ -643,12 +696,28 @@ export function initLibrary(list, updateCount, edit) {
   saved.addEventListener("contextmenu", event => openContextMenu(event, event.target.closest("li.offline-card"), "saved"));
   wakeList.addEventListener("contextmenu", event => openContextMenu(event, event.target.closest("li.offline-card"), "wake"));
   document.addEventListener("pointerdown", event => {
-    if (contextMenu && !contextMenu.contains(event.target)) closeContextMenu();
+    if (contextMenu && !contextMenu.contains(event.target) && (!contextMenuAnchor || !contextMenuAnchor.contains(event.target))) {
+      closeContextMenu();
+    }
   }, true);
   document.addEventListener("keydown", event => {
-    if (contextMenu && event.key === "Escape") {
+    if (!contextMenu) return;
+    if (event.key === "Escape") {
       event.preventDefault();
+      const prevAnchor = contextMenuAnchor;
       closeContextMenu();
+      prevAnchor?.focus({ preventScroll: true });
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const items = Array.from(contextMenu.querySelectorAll('button[role="menuitem"]'));
+      if (!items.length) return;
+      event.preventDefault();
+      const idx = items.indexOf(document.activeElement);
+      const next = event.key === "ArrowDown"
+        ? (idx + 1) % items.length
+        : (idx - 1 + items.length) % items.length;
+      items[next].focus({ preventScroll: true });
     }
   }, true);
   window.addEventListener("blur", closeContextMenu);

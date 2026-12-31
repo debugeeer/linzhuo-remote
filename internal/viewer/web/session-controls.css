@@ -2257,47 +2257,108 @@ body[data-platform="android"] #audio-toggle-state { padding-inline: 4px; }
   }
 }
 
-/* ===== Paired Device Card Quick Tools (Files + Terminal) & Dual-Pane File Manager ===== */
-.device-item-tools {
+/* ===== Topbar Icon-Only Tools Menu & Standalone Tool Modal ===== */
+.tools-menu-wrap {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding-right: 2px;
 }
-.device-files-btn,
-.device-terminal-btn {
-  display: inline-flex;
+.tools-menu-wrap[hidden] {
+  display: none;
+}
+.tools-menu-btn {
+  position: relative;
+}
+.tools-menu-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--panel);
+  pointer-events: none;
+}
+.tools-menu-dot[hidden] {
+  display: none;
+}
+.tools-menu-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 90;
+  min-width: 196px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-lg, 0 12px 28px rgba(0, 0, 0, 0.22));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tools-menu-popover[hidden] {
+  display: none;
+}
+.tools-menu-item {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--line);
+  gap: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
   border-radius: 7px;
-  background: var(--surface);
-  color: var(--muted);
+  background: transparent;
+  color: var(--ink);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
+  text-align: left;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
-.device-files-btn svg {
+.tools-menu-item svg {
   flex: none;
-  opacity: 0.85;
+  color: var(--muted);
 }
-.device-files-btn:hover,
-.device-terminal-btn:hover {
+.tools-menu-item:hover,
+.tools-menu-item:focus-visible {
   background: var(--accent-wash);
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  color: var(--accent-text);
+  outline: none;
+}
+.tools-menu-item:hover svg,
+.tools-menu-item:focus-visible svg {
   color: var(--accent-text);
 }
-.device-files-btn:focus-visible,
-.device-terminal-btn:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+.tools-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
 }
+.tools-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+.modal-tool {
+  width: min(680px, calc(100vw - 32px));
+  max-height: min(760px, calc(100vh - 40px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tool-modal-body {
+  overflow-y: auto;
+  padding: 16px 20px 20px;
+}
+.tool-modal-body > .settings-pane {
+  padding: 0;
+}
+
+/* ===== Dual-Pane File Manager ===== */
 
 .fm-modal {
   width: min(1160px, calc(100vw - 28px));

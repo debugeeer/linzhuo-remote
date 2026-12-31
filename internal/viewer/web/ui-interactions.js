@@ -119,37 +119,167 @@ export function initializeInteractions(options = {}) {
   const tunnelSettings = mountTunnelSettings();
   mountTerminalPanel();
   mountBrowserShare();
+
+  // Topbar icon-only Tools & More menu + Standalone Tool Modal (KVM / Tunnels / AI Hub)
+  const toolsMenuBtn = document.querySelector("#open-tools-menu");
+  const toolsMenuPopover = document.querySelector("#tools-menu-popover");
+  const toolsMenuDot = document.querySelector("#tools-menu-dot");
+  const toolModalBackdrop = document.querySelector("#tool-modal-backdrop");
+  const toolModalTitle = document.querySelector("#tool-modal-title");
+  const toolModalBody = document.querySelector("#tool-modal-body");
+  const closeToolModalBtn = document.querySelector("#close-tool-modal");
+  const toolPanes = Array.from(document.querySelectorAll("[data-tool-pane]"));
   const settingsBackdrop = document.querySelector("#settings-backdrop");
+
+  const TOOL_TITLES = {
+    kvm: "无界漫游",
+    tunnels: "加密端口转发",
+    "ai-hub": "AI 枢纽（MCP）",
+  };
+  let activeToolKey = "";
+
+  function setToolsMenuOpen(open) {
+    if (!toolsMenuBtn || !toolsMenuPopover) return;
+    const next = Boolean(open);
+    toolsMenuPopover.hidden = !next;
+    toolsMenuBtn.setAttribute("aria-expanded", String(next));
+    if (next) {
+      toolsMenuPopover.querySelector('button[role="menuitem"]:not([hidden])')?.focus({ preventScroll: true });
+    }
+  }
+
+  function closeToolModal() {
+    if (!toolModalBackdrop || toolModalBackdrop.hidden) return;
+    toolModalBackdrop.hidden = true;
+    const prev = activeToolKey;
+    activeToolKey = "";
+    if (prev === "kvm") kvmSettings?.setVisible(false);
+    if (prev === "tunnels") tunnelSettings?.setVisible(false);
+    for (const pane of toolPanes) pane.hidden = true;
+    if (toolsMenuBtn && !toolsMenuBtn.closest("[hidden]")) {
+      toolsMenuBtn.focus({ preventScroll: true });
+    }
+  }
+
+  function openToolModal(toolKey, detail = {}) {
+    if (!toolModalBackdrop || !TOOL_TITLES[toolKey]) return;
+    setToolsMenuOpen(false);
+    if (settingsBackdrop && !settingsBackdrop.hidden) {
+      settingsBackdrop.hidden = true;
+    }
+    const prev = activeToolKey;
+    if (prev && prev !== toolKey) {
+      if (prev === "kvm") kvmSettings?.setVisible(false);
+      if (prev === "tunnels") tunnelSettings?.setVisible(false);
+    }
+    activeToolKey = toolKey;
+    if (toolModalTitle) {
+      toolModalTitle.textContent = TOOL_TITLES[toolKey];
+    }
+    for (const pane of toolPanes) {
+      pane.hidden = pane.dataset.toolPane !== toolKey;
+    }
+    if (toolModalBody) toolModalBody.scrollTop = 0;
+    toolModalBackdrop.hidden = false;
+    if (toolKey === "ai-hub") {
+      hubSettings?.load();
+    } else if (toolKey === "kvm") {
+      kvmSettings?.setVisible(true);
+    } else if (toolKey === "tunnels") {
+      if (detail?.deviceId) {
+        tunnelSettings?.selectDevice(detail.deviceId);
+      }
+      tunnelSettings?.setVisible(true);
+    }
+  }
+
+  toolsMenuBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setToolsMenuOpen(toolsMenuPopover?.hidden);
+  });
+  toolsMenuPopover?.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-tool-action]");
+    if (!item) return;
+    const action = item.dataset.toolAction;
+    setToolsMenuOpen(false);
+    if (action === "kvm" || action === "tunnels" || action === "ai-hub") {
+      openToolModal(action);
+    } else if (action === "manual") {
+      window.dispatchEvent(new CustomEvent("linzhuo:open-manual"));
+    } else if (action === "logs") {
+      window.dispatchEvent(new CustomEvent("linzhuo:open-local-logs"));
+    }
+  });
+  toolsMenuPopover?.addEventListener("keydown", (event) => {
+    const items = Array.from(toolsMenuPopover.querySelectorAll('button[role="menuitem"]')).filter(visible);
+    if (!items.length) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const idx = items.indexOf(document.activeElement);
+      const next = event.key === "ArrowDown"
+        ? (idx + 1) % items.length
+        : (idx - 1 + items.length) % items.length;
+      items[next].focus({ preventScroll: true });
+    }
+  });
+  closeToolModalBtn?.addEventListener("click", closeToolModal);
+  toolModalBackdrop?.addEventListener("click", (event) => {
+    if (event.target === toolModalBackdrop) closeToolModal();
+  });
+  window.addEventListener("linzhuo:open-tool", (event) => {
+    const detail = event?.detail || {};
+    if (detail.tool) openToolModal(detail.tool, detail);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (toolsMenuPopover && !toolsMenuPopover.hidden &&
+        !toolsMenuPopover.contains(event.target) &&
+        !toolsMenuBtn?.contains(event.target)) {
+      setToolsMenuOpen(false);
+    }
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (toolsMenuPopover && !toolsMenuPopover.hidden) {
+      event.preventDefault();
+      setToolsMenuOpen(false);
+      toolsMenuBtn?.focus({ preventScroll: true });
+      return;
+    }
+    if (toolModalBackdrop && !toolModalBackdrop.hidden) {
+      event.preventDefault();
+      closeToolModal();
+    }
+  }, true);
+
+  const trackedToolDots = [
+    document.querySelector("#nav-kvm-dot"),
+    document.querySelector("#nav-tunnels-dot"),
+    document.querySelector("#nav-aihub-dot"),
+  ].filter(Boolean);
+  function syncToolsMenuDot() {
+    if (!toolsMenuDot) return;
+    toolsMenuDot.hidden = !trackedToolDots.some((d) => !d.hidden);
+  }
+  if (trackedToolDots.length) {
+    const dotObs = new MutationObserver(syncToolsMenuDot);
+    for (const d of trackedToolDots) {
+      dotObs.observe(d, { attributes: true, attributeFilter: ["hidden"] });
+    }
+    syncToolsMenuDot();
+  }
+
   const nav = document.querySelector("#settings-nav");
   if (nav) {
     const buttons = Array.from(nav.querySelectorAll("[data-settings-tab]"));
     const content = document.querySelector("#settings-modal .settings-content");
-    let aiHubWasVisible = false;
-    let kvmWasVisible = false;
     let hostWasVisible = false;
-    let tunnelsWasVisible = false;
     function syncSelection() {
       const active = buttons.find(btn => btn.getAttribute("aria-selected") === "true");
-      const aiHubVisible = Boolean(settingsBackdrop && !settingsBackdrop.hidden && active?.dataset.settingsTab === "ai-hub");
-      if (aiHubVisible && !aiHubWasVisible) {
-        hubSettings?.load();
-      }
-      aiHubWasVisible = aiHubVisible;
-      const kvmVisible = Boolean(settingsBackdrop && !settingsBackdrop.hidden && active?.dataset.settingsTab === "kvm");
-      if (kvmVisible !== kvmWasVisible) {
-        kvmSettings?.setVisible(kvmVisible);
-        kvmWasVisible = kvmVisible;
-      }
       const hostVisible = Boolean(settingsBackdrop && !settingsBackdrop.hidden && active?.dataset.settingsTab === "host");
       if (hostVisible && !hostWasVisible) {
         hostToolsPolicy?.load();
       }
       hostWasVisible = hostVisible;
-      const tunnelsVisible = Boolean(settingsBackdrop && !settingsBackdrop.hidden && active?.dataset.settingsTab === "tunnels");
-      if (tunnelsVisible !== tunnelsWasVisible) {
-        tunnelSettings?.setVisible(tunnelsVisible);
-        tunnelsWasVisible = tunnelsVisible;
-      }
       if (!active) return;
       for (const btn of buttons) btn.tabIndex = btn === active ? 0 : -1;
       if (!visible(active)) return;
