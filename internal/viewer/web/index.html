@@ -466,6 +466,54 @@
               <span id="hud-viewonly-state" class="hud-state-pill">已关</span>
             </button>
 
+            <div id="hud-power-slot" class="hud-quality-slot" data-viewer-ui hidden>
+              <button id="hud-power-btn" class="hud-row-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-disabled="false" title="远程锁屏、重启、关机与安全注意键" hidden>
+                <span class="hud-row-icon" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+                </span>
+                <span class="hud-row-copy">
+                  <span class="hud-row-label">系统与电源</span>
+                </span>
+                <span class="hud-quality-caret" aria-hidden="true">▾</span>
+              </button>
+              <div id="hud-power-popover" class="hud-quality-popover hud-power-popover" role="menu" aria-label="系统与电源操作" hidden>
+                <button id="hud-power-sas" class="hud-power-opt" type="button" role="menuitem" data-sys-action="sas">
+                  <span class="hud-power-opt-row">
+                    <span class="hud-power-opt-main">发送 Ctrl+Alt+Del</span>
+                    <span id="hud-power-sas-badge" class="hud-power-badge" hidden>需无人值守服务</span>
+                  </span>
+                </button>
+                <button id="hud-power-lock" class="hud-power-opt" type="button" role="menuitem" data-sys-action="lock">
+                  <span class="hud-power-opt-row">
+                    <span class="hud-power-opt-main">锁定屏幕</span>
+                  </span>
+                </button>
+                <div id="hud-power-divider" class="hud-power-divider" role="separator"></div>
+                <div class="hud-power-danger-group" data-sys-group="reboot">
+                  <button id="hud-power-reboot" class="hud-power-opt hud-power-opt-warn" type="button" role="menuitem" aria-expanded="false" data-sys-action="reboot">
+                    <span class="hud-power-opt-row">
+                      <span class="hud-power-opt-main">重启电脑</span>
+                    </span>
+                  </button>
+                  <div id="hud-power-confirm-reboot" class="hud-power-confirm" data-sys-confirm-box="reboot" hidden>
+                    <button class="hud-power-confirm-btn is-warn" type="button" data-sys-confirm="reboot">确认重启（上线后自动重连）</button>
+                    <button class="hud-power-cancel-btn" type="button" data-sys-cancel="reboot">取消</button>
+                  </div>
+                </div>
+                <div class="hud-power-danger-group" data-sys-group="shutdown">
+                  <button id="hud-power-shutdown" class="hud-power-opt hud-power-opt-danger" type="button" role="menuitem" aria-expanded="false" data-sys-action="shutdown">
+                    <span class="hud-power-opt-row">
+                      <span class="hud-power-opt-main">关闭电脑</span>
+                    </span>
+                  </button>
+                  <div id="hud-power-confirm-shutdown" class="hud-power-confirm" data-sys-confirm-box="shutdown" hidden>
+                    <button class="hud-power-confirm-btn is-danger" type="button" data-sys-confirm="shutdown">确认关机</button>
+                    <button class="hud-power-cancel-btn" type="button" data-sys-cancel="shutdown">取消</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <button id="hud-curtain" class="hud-row-btn" type="button" aria-controls="curtain-panel" aria-expanded="false" hidden>
               <span class="hud-row-copy"><span class="hud-row-label">保密屏（试用）</span></span>
               <span id="curtain-badge" class="hud-state-pill">未开启</span>
