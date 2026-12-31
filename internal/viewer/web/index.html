@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/curtain.css">
   <link rel="stylesheet" href="/ui-interactions.css">
   <link rel="stylesheet" href="/session-controls.css">
+  <link rel="stylesheet" href="/terminal-panel.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -2009,16 +2010,36 @@
           </button>
         </div>
       </div>
+      <div id="terminal-tabbar" class="terminal-tabbar">
+        <div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="终端标签页"></div>
+        <button id="terminal-new-tab" class="terminal-new-tab" type="button" title="在当前设备上打开新的终端标签页">+ 新建标签</button>
+      </div>
+      <div id="terminal-snippets-bar" class="terminal-snippets-bar" aria-label="快捷命令">
+        <div id="terminal-snippets-list" class="terminal-snippets-list"></div>
+        <button id="terminal-snippet-add-toggle" class="terminal-snippet-chip terminal-snippet-add-btn" type="button">+ 收藏命令</button>
+      </div>
+      <form id="terminal-snippet-form" class="terminal-snippet-form" hidden>
+        <input id="terminal-snippet-name" class="terminal-snippet-input" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="命令名称（如：查看端口）" aria-label="收藏命令名称">
+        <input id="terminal-snippet-cmd" class="terminal-snippet-input terminal-snippet-input-cmd" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="输入要执行的命令" aria-label="收藏命令内容">
+        <button id="terminal-snippet-save" class="btn-primary btn-xs" type="submit">保存</button>
+        <button id="terminal-snippet-cancel" class="btn-ghost btn-xs" type="button">取消</button>
+        <p id="terminal-snippet-error" class="terminal-snippet-error" role="alert" hidden></p>
+      </form>
       <div id="terminal-banner" class="terminal-banner" role="alert" hidden>
         <p id="terminal-banner-text" class="terminal-banner-text"></p>
         <button id="terminal-banner-retry" class="btn-subtle btn-xs" type="button">重试连接</button>
       </div>
-      <div id="terminal-viewport" class="terminal-viewport" tabindex="0" aria-label="远程终端输出区域">
-        <div id="terminal-output" class="terminal-output" role="log" aria-live="off" data-i18n-ignore></div>
-        <textarea id="terminal-ime-input" class="terminal-ime-input" aria-label="远程终端输入" autocomplete="off" autocapitalize="off" spellcheck="false" rows="1"></textarea>
+      <div class="terminal-viewport-wrap">
+        <div id="terminal-viewport" class="terminal-viewport" tabindex="0" aria-label="远程终端输出区域">
+          <div id="terminal-output" class="terminal-output" role="log" aria-live="off" data-i18n-ignore></div>
+          <span id="terminal-measure-probe" class="terminal-measure-probe" aria-hidden="true">MMMMMMMMMM</span>
+          <textarea id="terminal-ime-input" class="terminal-ime-input" aria-label="远程终端输入" autocomplete="off" autocapitalize="off" spellcheck="false" rows="1"></textarea>
+        </div>
+        <button id="terminal-scroll-bottom" class="terminal-scroll-bottom" type="button" hidden>回到底部 ↓</button>
       </div>
       <div class="terminal-footer">
         <span class="terminal-hint">Ctrl+C 中断 · Ctrl+L 清屏 · 选中复制 · Ctrl+Shift+V 或右键粘贴</span>
+        <span id="terminal-mode-badges" class="terminal-mode-badges"></span>
       </div>
     </section>
   </div>
