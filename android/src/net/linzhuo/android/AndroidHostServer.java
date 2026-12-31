@@ -331,7 +331,8 @@ public final class AndroidHostServer implements Closeable {
             try {
                 answer = handler.connect(id, offer.toString());
             } catch (Exception rejected) {
-                throw new Invalid(400, "手机未能协商连接，请确认屏幕共享仍在运行");
+                // A 400 triggers the viewer's legacy preset retry, but claim already spent the grant.
+                throw new Invalid(422, "手机未能协商连接，请确认屏幕共享仍在运行");
             }
             JSONObject sdp = new JSONObject(answer);
             if (!"answer".equals(sdp.getString("type")) || sdp.getString("sdp").isEmpty()) {
@@ -344,6 +345,8 @@ public final class AndroidHostServer implements Closeable {
             if (reply.getBytes(StandardCharsets.UTF_8).length > MAX_BODY) throw new Invalid(500, "连接应答过大");
             respond(output, 200, reply);
             delivered = true;
+        } catch (JSONException malformedAnswer) {
+            throw new Invalid(500, "手机未能生成连接应答");
         } finally {
             if (!delivered) disconnect(id);
         }

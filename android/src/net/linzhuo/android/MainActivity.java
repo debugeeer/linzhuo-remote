@@ -3,6 +3,7 @@ package net.linzhuo.android;
 import android.app.Activity;
 import android.app.PictureInPictureParams;
 import android.content.*;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.media.projection.MediaProjectionConfig;
@@ -12,6 +13,7 @@ import android.os.*;
 import android.provider.Settings;
 import android.util.Rational;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.webkit.*;
 import android.widget.FrameLayout;
 import org.json.*;
@@ -152,6 +154,10 @@ public final class MainActivity extends Activity {
                 hostAction(req.getString("action"), req.optBoolean("allowInput"), req.optString("requestId"));
                 return;
             }
+            if (req.has("ui")) {
+                uiAction(sender, req.getString("ui"), req);
+                return;
+            }
             int id = req.getInt("id");
             String path = req.getString("path"), body = req.getString("body");
             if ("/api/phone/relay".equals(path) || "/api/phone/relay/wifi".equals(path)) {
@@ -218,7 +224,7 @@ public final class MainActivity extends Activity {
                     PeerSignaling.Result res = PeerSignaling.post(path, body);
                     runOnUiThread(() -> reply(sender, id, res.status, res.body));
                 } catch (Exception e) {
-                    runOnUiThread(() -> reply(sender, id, 502, json("error", "手机无法连接被控电脑，请检查配对链接和局域网。").toString()));
+                    runOnUiThread(() -> reply(sender, id, 502, json("error", "无法连接被控设备，请检查配对链接和局域网。").toString()));
                 }
             });
         } catch (JSONException ignored) { }
@@ -242,6 +248,42 @@ public final class MainActivity extends Activity {
     private void cancelNearbyRequests() {
         for (NearbyClient client : nearbyRequests.values()) client.cancel();
         nearbyRequests.clear();
+    }
+
+    private void uiAction(WebMessagePort sender, String action, JSONObject req) {
+        switch (action) {
+            case "keepScreenOn": {
+                boolean active = req.optBoolean("active", false);
+                runOnUiThread(() -> {
+                    if (active) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                });
+                break;
+            }
+            case "orientation": {
+                String mode = req.optString("mode", "auto");
+                int target = "landscape".equals(mode) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    : "portrait".equals(mode) ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+                runOnUiThread(() -> setRequestedOrientation(target));
+                break;
+            }
+            case "writeClipboard": {
+                String text = req.optString("text", "");
+                int id = req.optInt("id", 0);
+                if (id <= 0) break;
+                boolean written = false;
+                try {
+                    ClipboardManager cm = getSystemService(ClipboardManager.class);
+                    if (cm != null && text.length() <= 64 * 1024) {
+                        cm.setPrimaryClip(ClipData.newPlainText("邻桌剪贴板", text));
+                        written = true;
+                    }
+                } catch (RuntimeException denied) { /* The user can still copy from the input field. */ }
+                reply(sender, id, written ? 204 : 403, "");
+                break;
+            }
+        }
     }
 
     private void hostAction(String action, boolean input, String requestId) {
@@ -271,6 +313,9 @@ public final class MainActivity extends Activity {
                     requesting = false;
                     syncPipParams();
                     stopService(new Intent(this, PhoneShareService.class));
+                    break;
+                case "viewOnly":
+                    PhoneShareService.revokeControl();
                     break;
                 case "accessibility":
                     startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));

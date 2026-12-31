@@ -489,3 +489,46 @@ test("state resets cleanly on PiP entry and disconnect (zoom 1x, cancels timers,
   assert.deepEqual(f.controller.getState().cursor, { x: 0.5, y: 0.5 });
   assert.deepEqual(f.controller.getState().viewport, { zoom: 1, panX: 0, panY: 0 });
 });
+
+test("Android host mode passes 1-finger and remote-pinch through, while local 2-finger zooms without mouse wheel or right-click", () => {
+  const clock = makeFakeClock();
+  const events = [];
+  let remotePinch = false;
+  const controller = createTouchGestureController({
+    getBounds: () => ({
+      stageWidth: 360, stageHeight: 640, centerX: 180, centerY: 320,
+      contentWidth: 360, contentHeight: 640,
+    }),
+    canControl: () => true,
+    getInputMode: () => "direct",
+    isAndroidHost: () => true,
+    isRemotePinch: () => remotePinch,
+    onMove: (x, y) => events.push({ type: "move", x, y }),
+    onButton: (button, down) => events.push({ type: "button", button, down }),
+    onWheel: (x, y, dx, dy) => events.push({ type: "wheel", x, y, dx, dy }),
+    onReleaseDirect: () => events.push({ type: "release-direct" }),
+    clock,
+  });
+
+  // 1-finger passes through to app.js AndroidTouch.
+  assert.equal(controller.handleTouchStart([{ clientX: 180, clientY: 320 }]), false);
+
+  // 2-finger when remotePinch is OFF cancels AndroidTouch and locally zooms (never emits wheel/right-click).
+  assert.equal(controller.handleTouchStart([{ clientX: 140, clientY: 320 }, { clientX: 220, clientY: 320 }]), true);
+  assert.equal(events.some((e) => e.type === "release-direct"), true);
+  controller.handleTouchMove([{ clientX: 100, clientY: 320 }, { clientX: 260, clientY: 320 }]);
+  controller.handleTouchEnd([]);
+  assert.equal(controller.getState().viewport.zoom, 2);
+  assert.equal(events.filter((e) => e.type === "button" || e.type === "wheel").length, 0);
+
+  // 2-finger tap on Android host never sends right-click.
+  events.length = 0;
+  controller.handleTouchStart([{ clientX: 140, clientY: 320 }, { clientX: 220, clientY: 320 }]);
+  clock.advance(60);
+  controller.handleTouchEnd([]);
+  assert.equal(events.filter((e) => e.type === "button" || e.type === "wheel").length, 0);
+
+  // When remotePinch is ON, 2-finger touch passes straight through to AndroidTouch.
+  remotePinch = true;
+  assert.equal(controller.handleTouchStart([{ clientX: 140, clientY: 320 }, { clientX: 220, clientY: 320 }]), false);
+});

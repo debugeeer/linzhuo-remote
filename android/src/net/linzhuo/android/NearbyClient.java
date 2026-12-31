@@ -56,7 +56,7 @@ final class NearbyClient {
         } catch (SSLException | GeneralSecurityException error) {
             return PeerSignaling.error(502, "附近设备证书校验失败，请刷新列表后重试。");
         } catch (SocketTimeoutException error) {
-            return PeerSignaling.error(408, "连接请求超时，请确认电脑仍在共享并留意授权提示。");
+            return PeerSignaling.error(408, "连接请求超时，请确认对方设备仍在共享并留意授权提示。");
         } catch (IOException unavailable) {
             return cancelled ? PeerSignaling.error(499, "连接请求已取消。")
                     : PeerSignaling.error(502, "无法连接附近设备，请检查局域网和对方被控状态。");

@@ -21,7 +21,8 @@ public final class PhoneShareService extends Service {
     private static String link = "", status = "";
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean stopped;
-    private boolean started, controlRequested;
+    private boolean started, controlRevoked;
+    private PhoneControl control;
     private volatile AndroidHostServer server;
     private volatile PhoneRtc rtc;
 
@@ -41,15 +42,23 @@ public final class PhoneShareService extends Service {
     }
     static JSONObject state(boolean requesting, String notice) {
         AndroidHostServer host = instance == null || instance.stopped ? null : instance.server;
+        String message = status;
+        if (host != null && instance.controlRevoked) message += " 要重新允许操作，请停止后重新开启共享。";
         return MainActivity.json("sharing", !link.isEmpty(), "pending", starting || requesting,
             "pendingRequest", host == null ? null : host.pendingRequest(),
-            "controlRequested", instance != null && instance.controlRequested && AndroidInputService.isAvailable(),
+            "controlRequested", instance != null && instance.control != null && instance.control.requested() && AndroidInputService.isAvailable(),
             "inputEnabled", input && AndroidInputService.isAvailable(), "accessibility", AndroidInputService.isAvailable(),
-            "invite", link, "message", notice.isEmpty() ? status : notice);
+            "invite", link, "message", notice.isEmpty() ? message : notice);
     }
     private static void notifyUi() { if (listener != null) listener.run(); }
-    static void inputUnavailable() {
-        if (instance != null && instance.rtc != null) instance.rtc.disableInput();
+    static void revokeControl() {
+        if (instance != null && instance.control != null && instance.control.requested()) {
+            instance.control.revoke();
+            instance.controlRevoked = true;
+            AndroidInputService.setSessionEnabled(false);
+            if (instance.rtc != null) instance.rtc.refreshInput();
+            status = "本次共享已改为仅观看。";
+        }
         input = false;
         notifyUi();
     }
@@ -71,13 +80,12 @@ public final class PhoneShareService extends Service {
         if (started) return START_NOT_STICKY;
         started = true;
         Intent grant = intent.getParcelableExtra("grant");
-        boolean requestedInput = intent.getBooleanExtra("input", false);
-        controlRequested = requestedInput;
+        control = new PhoneControl(intent.getBooleanExtra("input", false) && AndroidInputService.isAvailable());
         try {
             if (grant == null) throw new IllegalStateException("需要重新授权屏幕共享。");
             startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             String ip = localAddress();
-            lifecycle.execute(() -> startSharing(grant, requestedInput, ip));
+            lifecycle.execute(() -> startSharing(grant, ip));
         } catch (RuntimeException e) { finishShare(e.getMessage()); }
         return START_NOT_STICKY;
     }
@@ -94,12 +102,12 @@ public final class PhoneShareService extends Service {
                 if (ip instanceof Inet4Address && (ip.isSiteLocalAddress() || ip.isLinkLocalAddress())) return ip.getHostAddress();
             }
         }
-        throw new IllegalStateException("请先将手机连接到与电脑互通的 Wi-Fi，再开启共享。");
+        throw new IllegalStateException("请先连接到与对方设备互通的 Wi-Fi，再开启共享。");
     }
-    private void startSharing(Intent grant, boolean requestedInput, String address) {
+    private void startSharing(Intent grant, String address) {
         if (stopped) return;
         try {
-            rtc = new PhoneRtc(this, address, requestedInput, new PhoneRtc.Events() {
+            rtc = new PhoneRtc(this, address, control, new PhoneRtc.Events() {
                 public void approvalChanged() {
                     main.post(() -> {
                         if (stopped) return;
@@ -115,8 +123,9 @@ public final class PhoneShareService extends Service {
                 public void state(String message, boolean canControl) {
                     main.post(() -> {
                         if (stopped) return;
+                        if (canControl && !control.requested()) return;
                         status = message;
-                        input = canControl;
+                        input = canControl && control.requested();
                         notifyUi();
                     });
                 }
@@ -133,8 +142,8 @@ public final class PhoneShareService extends Service {
                     () -> finishShare("手机局域网地址已改变，请重新开启共享。"));
                 starting = false;
                 link = invite;
-                input = requestedInput && AndroidInputService.isAvailable();
-                status = "已开启共享，电脑可以在「附近设备」中选择这台手机。";
+                input = control.requested() && AndroidInputService.isAvailable();
+                status = "共享已开启，请在另一台手机或电脑的「附近设备」中选择这台手机。";
                 notifyUi();
             });
         } catch (Exception | LinkageError error) {

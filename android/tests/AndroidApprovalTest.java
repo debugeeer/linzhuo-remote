@@ -79,7 +79,43 @@ public final class AndroidApprovalTest {
         return invite.substring(prefix.length());
     }
 
+    private static String phoneGrant(AndroidHostServer server) throws Exception {
+        PeerSignaling.Invite target = new PeerSignaling.Invite(server.invite());
+        Future<PeerSignaling.Result> response = peer.submit(() ->
+                new NearbyClient().request(target.ip, target.port, server.fingerprint(), "主控手机"));
+        JSONObject prompt = pending(server);
+        require("主控手机".equals(prompt.getString("name")), "wrong phone shown for approval");
+        require(server.approve(prompt.getString("id"), true), "phone approval failed");
+        PeerSignaling.Result grant = response.get(3, TimeUnit.SECONDS);
+        require(grant.status == 200, "phone grant failed");
+        String invite = new JSONObject(grant.body).getString("invite");
+        require(!server.invite().equals(invite), "nearby phone received owner credentials");
+        return invite;
+    }
+
+    // Use both Android TLS endpoints. Only the WebRTC engine is replaced.
+    private static void phoneToPhone(AndroidHostServer server) throws Exception {
+        JSONObject request = new JSONObject(OFFER).put("invite", phoneGrant(server)).put("preset", "auto-wifi");
+        request.getJSONObject("offer").put("sdp", "reject");
+        PeerSignaling.Result failed = PeerSignaling.post("/api/connect", request.toString());
+        require(failed.status == 422 && new JSONObject(failed.body).getString("error").contains("协商"),
+                "negotiation failure must not trigger the legacy preset retry");
+        request.getJSONObject("offer").put("sdp", "v=0");
+        require(PeerSignaling.post("/api/connect", request.toString()).status == 403, "failed grant was reusable");
+
+        String invite = phoneGrant(server);
+        request.put("invite", invite);
+        PeerSignaling.Result connected = PeerSignaling.post("/api/connect", request.toString());
+        require(connected.status == 200, "approved phone could not reconnect");
+        JSONObject result = new JSONObject(connected.body);
+        require("answer".equals(result.getJSONObject("answer").getString("type")), "missing answer");
+        JSONObject leave = new JSONObject().put("invite", invite).put("session", result.getString("session"));
+        require(PeerSignaling.post("/api/disconnect", leave.toString()).status == 204, "phone disconnect failed");
+        require(PeerSignaling.post("/api/connect", request.toString()).status == 403, "used grant was reusable");
+    }
+
     private static void check(AndroidHostServer server) throws Exception {
+        phoneToPhone(server);
         post(server, "/request", "{\"name\":\"wrong\\u202ename\"}", null, 400);
         Future<String> denied = request(server, 403);
         JSONObject first = pending(server);
@@ -144,12 +180,15 @@ public final class AndroidApprovalTest {
             tls = SSLContext.getInstance("TLSv1.3");
             tls.init(null, trust.getTrustManagers(), null);
             AndroidHostServer.Handler handler = new AndroidHostServer.Handler() {
-                public String connect(String s, String offer) { return "{\"type\":\"answer\",\"sdp\":\"v=0\"}"; }
+                public String connect(String s, String offer) throws Exception {
+                    if ("reject".equals(new JSONObject(offer).getString("sdp"))) throw new IOException("rejected offer");
+                    return "{\"type\":\"answer\",\"sdp\":\"v=0\"}";
+                }
                 public void disconnect(String s) {}
             };
             try (AndroidHostServer server = new AndroidHostServer("127.0.0.1", handler, (PrivateKey)store.getKey("host",pass),
                     (X509Certificate)store.getCertificate("host"), null)) { check(server); }
-            System.out.println("Nearby request, consent, cancellation, timeouts and one-use session credentials passed.");
+            System.out.println("Phone-to-phone TLS signaling, consent, cancellation, timeouts and one-use session credentials passed.");
         } finally {
             peer.shutdownNow();
             Files.deleteIfExists(key);

@@ -625,6 +625,8 @@ function receiveResult(context, message) {
       finishPaste(context, pasteJob, message.clipboardOnly === true
         ? `粘贴位置可能已改变，请在对方按 ${remotePasteKeys(context)} 粘贴截图`
         : "已粘贴截图到对方电脑");
+    } else if (pasteJob.clipboardOnly || message.clipboardOnly === true) {
+      finishPaste(context, pasteJob, "已复制到对方剪贴板，可右键粘贴");
     } else {
       finishPaste(context, pasteJob, pasteJob.fileCard ? "请在对方电脑确认粘贴结果" : "已粘贴到对方电脑");
     }
@@ -1411,6 +1413,39 @@ export function pasteTypedText(text) {
     }
     job.posted = true;
     job.timer = setTimeout(() => finishPaste(context, job, "粘贴文字超时，请重试", true), 6000);
+  } catch (error) {
+    finishPaste(context, job);
+    if (error instanceof RangeError) throw error;
+    throw new Error("发送失败，请重新连接电脑。");
+  }
+}
+
+// Writes plain text to the remote computer's clipboard WITHOUT synthesizing Ctrl+V.
+export function writeRemoteClipboardText(text) {
+  const context = clipboard;
+  if (!context?.supported || !context.ready || context.channel.readyState !== "open") {
+    throw new Error("远程电脑尚未准备好接收剪贴板。");
+  }
+  if (context.pasteJob) throw new Error("正在等待上次剪贴板操作完成。");
+  const id = randomUUID();
+  const useWriteOnlyPaste = context.session?.clipboardWriteOnlySupported === true;
+  const request = useWriteOnlyPaste
+    ? { type: "clipboard-paste", id, text, writeOnly: true }
+    : { type: "clipboard-write", id, text };
+  const encoded = text.length > sizeLimit ? null : JSON.stringify(request);
+  if (!useWriteOnlyPaste && (!encoded || encoder.encode(encoded).byteLength > sizeLimit)) {
+    throw new Error("单次文字上限为 60 KiB。");
+  }
+  const job = { id, posted: false, localText: null, localSeq: null, clipboardOnly: true };
+  context.pasteJob = job;
+  try {
+    if (!encoded || encoder.encode(encoded).length > sizeLimit) {
+      sendChunkedPaste(context.channel, { id, text, writeOnly: true });
+    } else {
+      context.channel.send(encoded);
+    }
+    job.posted = true;
+    job.timer = setTimeout(() => finishPaste(context, job, "写入电脑剪贴板超时（请更新电脑端邻桌后重试）", true), 6000);
   } catch (error) {
     finishPaste(context, job);
     if (error instanceof RangeError) throw error;

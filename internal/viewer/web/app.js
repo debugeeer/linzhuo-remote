@@ -1,6 +1,7 @@
 import { getDeviceGroup, getKnownGroups, qualityForDevice } from "./device-library.js";
 import { streamHealth } from "./stream-health.js";
 import { hasOwn, timeoutSignal } from "./compat.js";
+import { AndroidTouch } from "./android-touch.js";
 import {
   connectionProblem, manualReconnectTarget, offerManualReconnect, pairingEndpoint, pairingFingerprint,
   reconnectDevice, retryUpdateReconnect, startRecovery, stopRecovery, updateReconnectAttempt, waitForIce,
@@ -169,6 +170,11 @@ let dragPointer = null;
 let touchMode = "left";
 let touchButtons = 1;
 let scrollGesture = null;
+let pointerStyle = "touch";
+const activeTouches = new Map();
+let androidTouch = null;
+const stickyModifiers = new Map(); // code -> "once" | "locked"
+let heldTouchStickyMods = [];
 const pressedKeys = new Set();
 const mappedKeys = new Map(); // physical DOM code -> sent remote code
 const pressedButtons = new Set();
@@ -832,6 +838,7 @@ function renderCapabilityHints(session) {
   }
   systemActions.render();
   updateInputHint();
+  emitSessionChange();
 }
 
 function refreshSessionStatus(session) {
@@ -1410,6 +1417,7 @@ function showHome(message = "") {
   renderSessionTabs();
   hubAgent?.onActiveChanged();
   syncVideoCodecSettings();
+  emitSessionChange();
 }
 
 const BG_PAUSE_DELAY_MS = 30000;
@@ -1541,10 +1549,10 @@ function activateSession(session) {
   curtain.render();
   displays.render();
   displayScale.render();
-  renderCapabilityHints(session);
   workspace.hidden = true;
   remote.hidden = false;
   document.body.dataset.remote = "true";
+  renderCapabilityHints(session);
 
   loading.hidden = session.hasFrame;
   sessionBar.hidden = false;
@@ -1724,6 +1732,7 @@ function enableInputWhenReady(session) {
     updateInbox(session, { supported: session.fileReceiveSupported, ready: true });
     sizePicture();
     syncNativePipState();
+    emitSessionChange();
     if (!captured && document.hasFocus()) {
       captureInput();
     }
@@ -2274,6 +2283,10 @@ function monitorSession(session) {
             message.clipboardFiles = false;
             message.mic = false;
           }
+          // Desktop hosts can omit input. A phone must explicitly grant control.
+          if ((message.hostOS ?? session.hostOS) === "android") {
+            message.input = message.input === true;
+          }
           if (typeof message.input === "boolean") {
             const wasViewOnly = session.inputSupported === false;
             session.inputSupported = message.input;
@@ -2297,6 +2310,16 @@ function monitorSession(session) {
           if (typeof message.hostOS === "string") {
             session.hostOS = message.hostOS;
           }
+          const android = session.hostOS === "android" && message.input === true;
+          const epoch = android && Number.isSafeInteger(message.androidGestureEpoch)
+            && message.androidGestureEpoch > 0 ? message.androidGestureEpoch : 0;
+          if (active === session && (session.androidGestureEpoch || 0) !== epoch) {
+            clearMobileTouches();
+          }
+          session.androidGestureEpoch = epoch;
+          session.androidLandscape = epoch ? message.androidLandscape : undefined;
+          session.androidRecents = android && message.androidRecents === true;
+          if (!epoch) session.remotePinch = false;
           session.liveQualitySupported = message.liveQuality === true;
           session.hevcSupported = message.hevcSupported === true;
           session.highRefresh120 = message.highRefresh120 === true;
@@ -2330,6 +2353,7 @@ function monitorSession(session) {
           session.mcpWindowsSupported = message.mcpWindows === true;
           session.multiDisplaySupported = message.multiDisplay === true;
           session.clipboardSupported = message.clipboard === true;
+          session.clipboardWriteSupported = message.clipboardWrite === true || message.clipboardWriteOnly === true;
           session.clipboardWriteOnlySupported = message.clipboardWriteOnly === true;
           session.clipboardFilesSupported = message.clipboardFiles === true;
           session.micSupported = message.mic === true;
@@ -2806,11 +2830,11 @@ function send(channel, message) {
   }
 }
 
-function releaseInput() {
+function releaseInput(options) {
   if (captured) {
     releaseChannelInput(active?.control, pressedKeys.size > 0 || pressedButtons.size > 0);
   }
-  clearInputCapture();
+  clearInputCapture(options?.keepTouches === true);
 }
 
 function releaseChannelInput(channel, heldInput) {
@@ -2820,11 +2844,18 @@ function releaseChannelInput(channel, heldInput) {
   }
 }
 
-function clearInputCapture() {
+function clearMobileTouches() {
+  activeTouches.clear();
+  androidTouch = null;
+}
+
+function clearInputCapture(keepTouches = false) {
+  if (!keepTouches) clearMobileTouches();
   clearTimeout(focusGuardTimer);
   focusGuardTimer = 0;
   discardMove();
   releasePointer();
+  heldTouchStickyMods = [];
   captured = false;
   cursorHidden = false;
   clipboardFocusLost();
@@ -2848,10 +2879,17 @@ function canView() {
 }
 
 function canCapture() {
-  return canView() && !isEffectiveViewOnly(active) &&
-    !captureTools.isAnnotating() &&
-    !hubAgent?.isAIRunningOnSession(active) &&
-    (!curtain.protecting(active) || active.curtain.state === "active");
+  if (!canView() || isEffectiveViewOnly(active) ||
+      captureTools.isAnnotating() ||
+      hubAgent?.isAIRunningOnSession(active) ||
+      (curtain.protecting(active) && active.curtain.state !== "active")) {
+    return false;
+  }
+  // A new orientation can arrive on the control channel before the video.
+  if (typeof active.androidLandscape === "boolean" && active.video) {
+    return active.androidLandscape === (active.video.videoWidth > active.video.videoHeight);
+  }
+  return true;
 }
 
 function getPosition(event, clamp = false) {
@@ -2935,13 +2973,223 @@ function releasePointer() {
 }
 
 function phoneViewer() {
-  return document.body.dataset.platform === "android";
+  const platform = document.body.dataset.platform;
+  return platform === "android" || platform === "harmony" || platform === "ios";
+}
+
+function isMobileTouchUi() {
+  return document.body.dataset.mobileUi === "true" || phoneViewer();
+}
+
+function emitSessionChange() {
+  window.dispatchEvent(new CustomEvent("linzhuo-session-change", { detail: getActiveSessionInfo() }));
+}
+
+export function getActiveSessionInfo() {
+  if (!active || remote.hidden) {
+    return {
+      active: false,
+      hostOS: "",
+      androidRecents: false,
+      androidGestures: false,
+      remotePinch: false,
+      serviceMode: false,
+      inputSupported: false,
+      clipboardSupported: false,
+      clipboardWriteSupported: false,
+      audioSupported: false,
+      viewOnly: false,
+    };
+  }
+  const viewOnly = isEffectiveViewOnly(active);
+  return {
+    active: true,
+    hostOS: active.hostOS || "",
+    androidRecents: active.androidRecents === true,
+    androidGestures: Boolean(active.androidGestureEpoch),
+    remotePinch: active.remotePinch === true,
+    serviceMode: active.serviceMode === true,
+    inputSupported: viewOnly ? false : (active.hostOS === "android" ? active.inputSupported === true : true),
+    clipboardSupported: !viewOnly && active.clipboardSupported === true,
+    clipboardWriteSupported: !viewOnly && (active.clipboardWriteSupported === true || active.clipboardWriteOnlySupported === true),
+    audioSupported: active.hasFrame === true,
+    viewOnly,
+  };
+}
+
+export function setRemotePinch(enabled) {
+  if (!active?.androidGestureEpoch || !canCapture()) return false;
+  releaseInput();
+  active.remotePinch = Boolean(enabled);
+  emitSessionChange();
+  return true;
 }
 
 export function setTouchMode(mode) {
-  if (!["left", "right", "scroll", "touchpad"].includes(mode) || mode === touchMode) return;
+  if (!["left", "right", "middle", "scroll", "touchpad"].includes(mode) || mode === touchMode) return;
   if (captured) releaseInput();
   touchMode = mode;
+}
+
+export function getPointerStyle() {
+  return pointerStyle;
+}
+
+export function setPointerStyle(style) {
+  if (!["touch", "trackpad"].includes(style) || style === pointerStyle) return;
+  if (captured) releaseInput();
+  pointerStyle = style;
+  window.dispatchEvent(new CustomEvent("linzhuo-pointer-style-change", { detail: { style } }));
+}
+
+function emitModifiersChange() {
+  window.dispatchEvent(new CustomEvent("linzhuo-modifiers-change", {
+    detail: Object.fromEntries(stickyModifiers.entries()),
+  }));
+}
+
+export function getStickyModifiers() {
+  return Object.fromEntries(stickyModifiers.entries());
+}
+
+export function setStickyModifier(code, mode) {
+  if (!["ControlLeft", "AltLeft", "ShiftLeft", "MetaLeft"].includes(code)) return;
+  if (!mode || mode === "off") {
+    stickyModifiers.delete(code);
+  } else if (mode === "once" || mode === "locked") {
+    stickyModifiers.set(code, mode);
+  }
+  emitModifiersChange();
+}
+
+export function clearStickyModifiers() {
+  if (!stickyModifiers.size) return;
+  stickyModifiers.clear();
+  emitModifiersChange();
+}
+
+function consumeOnceModifiers() {
+  let changed = false;
+  for (const [code, mode] of stickyModifiers.entries()) {
+    if (mode === "once") {
+      stickyModifiers.delete(code);
+      changed = true;
+    }
+  }
+  if (changed) emitModifiersChange();
+}
+
+function releaseHeldTouchStickyMods() {
+  if (!heldTouchStickyMods.length) return;
+  for (let i = heldTouchStickyMods.length - 1; i >= 0; i--) {
+    sendRemoteKey(active?.control, heldTouchStickyMods[i], false);
+  }
+  heldTouchStickyMods = [];
+  consumeOnceModifiers();
+}
+
+function withStickyModifiers(fn, extraModifiers = []) {
+  if (!canCapture()) return false;
+  const activeMods = [];
+  for (const code of [...stickyModifiers.keys(), ...extraModifiers]) {
+    if (!activeMods.includes(code)) activeMods.push(code);
+  }
+  captureInput();
+  for (const mod of activeMods) {
+    if (!sendRemoteKey(active?.control, mod, true)) return false;
+  }
+  let ok = false;
+  try {
+    ok = Boolean(fn());
+  } finally {
+    for (let i = activeMods.length - 1; i >= 0; i--) {
+      sendRemoteKey(active?.control, activeMods[i], false);
+    }
+    consumeOnceModifiers();
+  }
+  return ok;
+}
+
+export function sendMobileKey(code, extraModifiers = []) {
+  if (!code || !canCapture()) return false;
+  return withStickyModifiers(() => (
+    sendRemoteKey(active?.control, code, true) && sendRemoteKey(active?.control, code, false)
+  ), extraModifiers);
+}
+
+const ASCII_KEY_MAP = (() => {
+  const map = new Map([
+    [" ", ["Space", false]],
+    ["\n", ["Enter", false]],
+    ["\t", ["Tab", false]],
+    ["-", ["Minus", false]], ["_", ["Minus", true]],
+    ["=", ["Equal", false]], ["+", ["Equal", true]],
+    ["[", ["BracketLeft", false]], ["{", ["BracketLeft", true]],
+    ["]", ["BracketRight", false]], ["}", ["BracketRight", true]],
+    ["\\", ["Backslash", false]], ["|", ["Backslash", true]],
+    [";", ["Semicolon", false]], [":", ["Semicolon", true]],
+    ["'", ["Quote", false]], ['"', ["Quote", true]],
+    ["`", ["Backquote", false]], ["~", ["Backquote", true]],
+    [",", ["Comma", false]], ["<", ["Comma", true]],
+    [".", ["Period", false]], [">", ["Period", true]],
+    ["/", ["Slash", false]], ["?", ["Slash", true]],
+  ]);
+  const shiftedDigits = ")!@#$%^&*(";
+  for (let d = 0; d <= 9; d++) {
+    map.set(String(d), [`Digit${d}`, false]);
+    map.set(shiftedDigits[d], [`Digit${d}`, true]);
+  }
+  for (let i = 0; i < 26; i++) {
+    const lower = String.fromCharCode(97 + i);
+    const upper = String.fromCharCode(65 + i);
+    map.set(lower, [`Key${upper}`, false]);
+    map.set(upper, [`Key${upper}`, true]);
+  }
+  return map;
+})();
+
+export function canTypeAsciiText(text) {
+  if (typeof text !== "string" || !text.length) return false;
+  for (const ch of text) {
+    if (!ASCII_KEY_MAP.has(ch)) return false;
+  }
+  return true;
+}
+
+export function typeAsciiText(text) {
+  if (!canCapture() || !canTypeAsciiText(text)) return false;
+  captureInput();
+  const heldSticky = [...stickyModifiers.keys()];
+  const hasStickyShift = heldSticky.includes("ShiftLeft");
+  for (const mod of heldSticky) {
+    if (!sendRemoteKey(active?.control, mod, true)) return false;
+  }
+  let ok = true;
+  try {
+    for (const ch of text) {
+      const [code, needShift] = ASCII_KEY_MAP.get(ch);
+      if (needShift && !hasStickyShift) {
+        if (!sendRemoteKey(active?.control, "ShiftLeft", true)) { ok = false; break; }
+      }
+      const tapped = sendRemoteKey(active?.control, code, true) && sendRemoteKey(active?.control, code, false);
+      if (needShift && !hasStickyShift) {
+        sendRemoteKey(active?.control, "ShiftLeft", false);
+      }
+      if (!tapped) { ok = false; break; }
+    }
+  } finally {
+    for (let i = heldSticky.length - 1; i >= 0; i--) {
+      sendRemoteKey(active?.control, heldSticky[i], false);
+    }
+    consumeOnceModifiers();
+  }
+  return ok;
+}
+
+export function triggerRemoteSas() {
+  if (!active) return false;
+  sendSas(active);
+  return true;
 }
 
 export function canSendRemoteInput() {
@@ -2949,6 +3197,8 @@ export function canSendRemoteInput() {
 }
 
 export function releaseRemoteInput() {
+  clearMobileTouches();
+  releaseHeldTouchStickyMods();
   if (captured || pressedKeys.size > 0 || pressedButtons.size > 0) {
     releaseInput();
   }
@@ -2974,8 +3224,15 @@ export function sendRemotePointer(action) {
     if (!captured) {
       captureInput();
     }
+    if (down && stickyModifiers.size && !heldTouchStickyMods.length) {
+      heldTouchStickyMods = [...stickyModifiers.keys()];
+      for (const mod of heldTouchStickyMods) {
+        sendRemoteKey(active?.control, mod, true);
+      }
+    }
     const sent = sendPosition("button", pos, { button, down }, true);
     if (!sent) {
+      releaseHeldTouchStickyMods();
       releaseInput();
       return false;
     }
@@ -2983,6 +3240,9 @@ export function sendRemotePointer(action) {
       pressedButtons.add(button);
     } else {
       pressedButtons.delete(button);
+      if (!pressedButtons.size) {
+        releaseHeldTouchStickyMods();
+      }
     }
     return true;
   }
@@ -3218,7 +3478,11 @@ form.addEventListener("submit", async (event) => {
   }
 });
 
-new ResizeObserver(sizePicture).observe(screen);
+new ResizeObserver(() => {
+  // Never join samples taken before and after a local rotation or toolbar resize.
+  if (androidTouch) clearMobileTouches();
+  sizePicture();
+}).observe(screen);
 document.addEventListener("visibilitychange", () => {
   deskWall?.onVisibilityChanged();
   syncSessionVisibility();
@@ -3466,6 +3730,26 @@ screen.addEventListener("pointerleave", () => {
   displayScale.stopEdgePan();
 });
 
+function finishAndroidTouchPointer(event, cancelled = false) {
+  const { pointerId } = event;
+  if (!activeTouches.has(pointerId)) return false;
+  activeTouches.delete(pointerId);
+  if (androidTouch) {
+    if (cancelled) androidTouch.cancelled = true;
+    else androidTouch.move(event, getPosition(event, true));
+    if (!activeTouches.size) {
+      const gesture = androidTouch;
+      androidTouch = null;
+      if (canCapture()) {
+        const message = gesture.finish(active.androidGestureEpoch, event.timeStamp);
+        if (message) send(active.control, message);
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
 screen.addEventListener("pointerdown", (event) => {
   if (active && !remote.hidden && event.isPrimary && !viewerControl(event.target)
       && hubAgent?.isAIRunningOnSession(active)) {
@@ -3476,6 +3760,33 @@ screen.addEventListener("pointerdown", (event) => {
       hubAgent.handleCanvasPointerDown(active, event);
     }
     return;
+  }
+  const mobileTouch = isMobileTouchUi() && event.pointerType === "touch";
+  if (mobileTouch && canView() && active.androidGestureEpoch && !viewerControl(event.target)) {
+    if (!event.isPrimary && !androidTouch) {
+      return;
+    }
+    const insideScreen = active?.picture && (active.picture.contains(event.target) || activeTouches.size > 0);
+    if (insideScreen) {
+      activeTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (activeTouches.size === 1) {
+        event.preventDefault();
+        const position = getPosition(event);
+        if (event.isPrimary && canCapture() && position) {
+          captureInput();
+          androidTouch = new AndroidTouch(active.androidGestureEpoch, event.timeStamp);
+          androidTouch.down(event, position);
+        }
+        return;
+      }
+      if (androidTouch && active.remotePinch) {
+        event.preventDefault();
+        androidTouch.down(event, getPosition(event));
+        return;
+      }
+      androidTouch = null;
+      return;
+    }
   }
   if (!canCapture() || !event.isPrimary || viewerControl(event.target)
       || (dragPointer !== null && dragPointer !== event.pointerId)) {
@@ -3495,16 +3806,29 @@ screen.addEventListener("pointerdown", (event) => {
     captureInput();
     dragPointer = event.pointerId;
     screen.setPointerCapture(event.pointerId);
-    touchButtons = touch && touchMode === "right" ? 2 : 1;
+    touchButtons = touch ? (touchMode === "right" ? 2 : touchMode === "middle" ? 4 : 1) : 1;
     if (touch && touchMode === "scroll") {
       scrollGesture = { position, x: event.clientX, y: event.clientY };
     } else {
+      if (mobileTouch && stickyModifiers.size) {
+        heldTouchStickyMods = [...stickyModifiers.keys()];
+        for (const mod of heldTouchStickyMods) {
+          sendRemoteKey(active?.control, mod, true);
+        }
+      }
       synchronizeButtons(touch ? touchButtons : event.buttons, position);
     }
   }
 });
 
 window.addEventListener("pointermove", (event) => {
+  if (isMobileTouchUi() && event.pointerType === "touch" && activeTouches.has(event.pointerId)) {
+    activeTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (androidTouch) {
+      androidTouch.move(event, getPosition(event, true));
+      return;
+    }
+  }
   if (!captured || !event.isPrimary || hubAgent?.isAIRunningOnSession(active)) {
     return;
   }
@@ -3552,11 +3876,18 @@ window.addEventListener("pointermove", (event) => {
 });
 
 window.addEventListener("pointerup", (event) => {
+  if (isMobileTouchUi() && event.pointerType === "touch") {
+    if (finishAndroidTouchPointer(event, false)) {
+      event.preventDefault();
+      return;
+    }
+  }
   if (event.pointerId !== dragPointer) {
     return;
   }
   if (!scrollGesture) {
     synchronizeButtons(event.pointerType === "touch" ? 0 : event.buttons, getPosition(event, true));
+    releaseHeldTouchStickyMods();
   }
   if (!pressedButtons.size) {
     releasePointer();
@@ -3565,7 +3896,11 @@ window.addEventListener("pointerup", (event) => {
 });
 
 function cancelPointer(event) {
+  if (isMobileTouchUi() && event.pointerType === "touch") {
+    finishAndroidTouchPointer(event, true);
+  }
   if (event.pointerId === dragPointer) {
+    releaseHeldTouchStickyMods();
     releaseInput();
   }
 }

@@ -28,9 +28,8 @@ final class PhoneRtc implements AndroidHostServer.Handler, DisplayManager.Displa
     private final Events events;
     private final DisplayManager displays;
     private final ScheduledExecutorService serial = Executors.newSingleThreadScheduledExecutor();
-    private final boolean requestedInput;
+    private final PhoneControl control;
     private volatile boolean revoked;
-    private boolean geometryConfirmed, windowVisible = true, inputRevoked;
     private int width, height;
     private EglBase egl;
     private PeerConnectionFactory factory;
@@ -40,12 +39,12 @@ final class PhoneRtc implements AndroidHostServer.Handler, DisplayManager.Displa
     private ScreenCapturerAndroid capture;
     private Session current;
 
-    PhoneRtc(Context ctx, String address, boolean input, Events events) {
+    PhoneRtc(Context ctx, String address, PhoneControl control, Events events) {
         this.ctx = ctx.getApplicationContext();
         this.address = address;
         this.events = events;
         displays = ctx.getSystemService(DisplayManager.class);
-        requestedInput = input;
+        this.control = control;
     }
     void start(Intent grant) throws Exception {
         serial.submit(() -> {
@@ -64,11 +63,11 @@ final class PhoneRtc implements AndroidHostServer.Handler, DisplayManager.Displa
                     events.stopped("系统已结束屏幕共享。");
                 }
                 @Override public void onCapturedContentResize(int w, int h) {
-                    enqueue(() -> resize(w, h, true));
+                    enqueue(() -> resize(w, h));
                 }
                 @Override public void onCapturedContentVisibilityChanged(boolean visible) {
                     enqueue(() -> {
-                        windowVisible = visible;
+                        control.setVisible(visible);
                         updateInput();
                     });
                 }
@@ -78,7 +77,7 @@ final class PhoneRtc implements AndroidHostServer.Handler, DisplayManager.Displa
             if (full.x < 2 || full.y < 2) throw new IllegalStateException("未找到手机主显示屏。");
             width = full.x;
             height = full.y;
-            geometryConfirmed = Build.VERSION.SDK_INT < 34;
+            control.captureSize(width, height, Build.VERSION.SDK_INT < 34);
             capture.startCapture(width, height, 30);
             adapt();
             displays.registerDisplayListener(this, new Handler(Looper.getMainLooper()));
@@ -97,23 +96,23 @@ final class PhoneRtc implements AndroidHostServer.Handler, DisplayManager.Displa
         int h = Math.max(2, (int)(height * ratio) & ~1);
         source.adaptOutputFormat(w, h, 30);
     }
-    private void resize(int w, int h, boolean fromProjection) {
-        if (w < 2 || h < 2 || revoked) return;
-        if (w != width || h != height) {
+    private void resize(int w, int h) {
+        if (revoked) return;
+        control.captureSize(w, h, true);
+        boolean changed = w != width || h != height;
+        if (changed && w >= 2 && h >= 2) {
             AndroidInputService.setSessionEnabled(false);
-            if (current != null) current.input = false;
             width = w;
             height = h;
             capture.changeCaptureFormat(w, h, 30);
             adapt();
         }
-        if (fromProjection || Build.VERSION.SDK_INT < 34) geometryConfirmed = size().equals(w, h);
-        updateInput();
+        updateInput(changed);
     }
     @Override public void onDisplayChanged(int id) {
         if (id == Display.DEFAULT_DISPLAY) enqueue(() -> {
             Point p = size();
-            if (Build.VERSION.SDK_INT < 34) resize(p.x, p.y, false);
+            if (Build.VERSION.SDK_INT < 34) resize(p.x, p.y);
             else updateInput();
         });
     }
@@ -163,7 +162,7 @@ final class PhoneRtc implements AndroidHostServer.Handler, DisplayManager.Displa
             pc.createAnswer(create, new MediaConstraints());
             SessionDescription answer = create.await();
             if (!answer.description.toLowerCase(Locale.ROOT).contains("h264/90000"))
-                throw new IllegalStateException("手机编码器与电脑未能协商 H.264。");
+                throw new IllegalStateException("手机编码器与主控端未能协商 H.264。");
             SdpStep local = new SdpStep();
             pc.setLocalDescription(local, answer);
             local.await();
@@ -196,11 +195,25 @@ final class PhoneRtc implements AndroidHostServer.Handler, DisplayManager.Displa
         final Map<String,DataChannel> channels = new HashMap<>();
         PeerConnection pc;
         boolean open, input;
+        int epoch;
+        ScheduledFuture<?> recovery;
         Session(String id) { this.id = id; }
         public void onIceGatheringChange(PeerConnection.IceGatheringState state) {}
         public void onConnectionChange(PeerConnection.PeerConnectionState state) {
-            if (state == PeerConnection.PeerConnectionState.FAILED || state == PeerConnection.PeerConnectionState.DISCONNECTED
-                || state == PeerConnection.PeerConnectionState.CLOSED) enqueue(() -> end(this));
+            enqueue(() -> {
+                if (current != this) return;
+                if (state == PeerConnection.PeerConnectionState.FAILED || state == PeerConnection.PeerConnectionState.CLOSED) {
+                    end(this);
+                } else if (state == PeerConnection.PeerConnectionState.DISCONNECTED && recovery == null) {
+                    // Match the viewer's five-second grace period, with input suspended throughout.
+                    recovery = serial.schedule(() -> end(this), 5, TimeUnit.SECONDS);
+                    updateInput(true);
+                } else if (state == PeerConnection.PeerConnectionState.CONNECTED && recovery != null) {
+                    recovery.cancel(false);
+                    recovery = null;
+                    updateInput(true);
+                }
+            });
         }
         public void onDataChannel(DataChannel channel) { enqueue(() -> attach(this, channel)); }
         public void onSignalingChange(PeerConnection.SignalingState s) {}
@@ -228,8 +241,8 @@ final class PhoneRtc implements AndroidHostServer.Handler, DisplayManager.Displa
                 if (revoked || b.binary || b.data.remaining() > 1024) return;
                 String message = StandardCharsets.UTF_8.decode(b.data).toString();
                 enqueue(() -> {
-                    if (current == s && s.input && !revoked && size().equals(width, height))
-                        AndroidInputService.handleMessage(message);
+                    if (current == s && s.input && !revoked && control.requested() && size().equals(width, height))
+                        AndroidInputService.handleMessage(message, s.epoch, width, height);
                 });
             }
         });
@@ -245,18 +258,24 @@ final class PhoneRtc implements AndroidHostServer.Handler, DisplayManager.Displa
     private void updateInput(boolean announce) {
         Session s = current;
         if (s == null || !s.open) return;
-        boolean allowed = !revoked && requestedInput && !inputRevoked && geometryConfirmed && windowVisible
-            && size().equals(width, height) && AndroidInputService.isAvailable();
+        Point display = size();
+        boolean allowed = !revoked && s.recovery == null && control.allows(display.x, display.y, AndroidInputService.isAvailable());
         if (!announce && s.input == allowed) return;
         s.input = allowed;
+        s.epoch++;
         AndroidInputService.setSessionEnabled(allowed);
+        if (s.recovery != null) {
+            events.state("连接中断，正在等待恢复…", false);
+            return;
+        }
         DataChannel dc = s.channels.get("control");
         if (dc != null && dc.state() == DataChannel.State.OPEN) {
             String caps = MainActivity.json("type","capabilities","hostOS","android","input",allowed,
+                "androidRecents",allowed,"androidGestureEpoch",allowed ? s.epoch : 0,"androidLandscape",width > height,
                 "positionedWheel",true,"audio",false,"mic",false,"files",false,"clipboard",false).toString();
             dc.send(new DataChannel.Buffer(ByteBuffer.wrap(caps.getBytes(StandardCharsets.UTF_8)), false));
         }
-        events.state(allowed ? "电脑已连接，可操作手机。" : "电脑已连接，正在观看手机屏幕。", allowed);
+        events.state(allowed ? "对方已连接，可操作这台手机。" : "对方已连接，仅可观看手机屏幕。", allowed);
     }
     @Override public void disconnect(String id) {
         enqueue(() -> { if (current != null && current.id.equals(id)) end(current); });
@@ -264,6 +283,7 @@ final class PhoneRtc implements AndroidHostServer.Handler, DisplayManager.Displa
     private void end(Session s) {
         if (current != s) return;
         current = null;
+        if (s.recovery != null) s.recovery.cancel(false);
         AndroidInputService.setSessionEnabled(false);
         for (Map.Entry<String, DataChannel> entry : s.channels.entrySet()) {
             DataChannel dc = entry.getValue();
@@ -273,18 +293,13 @@ final class PhoneRtc implements AndroidHostServer.Handler, DisplayManager.Displa
         }
         if (s.pc != null) s.pc.dispose();
         events.disconnected(s.id);
-        if (!revoked) events.state("连接已断开，电脑可用本次配对链接重新连接。", requestedInput && !inputRevoked);
+        if (!revoked) events.state("连接已断开，其他设备可从「附近设备」重新请求连接。", control.requested());
     }
     void revoke() {
         revoked = true;
         AndroidInputService.setSessionEnabled(false);
     }
-    void disableInput() {
-        enqueue(() -> {
-            inputRevoked = true;
-            updateInput();
-        });
-    }
+    void refreshInput() { enqueue(this::updateInput); }
     void close() {
         revoke();
         try {

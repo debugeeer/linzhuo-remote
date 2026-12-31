@@ -180,6 +180,7 @@ export function classifyTwoFingerGesture({
   canControl = true,
   inputMode = "touchpad",
   zoom = 1,
+  androidHost = false,
 } = {}) {
   if (twoMode === "pinch" || twoMode === "scroll") {
     return twoMode;
@@ -188,7 +189,7 @@ export function classifyTwoFingerGesture({
     return "pinch";
   }
   if (midMove > TWO_FINGER_SCROLL_MOVE_PX) {
-    if (!canControl) {
+    if (!canControl || androidHost) {
       return "pinch";
     }
     if (inputMode === "direct" && zoom > ZOOM_ACTIVE_THRESHOLD) {
@@ -199,9 +200,19 @@ export function classifyTwoFingerGesture({
   return "undecided";
 }
 
-export function resolveAndroidBackAction({ dialogOpen = false, quickKeysOpen = false, zoom = 1 } = {}) {
+export function resolveAndroidBackAction({
+  dialogOpen = false,
+  drawerOpen = false,
+  quickKeysOpen = false,
+  qualityPopoverOpen = false,
+  collapsed = false,
+  zoom = 1,
+} = {}) {
   if (dialogOpen) return "close-dialog";
+  if (drawerOpen) return "close-drawer";
   if (quickKeysOpen) return "close-quick-keys";
+  if (qualityPopoverOpen) return "close-quality";
+  if (collapsed) return "expand-toolbar";
   if (Number.isFinite(zoom) && zoom > ZOOM_ACTIVE_THRESHOLD) return "reset-zoom";
   return "disconnect";
 }
@@ -215,6 +226,8 @@ export function createTouchGestureController({
   getBounds,
   canControl = () => true,
   getInputMode = () => "touchpad",
+  isAndroidHost = () => false,
+  isRemotePinch = () => false,
   onMove = () => {},
   onButton = () => {},
   onWheel = () => {},
@@ -320,7 +333,8 @@ export function createTouchGestureController({
   }
 
   function startTwoFinger(touches) {
-    const hadDirect = getInputMode() === "direct" && canControl();
+    const androidHost = Boolean(isAndroidHost());
+    const hadDirect = (getInputMode() === "direct" || androidHost) && canControl();
     cancelGestures();
     if (hadDirect) {
       onReleaseDirect();
@@ -330,7 +344,7 @@ export function createTouchGestureController({
     const midX = (t0.clientX + t1.clientX) / 2;
     const midY = (t0.clientY + t1.clientY) / 2;
     const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
-    const startAsPinch = (getInputMode() === "direct" || !canControl()) && viewport.zoom > ZOOM_ACTIVE_THRESHOLD;
+    const startAsPinch = androidHost || ((getInputMode() === "direct" || !canControl()) && viewport.zoom > ZOOM_ACTIVE_THRESHOLD);
     gesture = {
       mode: "two",
       twoMode: startAsPinch ? "pinch" : "undecided",
@@ -353,6 +367,9 @@ export function createTouchGestureController({
       return false;
     }
     if (touches.length === 2) {
+      if (isAndroidHost() && isRemotePinch() && canControl()) {
+        return false;
+      }
       startTwoFinger(touches);
       return true;
     }
@@ -373,8 +390,8 @@ export function createTouchGestureController({
       return false;
     }
 
-    if (inputMode !== "touchpad") {
-      // Direct Touch 1-finger input belongs to app.js pointer handlers.
+    if (isAndroidHost() || inputMode !== "touchpad") {
+      // Direct Touch and Android-host 1-finger gestures belong to app.js pointer handlers.
       gesture = null;
       return false;
     }
@@ -441,6 +458,7 @@ export function createTouchGestureController({
         canControl: canControl(),
         inputMode: getInputMode(),
         zoom: viewport.zoom,
+        androidHost: Boolean(isAndroidHost()),
       });
 
       if (gesture.twoMode === "pinch") {
@@ -545,6 +563,7 @@ export function createTouchGestureController({
     if (st.mode === "two") {
       const isShortTwoTap = !canceled
         && st.twoMode === "undecided"
+        && !isAndroidHost()
         && getInputMode() === "touchpad"
         && canControl()
         && now() - st.startTime < TWO_FINGER_TAP_MAX_MS
@@ -631,6 +650,8 @@ export function attachAndroidTouchpad({
   screenStage,
   canControl,
   getInputMode,
+  isAndroidHost = () => false,
+  isRemotePinch = () => false,
   sendPointer,
   releaseDirectInput,
   onZoomChange = () => {},
@@ -690,7 +711,7 @@ export function attachAndroidTouchpad({
   }
 
   function applyCursor(cur) {
-    const visible = !remote.hidden && !pipActive && getInputMode() === "touchpad" && canControl();
+    const visible = !remote.hidden && !pipActive && !isAndroidHost() && getInputMode() === "touchpad" && canControl();
     cursorEl.hidden = !visible;
     cursorEl.classList.toggle("is-dragging", Boolean(visible && cur.dragging));
     if (!visible) return;
@@ -704,6 +725,8 @@ export function attachAndroidTouchpad({
     getBounds: readBounds,
     canControl: () => !remote.hidden && !pipActive && canControl(),
     getInputMode,
+    isAndroidHost,
+    isRemotePinch,
     onMove: (x, y, reliable) => {
       sendPointer({ type: "move", x, y, reliable });
     },

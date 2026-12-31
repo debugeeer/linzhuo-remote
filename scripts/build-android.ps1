@@ -40,6 +40,7 @@ function Run([string]$Executable, [string[]]$Arguments) {
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+Add-Type -AssemblyName System.Security
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $work = Join-Path $tempRoot ('linzhuo-android-' + [guid]::NewGuid())
 $null = New-Item -ItemType Directory -Path $work,$Cache -Force
@@ -86,7 +87,7 @@ try {
     $index = Join-Path $assets 'index.html'
     $html = [IO.File]::ReadAllText($index)
     if (!$html.Contains('<head>') -or !$html.Contains('</head>')) { throw 'Viewer index has no head.' }
-    foreach ($name in 'bridge.js','android.js','android.css','touchpad.js') {
+    foreach ($name in 'bridge.js','android.js','android.css','touchpad.js','mobile.js','mobile.css','mobile-tools.js','android-touch.js') {
         if (!(Test-Path -LiteralPath (Join-Path $assets $name))) { throw "Missing Android asset: $name" }
     }
     $tail = @'

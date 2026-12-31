@@ -33,7 +33,7 @@ public final class PeerSignaling {
             "(?i:lanremote)://([0-9.]{7,15}):([0-9]{1,5})\\?([^#\\s]+)");
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
     private static final Pattern FINGERPRINT = Pattern.compile("[0-9a-fA-F]{64}");
-    private static final String INVALID_INVITE = "配对链接无效，请完整复制被控电脑显示的链接";
+    private static final String INVALID_INVITE = "配对链接无效，请完整复制被控设备显示的链接";
 
     private PeerSignaling() {}
 
@@ -160,7 +160,7 @@ public final class PeerSignaling {
         } catch (SSLException invalid) {
             return error(502, "TLS 校验失败，请检查配对链接中的证书指纹和手机时间");
         } catch (IOException unavailable) {
-            return error(502, "无法连接被控端 " + invite.ip + ":" + invite.port + "，请确认同一局域网内已开启被控");
+            return error(502, "无法连接被控端 " + invite.ip + ":" + invite.port + "，请确认双方在同一局域网且对方已开启共享或被控");
         } finally {
             client.disconnect();
         }

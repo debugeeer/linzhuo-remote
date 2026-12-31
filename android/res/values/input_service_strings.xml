@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="linzhuo_input_summary">邻桌远程触控</string>
-    <string name="linzhuo_input_description">开启此服务后，仍需在邻桌中为本次屏幕共享勾选允许操作。配对电脑可在手机上点按、滑动、返回及回到桌面。停止共享即可结束本次授权。</string>
+    <string name="linzhuo_input_description">开启此服务后，仍需在邻桌中为本次共享勾选允许操作。已授权的手机或电脑可在这台手机上点按、长按、滑动、执行双指手势、返回、回到桌面或查看最近任务。停止共享即可结束本次授权。</string>
 </resources>

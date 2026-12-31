@@ -43,14 +43,14 @@ public final class AndroidInputService extends AccessibilityService {
         }
     }
 
-    public static synchronized void handleMessage(String json) {
+    static synchronized void handleMessage(String json, int epoch, int width, int height) {
         if (!sessionEnabled || current == null || json == null || json.length() > 1024) return;
         AndroidInputService service = current;
         long expectedGeneration = generation;
         service.main.post(() -> {
             synchronized (AndroidInputService.class) {
                 if (current != service || !sessionEnabled || generation != expectedGeneration) return;
-                service.accept(json);
+                service.accept(json, epoch, width, height);
             }
         });
     }
@@ -71,7 +71,7 @@ public final class AndroidInputService extends AccessibilityService {
             if (current != this) return;
             setSessionEnabled(false);
         }
-        PhoneShareService.inputUnavailable();
+        PhoneShareService.revokeControl();
     }
 
     private void detach() {
@@ -83,7 +83,7 @@ public final class AndroidInputService extends AccessibilityService {
         }
         main.removeCallbacksAndMessages(null);
         clearGesture();
-        PhoneShareService.inputUnavailable();
+        PhoneShareService.revokeControl();
     }
 
     @Override public boolean onUnbind(Intent intent) {
@@ -102,7 +102,7 @@ public final class AndroidInputService extends AccessibilityService {
         dragPoints = 0;
     }
 
-    private void accept(String json) {
+    private void accept(String json, int epoch, int width, int height) {
         KeyguardManager keyguard = getSystemService(KeyguardManager.class);
         PowerManager power = getSystemService(PowerManager.class);
         if (keyguard == null || keyguard.isKeyguardLocked() || power == null || !power.isInteractive()) {
@@ -116,20 +116,29 @@ public final class AndroidInputService extends AccessibilityService {
                 clearGesture();
                 return;
             }
+            WindowManager windows = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            Point size = new Point();
+            windows.getDefaultDisplay().getRealSize(size);
+            if (size.x < 2 || size.y < 2 || !size.equals(width, height)) {
+                clearGesture();
+                return;
+            }
             if ("key".equals(type)) {
                 if (event.getBoolean("down") && !event.optBoolean("repeat")) {
                     String code = event.optString("code");
                     if ("Escape".equals(code) || "BrowserBack".equals(code)) navigate(GLOBAL_ACTION_BACK);
                     if ("Home".equals(code)) navigate(GLOBAL_ACTION_HOME);
+                    if ("AppSwitch".equals(code)) navigate(GLOBAL_ACTION_RECENTS);
                 }
+                return;
+            }
+            if ("android-gesture".equals(type)) {
+                AndroidGesture gesture = AndroidGesture.parse(event, epoch);
+                if (gesture != null) dispatch(gesture, size);
                 return;
             }
             double nx = event.getDouble("x"), ny = event.getDouble("y");
             if (!(nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1)) return;
-            WindowManager windows = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-            Point size = new Point();
-            windows.getDefaultDisplay().getRealSize(size);
-            if (size.x < 2 || size.y < 2) return;
             float x = (float)(nx * (size.x - 1)), y = (float)(ny * (size.y - 1));
             if (drag != null && !size.equals(dragSize)) clearGesture();
             switch (type) {
@@ -193,5 +202,22 @@ public final class AndroidInputService extends AccessibilityService {
         GestureDescription gesture = new GestureDescription.Builder()
             .addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
         dispatchGesture(gesture, null, null);
+    }
+
+    private void dispatch(AndroidGesture gesture, Point size) {
+        clearGesture();
+        GestureDescription.Builder builder = new GestureDescription.Builder();
+        for (int[] points : gesture.paths) {
+            Path path = new Path();
+            for (int i = 0; i < points.length; i += 2) {
+                float x = points[i] * (size.x - 1) / 10000f;
+                float y = points[i + 1] * (size.y - 1) / 10000f;
+                if (i == 0) path.moveTo(x, y);
+                else path.lineTo(x, y);
+            }
+            // Both fingers must be part of one dispatch or Android cancels the first stroke.
+            builder.addStroke(new GestureDescription.StrokeDescription(path, 0, gesture.duration));
+        }
+        dispatchGesture(builder.build(), null, null);
     }
 }

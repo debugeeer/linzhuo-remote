@@ -66,6 +66,31 @@
       } catch {
         lastPipKey = "";
       }
+    },
+    ui: {
+      keepScreenOn(active) {
+        void nativePort().then(ch => ch.postMessage(JSON.stringify({ui: "keepScreenOn", active: Boolean(active)}))).catch(() => {});
+      },
+      setOrientation(mode) {
+        void nativePort().then(ch => ch.postMessage(JSON.stringify({ui: "orientation", mode: String(mode || "auto")}))).catch(() => {});
+      },
+      async writeClipboard(text) {
+        if (typeof text !== "string" || text.length > 64 * 1024) return false;
+        const channel = await nativePort();
+        const id = ++nextId;
+        const request = JSON.stringify({id, ui: "writeClipboard", text});
+        if (request.length > 256 * 1024) return false;
+        return new Promise(resolve => {
+          const finish = reply => {
+            clearTimeout(timer);
+            pending.delete(id);
+            resolve(reply?.status === 204);
+          };
+          const timer = setTimeout(finish, 3000);
+          pending.set(id, finish);
+          try { channel.postMessage(request); } catch { finish(); }
+        });
+      }
     }
   };
 
