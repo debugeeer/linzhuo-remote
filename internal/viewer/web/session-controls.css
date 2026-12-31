@@ -35,7 +35,7 @@ body[data-remote="true"]:not([data-fullscreen]):not([data-platform="android"]) .
 
 /* The device and its disconnect button are independent keyboard targets. */
 .session-tabs .session-tab { flex: none; }
-.session-tabs div.session-tab { gap: 0; padding: 0 1px; cursor: default; }
+.session-tabs div.session-tab { gap: 1px; padding: 0 2px 0 0; cursor: default; }
 .session-tab-open, .session-tabs .session-tab-close {
   border: none;
   background: transparent;
@@ -48,30 +48,34 @@ body[data-remote="true"]:not([data-fullscreen]):not([data-platform="android"]) .
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-inline: 8px 4px;
-  min-height: 26px;
+  gap: 5px;
+  padding-inline: 8px 3px;
+  height: 22px;
+  min-height: 22px;
   border-radius: 6px;
 }
 .session-tabs .session-tab-close {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 18px;
   margin: 0;
-  font-size: 16px;
+  border-radius: 5px;
+  font-size: 13px;
   line-height: 1;
-  opacity: .85;
+  opacity: 0.58;
 }
 .session-tabs .session-tab:is([aria-current="true"], [data-active="true"]) {
   background: var(--panel);
   border-color: var(--line);
   color: var(--ink);
   font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 body[data-remote="true"] .session-tabs .session-tab[data-active="true"] {
   background: var(--hud-surface-hover);
   border-color: var(--hud-line-strong);
   color: #fff;
+  box-shadow: none;
 }
 body[data-remote="true"] .session-tab-close:hover {
   background: rgba(255, 69, 58, 0.28);
@@ -147,7 +151,7 @@ body:not([data-platform="android"]) .hud-footer {
 }
 @media (max-width: 540px) {
   body[data-remote="true"] .brand-area { display: none; }
-  body[data-remote="true"] .session-tabs { padding-left: 6px; }
+  body[data-remote="true"] .session-tabs { padding-inline: 2px; }
   body[data-remote="true"] .title-drag { min-width: 12px; }
 }
 @media (max-width: 420px) {
@@ -156,8 +160,11 @@ body:not([data-platform="android"]) .hud-footer {
 @media (pointer: coarse) {
   body[data-remote="true"]:not([data-platform="android"]) { --header-height: 48px; }
   #hud-hotzone { width: 44px; }
+  .view-switcher, .session-tabs { height: auto; }
+  .view-switch-btn, .session-tab { height: auto; }
   #remote-hud :is(.hud-quality-opt, .hud-icon-btn, .hud-row-btn, .hud-foot-btn, .hud-disclosure-btn, .hud-switch-btn, .hud-text-link, .hud-display-btn),
   .session-quick button { min-height: 44px; min-width: 44px; }
+  .view-switch-btn,
   .session-tabs .session-tab-open, .session-tabs .session-tab-close, .session-tabs > button {
     min-height: min(44px, calc(var(--header-height) - 4px));
     min-width: 44px;

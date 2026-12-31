@@ -364,6 +364,7 @@ body[data-platform="darwin"][data-macos-space="true"] .topbar {
   align-items: center;
   gap: 2px;
   flex: none;
+  height: 30px;
   padding: 2px;
   margin-inline: 2px 4px;
   border: 1px solid var(--line);
@@ -374,7 +375,7 @@ body[data-platform="darwin"][data-macos-space="true"] .topbar {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 24px;
+  height: 24px;
   padding: 0 9px;
   border: 1px solid transparent;
   border-radius: 7px;
@@ -383,6 +384,7 @@ body[data-platform="darwin"][data-macos-space="true"] .topbar {
   font: inherit;
   font-size: 12px;
   font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
@@ -406,12 +408,13 @@ body[data-platform="darwin"][data-macos-space="true"] .topbar {
   width: 1px;
   height: 16px;
   flex: none;
-  margin-inline: 4px 6px;
+  margin-inline: 2px 4px;
   background: var(--line-strong);
   border-radius: 1px;
 }
 
-body[data-remote="true"] .view-switcher {
+body[data-remote="true"] .view-switcher,
+body[data-remote="true"] .session-tabs {
   background: rgba(255, 255, 255, 0.06);
   border-color: var(--hud-line);
 }
@@ -433,31 +436,38 @@ body[data-remote="true"] .topbar-session-divider {
 }
 
 .session-tabs {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
+  height: 30px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding-inline: 2px 6px;
+  padding: 2px;
+  margin-inline: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
 }
 .session-tabs::-webkit-scrollbar { display: none; }
 
 .session-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 27px;
-  max-width: 170px;
-  padding: 0 9px;
+  gap: 4px;
+  height: 24px;
+  max-width: 148px;
+  padding: 0 2px 0 0;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
 }
 .session-tab:hover { background: var(--surface-hover); color: var(--ink); }
 .session-tab[aria-selected="true"] {
@@ -465,6 +475,7 @@ body[data-remote="true"] .topbar-session-divider {
   border-color: var(--line);
   color: var(--ink);
   font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 .session-tab-dot {
   width: 6px;
@@ -478,13 +489,14 @@ body[data-remote="true"] .topbar-session-divider {
 .session-tab-close {
   display: inline-grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
-  margin-right: -3px;
-  border-radius: 4px;
-  font-size: 10px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 1;
   color: inherit;
-  opacity: 0.65;
+  opacity: 0.58;
 }
 .session-tab-close:hover { background: var(--danger-wash); color: var(--danger); opacity: 1; }
 
@@ -494,6 +506,7 @@ body[data-remote="true"] .session-tab[aria-selected="true"] {
   background: var(--hud-surface-hover);
   border-color: var(--hud-line-strong);
   color: #ffffff;
+  box-shadow: none;
 }
 
 .title-drag {
