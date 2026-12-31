@@ -1,0 +1,377 @@
+/* Pro Real-Time Performance Telemetry Sparkline Overlay (Parsec / Moonlight style).
+   Explicitly avoids backdrop-filter over 60fps WebRTC video so hardware overlay
+   promotion and frame pacing are never degraded. */
+
+.stream-telemetry {
+  position: absolute;
+  z-index: 16;
+  right: 12px;
+  bottom: 12px;
+  width: 344px;
+  max-width: calc(100% - 24px);
+  padding: 10px 11px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  background: rgba(14, 18, 26, 0.88);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--hud-ink, #f5f5f7);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  white-space: normal;
+  letter-spacing: 0.01em;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 0 0 0.5px rgba(255, 255, 255, 0.05) inset;
+  pointer-events: auto;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.stream-telemetry[hidden] {
+  display: none;
+}
+
+.stream-telemetry[data-warn="true"] {
+  border-color: rgba(255, 159, 10, 0.56);
+  color: var(--hud-ink, #f5f5f7);
+}
+
+.stream-telemetry[data-tone="bad"] {
+  border-color: rgba(255, 69, 58, 0.62);
+}
+
+body[data-platform="darwin"][data-remote="true"] .stream-telemetry {
+  background: rgba(14, 18, 26, 0.88);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Header row */
+.telemetry-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.telemetry-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.telemetry-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: #38bdf8;
+  box-shadow: 0 0 7px rgba(56, 189, 248, 0.55);
+}
+
+.telemetry-status-dot[data-tone="good"] {
+  background: #30d158;
+  box-shadow: 0 0 7px rgba(48, 209, 88, 0.65);
+}
+
+.telemetry-status-dot[data-tone="warn"] {
+  background: #ff9f0a;
+  box-shadow: 0 0 7px rgba(255, 159, 10, 0.68);
+}
+
+.telemetry-status-dot[data-tone="bad"] {
+  background: #ff453a;
+  box-shadow: 0 0 8px rgba(255, 69, 58, 0.78);
+}
+
+.telemetry-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f8fafc;
+  white-space: nowrap;
+  flex: none;
+}
+
+.telemetry-device {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.telemetry-device[hidden] {
+  display: none;
+}
+
+.telemetry-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.telemetry-copy-btn,
+.telemetry-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.telemetry-copy-btn {
+  gap: 4px;
+  padding: 0 7px;
+  white-space: nowrap;
+}
+
+.telemetry-close-btn {
+  width: 22px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.telemetry-copy-btn:hover,
+.telemetry-close-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.telemetry-copy-btn[data-copied="true"] {
+  background: rgba(48, 209, 88, 0.20);
+  border-color: rgba(48, 209, 88, 0.52);
+  color: #86efac;
+}
+
+.telemetry-copy-btn[data-copied="error"] {
+  background: rgba(255, 69, 58, 0.20);
+  border-color: rgba(255, 69, 58, 0.52);
+  color: #fca5a5;
+}
+
+.telemetry-copy-btn:focus-visible,
+.telemetry-close-btn:focus-visible {
+  outline: 2px solid var(--focus, #0a84ff);
+  outline-offset: 1px;
+}
+
+/* Hardware pipeline badges */
+.telemetry-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.telemetry-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dbeafe;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.telemetry-badge[data-tone="chroma444"] {
+  border-color: rgba(56, 189, 248, 0.56);
+  background: rgba(56, 189, 248, 0.18);
+  color: #bae6fd;
+}
+
+.telemetry-badge[data-tone="hevc"] {
+  border-color: rgba(129, 140, 248, 0.48);
+  background: rgba(99, 102, 241, 0.20);
+  color: #c7d2fe;
+}
+
+.telemetry-badge[data-tone="hw"] {
+  border-color: rgba(48, 209, 88, 0.42);
+  background: rgba(48, 209, 88, 0.15);
+  color: #86efac;
+}
+
+.telemetry-badge[data-tone="sw"] {
+  border-color: rgba(255, 159, 10, 0.48);
+  background: rgba(255, 159, 10, 0.18);
+  color: #fde68a;
+}
+
+.telemetry-badge[data-tone="link"] {
+  border-color: rgba(148, 163, 184, 0.30);
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+}
+
+.telemetry-badge[data-tone="warn"] {
+  border-color: rgba(255, 159, 10, 0.50);
+  background: rgba(255, 159, 10, 0.16);
+  color: #ffd596;
+}
+
+/* 2x2 live metric sparkline grid */
+.telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.telemetry-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 7px 5px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  min-width: 0;
+}
+
+.telemetry-metric[data-tone="warn"] {
+  border-color: rgba(255, 159, 10, 0.28);
+}
+
+.telemetry-metric[data-tone="bad"] {
+  border-color: rgba(255, 69, 58, 0.38);
+}
+
+.telemetry-metric-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.telemetry-metric-label {
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.telemetry-metric-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: #e2e8f0;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.telemetry-metric[data-tone="good"] .telemetry-metric-value {
+  color: #4ade80;
+}
+
+.telemetry-metric[data-tone="warn"] .telemetry-metric-value {
+  color: #fbbf24;
+}
+
+.telemetry-metric[data-tone="bad"] .telemetry-metric-value {
+  color: #f87171;
+}
+
+.telemetry-sparkline {
+  display: block;
+  width: 100%;
+  height: 30px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+/* Compact footer & warning */
+.telemetry-footer {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.telemetry-footer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: #94a3b8;
+  font-size: 10.5px;
+}
+
+.telemetry-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.telemetry-meta-val {
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.telemetry-meta-val[data-tone="good"] {
+  color: #86efac;
+}
+
+.telemetry-meta-val[data-tone="warn"] {
+  color: #fbbf24;
+}
+
+.telemetry-meta-val[data-tone="bad"] {
+  color: #f87171;
+}
+
+.telemetry-warning {
+  padding: 5px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 159, 10, 0.42);
+  background: rgba(255, 159, 10, 0.14);
+  color: #ffd596;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.telemetry-warning[hidden] {
+  display: none;
+}
+
+#stats[aria-pressed="true"] {
+  color: #93c5fd;
+  text-decoration: underline;
+}
+
+@media (max-width: 520px) {
+  .stream-telemetry {
+    width: calc(100% - 20px);
+    right: 10px;
+    bottom: 10px;
+    padding: 8px 9px;
+  }
+  .telemetry-sparkline {
+    height: 24px;
+  }
+}

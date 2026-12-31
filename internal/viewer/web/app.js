@@ -30,6 +30,7 @@ import {
   prepareAudio, receiveAudio, refreshAudioLabels, retryActiveAudio, toggleVoiceInput, updateAudio, voiceInputEnabled,
 } from "./audio.js";
 import { makeCaptureTools } from "./capture-tools.js";
+import { makeTelemetryHud } from "./telemetry-hud.js";
 import { makeFullscreen } from "./fullscreen.js";
 import { makeCurtain } from "./curtain.js";
 import { makeDisplays } from "./displays.js";
@@ -334,6 +335,16 @@ const captureTools = makeCaptureTools({
   },
   toast: (message, failed = false, durationMs = 0) => showSwitchToast(message, failed, durationMs),
   log: logClient,
+});
+
+const telemetryHud = makeTelemetryHud({
+  container: streamTelemetry,
+  onVisibilityChange: (visible) => {
+    telemetryVisible = visible;
+    if (stats) {
+      stats.setAttribute("aria-pressed", String(visible));
+    }
+  },
 });
 
 function loadSavedReconnects() {
@@ -860,12 +871,10 @@ function updateInputHint() {
 }
 
 function syncTelemetry(session) {
-  if (!streamTelemetry) {
-    return;
+  if (stats) {
+    stats.setAttribute("aria-pressed", String(Boolean(telemetryVisible && session)));
   }
-  streamTelemetry.textContent = session?.telemetryText || "";
-  streamTelemetry.dataset.warn = String(Boolean(session?.telemetryWarn));
-  streamTelemetry.hidden = !telemetryVisible || !session?.telemetryText;
+  telemetryHud.sync(session || null, { visible: telemetryVisible });
 }
 
 function captureInput({ deferCursorHide = false } = {}) {
@@ -1296,6 +1305,7 @@ function showHome(message = "") {
   displays.closeMenu();
   systemActions.closeMenu();
   captureTools.onSessionChange(null);
+  telemetryHud.setActiveSession(null);
   resetDropOverlay();
   if (fullscreen.active) {
     void fullscreen.leave();
@@ -1506,6 +1516,7 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
   }
   const wasActive = active === session;
   captureTools.onSessionEnded(session);
+  telemetryHud.clearSession(session.key);
   session.localViewOnly = false;
   if (wasActive) {
     setQualityMenuOpen(false);
@@ -1860,6 +1871,36 @@ async function updateStats(session) {
   session.telemetryText = [parts.join(" · "),backend+" · 解码 "+(decImpl || "未报告"),
     "本次采样丢包率 "+lossText+(health.warning ? " · "+health.warning : "")].join("\n");
   session.telemetryWarn = Boolean(health.warning || stalled);
+  telemetryHud.record(session.key, {
+    timestamp: Date.now(),
+    fps,
+    rtt: rttMs >= 0 ? rttMs : null,
+    bitrateMbps: mbps !== null ? Number(mbps.toFixed(2)) : null,
+    lossPct: health.loss !== null ? Number(health.loss.toFixed(2)) : null,
+    decodeMs: decMs >= 0 ? decMs : null,
+    codec: session.activeCodec || observedCodec || "h264",
+    chroma: session.activeChroma || codecHud.chroma || "420",
+    encoder: sender?.encoder || "",
+    decoder: decImpl || "",
+    resolution: session.video?.videoWidth && session.video?.videoHeight
+      ? `${session.video.videoWidth}×${session.video.videoHeight}`
+      : "",
+    targetFPS: Number.isFinite(sender?.targetFPS) && sender.targetFPS > 0 ? sender.targetFPS : null,
+    senderTxFPS: Number.isFinite(sender?.txFPS) && sender.txFPS >= 0 ? sender.txFPS : null,
+    viewerLink: session.viewerLink || "",
+    hostLink: session.hostLink || "",
+    candidateType: localCand?.candidateType || "",
+    protocol: proto,
+    linkSummary: linkSummary(session),
+    jitterBufferMs: jbMs >= 0 ? jbMs : null,
+    audioJitterBufferMs: audioJbMs >= 0 ? audioJbMs : null,
+    capMbps: session.capKbps > 0 ? Number((session.capKbps / 1000).toFixed(1)) : null,
+    maxMbps: session.maxKbps > 0 ? Number((session.maxKbps / 1000).toFixed(1)) : null,
+    perfLevel: session.perfLevel || 0,
+    stalled: Boolean(stalled),
+    healthWarning: health.warning || (stalled ? "解码暂时卡住，等待关键帧恢复" : ""),
+    deviceName: session.name || "",
+  }, { deferRender: active === session });
   qualityForDevice(session.deviceId, health.warning || session.statsText);
 
   if (active === session) {
@@ -4019,6 +4060,7 @@ deskWall = createDeskWall({
     displays.closeMenu();
     systemActions.closeMenu();
     captureTools.onSessionChange(null);
+    telemetryHud.setActiveSession(null);
     resetDropOverlay();
     if (fullscreen.active) {
       void fullscreen.leave();

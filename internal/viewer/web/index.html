@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="/session-controls.css">
   <link rel="stylesheet" href="/terminal-panel.css">
   <link rel="stylesheet" href="/capture-tools.css">
+  <link rel="stylesheet" href="/telemetry-hud.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -401,7 +402,7 @@
                 <span id="status" role="status" class="status">未连接</span>
                 <span id="input-hint" class="hud-viewonly-badge" hidden>仅观看</span>
                 <span id="hud-codec-pill" class="hud-codec-pill" hidden></span>
-                <button id="stats" class="stats" type="button" title="点击显示或隐藏右下角详细状态" aria-label="串流统计" hidden></button>
+                <button id="stats" class="stats" type="button" title="点击显示或隐藏右下角详细状态" aria-label="串流统计" aria-pressed="false" hidden></button>
               </div>
             </div>
             <button id="hud-pin-btn" class="hud-icon-btn" type="button" aria-pressed="false" title="固定侧边栏（默认移开鼠标后自动收起）" aria-label="固定侧边栏">
@@ -755,7 +756,61 @@
           <span id="file-receive-status" role="status"></span>
           <button id="file-receive-cancel" class="btn-subtle btn-sm" type="button" hidden>取消</button>
         </div>
-        <div id="stream-telemetry" class="stream-telemetry" aria-label="实时串流状态" hidden></div>
+        <div id="stream-telemetry" class="stream-telemetry" data-viewer-ui aria-label="实时串流状态" hidden>
+          <div class="telemetry-header">
+            <div class="telemetry-title-group">
+              <span id="telemetry-status-dot" class="telemetry-status-dot" aria-hidden="true"></span>
+              <span class="telemetry-title">性能监控</span>
+              <span id="telemetry-device" class="telemetry-device" hidden></span>
+            </div>
+            <div class="telemetry-header-actions">
+              <button id="telemetry-copy-btn" class="telemetry-copy-btn" type="button" title="复制实时性能诊断摘要（不含 IP 与密钥）">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span id="telemetry-copy-label">复制诊断</span>
+              </button>
+              <button id="telemetry-close-btn" class="telemetry-close-btn" type="button" aria-label="关闭性能监控" title="关闭性能监控">×</button>
+            </div>
+          </div>
+          <div id="telemetry-badges" class="telemetry-badges" aria-label="编解码与传输管道"></div>
+          <div id="telemetry-metrics" class="telemetry-grid">
+            <div class="telemetry-metric" data-telemetry-metric="fps">
+              <div class="telemetry-metric-head">
+                <span class="telemetry-metric-label">帧率 FPS</span>
+                <span id="telemetry-fps-value" class="telemetry-metric-value">—</span>
+              </div>
+              <canvas id="telemetry-spark-fps" class="telemetry-sparkline" width="144" height="30" aria-hidden="true"></canvas>
+            </div>
+            <div class="telemetry-metric" data-telemetry-metric="rtt">
+              <div class="telemetry-metric-head">
+                <span class="telemetry-metric-label">延迟 RTT</span>
+                <span id="telemetry-rtt-value" class="telemetry-metric-value">—</span>
+              </div>
+              <canvas id="telemetry-spark-rtt" class="telemetry-sparkline" width="144" height="30" aria-hidden="true"></canvas>
+            </div>
+            <div class="telemetry-metric" data-telemetry-metric="bitrateMbps">
+              <div class="telemetry-metric-head">
+                <span class="telemetry-metric-label">码率 Mbps</span>
+                <span id="telemetry-bitrate-value" class="telemetry-metric-value">—</span>
+              </div>
+              <canvas id="telemetry-spark-bitrate" class="telemetry-sparkline" width="144" height="30" aria-hidden="true"></canvas>
+            </div>
+            <div class="telemetry-metric" data-telemetry-metric="lossPct">
+              <div class="telemetry-metric-head">
+                <span class="telemetry-metric-label">丢包率 %</span>
+                <span id="telemetry-loss-value" class="telemetry-metric-value">—</span>
+              </div>
+              <canvas id="telemetry-spark-loss" class="telemetry-sparkline" width="144" height="30" aria-hidden="true"></canvas>
+            </div>
+          </div>
+          <div id="telemetry-footer" class="telemetry-footer">
+            <div class="telemetry-footer-meta">
+              <span class="telemetry-meta-item">解码耗时 <strong id="telemetry-decode-value" class="telemetry-meta-val">—</strong></span>
+              <span class="telemetry-meta-item">发送出帧 <strong id="telemetry-sender-fps-value" class="telemetry-meta-val">—</strong></span>
+              <span class="telemetry-meta-item">缓冲 <strong id="telemetry-jb-value" class="telemetry-meta-val">—</strong></span>
+            </div>
+            <div id="telemetry-warning" class="telemetry-warning" role="status" hidden></div>
+          </div>
+        </div>
       </div>
     </section>
 
