@@ -647,8 +647,8 @@
             <p>Windows DXGI + NVENC / QSV / AMF 与 macOS ScreenCaptureKit + VideoToolbox 零拷贝硬编，同步本地硬件光标。支持可选硬件 H.265（解码异常自动熔断回退 H.264）、有线局域网 <code>1080p 120 FPS</code> 高刷档位、<code>4:4:4</code> 原色锐利文字模式（HUD 实时显示色彩徽标，2 秒不支持自动回退 4:2:0），以及远控期间自动静音被控端外放扬声器。</p>
           </article>
           <article class="capability-item">
-            <h3>无界漫游（Borderless KVM）纯键鼠跨屏</h3>
-            <p>无需开启视频画面，按屏幕上下左右物理拓扑绑定局域网内 Windows 与 macOS 电脑，鼠标滑出边缘即可无缝漫游操控并同步纯文本剪贴板，全程走 TLS 1.3 加密通道。内置四层防误触保护（边缘停留延迟、四角 10% 死区、拖拽/选字禁止跨屏、可选 <code>Ctrl/Alt</code> 修饰键门槛），支持 <code>Ctrl+Alt+P</code> 随时暂停与 <code>Ctrl+Alt+Home</code> / 三击 <code>Esc</code> 紧急返回。</p>
+            <h3>无界漫游（Borderless KVM）键鼠与图文跨屏</h3>
+            <p>无需开启视频画面，按屏幕上下左右物理拓扑绑定局域网内 Windows 与 macOS 电脑（双向支持 Win / Mac 主控），鼠标滑出边缘即可无缝漫游并异步同步纯文本与 PNG 图片剪贴板，全程走 TLS 1.3 加密通道。内置四层防误触保护（边缘停留、四角 10% 死区、拖拽保护、可选 <code>Ctrl/Alt</code> 门槛），支持 <code>Ctrl+Alt+P</code> 暂停与 <code>Ctrl+Alt+Home</code> / 三击 <code>Esc</code> 返回。</p>
           </article>
           <article class="capability-item">
             <h3>免 SSH 远程终端与加密 TCP 端口转发</h3>
@@ -667,16 +667,16 @@
             <p>桌面端直接内置零 Node.js、零外置依赖的原生 Go MCP 服务器（stdio 与本地 Streamable HTTP 桥接），一键接入 Antigravity、Codex CLI、Claude Code（无明文密钥）。支持 18 项跨设备工具与群组调度、蓝色 AI 虚拟光标叠加、点屏或双击 <code>Esc</code> 人工秒接管、敏感应用自动暂停保护、硬只读模式、脱敏审计日志及信任圈直连回退。</p>
           </article>
           <article class="capability-item">
-            <h3>远控 HUD 电源、截屏、本地录屏与临时批注</h3>
-            <p>左侧边缘自动滑出的磨砂控制栏避开 macOS 顶部菜单栏与滚动条，集成跨系统通俗化锁屏、重启（上线自动重连）、二次确认关机与 Windows 登录唤醒（<code>Ctrl+Alt+Del</code>），以及多显示器热切换、独立弹窗、临时分辨率匹配、一键 PNG 截屏、本地录屏与临时画笔批注覆盖层。</p>
+            <h3>远控 HUD 缩放、波形监控、电源与截屏录屏批注</h3>
+            <p>左侧边缘滑出控制栏集成 <code>适应 / 1:1 原像素平移 / 撑满</code> 显示模式与可选自动匹配本机分辨率，点击状态胶囊展开 FPS / RTT / 码率 / 丢包实时波形诊断卡与一键复制诊断；内置跨系统锁屏、重启自动重连、二次确认关机、Windows 登录唤醒，以及一键 PNG 截屏、含声音本地录屏与临时画笔批注。</p>
           </article>
           <article class="capability-item">
             <h3>macOS 免驱虚拟屏、无人值守与移动端体验</h3>
             <p>macOS 12+ 原生集成 <code>CGVirtualDisplay</code> 免驱虚拟显示器（支持 HiDPI，无需第三方驱动）；Windows 默认提供 <code>LinzhuoService</code> 锁屏登录 / UAC 接管、保密屏（试用）、Parsec VDD 与 Wake-on-LAN 唤醒。Android 客户端支持触控板、双指缩放、扩展快捷按键条、画中画（PiP）悬浮窗及手机双向互控。</p>
           </article>
           <article class="capability-item">
-            <h3>纯局域网与私有组网直连、网络出口与验签更新</h3>
-            <p>免账号、不经云端中转、零遥测，覆盖局域网及 Tailscale / ZeroTier / EasyTier / VPN，支持 IPv4/IPv6 同端口监听与 TLS 1.3 证书指纹校验。内置「局域网网络出口」便捷复用代理主机并支持断开自动还原，搭配双向语音、远程麦、剪贴板文件夹直传与 Ed25519 签名全网一键同步更新。</p>
+            <h3>安全与信任总览、音频自选、配置迁移与验签更新</h3>
+            <p>免账号、零中转、零遥测，覆盖局域网与 Tailscale / ZeroTier / EasyTier / VPN；内置「安全与信任总览」一键查看活跃接入、逐台撤销授权、脱敏审计及「断开全部并锁屏」应急开关。支持局域网网络出口、麦克风与扬声器自选、零凭据个人配置导出迁移及 Ed25519 签名全网一键同步更新。</p>
           </article>
         </div>
 

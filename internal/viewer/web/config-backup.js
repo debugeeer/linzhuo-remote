@@ -18,10 +18,13 @@ export const ALLOWLISTED_STORAGE_KEYS = Object.freeze({
   preferH265: "linzhuo.preferH265.v1",
   prefer444: "linzhuo.prefer444.v1",
   displayResolutions: "linzhuo.display-res.v1",
-  displayScale: "linzhuo.displayScale.v1",
+  displayScale: "linzhuo.display.scaleMode.v1",
+  autoMatchRes: "linzhuo.display.autoMatchRes.v1",
   voiceInput: "linzhuo.voiceInput.v3",
   hostMute: "linzhuo.hostMuteSpeaker.v1",
   audioDevices: "linzhuo.audioDevices.v1",
+  audioInputDevice: "linzhuo.audio.inputDeviceId.v1",
+  audioOutputDevice: "linzhuo.audio.outputDeviceId.v1",
   crossOSKeymap: "linzhuo.crossOSKeymap.v1",
   crossOSWheelInvert: "linzhuo.crossOSWheelInvert.v1",
   hudPinned: "linzhuo.hudPinned.v1",
@@ -237,7 +240,7 @@ function sanitizeDisplayScale(raw) {
   }
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim().toLowerCase();
-  if (trimmed === "auto" || trimmed === "fit") return trimmed;
+  if (trimmed === "auto" || trimmed === "fit" || trimmed === "native" || trimmed === "fill") return trimmed;
   if (/^\d{2,3}$/.test(trimmed)) {
     const num = Number.parseInt(trimmed, 10);
     if (num >= 50 && num <= 400) return String(num);
@@ -476,6 +479,7 @@ export function summarizeConfigBackup(preferences) {
     hasOwn(video, "preferH265") ||
     hasOwn(video, "prefer444") ||
     hasOwn(video, "displayScale") ||
+    hasOwn(video, "autoMatchRes") ||
     displayResolutionCount > 0;
   const hasAudioPrefs = Object.keys(audio).length > 0;
   const hasInputPrefs =
@@ -602,6 +606,10 @@ export function buildConfigBackup(storage = globalThis.localStorage, meta = {}) 
     const cleanScale = sanitizeDisplayScale(rawScale);
     if (cleanScale) video.displayScale = cleanScale;
   }
+  const autoMatchRes = parseBoolFlag(safeStorageGet(storage, ALLOWLISTED_STORAGE_KEYS.autoMatchRes));
+  if (autoMatchRes !== null) {
+    video.autoMatchRes = autoMatchRes;
+  }
   const rawDisplayRes = safeParseJson(safeStorageGet(storage, ALLOWLISTED_STORAGE_KEYS.displayResolutions));
   const displayResolutions = sanitizeDisplayResolutions(rawDisplayRes);
   if (Object.keys(displayResolutions).length > 0) {
@@ -621,11 +629,16 @@ export function buildConfigBackup(storage = globalThis.localStorage, meta = {}) 
   if (hostMute !== null) {
     audio.hostMute = hostMute;
   }
-  const audioDevices = sanitizeAudioDevices(
+  const legacyAudioDevices = sanitizeAudioDevices(
     safeParseJson(safeStorageGet(storage, ALLOWLISTED_STORAGE_KEYS.audioDevices)),
-  );
-  if (audioDevices) {
-    audio.devices = audioDevices;
+  ) || {};
+  const directAudioDevices = sanitizeAudioDevices({
+    inputDeviceId: safeStorageGet(storage, ALLOWLISTED_STORAGE_KEYS.audioInputDevice) || "",
+    outputDeviceId: safeStorageGet(storage, ALLOWLISTED_STORAGE_KEYS.audioOutputDevice) || "",
+  }) || {};
+  const mergedAudioDevices = { ...legacyAudioDevices, ...directAudioDevices };
+  if (Object.keys(mergedAudioDevices).length > 0) {
+    audio.devices = mergedAudioDevices;
   }
   if (Object.keys(audio).length > 0) {
     preferences.audio = audio;
@@ -779,6 +792,9 @@ function sanitizeImportedPreferences(rawPrefs) {
     if (hasOwn(src, "displayScale")) {
       const scale = sanitizeDisplayScale(src.displayScale);
       if (scale) video.displayScale = scale;
+    }
+    if (typeof src.autoMatchRes === "boolean") {
+      video.autoMatchRes = src.autoMatchRes;
     }
     if (isPlainObject(src.displayResolutions)) {
       const res = sanitizeDisplayResolutions(src.displayResolutions);
@@ -1009,6 +1025,9 @@ export function applyConfigBackup(backup, storage = globalThis.localStorage, { m
       setKey(ALLOWLISTED_STORAGE_KEYS.displayScale, video.displayScale);
       needsReloadHint = true;
     }
+    if (hasOwn(video, "autoMatchRes")) {
+      setKey(ALLOWLISTED_STORAGE_KEYS.autoMatchRes, video.autoMatchRes ? "1" : "0");
+    }
     if (hasOwn(video, "displayResolutions")) {
       const existing = effectiveMode === "merge"
         ? sanitizeDisplayResolutions(safeParseJson(safeStorageGet(storage, ALLOWLISTED_STORAGE_KEYS.displayResolutions)))
@@ -1042,6 +1061,12 @@ export function applyConfigBackup(backup, storage = globalThis.localStorage, { m
         : {};
       const merged = { ...existing, ...audio.devices };
       setKey(ALLOWLISTED_STORAGE_KEYS.audioDevices, JSON.stringify(merged));
+      if (merged.inputDeviceId) {
+        setKey(ALLOWLISTED_STORAGE_KEYS.audioInputDevice, merged.inputDeviceId);
+      }
+      if (merged.outputDeviceId) {
+        setKey(ALLOWLISTED_STORAGE_KEYS.audioOutputDevice, merged.outputDeviceId);
+      }
       needsReloadHint = true;
     }
   }

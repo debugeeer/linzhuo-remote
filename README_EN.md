@@ -42,7 +42,7 @@
 
 ### 3. Borderless KVM Roaming (Zero-Video Edge Crossing)
 - **Zero-Video Cross-Screen Control**: Share one mouse, keyboard, and plain-text clipboard across paired Windows and macOS computers on your LAN without opening a video stream. Bind peers to the top, left, right, or bottom edge of your screen over encrypted TLS 1.3 (zero global input hooks installed when disabled).
-- **4-Layer Anti-Mis-Trigger Protection**:
+- **4-Layer Anti-Mis-Trigger Protection & Text/Image Clipboard Sync**: Syncs both plain text and PNG screenshots asynchronously across Windows and macOS borders (up to 16 MiB with SHA-256 deduplication and zero pointer-crossing stall), paired with 4 protection layers:
   1. Configurable **edge dwell delay** (default `120 ms`);
   2. **10% corner dead-zones** along every border to protect the Start menu, tray, and window close buttons;
   3. **Drag / selection guard** blocking edge crossing while any mouse button is held down;
@@ -67,15 +67,17 @@
 - **Cross-Device AI Delegation & Group Actions**: Exposes 18 tools including `list_devices`, `connect_device`, `capture_screen`, `wait_for_change`, `mouse_action`, `keyboard_action`, `clipboard_read/write`, `send_file`, `fetch_file`, `list_files`, `list_displays`, `switch_display`, `list_windows`, `focus_window`, and `group_action` for multi-host inspection and file round-trips.
 - **Human Supervision & Safety Guardrails**: Overlays a live blue AI cursor, smooth glide trail, and click ripples on the controller screen; click, type, or double-tap `Esc` for instant human takeover. Includes a default-on **sensitive-app auto-pause guard** (password managers, chat/banking apps, UAC), strict `--read-only` mode, redacted audit logs, and trusted-circle direct LAN fallback.
 
-### 8. Remote HUD Power, Screenshot, Local Recording & Ephemeral Annotations
-- **Edge-Revealed HUD & Multi-Display Controls**: Left-edge frosted rail avoids macOS menu bars, browser tabs, and scrollbars; supports multi-display hot-switching, pop-out display windows, temporary resolution matching (auto-restores on disconnect), and local View-Only lock.
+### 8. Remote HUD Scaling, Telemetry Sparklines, Power, Screenshot, Recording & Annotations
+- **Edge-Revealed HUD & Display Scaling**: Left-edge auto-hiding frosted rail avoids macOS menu bars, tabs, and scrollbars; supports multi-display hot-switching, pop-out windows, `Fit / 1:1 Native Pixels (edge pan) / Fill` scaling modes, opt-in auto-match host resolution on connect (auto-restores on disconnect), and local View-Only lock.
+- **Pro Real-Time Performance Telemetry Overlay**: Click the HUD stats pill for live mini Canvas sparklines (FPS, RTT ms, Bitrate Mbps, Packet Loss %), hardware codec/transport pipeline badges, and one-click secret-free diagnostic summary copy.
 - **Plain-Language Cross-OS System & Power Actions**: Lock screen (Windows / macOS / Linux), Restart (with automatic reconnect once back online), Shut Down (2-step inline confirmation), and Windows `Ctrl+Alt+Del` SAS unlock.
-- **Screenshot, Recording & Temporary Draw Overlay**: Capture one-click PNG screenshots, record local session videos, and draw ephemeral on-screen annotations for live walkthroughs and remote troubleshooting.
+- **Screenshot, Recording & Temporary Draw Overlay**: Capture one-click HD PNG screenshots (clipboard or download), record local videos with remote audio, and draw ephemeral on-screen annotations for live walkthroughs and troubleshooting.
 
-### 9. Driverless macOS Virtual Display, Unattended Windows, Mobile UX & Security
-- **macOS `CGVirtualDisplay` & Windows Unattended Service**: macOS 12+ creates driverless HiDPI/Retina virtual displays natively via `CGVirtualDisplay` without third-party kernel extensions; Windows provides `LinzhuoService` for lock-screen login, UAC, post-RDP console sessions, Screen Curtain (preview), Lock on Disconnect, WHQL-signed Parsec VDD, and Wake-on-LAN.
-- **Mobile Touch Ergonomics**: Android, iOS, and HarmonyOS clients support direct touch & virtual touchpad modes, pinch-zoom, extended quick-keys bars, Android Picture-in-Picture (PiP), and two-way Android phone control.
-- **Zero-Account LAN & Mesh Architecture**: Dual-stack IPv4/IPv6 with 10-year persistent identities, TLS 1.3 SHA-256 certificate fingerprint pinning, configurable allowed network scopes, built-in **LAN Network Exit** ([docs/network-relay.md](docs/network-relay.md)), unlimited streaming file/folder clipboard, two-way audio with remote microphone, and Ed25519-signed one-click LAN sync updates.
+### 9. Virtual Display, Security & Trust Overview, Audio Selection & Config Migration
+- **macOS `CGVirtualDisplay` & Windows Unattended Service**: macOS 12+ creates driverless HiDPI/Retina virtual displays natively via `CGVirtualDisplay`; Windows provides `LinzhuoService` for lock-screen login, UAC, post-RDP console sessions, Screen Curtain (preview), Lock on Disconnect, WHQL-signed Parsec VDD, and Wake-on-LAN.
+- **Security & Trust Overview + Emergency Lockdown**: Inspect active inbound sessions (screen, terminal, tunnels, wireless display, KVM, AI Hub), revoke individual trusted devices, review redacted security audit entries, and trigger a 2-step **Disconnect All & Lock Screen** emergency lockdown from Settings → Host.
+- **Audio Device Picker & Zero-Secret Config Migration**: Defaults to system audio while letting you optionally pick a specific microphone input or speaker output; export and import aliases, groups, shortcuts, terminal snippets, and UI preferences as a strictly secret-free JSON backup.
+- **Mobile Touch Ergonomics & Zero-Account LAN/Mesh Core**: Android, iOS, and HarmonyOS support virtual touchpad & direct touch, pinch-zoom, quick-keys, Android PiP, and two-way phone control; dual-stack IPv4/IPv6 with TLS 1.3 SHA-256 certificate pinning, LAN Network Exit ([docs/network-relay.md](docs/network-relay.md)), unlimited streaming file/folder clipboard, and Ed25519-signed LAN sync updates.
 
 ---
 

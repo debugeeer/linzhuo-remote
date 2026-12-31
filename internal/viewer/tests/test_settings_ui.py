@@ -132,7 +132,7 @@ class SettingsAndOverlayUITest(unittest.TestCase):
                 page.locator('.settings-nav-item[data-settings-tab="about"]').click()
                 expect(page.locator("#software-update")).to_be_visible()
                 expect(page.locator("#update-sync-all")).to_be_visible()
-                expect(page.locator("#update-sync-all")).to_have_text("同步更新本机与局域网设备（含 2 台远端）")
+                expect(page.locator("#update-sync-all")).to_have_text("选择更新设备（2 台候选）")
                 expect(page.locator("#diagnostics-settings")).to_be_visible()
             finally:
                 browser.close()
