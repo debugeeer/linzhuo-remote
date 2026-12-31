@@ -26,9 +26,10 @@ import {
 } from "./drag-drop.js";
 import { attachInbox, updateInbox, fileInboxChanged } from "./file-inbox.js";
 import {
-  attachAudio, audioError, detachAudio, isMicActive, micError, onAudioStateChange,
+  attachAudio, audioError, detachAudio, getActiveAudioTrack, isMicActive, micError, onAudioStateChange,
   prepareAudio, receiveAudio, refreshAudioLabels, retryActiveAudio, toggleVoiceInput, updateAudio, voiceInputEnabled,
 } from "./audio.js";
+import { makeCaptureTools } from "./capture-tools.js";
 import { makeFullscreen } from "./fullscreen.js";
 import { makeCurtain } from "./curtain.js";
 import { makeDisplays } from "./displays.js";
@@ -320,6 +321,19 @@ const systemActions = makeSystemActions({
     }
     syncHudMenuOpenState();
   },
+});
+
+const captureTools = makeCaptureTools({
+  current: () => active,
+  getAudioTrack: (session) => getActiveAudioTrack(session),
+  releaseInput,
+  onAnnotationChange: (isAnnotating) => {
+    if (!isAnnotating && canCapture() && document.hasFocus()) {
+      screen.focus({ preventScroll: true });
+    }
+  },
+  toast: (message, failed = false, durationMs = 0) => showSwitchToast(message, failed, durationMs),
+  log: logClient,
 });
 
 function loadSavedReconnects() {
@@ -875,6 +889,7 @@ function captureInput({ deferCursorHide = false } = {}) {
 
 function sizePicture() {
   if (!active?.picture || !active?.video) {
+    captureTools.syncOverlayRect();
     return;
   }
   const { width, height } = screen.getBoundingClientRect();
@@ -884,12 +899,14 @@ function sizePicture() {
     active.picture.dataset.waiting = "true";
     active.picture.style.width = "";
     active.picture.style.height = "";
+    captureTools.syncOverlayRect();
     return;
   }
   delete active.picture.dataset.waiting;
   const scale = Math.min(width / videoWidth, height / videoHeight);
   active.picture.style.width = videoWidth * scale + "px";
   active.picture.style.height = videoHeight * scale + "px";
+  captureTools.syncOverlayRect();
 }
 
 function markFrameReady(session) {
@@ -911,6 +928,7 @@ function markFrameReady(session) {
     deskWall?.onSessionsChanged();
     if (active === session) {
       renderQualityHud(session);
+      sizePicture();
       syncNativePipState();
       if (session.codecReconnect && !session.codecReconnectNoticed) {
         session.codecReconnectNoticed = true;
@@ -1276,6 +1294,7 @@ function showHome(message = "") {
   setShortcutsPanelOpen(false);
   displays.closeMenu();
   systemActions.closeMenu();
+  captureTools.onSessionChange(null);
   resetDropOverlay();
   if (fullscreen.active) {
     void fullscreen.leave();
@@ -1412,6 +1431,9 @@ function activateSession(session) {
     if (canCapture() && document.hasFocus()) captureInput();
     return;
   }
+  if (active && active !== session) {
+    captureTools.onSessionChange(session);
+  }
   releaseInput();
   for (const s of sessions.values()) {
     if (s === session) {
@@ -1481,6 +1503,7 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
     return;
   }
   const wasActive = active === session;
+  captureTools.onSessionEnded(session);
   session.localViewOnly = false;
   if (wasActive) {
     setQualityMenuOpen(false);
@@ -2701,6 +2724,7 @@ function canView() {
 
 function canCapture() {
   return canView() && !isEffectiveViewOnly(active) &&
+    !captureTools.isAnnotating() &&
     !hubAgent?.isAIRunningOnSession(active) &&
     (!curtain.protecting(active) || active.curtain.state === "active");
 }
@@ -3168,6 +3192,7 @@ window.addEventListener("linzhuo-phone-pip", ({ detail }) => {
     setShortcutsPanelOpen(false);
     displays.closeMenu();
     systemActions.closeMenu();
+    captureTools.exitAnnotation();
     resetDropOverlay();
     releaseInput();
   }
@@ -3506,6 +3531,12 @@ window.addEventListener("keydown", (event) => {
     setQualityMenuOpen(false);
     setShortcutsPanelOpen(false);
     if (targetNode && remoteHud?.contains(targetNode)) opener?.focus();
+    return;
+  }
+  if (code === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey
+      && captureTools.isAnnotating()) {
+    event.preventDefault();
+    captureTools.exitAnnotation();
     return;
   }
   if (code === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey
@@ -3906,6 +3937,7 @@ deskWall = createDeskWall({
     setShortcutsPanelOpen(false);
     displays.closeMenu();
     systemActions.closeMenu();
+    captureTools.onSessionChange(null);
     resetDropOverlay();
     if (fullscreen.active) {
       void fullscreen.leave();

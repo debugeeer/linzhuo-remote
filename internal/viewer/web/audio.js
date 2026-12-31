@@ -692,6 +692,16 @@ export function isMicActive(session) {
   return Boolean(ctx && ctx.micEnabled && micOwner === ctx && sourceMicTrack?.readyState === "live");
 }
 
+export function getActiveAudioTrack(session) {
+  const ctx = session && contexts.get(session);
+  if (!ctx || !ctx.enabled || ctx.player.muted) {
+    return null;
+  }
+  const stream = ctx.player.srcObject;
+  const tracks = typeof stream?.getAudioTracks === "function" ? stream.getAudioTracks() : [];
+  return tracks.find((track) => track && track.readyState === "live" && track.enabled !== false) || null;
+}
+
 // ---------- Session lifecycle ----------
 
 // A background reconnect negotiates tracks before it is ever selected.
