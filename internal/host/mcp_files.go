@@ -582,9 +582,24 @@ func (s *session) handleMCPListFiles(channel *webrtc.DataChannel, msgType string
 		if s.ctx.Err() != nil || channel.ReadyState() != webrtc.DataChannelStateOpen {
 			return
 		}
-		if raw, err := json.Marshal(resp); err == nil {
-			_ = channel.SendText(string(raw))
+		const maxListFilesFrameBytes = 56 << 10
+		raw, err := json.Marshal(resp)
+		if err != nil {
+			return
 		}
+		for len(raw) > maxListFilesFrameBytes && len(resp.Entries) > 1 {
+			cut := len(resp.Entries) * 3 / 4
+			if cut == len(resp.Entries) {
+				cut--
+			}
+			resp.Entries = resp.Entries[:cut]
+			resp.Truncated = true
+			raw, err = json.Marshal(resp)
+			if err != nil {
+				return
+			}
+		}
+		_ = channel.SendText(string(raw))
 	}
 	if len(data) > maxMCPFetchRequestBytes {
 		sendResp(mcpListFilesResponse{OK: false, Error: "目录查询请求过大"})
