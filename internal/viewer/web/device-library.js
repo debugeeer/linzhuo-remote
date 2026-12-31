@@ -490,6 +490,10 @@ function openContextMenu(event, card, source) {
     const connectBtn = card.querySelector(".device-card");
     const isConnected = card.classList.contains("is-connected");
     addItem(isConnected ? "切换到此设备" : "连接", () => connectBtn?.click());
+    const filesBtn = card.querySelector(".device-files-btn");
+    if (filesBtn) {
+      addItem("文件管理（无画面）", () => filesBtn.click());
+    }
     addSep();
   } else if (isWake) {
     const wakeBtn = card.querySelector('button[data-wake-action="wake"]');

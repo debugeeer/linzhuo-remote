@@ -199,6 +199,8 @@ let devices = [];
 let connectedDeviceIds = new Set();
 let onSelectConnected = null;
 let onDevicesChange = null;
+let onOpenFileManager = null;
+let onCloseFileManager = null;
 let connectHandler = null;
 let viewerActive = false;
 let connectionRequest = null;
@@ -574,11 +576,13 @@ export function setViewerActive(active, deviceIds = []) {
     setSettingsOpen(false);
     closeAliasModal();
     setLocalNameEditing(false);
+    onCloseFileManager?.();
   }
   updateButtons();
 }
 
 const MORE_DOTS_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+const FILES_FOLDER_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>';
 
 function osIconSVG(os) {
   switch (os) {
@@ -682,7 +686,20 @@ function updateDevices(next, forceRender = false) {
     renameBtn.setAttribute("aria-haspopup", "dialog");
     renameBtn.setAttribute("aria-label", device.displayName + " · " + renameBtn.title);
 
-    item.append(button, renameBtn);
+    if (library && device.paired === true) {
+      item.classList.add("has-file-manager");
+      const filesBtn = document.createElement("button");
+      filesBtn.className = "device-files-btn";
+      filesBtn.type = "button";
+      filesBtn.dataset.filesDevice = device.id;
+      filesBtn.innerHTML = FILES_FOLDER_SVG + "<span>文件</span>";
+      filesBtn.title = "打开无画面双栏文件管理器（不占视频和显卡）";
+      filesBtn.setAttribute("aria-haspopup", "dialog");
+      filesBtn.setAttribute("aria-label", device.displayName + " · 文件管理（无画面）");
+      item.append(button, filesBtn, renameBtn);
+    } else {
+      item.append(button, renameBtn);
+    }
     if (library) decorateDevice(item, label, device);
     cards.push(item);
   }
@@ -1594,6 +1611,8 @@ export function initializeDesktop(connect, selectConnected = null, options = {})
   connectHandler = connect;
   onSelectConnected = selectConnected;
   onDevicesChange = typeof options.onDevicesUpdated === "function" ? options.onDevicesUpdated : null;
+  onOpenFileManager = typeof options.onOpenFileManager === "function" ? options.onOpenFileManager : null;
+  onCloseFileManager = typeof options.onCloseFileManager === "function" ? options.onCloseFileManager : null;
   initializeViewerSettings();
   if (!desktopKey) {
     if (shareKey && hostShareControlsSlot) {
@@ -1908,6 +1927,15 @@ function initializeNearby(connect) {
     }
   }, true);
   deviceList.addEventListener("click", (event) => {
+    const filesBtn = event.target.closest(".device-files-btn");
+    if (filesBtn) {
+      event.stopPropagation();
+      const target = devices.find(({ id }) => id === filesBtn.dataset.filesDevice);
+      if (target) {
+        onOpenFileManager?.(target);
+      }
+      return;
+    }
     const renameBtn = event.target.closest(".device-rename");
     if (renameBtn) {
       event.stopPropagation();
