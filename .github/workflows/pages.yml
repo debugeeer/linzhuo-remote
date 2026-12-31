@@ -27,10 +27,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-fonttools python3-brotli python3-pil python-is-python3
-      - name: Build static site (ZH + EN + Offline)
+      - name: Build static site (EN default + ZH + Offline)
         run: |
           PATH=/usr/bin:$PATH pwsh -File website/build.ps1 -Output dist/pages -MirrorOutput dist/pages-mirror
           touch dist/pages/.nojekyll
+      - name: Fetch 2.0 promo videos from media-v2.0 release
+        run: |
+          mkdir -p dist/pages/media
+          curl -fsSL --retry 3 -o dist/pages/media/linzhuo-promo-en-1080p60.mp4 \
+            https://github.com/manibookmark/linzhuo-remote/releases/download/media-v2.0/linzhuo-promo-en-1080p60.mp4
+          curl -fsSL --retry 3 -o dist/pages/media/linzhuo-promo-zh-1080p60.mp4 \
+            https://github.com/manibookmark/linzhuo-remote/releases/download/media-v2.0/linzhuo-promo-zh-1080p60.mp4
+          ls -lh dist/pages/media
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -4,10 +4,13 @@
 
 **Linzhuo** is an open-source ([MIT](LICENSE)), cross-platform peer-to-peer LAN & private-mesh remote workspace (Tailscale, ZeroTier, EasyTier, WireGuard, VPN). It requires **no user account**, uses **no cloud relay servers**, and imposes **no session time limits**—combining low-latency remote desktop with a **DeskHub multi-device live wall**, **Smart H.265 / 120 FPS / 4:4:4 sharp text mode**, **Borderless KVM roaming**, **Zero-SSH remote terminal & encrypted TCP port forwarding**, a **headless dual-pane file manager**, **zero-install LAN browser wireless extended display**, and a **native single-binary Go MCP AI Hub** across **Windows (10/11 & Win7 SP1 preview)**, **macOS (Apple Silicon & Intel Universal)**, **Linux (5 CPU architectures including Ubuntu, Debian, Kylin & UOS)**, **Android**, **iOS / iPadOS (preview)**, and **HarmonyOS (invite test)**.
 
-- **Official Website (EN / GitHub Pages)**: https://manibookmark.github.io/linzhuo-remote/en/ (中文官网: https://lz.zj-ai.cn/)
-- **Fast Download Mirror & Checksums**: https://yl.zj-ai.cn/linzhuo/
-- **Offline Complete Installers**: https://lz.zj-ai.cn/offline/
+- **Official Website**: https://manibookmark.github.io/linzhuo-remote/ ([简体中文官网](https://manibookmark.github.io/linzhuo-remote/zh/))
+- **90s Product Walkthrough**: [Watch on Official Site](https://manibookmark.github.io/linzhuo-remote/#showcase) · [Download MP4 (1080p60)](https://github.com/manibookmark/linzhuo-remote/releases/download/media-v2.0/linzhuo-promo-en-1080p60.mp4)
+- **Fast Download Mirror (China) & Checksums**: https://yl.zj-ai.cn/linzhuo/
+- **Offline Complete Installers**: https://manibookmark.github.io/linzhuo-remote/offline/
 - **GitHub Releases**: https://github.com/manibookmark/linzhuo-remote/releases
+
+[![Watch the 90-second Linzhuo 2.0 Walkthrough](website/assets/promo-poster-en.jpg)](https://manibookmark.github.io/linzhuo-remote/#showcase)
 
 ---
 
@@ -23,7 +26,7 @@
 | **iOS / iPadOS 15+** | `v0.1.1` preview | Native Swift client (TrollStore / Sideload IPA), direct touch & trackpad, Tailscale / MagicDNS | Not supported (controller only); also supports zero-install Safari wireless display / web remote | Desktop audio (bypasses mute switch), text input & copy clipboard |
 | **HarmonyOS (API 26+)** | Phone `v0.1.1` invite test | AppGallery invite test; LAN & Tailscale / EasyTier / IPv6 pairing | Owner-approved view-only phone screen sharing | Phone sharing streams video; tablet & 2in1 PC pending device verification |
 
-> Note: Published release versions above reflect currently live download packages; the Core Capabilities section below documents the full feature architecture across desktop and mobile.
+> **Linzhuo 2.0 (`v2.0.0`)** is now live on [GitHub Releases](https://github.com/manibookmark/linzhuo-remote/releases/tag/v2.0.0), bringing DeskHub Wall, Borderless KVM, Zero-Install Wireless Display, Zero-SSH Terminal & TCP Tunnels, Headless File Manager, Native Go MCP AI Hub, Smart H.265 / 120 FPS / 4:4:4, and full English/Chinese UI to all desktop platforms.
 
 ---
 
@@ -127,7 +130,7 @@
 ## Quick Start
 
 ### Windows (10 / 11 x64 & x86, plus Win7 SP1 Preview)
-1. Download and run the [Windows Online Installer](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-online-setup.exe) (auto-detects OS & architecture), or choose the portable [x64](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x64.exe) / [x86](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x86.exe) binary or [offline bundle](https://lz.zj-ai.cn/offline/).
+1. Download and run the [Windows Online Installer](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-online-setup.exe) (auto-detects OS & architecture), or choose the portable [x64](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x64.exe) / [x86](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x86.exe) binary or [offline bundle](https://manibookmark.github.io/linzhuo-remote/offline/).
 2. On first launch (Win10/11), if FFmpeg is missing, Linzhuo downloads and SHA-256 verifies a lightweight (~39 MB) FFmpeg runtime; afterwards it works completely offline on LAN.
 3. Click **Start Sharing** on the host, then pick it from **Nearby Devices** on the controller.
 
@@ -146,7 +149,7 @@
 ### Mobile (Android / iOS / HarmonyOS) & Zero-Install LAN Browser
 - **Android 10+**: Install the universal [APK v0.4.0](https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.4.0/Linzhuo-android-0.4.0.apk) ([SHA-256](https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.4.0/Linzhuo-android-0.4.0.apk.sha256)) for phone-to-PC and phone-to-phone control with direct touch & touchpad, pinch-zoom, extended quick-keys, and Picture-in-Picture (PiP).
 - **iOS / iPadOS 15+**: Download the preview `.ipa` artifacts (TrollStore or Sideloadly/AltStore) from [Build iOS IPA](https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml).
-- **HarmonyOS (API 26+)**: Join the AppGallery invite test from the [website HarmonyOS section](https://manibookmark.github.io/linzhuo-remote/en/#harmony).
+- **HarmonyOS (API 26+)**: Join the AppGallery invite test from the [website HarmonyOS section](https://manibookmark.github.io/linzhuo-remote/#harmony).
 - **Zero-Install LAN Browser / Wireless Display**: Scan the host QR code or enter the 6-digit PIN in any LAN mobile or laptop browser to mirror or extend a wireless virtual display with zero client install.
 
 ---

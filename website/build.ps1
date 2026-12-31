@@ -37,18 +37,39 @@ with Image.open(source / name) as image:
 & python -c $resizeImage $brand $siteAssets
 if ($LASTEXITCODE -ne 0) { throw 'Could not resize the site artwork. Install the Python package Pillow.' }
 
-Copy-Item -LiteralPath $html -Destination $outputPath
+# Copy website poster artworks if present
+$webAssets = Join-Path $PSScriptRoot 'assets'
+if (Test-Path -LiteralPath $webAssets) {
+    Get-ChildItem -LiteralPath $webAssets -File | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $siteAssets -Force
+    }
+}
+
+Copy-Item -LiteralPath $html -Destination $outputPath -Force
+
+# Simplified Chinese site + localized offline page
+$zhPath = Join-Path $outputPath 'zh'
+New-Item -ItemType Directory -Path $zhPath -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'zh/index.html') -Destination $zhPath -Force
+$zhOfflinePath = Join-Path $zhPath 'offline'
+New-Item -ItemType Directory -Path $zhOfflinePath -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'zh/offline/index.html') -Destination $zhOfflinePath -Force
+
+# Legacy /en/ redirect stub so existing bookmarks keep working
 $enPath = Join-Path $outputPath 'en'
 New-Item -ItemType Directory -Path $enPath -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'en/index.html') -Destination $enPath
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'en/index.html') -Destination $enPath -Force
+
+# Default English offline bundle page & shared sources page
 $offlinePath = Join-Path $outputPath 'offline'
 New-Item -ItemType Directory -Path $offlinePath -Force | Out-Null
 foreach ($file in 'index.html', 'offline.css', 'sources.html') {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "offline/$file") -Destination $offlinePath
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "offline/$file") -Destination $offlinePath -Force
 }
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'platforms.js') -Destination $outputPath
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'robots.txt') -Destination $outputPath
-Copy-Item -LiteralPath (Join-Path $brand 'OFL-Yongle.txt') -Destination $siteAssets
+
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'platforms.js') -Destination $outputPath -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'robots.txt') -Destination $outputPath -Force
+Copy-Item -LiteralPath (Join-Path $brand 'OFL-Yongle.txt') -Destination $siteAssets -Force
 foreach ($oldAsset in 'Yongle-SCCommon.woff2', 'linzhuo-logo.png', 'connected-devices.webp') {
     [IO.File]::Delete((Join-Path $siteAssets $oldAsset))
 }
@@ -56,5 +77,5 @@ Get-Item -LiteralPath (Join-Path $outputPath 'index.html')
 
 $mirrorPath = [IO.Path]::GetFullPath($MirrorOutput)
 New-Item -ItemType Directory -Path $mirrorPath -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'mirror/index.html') -Destination $mirrorPath
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'mirror/index.html') -Destination $mirrorPath -Force
 Get-Item -LiteralPath (Join-Path $mirrorPath 'index.html')

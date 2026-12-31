@@ -39,7 +39,7 @@ def render(v):
     require(set(old) == {"DESKTOP", "WINDOWS", "MACOS"}, "Missing desktop version")
     latest = max(old.values(), key=version)
     previous = re.compile(r"(?<![0-9.])(?:" + "|".join(map(re.escape, old.values())) + r")(?![0-9]|\.[0-9])")
-    for name in ("website/index.html", "website/en/index.html", "website/mirror/index.html",
+    for name in ("website/index.html", "website/zh/index.html", "website/mirror/index.html",
                  "website/platforms.js", "scripts/build-macos.sh", "README.md", "README_ZH.md"):
         path = Path(name)
         data = path.read_text(encoding="utf8")
@@ -50,18 +50,18 @@ def render(v):
         notes = html.escape(os.environ.get("NOTES", "").strip() or "桌面版更新，详情见 GitHub 发布说明。")
         if name == "website/index.html":
             marker = '<li class="release-item">'
-            require(marker in data, "Missing website history")
-            entry = (marker + '<div class="release-head"><span class="release-tag">v'+v+
-                     '</span><strong>邻桌桌面版</strong></div><p>'+notes+'</p></li>\n              ')
-            data = data.replace(marker, entry+marker, 1)
-        if name == "website/en/index.html":
-            marker = '<li class="release-item">'
             require(marker in data, "Missing English website history")
             en_notes = html.escape(os.environ.get("EN_NOTES", "").strip()
                                    or os.environ.get("NOTES", "").strip()
                                    or "Desktop update. See GitHub Release for details.")
             entry = (marker + '<div class="release-head"><span class="release-tag">v'+v+
                      '</span><strong>Linzhuo Desktop</strong></div><p>'+en_notes+'</p></li>\n              ')
+            data = data.replace(marker, entry+marker, 1)
+        if name == "website/zh/index.html":
+            marker = '<li class="release-item">'
+            require(marker in data, "Missing Chinese website history")
+            entry = (marker + '<div class="release-head"><span class="release-tag">v'+v+
+                     '</span><strong>邻桌桌面版</strong></div><p>'+notes+'</p></li>\n              ')
             data = data.replace(marker, entry+marker, 1)
         if name == "website/mirror/index.html":
             marker = "<li><strong>v"+latest+"</strong>"

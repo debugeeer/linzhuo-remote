@@ -79,24 +79,24 @@ function configureDownloadsForEnv(env) {
     ? {
         label: "Choose Linux Package",
         href: "#linux",
-        meta: "Signed APT script for Ubuntu 24.04 / 26.04 & Debian 13 · 5 CPU architectures"
+        meta: `Signed APT script for Ubuntu 24.04 / 26.04 & Debian 13 · 5 CPU architectures (v${DESKTOP_VERSION})`
       }
     : {
         label: "选择 Linux 安装方式",
         href: "#linux",
-        meta: "Ubuntu 24.04 / 26.04、Debian 13 可联网安装 · 其他发行版按架构选包"
+        meta: `Ubuntu 24.04 / 26.04、Debian 13 可联网安装 · 5 种架构（v${DESKTOP_VERSION}）`
       };
   if (env.linuxOnline && ["amd64", "arm64"].includes(env.linuxArch)) {
     linux = IS_EN
       ? {
           label: "Download Linux Installer Script",
           href: DOWNLOAD_BASE + "linzhuo-linux-install.sh",
-          meta: `Ubuntu 24.04 / 26.04, Debian 13 · ${env.linuxArch} · Signed APT auto-updates`
+          meta: `Ubuntu 24.04 / 26.04, Debian 13 · ${env.linuxArch} · Signed APT auto-updates (v${DESKTOP_VERSION})`
         }
       : {
           label: "下载 Linux 联网安装脚本",
           href: DOWNLOAD_BASE + "linzhuo-linux-install.sh",
-          meta: `Ubuntu 24.04 / 26.04、Debian 13 · ${env.linuxArch} · 签名 APT 自动更新`
+          meta: `Ubuntu 24.04 / 26.04、Debian 13 · ${env.linuxArch} · 签名 APT 自动更新（v${DESKTOP_VERSION}）`
         };
   } else if (env.linuxPkg && env.linuxArch) {
     const pkgLabel = IS_EN && env.linuxPkg.ext === "tar.gz" ? "Portable tar.gz" : env.linuxPkg.label;
@@ -218,7 +218,7 @@ syncHeaderScroll();
 window.addEventListener("scroll", syncHeaderScroll, { passive: true });
 
 const bottomNavLinks = Array.from(document.querySelectorAll(".bottom-nav a[data-nav-target]"));
-const spySections = ["download", "features", "guide", "faq"]
+const spySections = ["download", "features", "security", "faq"]
   .map(id => document.getElementById(id))
   .filter(Boolean);
 
@@ -245,10 +245,97 @@ if (bottomNavLinks.length) {
   window.addEventListener("scroll", syncActiveNav, { passive: true });
 }
 
-// 2. Interactive hero showcase tabs
-const stageTabs = Array.from(document.querySelectorAll(".stage-tab"));
-const stagePanels = stageTabs.map(tab => document.getElementById(tab.getAttribute("aria-controls")));
-const selectStage = wireTabGroup(stageTabs, stagePanels);
+// 2. Interactive 90s promo video player + chapter jump strip
+const videoFrame = document.getElementById("promo-video-frame");
+const promoVideo = document.getElementById("promo-video");
+const promoOverlay = document.getElementById("promo-play-overlay");
+const chapterButtons = Array.from(document.querySelectorAll(".chapter-btn[data-seek]"));
+
+if (promoVideo && videoFrame) {
+  promoVideo.controls = false;
+  const chapters = chapterButtons
+    .map(btn => ({ btn, sec: Number(btn.dataset.seek) || 0 }))
+    .sort((a, b) => a.sec - b.sec);
+
+  function setActiveChapter(activeBtn) {
+    chapterButtons.forEach(btn => {
+      const isActive = btn === activeBtn;
+      btn.classList.toggle("is-active", isActive);
+      btn.setAttribute("aria-pressed", String(isActive));
+    });
+  }
+
+  function applySeek(targetSec) {
+    try {
+      promoVideo.currentTime = targetSec;
+    } catch (_) {}
+  }
+
+  function startPlayback(seekSeconds) {
+    promoVideo.controls = true;
+    promoVideo.preload = "auto";
+    videoFrame.classList.add("is-playing");
+    const run = () => {
+      if (typeof seekSeconds === "number" && Number.isFinite(seekSeconds)) {
+        applySeek(seekSeconds);
+        promoVideo.addEventListener("canplay", () => {
+          if (Math.abs(promoVideo.currentTime - seekSeconds) > 1.5) {
+            applySeek(seekSeconds);
+          }
+        }, { once: true });
+      }
+      const p = promoVideo.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    };
+
+    if (typeof seekSeconds === "number" && promoVideo.readyState < 1) {
+      promoVideo.addEventListener("loadedmetadata", run, { once: true });
+      promoVideo.load();
+    } else {
+      run();
+    }
+  }
+
+  if (promoOverlay) {
+    promoOverlay.addEventListener("click", () => startPlayback());
+  }
+
+  promoVideo.addEventListener("play", () => {
+    promoVideo.controls = true;
+    videoFrame.classList.add("is-playing");
+  });
+
+  promoVideo.addEventListener("ended", () => {
+    promoVideo.controls = false;
+    videoFrame.classList.remove("is-playing");
+    setActiveChapter(null);
+  });
+
+  promoVideo.addEventListener("timeupdate", () => {
+    const t = promoVideo.currentTime;
+    let current = null;
+    for (const ch of chapters) {
+      if (t + 0.25 >= ch.sec) current = ch.btn;
+    }
+    setActiveChapter(current);
+  });
+
+  chapterButtons.forEach(btn => {
+    btn.addEventListener("click", () => {
+      const sec = Number(btn.dataset.seek) || 0;
+      setActiveChapter(btn);
+      startPlayback(sec);
+    });
+  });
+
+  document.querySelectorAll("[data-watch-promo]").forEach(trigger => {
+    trigger.addEventListener("click", event => {
+      event.preventDefault();
+      videoFrame.scrollIntoView({ behavior: "smooth", block: "center" });
+      startPlayback(0);
+    });
+  });
+}
 
 // 3. Reference table tabs (quality presets vs shortcuts)
 const refTabs = Array.from(document.querySelectorAll(".segmented-mini [role='tab']"));
@@ -295,12 +382,10 @@ function followHash(hashValue, shouldScroll) {
   }
 }
 
-// Capture explicit URL hash BEFORE applying default OS selection
 const initialHash = location.hash;
 const detectedEnv = detectEnvironment();
 configureDownloadsForEnv(detectedEnv);
 
-// Refine Linux architecture asynchronously when Client Hints API is available
 if (detectedEnv.os === "linux" && typeof navigator.userAgentData?.getHighEntropyValues === "function") {
   navigator.userAgentData.getHighEntropyValues(["architecture", "bitness"]).then(hints => {
     if (!hints?.architecture) return;
@@ -315,18 +400,12 @@ if (detectedEnv.os === "linux" && typeof navigator.userAgentData?.getHighEntropy
 const defaultPlatformIndex = platformPanels.findIndex(panel => panel?.id === detectedEnv.os);
 selectPlatform(defaultPlatformIndex !== -1 ? defaultPlatformIndex : 0, { userAction: false });
 
-const osToScene = { linux: 1, android: 2, ios: 3, harmony: 3 };
-if (Object.hasOwn(osToScene, detectedEnv.os)) {
-  selectStage(osToScene[detectedEnv.os], { userAction: false });
-}
-
 if (initialHash) {
   followHash(initialHash, true);
 }
 
 window.addEventListener("hashchange", () => followHash(location.hash, true));
 
-// Intercept in-page links targeting platform tabs or FAQ details
 document.addEventListener("click", event => {
   const link = event.target.closest("a[href^='#']");
   if (!link || platformTabs.includes(link)) return;

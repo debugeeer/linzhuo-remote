@@ -4,10 +4,13 @@
 
 **邻桌 Linzhuo** 是一款采用 [MIT](LICENSE) 协议开源的跨设备局域网与私有组网直连远程工作台。全程免注册账号、不经过云端中转、无时长限制，不仅提供低延迟远程桌面，更集成了**桌面墙多机同屏**、**智能 H.265 / 120 FPS / 4:4:4 锐利文字**、**无界漫游（Borderless KVM）**、**免 SSH 远程终端与加密 TCP 端口转发**、**无画面双栏文件管理**、**免装浏览器无线副屏**以及**原生 Go MCP AI 枢纽**，覆盖 **Windows（10 / 11 正式版与 Win7 SP1 兼容预览版）**、**macOS（Apple 芯片 & Intel 通用）**、**Linux（5 种 CPU 架构，含 Ubuntu、Debian、银河麒麟与统信 UOS）**、**Android 双向远控**、**iOS / iPadOS（预览版）** 与 **HarmonyOS 鸿蒙手机版邀请测试**。
 
-- **官网与自动识别下载**：https://lz.zj-ai.cn/（GitHub Pages 备用与英文站：https://manibookmark.github.io/linzhuo-remote/）
+- **官方网站（默认英文 / 中文版）**：https://manibookmark.github.io/linzhuo-remote/（[简体中文官网](https://manibookmark.github.io/linzhuo-remote/zh/)）
+- **90 秒 2.0 产品演示**：[在线观看](https://manibookmark.github.io/linzhuo-remote/zh/#showcase) · [下载 1080p60 MP4](https://github.com/manibookmark/linzhuo-remote/releases/download/media-v2.0/linzhuo-promo-zh-1080p60.mp4)
 - **国内高速镜像与校验**：https://yl.zj-ai.cn/linzhuo/
-- **离线完整安装包**：https://lz.zj-ai.cn/offline/
+- **离线完整安装包**：https://manibookmark.github.io/linzhuo-remote/zh/offline/
 - **GitHub Releases**：https://github.com/manibookmark/linzhuo-remote/releases
+
+[![观看 90 秒邻桌 2.0 完整演示](website/assets/promo-poster-zh.jpg)](https://manibookmark.github.io/linzhuo-remote/zh/#showcase)
 
 ---
 
@@ -23,7 +26,7 @@
 | **iOS / iPadOS 15+** | `v0.1.1` 预览版 | 原生 Swift 客户端（TrollStore / 自签 IPA），直触与触控板、Tailscale / MagicDNS 直连 | 暂不支持（仅主控端）；另支持免装 Safari 无线副屏 / 浏览器直连 | 远程声音（绕过静音键）、文字输入与剪贴板复制 |
 | **HarmonyOS（API 26+）** | 手机版 `v0.1.1` 邀请测试 | 华为应用市场邀请测试，支持局域网与 Tailscale / EasyTier / IPv6 触控电脑 | 经机主授权共享手机屏幕，电脑端只读 | 手机共享当前仅传画面；已装 0.1.0 需先卸载再安装 0.1.1；平板与鸿蒙电脑待真机验证 |
 
-> 说明：上表版本列对应当前已公开发布的可下载安装包版本；下文「核心能力」涵盖桌面与移动端持续迭代的完整特性矩阵。
+> **邻桌 2.0（`v2.0.0`）** 现已正式发布于 [GitHub Releases](https://github.com/manibookmark/linzhuo-remote/releases/tag/v2.0.0)，桌面全端统一集成桌面墙、无界漫游 KVM、免装无线副屏、免 SSH 终端与加密端口转发、无画面双栏文件管理、原生 Go MCP AI 枢纽、120 FPS / 4:4:4 与完整中英文界面。
 
 ---
 
@@ -93,7 +96,9 @@
 
 ---
 
-## 近期已发布版本摘要（v1.0 系列）
+## 近期已发布版本摘要
+
+- **`v2.0.0` · 邻桌 2.0 全栈远程工作台大版本**：新增桌面墙（DeskHub）多机同屏与卡片/批量直拖传文件、免装局域网浏览器与无线扩展副屏、无界漫游（Win/Mac 双向跨屏与文本/PNG 剪贴板，四层防误触）、无画面双栏文件管理与预览、交互式多标签免 SSH 终端（默认关闭）、加密 TCP 端口转发、原生单程序 Go MCP AI 枢纽（蓝光标监督 + 敏感应用自动刹车 + 1 秒接管）；新增智能 H.265、120 FPS、4:4:4 锐利文字、macOS 原生免驱虚拟屏（`CGVirtualDisplay`）、HUD 缩放/波形/截图/录屏/标注/电源控制、安全与信任总览（含应急断开并锁屏）、音频设备自选、无密钥配置迁移、完整中英文界面与顶栏「工具与更多」+ 4 标签精简设置，许可证恢复 MIT。
 
 - **`v1.0.79` · 实时权限编辑与跨端剪贴板同步**：支持在被控连接期间直接修改并保存权限设置，加固 Windows 无人值守服务权限配置保存，macOS 与 Linux 同步合入跨端剪贴板兼容修复。
 - **`v1.0.78` · Windows 剪贴板修复**：修复 Windows 开机后尚未在本机复制过内容时远控粘贴异常及临时剪贴板占用拦截问题。
@@ -141,7 +146,7 @@
 
 Windows 10 / 11 x64 使用正式版，界面依赖 Microsoft Edge WebView2（可选的 Parsec 虚拟屏需 Win10 1903+ 或 Win11）。Windows 7 SP1 提供独立的 32 位与 64 位兼容预览版，自带界面与视频组件，支持在已登录桌面远控。Windows 8 / 8.1 暂无对应版本。
 
-1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-online-setup.exe)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x64.exe)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x86.exe)、[离线完整安装包](https://lz.zj-ai.cn/offline/)。
+1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-online-setup.exe)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x64.exe)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x86.exe)、[离线完整安装包](https://manibookmark.github.io/linzhuo-remote/zh/offline/)。
 2. 两台电脑接入同一局域网（或同一私有组网）并打开「邻桌」。Windows 10 / 11 正式版首次运行若缺少 FFmpeg，会自动下载并校验约 39 MB 视频组件；组件就绪后即可纯内网离线使用。
 3. 在被控机点击「开启被控」，在主控机的「附近设备」点选目标电脑即可连接；Windows 无人值守服务（`LinzhuoService`）使用机主分享的配对链接。
 
@@ -208,8 +213,8 @@ sudo bash ./linzhuo-linux-install.sh
 
 ### 5. iOS / iPadOS（v0.1.1 预览版）与 HarmonyOS 鸿蒙（手机版 v0.1.1 邀请测试）
 
-- **iOS / iPadOS 15+ 预览版**：原生 Swift 客户端通过 [GitHub Actions Build iOS IPA](https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml) 提供 TrollStore 永久安装版（带局域网自动发现）与 Sideloadly / AltStore 自签版，支持直触与虚拟触控板、双指缩放、远程声音（绕过静音键）及 Tailscale / MagicDNS 直连；详见 [官网 iOS 安装指南](https://lz.zj-ai.cn/#ios)。也可直接使用 iPhone / iPad 的 Safari 扫码接入电脑端「无线副屏 / 浏览器直连」。
-- **HarmonyOS 华为应用市场邀请测试**：面向 HarmonyOS API 26 及以上的鸿蒙手机，北京时间 2026 年 12 月 30 日更新至 `v0.1.1`（限 30 人，2027 年 1 月 7 日 10:54 截止加入，1 月 28 日结束测试）。支持 Windows 无人值守服务本机弹窗确认与临时桌面委派、真实拒绝原因透传、会话内记住手动配对链接，以及 Tailscale/EasyTier（`100.64.0.0/10`）、私有 IPv6 与组网主机名配对。因本版更换了发布签名，已安装 `0.1.0` 的手机需先卸载旧版再安装 `0.1.1`。在鸿蒙手机浏览器打开 [官网鸿蒙下载区](https://lz.zj-ai.cn/#harmony) 点击「加入鸿蒙邀请试用」即可按指引在华为应用市场安装。
+- **iOS / iPadOS 15+ 预览版**：原生 Swift 客户端通过 [GitHub Actions Build iOS IPA](https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml) 提供 TrollStore 永久安装版（带局域网自动发现）与 Sideloadly / AltStore 自签版，支持直触与虚拟触控板、双指缩放、远程声音（绕过静音键）及 Tailscale / MagicDNS 直连；详见 [官网 iOS 安装指南](https://manibookmark.github.io/linzhuo-remote/zh/#ios)。也可直接使用 iPhone / iPad 的 Safari 扫码接入电脑端「无线副屏 / 浏览器直连」。
+- **HarmonyOS 华为应用市场邀请测试**：面向 HarmonyOS API 26 及以上的鸿蒙手机，北京时间 2026 年 12 月 30 日更新至 `v0.1.1`（限 30 人，2027 年 1 月 7 日 10:54 截止加入，1 月 28 日结束测试）。支持 Windows 无人值守服务本机弹窗确认与临时桌面委派、真实拒绝原因透传、会话内记住手动配对链接，以及 Tailscale/EasyTier（`100.64.0.0/10`）、私有 IPv6 与组网主机名配对。因本版更换了发布签名，已安装 `0.1.0` 的手机需先卸载旧版再安装 `0.1.1`。在鸿蒙手机浏览器打开 [官网鸿蒙下载区](https://manibookmark.github.io/linzhuo-remote/zh/#harmony) 点击「加入鸿蒙邀请试用」即可按指引在华为应用市场安装。
 - **鸿蒙实测与形态进展**：
   - **鸿蒙手机**：已在 HUAWEI Pura X（HarmonyOS 7.0.0.111）同一 Wi-Fi 下完成广播发现 Windows 电脑、解码 2560 × 1440 H.264 画面与触屏操作实测（无需 USB 转发）；反向 796 × 1280 只读屏幕共享已由 Windows 测试接收器解码，Windows 邻桌主控界面的完整接入待复测。
   - **鸿蒙平板与鸿蒙电脑（`2in1`）**：通用构建已覆盖平板与 `2in1` 电脑目标（`2in1` 保持桌面键鼠体验），实机仍待验证；鸿蒙电脑接受远程键鼠需 `pc` 专用构建与华为受限权限 `ohos.permission.CONTROL_DEVICE`。暂未提供公开 HAP 离线下载。

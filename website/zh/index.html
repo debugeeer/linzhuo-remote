@@ -1,0 +1,840 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7fc">
+  <meta name="description" content="邻桌 Linzhuo 2.0 是采用 MIT 协议开源、免账号、零中转的跨设备局域网与私有组网远程工作台，集桌面墙、120 FPS / 智能 H.265 / 4:4:4、无界漫游 KVM、免 SSH 远程终端与加密端口转发、无画面双栏文件管理、免装无线扩展副屏与原生 Go MCP AI 枢纽于一体。">
+  <meta property="og:title" content="邻桌 Linzhuo · 开源跨设备局域网远程工作台">
+  <meta property="og:description" content="同一局域网，电脑与手机如在邻桌。免账号零中转，集成多机桌面墙、无界漫游 KVM、无线扩展副屏、免 SSH 终端、无画面双栏文件管理与原生 Go MCP AI 枢纽。">
+  <meta property="og:image" content="https://manibookmark.github.io/linzhuo-remote/assets/promo-poster-zh.jpg">
+  <meta property="og:url" content="https://manibookmark.github.io/linzhuo-remote/zh/">
+  <title>邻桌 Linzhuo · 开源跨设备局域网远程工作台</title>
+  <link rel="canonical" href="https://manibookmark.github.io/linzhuo-remote/zh/">
+  <link rel="alternate" hreflang="zh-CN" href="https://manibookmark.github.io/linzhuo-remote/zh/">
+  <link rel="alternate" hreflang="en" href="https://manibookmark.github.io/linzhuo-remote/">
+  <link rel="alternate" hreflang="x-default" href="https://manibookmark.github.io/linzhuo-remote/">
+  <link rel="icon" type="image/png" href="../assets/linzhuo-app-icon.png?v=offline1">
+  <link rel="stylesheet" href="../styles.css?v=2.0.0-r1">
+  <script src="../platforms.js?v=2.0.0" defer></script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <header class="site-header" id="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./" aria-label="邻桌 Linzhuo 首页">
+        <img src="../assets/linzhuo-app-icon.png?v=offline1" width="36" height="36" alt="">
+        <span class="brand-wordmark">
+          <span class="brand-cn">邻桌</span>
+          <span class="brand-en" lang="en">Linzhuo</span>
+        </span>
+      </a>
+      <nav class="site-nav" aria-label="主导航">
+        <a class="nav-link" href="#download">下载</a>
+        <a class="nav-link" href="#features">核心能力</a>
+        <a class="nav-link" href="#security">安全架构</a>
+        <a class="nav-link" href="#updates">更新与问答</a>
+        <a class="nav-lang" href="../" lang="en" hreflang="en">EN</a>
+        <a class="nav-github" href="https://github.com/manibookmark/linzhuo-remote">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero + 90 秒 2.0 产品演示视频舞台 -->
+    <section class="hero-band" aria-labelledby="hero-title">
+      <div class="wrap hero-inner">
+        <div class="hero-copy">
+          <a class="hero-eyebrow" href="#updates">
+            <span class="eyebrow-badge">v2.0.0</span>
+            <span>大版本发布 · 桌面墙、无界漫游、无线副屏与原生 Go MCP</span>
+          </a>
+          <h1 id="hero-title"><span class="phrase">同一局域网，</span><span class="phrase">电脑与手机如在邻桌</span></h1>
+          <p class="hero-subtitle">开源、免账号、零中转——用一个轻量远程工作台替代桌上五六个割裂工具，覆盖 <span class="phrase">Windows、macOS、Linux</span> 与 <span class="phrase">Android、iOS、鸿蒙。</span></p>
+          <div class="hero-cta-group">
+            <div class="hero-cta-row">
+              <a class="btn-primary" id="hero-primary-cta" href="#download">选择平台下载 <span aria-hidden="true">↓</span></a>
+              <a class="btn-tonal" href="#showcase" data-watch-promo>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <span>观看 90 秒 2.0 演示</span>
+              </a>
+            </div>
+            <p class="hero-release-note" id="hero-meta-release">桌面正式版 v2.0.0（Win / Mac / Linux）· Android v0.4.0 · iOS / 鸿蒙测试中</p>
+            <div class="hero-trust-strip" aria-label="核心承诺">
+              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> MIT 开源</span>
+              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> 免注册账号</span>
+              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> 零云端中转</span>
+              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> 零遥测</span>
+            </div>
+            <div class="hero-quick-links" aria-label="快捷入口">
+              <a href="#download">全部 6 个平台</a>
+              <a href="./offline/">离线完整安装包</a>
+              <a href="#ios">iOS 安装方法</a>
+              <a href="#harmony">鸿蒙试用</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="video-stage" id="showcase" aria-label="邻桌 2.0 90 秒完整功能演示">
+          <div class="video-frame" id="promo-video-frame">
+            <video id="promo-video" controls preload="none" playsinline poster="../assets/promo-poster-zh.jpg" aria-label="邻桌 2.0 完整产品演示视频">
+              <source src="../media/linzhuo-promo-zh-1080p60.mp4" type="video/mp4">
+              <source src="https://github.com/manibookmark/linzhuo-remote/releases/download/media-v2.0/linzhuo-promo-zh-1080p60.mp4" type="video/mp4">
+            </video>
+            <button type="button" class="video-poster-overlay" id="promo-play-overlay" aria-label="播放 90 秒邻桌 2.0 产品演示视频">
+              <span class="video-play-pill">
+                <span class="video-play-circle" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 21 12 7 20 7 4"/></svg>
+                </span>
+                <span>观看 90 秒邻桌 2.0 完整演示</span>
+              </span>
+              <span class="video-play-meta">1080p 60fps · 桌面墙 · 无界漫游 · 零画面工具 · 无线副屏 · 原生 MCP</span>
+            </button>
+          </div>
+          <div class="chapter-strip" role="group" aria-label="按章节跳转视频">
+            <button type="button" class="chapter-btn" data-seek="7" aria-pressed="false">
+              <span class="chapter-time">0:07</span>
+              <span class="chapter-label">桌面墙与 4:4:4</span>
+            </button>
+            <button type="button" class="chapter-btn" data-seek="20" aria-pressed="false">
+              <span class="chapter-time">0:20</span>
+              <span class="chapter-label">无界漫游 KVM</span>
+            </button>
+            <button type="button" class="chapter-btn" data-seek="30" aria-pressed="false">
+              <span class="chapter-time">0:30</span>
+              <span class="chapter-label">零画面工程工具</span>
+            </button>
+            <button type="button" class="chapter-btn" data-seek="41" aria-pressed="false">
+              <span class="chapter-time">0:41</span>
+              <span class="chapter-label">无线副屏与手机</span>
+            </button>
+            <button type="button" class="chapter-btn" data-seek="56" aria-pressed="false">
+              <span class="chapter-time">0:56</span>
+              <span class="chapter-label">原生 MCP AI 枢纽</span>
+            </button>
+            <button type="button" class="chapter-btn" data-seek="80" aria-pressed="false">
+              <span class="chapter-time">1:20</span>
+              <span class="chapter-label">安全总览与锁屏</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Compatibility Center -->
+    <section class="download-band" id="download" aria-labelledby="download-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2 id="download-title">下载与安装指南</h2>
+            <p class="section-desc">按设备选择对应版本。纯内网无互联网环境请使用<a href="./offline/">离线完整安装包</a>，iOS 与鸿蒙测试版提供分步安装说明。</p>
+          </div>
+          <a class="inline-link" href="https://yl.zj-ai.cn/linzhuo/">国内高速下载镜像 <span aria-hidden="true">↗</span></a>
+        </div>
+
+        <nav class="platform-tabs" aria-label="选择操作系统">
+          <a id="tab-windows" href="#windows">Windows</a>
+          <a id="tab-macos" href="#macos">macOS</a>
+          <a id="tab-linux" href="#linux">Linux</a>
+          <a id="tab-android" href="#android">Android</a>
+          <a id="tab-ios" href="#ios">iOS / iPadOS</a>
+          <a id="tab-harmony" href="#harmony">HarmonyOS</a>
+        </nav>
+
+        <div class="platform-panels">
+          <!-- Windows -->
+          <section class="platform-panel" id="windows" aria-labelledby="tab-windows">
+            <div class="platform-summary">
+              <h3>Windows 桌面客户端</h3>
+              <p class="platform-release">Windows 10 / 11（64 位与 Win10 32 位）正式版 v2.0.0 · Windows 7 SP1 兼容预览版</p>
+              <p>在目标电脑运行联网安装器，自动识别系统版本与位数（含 Windows 10 32 位与 Windows 7 SP1 32 / 64 位）并下载对应正式包。</p>
+              <div class="platform-actions">
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-online-setup.exe">下载 Windows 联网安装器 <span aria-hidden="true">↓</span></a>
+                <div class="secondary-links">
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x64.exe">Win10 / 11 x64 绿色版</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x86.exe">Win10 32 位绿色版</a>
+                  <a href="https://github.com/manibookmark/linzhuo-remote/releases/tag/v2.0.0">GitHub 发布页</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验</a>
+                </div>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>双向互联</dt><dd>可控制 Windows、macOS、Linux 与已授权的 Android 手机；开启被控后可由桌面端、手机端或免装局域网浏览器接入。</dd></div>
+              <div><dt>运行依赖</dt><dd>Windows 10 / 11 使用系统内置 Edge WebView2。首次运行若缺 FFmpeg，会自动下载并校验约 39 MB 组件，就绪后可纯离线使用。</dd></div>
+              <div><dt>无人值守</dt><dd>默认启用 <code>LinzhuoService</code> 支持锁屏登录、UAC 与 <code>Ctrl+Alt+Del</code>，无屏可自动装 Parsec VDD；内置「网络出口」便于局域网多机复用代理。</dd></div>
+            </dl>
+          </section>
+
+          <!-- macOS -->
+          <section class="platform-panel" id="macos" aria-labelledby="tab-macos">
+            <div class="platform-summary">
+              <h3>macOS 通用客户端</h3>
+              <p class="platform-release">正式版 v2.0.0 · macOS 12.0 及以上（Apple 芯片与 Intel 通用）</p>
+              <p>macOS 12.3+ 采用原生 ScreenCaptureKit + VideoToolbox 零拷贝硬编，内置免驱 <code>CGVirtualDisplay</code> 虚拟显示器；原生绿灯窗口全屏与无边框远控全屏互相独立。</p>
+              <div class="platform-actions">
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-macos-universal.dmg">下载通用 DMG 安装包 <span aria-hidden="true">↓</span></a>
+                <div class="secondary-links">
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/v2.0.0/Linzhuo-2.0.0-macos-universal.zip">ZIP 压缩包</a>
+                  <a href="https://github.com/manibookmark/linzhuo-remote/releases/tag/v2.0.0">GitHub 发布页</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验</a>
+                </div>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>双向互联</dt><dd>完整支持主控端与被控端，含无界漫游主控、免驱 HiDPI 虚拟屏、macOS 13+ 系统声回传及一键安装 BlackHole 2ch 虚拟麦克风。</dd></div>
+              <div><dt>首次打开</dt><dd>将 <code>Linzhuo.app</code> 拖入「应用程序」。若提示未公证拦截，在「隐私与安全性」点「仍要打开」，或终端执行 <code>xattr -cr /Applications/Linzhuo.app</code>。</dd></div>
+              <div><dt>权限与升级</dt><dd>请允许本地网络访问；仅当主控时无需录屏与辅助功能权限。官方包采用固定项目签名证书，应用内更新保留已有系统授权。</dd></div>
+            </dl>
+          </section>
+
+          <!-- Linux -->
+          <section class="platform-panel platform-panel-wide" id="linux" aria-labelledby="tab-linux">
+            <div class="platform-summary">
+              <h3>Linux 桌面版与信创系统</h3>
+              <p class="platform-release">正式版 v2.0.0 · DEB / RPM / 便携包 · 5 种 CPU 架构</p>
+              <p>主控端在支持 WebRTC 与 H.264 的本机浏览器运行，被控端支持 X11 与具备 RemoteDesktop / ScreenCast 门户的 Wayland 桌面。</p>
+              <div class="platform-actions">
+                <a class="btn-primary" id="linux-primary-cta" href="https://yl.zj-ai.cn/linzhuo/downloads/linzhuo-linux-install.sh">下载 Ubuntu / Debian 联网安装脚本 <span aria-hidden="true">↓</span></a>
+                <div class="secondary-links">
+                  <a href="#linux-packages">按 5 种架构选包</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-amd64.tar.gz">统信 UOS 推荐（amd64 便携包）</a>
+                  <a href="https://yl.zj-ai.cn/linzhuo/downloads/SHA256SUMS.txt">SHA-256 校验</a>
+                </div>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>联网自动更新</dt><dd>Ubuntu 24.04 / 26.04、Debian 13（amd64 / arm64）在下载目录执行 <code>sudo bash ./linzhuo-linux-install.sh</code>，自动接入签名 APT 仓库接收更新；已有官方 DEB 可原位升级。</dd></div>
+              <div><dt>按发行版选包</dt><dd>Ubuntu、Debian、银河麒麟桌面 V10 选 <strong>DEB</strong>；Fedora、RHEL、openEuler 选 <strong>RPM</strong>；统信 UOS V20 1070（默认签名策略拒装 DEB）及免安装场景选 <strong>tar.gz 便携包</strong>。</dd></div>
+              <div><dt>实测与协作</dt><dd>Ubuntu 26.04.1 Wayland（100% / 150% / 200% 缩放）、银河麒麟 V10 SP1 2503 与统信 UOS V20 1070 均已实测通过；支持「允许并记住」、双向纯文本剪贴板与可选系统声音回传。</dd></div>
+            </dl>
+
+            <div class="panel-extra" id="linux-packages">
+              <div class="table-scroll">
+                <table class="data-table">
+                  <caption>全部 5 种 CPU 架构与 3 种打包格式（v2.0.0）· 终端执行 <code>uname -m</code> 核对架构</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">架构标识</th>
+                      <th scope="col">对应处理器与验证范围</th>
+                      <th scope="col">DEB</th>
+                      <th scope="col">RPM</th>
+                      <th scope="col">便携包</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <th scope="row"><code>amd64</code></th>
+                      <td>x86_64（Intel、AMD、海光、兆芯）· Ubuntu / 麒麟 / 统信已实测</td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-amd64.deb" aria-label="下载 amd64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-amd64.rpm" aria-label="下载 amd64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-amd64.tar.gz" aria-label="下载 amd64 便携包">tar.gz</a></td>
+                    </tr>
+                    <tr>
+                      <th scope="row"><code>arm64</code></th>
+                      <td>aarch64（飞腾、鲲鹏等 64 位 ARM）· 已构建待实机验证</td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-arm64.deb" aria-label="下载 arm64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-arm64.rpm" aria-label="下载 arm64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-arm64.tar.gz" aria-label="下载 arm64 便携包">tar.gz</a></td>
+                    </tr>
+                    <tr>
+                      <th scope="row"><code>loong64</code></th>
+                      <td>loongarch64（龙芯 3A5000 / 3A6000 新世界 ABI）· 已构建待实机验证</td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-loong64.deb" aria-label="下载 loong64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-loong64.rpm" aria-label="下载 loong64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-loong64.tar.gz" aria-label="下载 loong64 便携包">tar.gz</a></td>
+                    </tr>
+                    <tr>
+                      <th scope="row"><code>mips64le</code></th>
+                      <td>小端 MIPS64（龙芯 3A3000 / 4000，Debian 称 mips64el）· 已构建待实机验证</td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-mips64le.deb" aria-label="下载 mips64le DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-mips64le.rpm" aria-label="下载 mips64le RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-mips64le.tar.gz" aria-label="下载 mips64le 便携包">tar.gz</a></td>
+                    </tr>
+                    <tr>
+                      <th scope="row"><code>riscv64</code></th>
+                      <td>64 位 RISC-V · 已构建待实机验证</td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-riscv64.deb" aria-label="下载 riscv64 DEB">DEB</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-riscv64.rpm" aria-label="下载 riscv64 RPM">RPM</a></td>
+                      <td><a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-riscv64.tar.gz" aria-label="下载 riscv64 便携包">tar.gz</a></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- Android -->
+          <section class="platform-panel" id="android" aria-labelledby="tab-android">
+            <div class="platform-summary">
+              <h3>Android 手机客户端</h3>
+              <p class="platform-release">正式版 v0.4.0 · Android 10（API 29）及以上 · 通用 APK</p>
+              <p>两台 Android 手机可在同一局域网内互控，也支持手机与电脑双向远控。无需注册账号或开启 USB 调试。</p>
+              <div class="platform-actions">
+                <a class="btn-primary" href="https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.4.0/Linzhuo-android-0.4.0.apk">下载 Android APK（v0.4.0）<span aria-hidden="true">↓</span></a>
+                <div class="secondary-links">
+                  <a href="https://github.com/manibookmark/linzhuo-remote/releases/tag/android-v0.4.0">GitHub 发布说明</a>
+                  <a href="https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.4.0/Linzhuo-android-0.4.0.apk.sha256">APK SHA-256 校验</a>
+                </div>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>手机控电脑</dt><dd>切换直触与虚拟触控板、双指缩放、扩展快捷按键条、文字输入及后台画中画（PiP）悬浮窗；通过附近设备连接断线自动重试最多 3 次。</dd></div>
+              <div><dt>手机控手机</dt><dd>两台手机均升级至 v0.4.0，被控方授权后可点按、长按、滑动，使用「返回 / 桌面 / 最近任务」导航或开启「双指控对方」缩放照片和地图。</dd></div>
+              <div><dt>共享权限</dt><dd>默认仅观看。需对方操作时再启用「邻桌远程操作」无障碍服务，机主随时可点「改为仅观看」收回控制权。</dd></div>
+              <div><dt>系统要求</dt><dd>通用 APK 含 ARM64 / ARMv7 / x86-64 / x86；系统 WebView 需支持 WebRTC 与 H.264，受保护窗口共享可能显示空白。</dd></div>
+            </dl>
+          </section>
+
+          <!-- iOS / iPadOS -->
+          <section class="platform-panel platform-panel-wide" id="ios" aria-labelledby="tab-ios">
+            <div class="platform-summary">
+              <h3>iOS / iPadOS 主控客户端</h3>
+              <p class="platform-release is-amber">预览测试 v0.1.1 · iOS / iPadOS 15.0 及以上 · 暂未上架 App Store</p>
+              <p>用 iPhone 或 iPad 通过局域网或 Tailscale / WireGuard 直连操控电脑，提供巨魔永久安装与电脑自签两个 <code>.ipa</code> 安装包——也可直接用 Safari 扫码体验零安装无线副屏。</p>
+              <div class="platform-actions">
+                <a class="btn-primary" href="https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml">前往 GitHub Actions 下载 IPA <span aria-hidden="true">↗</span></a>
+                <div class="secondary-links">
+                  <a href="https://github.com/manibookmark/linzhuo-remote/blob/ios/v0.1.0-ipa/ios/README.md">完整构建与联调文档 ↗</a>
+                  <a href="https://github.com/manibookmark/linzhuo-remote/tree/ios/v0.1.0-ipa/ios">查看 iOS 源码 ↗</a>
+                </div>
+              </div>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>交互体验</dt><dd>直触与触控板虚拟光标切换、双指缩放与滚轮、扩展键盘抽屉、中文输入与剪贴板、横竖屏切换，以及绕过物理静音键的远程声音回传。</dd></div>
+              <div><dt>信令与网络</dt><dd>原生 Swift <code>Network.framework</code> 实现 <strong>TLS 1.3 + SHA-256 证书指纹固定</strong>，支持局域网、Tailscale（<code>100.64.0.0/10</code>）、IPv6 ULA 与 MagicDNS。</dd></div>
+              <div><dt>能力边界</dt><dd>当前仅作为<strong>主控端</strong>控制电脑，不支持反向被控。未获多播权限的普通自签环境会自动引导使用配对链接。</dd></div>
+            </dl>
+
+            <div class="panel-extra ios-guide">
+              <div class="ios-guide-grid">
+                <div class="guide-card">
+                  <h4>第一步 · 按设备环境选择 IPA 安装方式</h4>
+                  <p class="guide-card-lead">打开上方 <a href="https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml">Build iOS IPA</a>，点进最新绿色成功记录，在底部 <strong>Artifacts</strong> 下载 <code>linzhuo-ios-0.1.1</code> 并解压（需登录 GitHub；有 Mac 也可用 XcodeGen 本地编译）。</p>
+                  <div class="install-methods">
+                    <div class="install-method">
+                      <div class="method-head">
+                        <strong>方式一：巨魔商店 TrollStore（永久有效，推荐）</strong>
+                        <span class="status-cell status-ready">自带局域网自动发现</span>
+                      </div>
+                      <p>适用已安装 TrollStore 的设备（iOS 15.0–16.6.1、16.7 RC、17.0）。</p>
+                      <ol>
+                        <li>将 <code>Linzhuo-0.1.1-ios-trollstore.ipa</code> 传到 iPhone / iPad。</li>
+                        <li>在「文件」中选中，点左下角「共享 → TrollStore」完成安装。</li>
+                        <li>永久有效无需续签，自带局域网 UDP <code>48732</code> 自动发现权限。</li>
+                      </ol>
+                    </div>
+                    <div class="install-method">
+                      <div class="method-head">
+                        <strong>方式二：Sideloadly / AltStore 自签安装</strong>
+                        <span class="status-cell status-wip">需每 7 天续签</span>
+                      </div>
+                      <p>适用 iOS 17.0.1+ / 18+ 未装巨魔的设备。</p>
+                      <ol>
+                        <li>使用 <code>Linzhuo-0.1.1-ios-sideload.ipa</code>，在电脑通过 Sideloadly 或 AltStore 用普通 Apple ID 签名安装。</li>
+                        <li>在「设置 → 通用 → VPN 与设备管理」信任证书。</li>
+                        <li>如遇局域网发现受限，直接复制电脑端 <code>lanremote://</code> 配对链接连接即可。</li>
+                      </ol>
+                    </div>
+                  </div>
+                </div>
+                <div class="guide-card">
+                  <h4>第二步 · 连接局域网或跨网（Tailscale）电脑</h4>
+                  <ol class="step-list-compact">
+                    <li>
+                      <strong>被控电脑开启共享</strong>
+                      <p>打开邻桌点击「开启被控」，放行端口（默认 <code>48731</code> TCP/UDP）。跨公网时两端先接入同一 Tailscale 或 WireGuard 组网。</p>
+                    </li>
+                    <li>
+                      <strong>在 iPhone / iPad 发起连接</strong>
+                      <p>巨魔版同 Wi-Fi 从「附近设备」直接点选；自签版或跨网时在电脑「手动连接」复制 <code>lanremote://</code> 链接粘贴进 iOS 客户端即可。</p>
+                    </li>
+                    <li>
+                      <strong>免安装备选方案</strong>
+                      <p>想直接把 iPad 变成第二块屏幕？在电脑顶栏状态条点「无线副屏」，用 Safari 扫码即可零安装接入。</p>
+                    </li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- HarmonyOS -->
+          <section class="platform-panel" id="harmony" aria-labelledby="tab-harmony">
+            <div class="platform-summary">
+              <h3>HarmonyOS 鸿蒙手机版</h3>
+              <p class="platform-release is-amber">v0.1.1 · 华为应用市场邀请测试 · HarmonyOS API 26 及以上</p>
+              <p>2026 年 12 月 30 日更新至 v0.1.1，支持 Windows 无人值守本机确认与 Tailscale / EasyTier、私有 IPv6 组网配对（限 30 人；已装 0.1.0 需先卸载再安装）。</p>
+              <div class="platform-actions">
+                <a class="btn-primary" href="https://appgallery.huawei.com/link/invite-test-wap?taskId=672c46d69556def2c4db4da954d51b5d&amp;invitationCode=AU3a8yBwWJz">加入鸿蒙邀请试用 <span aria-hidden="true">↗</span></a>
+                <div class="secondary-links">
+                  <a href="#harmony-record">查看 Pura X 实测记录</a>
+                  <a href="https://developer.huawei.com/consumer/cn/doc/App/agc-help-appgallery-invite-testuser-0000002292624413/">华为官方安装说明 ↗</a>
+                </div>
+              </div>
+              <ol class="harmony-steps">
+                <li>在鸿蒙手机的华为浏览器打开本页，点击上方「加入鸿蒙邀请试用」并点「开始测试」。</li>
+                <li>按提示登录华为账号并确认参与测试。</li>
+                <li>自动跳转至华为应用市场测试详情页，点击「安装」。</li>
+              </ol>
+            </div>
+            <dl class="platform-facts">
+              <div><dt>周期与升级</dt><dd>邀请码截止加入时间为 <time datetime="2027-01-07T10:54:00+08:00">2027-01-07 10:54</time>，<time datetime="2027-01-28T23:59:59+08:00">2027-01-28</time> 结束；因更换发布签名，已装 0.1.0 需先卸载再装 0.1.1。</dd></div>
+              <div><dt>核心能力</dt><dd>支持局域网发现及 Tailscale / EasyTier / IPv6 配对、触控板光标、双指缩放、扩展键盘与防熄屏；经机主授权可只读共享手机画面。</dd></div>
+              <div><dt>形态进展</dt><dd>已在 HUAWEI Pura X 真机实测 2560 × 1440 H.264 画面与触控；平板与鸿蒙电脑（<code>2in1</code>）待真机验证。</dd></div>
+            </dl>
+          </section>
+        </div>
+
+        <!-- 6-Platform Capability Matrix -->
+        <div class="matrix-block" id="matrix">
+          <h3>全平台能力一览</h3>
+          <div class="table-scroll">
+            <table class="data-table matrix-table">
+              <thead>
+                <tr>
+                  <th scope="col">平台</th>
+                  <th scope="col">当前版本</th>
+                  <th scope="col">作为主控端</th>
+                  <th scope="col">作为被控端</th>
+                  <th scope="col">声音、文件与扩展能力</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Windows 10 / 11</th>
+                  <td><span class="status-cell status-ready">v2.0.0</span></td>
+                  <td>原生客户端 · 桌面墙、4K60 / 120 FPS、4:4:4、无界漫游、终端、双栏文件与 AI 枢纽</td>
+                  <td>DXGI + 智能 H.265 / 4:4:4 零拷贝 · 无人值守服务、Parsec VDD 与无线副屏</td>
+                  <td>双向语音（被控自动静音）、远程麦、流式不限大小文件/文件夹互传、网络出口（Win7 SP1 另有兼容预览版）</td>
+                </tr>
+                <tr>
+                  <th scope="row">macOS 12+</th>
+                  <td><span class="status-cell status-ready">v2.0.0</span></td>
+                  <td>原生通用客户端 · 独立原生/远控全屏、桌面墙、无界漫游、终端与双栏文件</td>
+                  <td>ScreenCaptureKit + VideoToolbox · 免驱 <code>CGVirtualDisplay</code> 虚拟屏与无线副屏</td>
+                  <td>系统声（13+）、BlackHole 2ch 麦、流式不限大小文件/文件夹互传、网络出口</td>
+                </tr>
+                <tr>
+                  <th scope="row">Linux（5 架构）</th>
+                  <td><span class="status-cell status-ready">v2.0.0</span></td>
+                  <td>本机浏览器直连（需 H.264）· 快捷键可自定义</td>
+                  <td>X11 与 Wayland 门户 · 支持「允许并记住」与高分屏缩放</td>
+                  <td>双向纯文本剪贴板、可选系统声音回传、签名 APT 自动更新</td>
+                </tr>
+                <tr>
+                  <th scope="row">Android 10+</th>
+                  <td><span class="status-cell status-ready">v0.4.0</span></td>
+                  <td>控手机或电脑 · 直触与触控板、双指缩放、扩展快捷按键条、画中画 PiP</td>
+                  <td>默认只读，机主可授权手机或电脑操作</td>
+                  <td>文字输入与远控声音；手机共享仅传画面</td>
+                </tr>
+                <tr>
+                  <th scope="row">iOS / iPadOS 15+</th>
+                  <td><a class="status-cell status-wip" href="#ios">v0.1.1 预览</a></td>
+                  <td>巨魔 / 自签 IPA · 直触与触控板、Tailscale；另支持免装 Safari 无线副屏</td>
+                  <td>暂不支持（仅主控端）</td>
+                  <td>远程声音回传（绕过静音键）、中文输入与剪贴板复制</td>
+                </tr>
+                <tr>
+                  <th scope="row">HarmonyOS API 26</th>
+                  <td><a class="status-cell status-wip" href="#harmony">v0.1.1 邀请测</a></td>
+                  <td>手机触屏、触控板与扩展键盘控制电脑（Pura X 已实测）</td>
+                  <td>经机主授权共享手机屏幕，电脑端只读</td>
+                  <td>手机共享仅传画面</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Capabilities (4 Thematic Pillars) -->
+    <section class="features-band" id="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2 id="features-title">2.0 远程工作台的四大核心能力</h2>
+            <p class="section-desc">把多机同屏监控、零视频流轻协作、免 SSH 运维与受监督 AI 跨机协控收进同一个单程序里，不靠账号体系，不经云端中转。</p>
+          </div>
+        </div>
+
+        <div class="pillar-cards">
+          <article class="pillar-card">
+            <div class="pillar-head">
+              <div>
+                <p class="pillar-kicker"><span>01</span> <code>桌面墙 · 120 FPS · 4:4:4</code></p>
+                <h3>多机桌面墙与高刷锐利画质</h3>
+              </div>
+            </div>
+            <p class="pillar-lead">单窗口实时俯瞰局域网内多台设备，点击任意卡片一键切入零拷贝高刷精控。</p>
+            <ul class="pillar-points">
+              <li><strong>桌面墙（DeskHub）：</strong>支持「大图 / 标准 / 紧凑」三档密度与缩略图带宽预算，滚出视口外自动惰性暂停推流省资源，支持单卡片直接拖放或勾选多机批量群发文件与文件夹。</li>
+              <li><strong>零拷贝硬件管线：</strong>Windows DXGI（NVENC / QSV / AMF）与 macOS ScreenCaptureKit + VideoToolbox 零拷贝硬编，同步本地硬件光标，支持智能 H.265（解码异常熔断回退 H.264）、有线 <code>120 FPS</code>、<code>4:4:4</code> 锐利文字原色模式与被控端外放自动静音。</li>
+              <li><strong>左侧边缘专业 HUD：</strong>支持多显示器热切与独立拆窗、<code>适应 / 1:1 原始像素平移 / 撑满</code> 缩放、自动匹配分辨率、FPS / RTT / 码率 / 丢包实时波形监控、一键 PNG 截屏、含声音本地录屏、临时画笔批注与跨系统锁屏/重启自动重连/关机。</li>
+            </ul>
+          </article>
+
+          <article class="pillar-card">
+            <div class="pillar-head">
+              <div>
+                <p class="pillar-kicker"><span>02</span> <code>无界漫游 · 无线副屏 · 移动端</code></p>
+                <h3>无界漫游与免装无线扩展副屏</h3>
+              </div>
+            </div>
+            <p class="pillar-lead">无需开视频也能顺滑跨屏操控，手边的平板与手机扫码即变第二块扩展屏幕。</p>
+            <ul class="pillar-points">
+              <li><strong>无界漫游（Borderless KVM）：</strong>零视频流纯键鼠跨屏（支持 Win / Mac 双向主控），异步双向同步纯文本与 PNG 截图剪贴板，全程走 TLS 1.3 加密；内置边缘停留、四角 10% 死区、拖拽保护与可选修饰键四层防误触，<code>Ctrl+Alt+P</code> 暂停，<code>Ctrl+Alt+Home</code> / 三击 <code>Esc</code> 紧急返回。</li>
+              <li><strong>免装无线扩展副屏：</strong>在电脑状态栏点「无线副屏」，任意 iPad、手机或笔记本浏览器扫码 / 输 6 位码即可 WebRTC 端到端加密接入——一键将 Windows（Parsec VDD）或 macOS（免驱 <code>CGVirtualDisplay</code>）扩展为独立副屏，断开自动还原布局。</li>
+              <li><strong>移动端触控体验：</strong>支持虚拟触控板与直触双模式、双指捏合缩放平移、扩展快捷按键条、沉浸横屏、Android 画中画（PiP）悬浮监看与两台手机双向互控。</li>
+            </ul>
+          </article>
+
+          <article class="pillar-card">
+            <div class="pillar-head">
+              <div>
+                <p class="pillar-kicker"><span>03</span> <code>零视频流 · 0% 编码占用</code></p>
+                <h3>无画面开发与运维三件套</h3>
+              </div>
+            </div>
+            <p class="pillar-lead">不开远程桌面、不占显卡编码器，直接复用配对 TLS 1.3 加密通道完成终端运维、端口映射与大文件交换。</p>
+            <ul class="pillar-points">
+              <li><strong>免 SSH 远程终端：</strong>完整交互式多标签 VT100 / TUI 伪终端，流畅运行 <code>vim</code>、<code>htop</code>、<code>tmux</code>、PowerShell / Bash 并支持常用命令片段（被控端默认关闭，仅在个人信任设备手动开启）。</li>
+              <li><strong>加密 TCP 端口转发：</strong>免 SSH 免改防火墙，一键把远端 <code>127.0.0.1</code> 的 ComfyUI（<code>8188</code>）、Ollama（<code>11434</code>）、Web 开发（<code>3000</code>）、Jupyter（<code>8888</code>）安全映射至本机 <code>127.0.0.1</code>。</li>
+              <li><strong>无画面双栏文件管理：</strong>左本机 / 右远端并行浏览筛选，直接拖放上传下载不限总大小，支持图片、文本与运行日志在线预览及二次确认删除。</li>
+            </ul>
+          </article>
+
+          <article class="pillar-card">
+            <div class="pillar-head">
+              <div>
+                <p class="pillar-kicker"><span>04</span> <code>原生 Go MCP · 18 项工具</code></p>
+                <h3>原生单程序 Go MCP「AI 枢纽」</h3>
+              </div>
+            </div>
+            <p class="pillar-lead">桌面端直接内置零 Node.js 依赖的原生 MCP 服务器，让 AI Agent 在实时监督与安全刹车下跨设备协作。</p>
+            <ul class="pillar-points">
+              <li><strong>单程序零依赖直连：</strong>内置 stdio（<code>Linzhuo.exe mcp --hub auto</code>）与本地 Streamable HTTP 桥接，一键复制免密钥配置提示词接入 <strong>Antigravity</strong>、<strong>Codex CLI</strong>、<strong>Claude Code</strong>。</li>
+              <li><strong>18 项跨设备工具与群组调度：</strong>覆盖设备发现、截屏、<code>wait_for_change</code>、键鼠、剪贴板、窗口/显示器切换、<code>send_file</code> / <code>fetch_file</code> 文件闭环与 <code>group_action</code> 批量巡检。</li>
+              <li><strong>全程可见、自动刹车与 1 秒接管：</strong>主控屏实时叠加蓝色 AI 虚拟光标与轨迹；默认开启<strong>敏感应用自动暂停保护</strong>（命中密码管理器、微信/QQ、网银、UAC 自动暂停），支持硬只读、脱敏审计日志及点屏/双击 <code>Esc</code> 瞬间人工接管。</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="secondary-strip" aria-label="更多工程能力细节">
+          <article class="secondary-card">
+            <h3>macOS 免驱虚拟屏与 Win 无人值守</h3>
+            <p>macOS 12+ 原生 <code>CGVirtualDisplay</code> 免驱虚拟屏；Windows 默认提供 <code>LinzhuoService</code> 锁屏/UAC、保密屏（试用）、Parsec VDD 与 Wake-on-LAN。</p>
+          </article>
+          <article class="secondary-card">
+            <h3>音频自选与零凭据配置迁移</h3>
+            <p>支持按需指定采集麦克风与输出扬声器；一键导出/导入设备备注分组、快捷键与终端常用命令（绝不含配对密钥）。</p>
+          </article>
+          <article class="secondary-card">
+            <h3>私有组网与局域网网络出口</h3>
+            <p>开箱支持 Tailscale、ZeroTier、EasyTier、WireGuard 直连；内置可选的局域网代理出口共享。</p>
+          </article>
+          <article class="secondary-card">
+            <h3>Ed25519 验签全网同步更新</h3>
+            <p>局域网内一键同步升级本机与附近已信任桌面设备，强制 Ed25519 官方签名与 SHA-256 校验。</p>
+          </article>
+        </div>
+
+        <!-- Compact Reference Switcher: Presets & Shortcuts -->
+        <div class="reference-box">
+          <div class="reference-head">
+            <h3>画质档位与默认快捷键</h3>
+            <div class="segmented-mini" role="tablist" aria-label="切换参考表">
+              <button type="button" role="tab" id="ref-tab-presets" aria-controls="ref-presets" aria-selected="true" data-ref="presets">画质档位（在线切不断连）</button>
+              <button type="button" role="tab" id="ref-tab-shortcuts" aria-controls="ref-shortcuts" aria-selected="false" data-ref="shortcuts" tabindex="-1">默认快捷键（6 项可改）</button>
+            </div>
+          </div>
+          <div id="ref-presets" role="tabpanel" aria-labelledby="ref-tab-presets">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr><th scope="col">预设档位</th><th scope="col">适用场景</th><th scope="col">分辨率上限</th><th scope="col">帧率上限</th><th scope="col">码率上限</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">自动（推荐）</th><td>综合屏幕、GPU 与有线 / Wi-Fi 网络动态适配</td><td>自适应</td><td>60 fps</td><td>动态自适应</td></tr>
+                  <tr><th scope="row">原画优先</th><td>高清大屏与代码、设计细节优先</td><td>3840 × 2160</td><td>60 fps</td><td>14 Mbps</td></tr>
+                  <tr><th scope="row">超清 2.5K</th><td>Retina / 2K 屏清晰度与 60fps 流畅兼得</td><td>2560 × 1600</td><td>60 fps</td><td>12 Mbps</td></tr>
+                  <tr><th scope="row">高清流畅</th><td>日常办公与多机快速切换均衡</td><td>1920 × 1080</td><td>60 fps</td><td>10 Mbps</td></tr>
+                  <tr><th scope="row">高刷 120 FPS</th><td>有线局域网高刷新率顺滑操控（需硬件编码支持）</td><td>1920 × 1080</td><td>120 fps</td><td>20 Mbps</td></tr>
+                  <tr><th scope="row">均衡</th><td>兼顾清晰度与较低带宽占用</td><td>1920 × 1080</td><td>30 fps</td><td>5 Mbps</td></tr>
+                  <tr><th scope="row">流畅省资源</th><td>弱 Wi-Fi 或老旧设备省资源模式</td><td>1280 × 720</td><td>30 fps</td><td>2.5 Mbps</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="ref-note"><strong>编解码与色彩增强：</strong>在「设置 → 通用」按需开启<strong>智能 H.265 硬件编码</strong>（解码异常自动回退 H.264）、<strong>4:4:4 锐利文字原色模式</strong>（2 秒不支持自动回退 4:2:0）及<strong>连接时自动匹配本机分辨率</strong>。</p>
+          </div>
+          <div id="ref-shortcuts" role="tabpanel" aria-labelledby="ref-tab-shortcuts" hidden>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">操作</th>
+                    <th scope="col">Windows 默认</th>
+                    <th scope="col">macOS 默认</th>
+                    <th scope="col">Linux 默认</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">切换无边框远控全屏</th><td><kbd>F11</kbd></td><td><kbd>Ctrl+Cmd+F</kbd></td><td><kbd>F11</kbd> / <kbd>Ctrl+Alt+F</kbd></td></tr>
+                  <tr><th scope="row">释放当前键鼠焦点</th><td><kbd>F8</kbd></td><td><kbd>Ctrl+Cmd+Esc</kbd></td><td><kbd>F8</kbd> / <kbd>Ctrl+Alt+G</kbd></td></tr>
+                  <tr><th scope="row">开关远程麦克风</th><td><kbd>Ctrl+Alt+M</kbd></td><td><kbd>Ctrl+Option+M</kbd></td><td><kbd>Ctrl+Alt+M</kbd></td></tr>
+                  <tr><th scope="row">发送 Ctrl+Alt+Del</th><td><kbd>Ctrl+Alt+End</kbd></td><td><kbd>Ctrl+Option+Delete</kbd></td><td><kbd>Ctrl+Alt+End</kbd></td></tr>
+                  <tr><th scope="row">切换到上一台主机</th><td><kbd>Ctrl+Alt+←</kbd></td><td><kbd>Ctrl+Cmd+←</kbd></td><td><kbd>Ctrl+Alt+[</kbd></td></tr>
+                  <tr><th scope="row">切换到下一台主机</th><td><kbd>Ctrl+Alt+→</kbd></td><td><kbd>Ctrl+Cmd+→</kbd></td><td><kbd>Ctrl+Alt+]</kbd></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="ref-note"><strong>全部 6 项均可在「设置 → 键鼠与快捷」自由重绑与一键恢复默认</strong>（支持冲突检测，全屏保留 <code>Esc</code> 给远端）。无界漫游（KVM）期间按 <code>Ctrl+Alt+P</code> 暂停/恢复，按 <code>Ctrl+Alt+Home</code> 或三击 <code>Esc</code> 紧急返回本机。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture & Security Boundaries -->
+    <section class="security-band" id="security" aria-labelledby="security-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2 id="security-title">本地优先架构与清晰的安全边界</h2>
+            <p class="section-desc">画面、语音、终端、端口转发、文件与 AI 委派全程只在你的设备间点对点加密直传，配合证书指纹固定与按需授权机制。</p>
+          </div>
+          <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/blob/main/PRIVACY.md">查看隐私说明 <span aria-hidden="true">↗</span></a>
+        </div>
+
+        <div class="security-layout">
+          <div class="security-table-wrap">
+            <h3>传输与权限边界一览</h3>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr><th scope="col">层级</th><th scope="col">协议与端口</th><th scope="col">安全边界</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">设备发现</th>
+                    <td>局域网与组网 UDP <code>48732</code></td>
+                    <td>仅限本地广播发现；跨网段或隔离网络改用 <code>lanremote://</code> 配对链接。</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">控制与专业工具</th>
+                    <td>TLS 1.3 + SHA-256 指纹固定（<code>48731</code>）</td>
+                    <td>统一保护信令、无界漫游 KVM、免 SSH 终端、端口转发、双栏文件与 AI 枢纽授信。</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">音视频与输入</th>
+                    <td>WebRTC P2P（DTLS-SRTP）</td>
+                    <td>端到端加密直连，不经任何第三方中转服务器，无时长与限速墙。</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">浏览器无线副屏</th>
+                    <td>按需临时监听（<code>48736</code>）</td>
+                    <td>仅限同局域网扫码 / 6 位码接入，停止共享即刻销毁访问令牌与虚拟扩展屏。</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">主机策略与更新</th>
+                    <td>显式授权 + Ed25519 验签</td>
+                    <td>远程终端<strong>默认关闭</strong>；端口转发仅限 <code>127.0.0.1</code> 并自动屏蔽敏感端口。</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="security-side">
+            <div class="trust-card">
+              <h3>安全与信任总览</h3>
+              <p>在「设置 → 被控」顶部一目了然掌握全部远端接入并随时收回权限。</p>
+              <ul class="trust-list">
+                <li><span class="trust-dot" aria-hidden="true"></span><span>实时列出当前活跃的画面、终端、端口转发、无线副屏、无界漫游与 AI 委派连接。</span></li>
+                <li><span class="trust-dot" aria-hidden="true"></span><span>支持逐台撤销已记住免确认设备，提供已自动脱敏的近期接入安全审计。</span></li>
+                <li><span class="trust-dot is-danger" aria-hidden="true"></span><span><strong>两步应急锁定：</strong>一键「断开全部连接并锁屏」，瞬间切断所有远端通道。</span></li>
+              </ul>
+            </div>
+
+            <div class="mcp-card">
+              <h3>原生 Go MCP 一行接入</h3>
+              <p>点击顶栏「工具与更多 → AI 枢纽（MCP）」授权可信设备后，零 Node.js 依赖即可对接 AI 客户端：</p>
+              <pre class="mcp-code"><code><span class="prompt">$</span> Linzhuo.exe mcp --hub auto
+<span class="prompt">$</span> lanremote mcp --hub auto --read-only</code></pre>
+              <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/mcp.md">查看完整 MCP 接入文档 <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3-Step Getting Started Guide -->
+    <section class="guide-band" id="guide" aria-labelledby="guide-title">
+      <div class="wrap guide-layout">
+        <div class="guide-intro">
+          <h2 id="guide-title">三步建立局域网直连</h2>
+          <p>两台设备接入同一局域网或私有组网即可，有线与 Wi-Fi 可以混用，全程无需注册账号。</p>
+        </div>
+        <ol class="guide-steps">
+          <li>
+            <h3>在被控设备开启共享</h3>
+            <p>电脑打开邻桌点击「开启被控」，Android 或鸿蒙手机点击「开启共享」。macOS、Linux Wayland 或手机端按系统提示授予屏幕录制与对应输入权限。</p>
+          </li>
+          <li>
+            <h3>在主控设备选择目标</h3>
+            <p>在「附近设备」点选目标并按对端提示确认。跨网段、访客 Wi-Fi 隔离、iOS 自签版或 Tailscale 私有组网场景，点击顶栏「工具与更多 → 手动连接」粘贴 <code>lanremote://</code> 配对链接。</p>
+          </li>
+          <li>
+            <h3>启用 2.0 远程工作台</h3>
+            <p>顶栏可一键切入「桌面墙」同屏监看与拖放群发，状态栏点「无线副屏」扫码扩展平板，或通过顶栏「工具与更多」菜单开启无界漫游、加密端口转发与原生 AI 枢纽（MCP）。</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Updates & FAQ (Balanced Supporting Pane) -->
+    <section class="help-band" id="updates" aria-labelledby="updates-title">
+      <div class="wrap help-layout">
+        <aside class="help-aside" aria-label="近期更新与升级方式">
+          <div class="help-aside-head">
+            <h2 id="updates-title">近期更新</h2>
+            <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/releases">全部版本 ↗</a>
+          </div>
+          <div class="update-summary">
+            <ul class="release-highlights" aria-label="近期桌面版重点更新">
+              <li class="release-item"><div class="release-head"><span class="release-tag">v2.0.0</span><strong>邻桌 2.0 大版本更新</strong></div><p>新增多机桌面墙（DeskHub，支持网格密度与批量拖放传文件）、无线副屏与免装局域网浏览器直连、无界漫游（Win/Mac 双向跨屏与文本/PNG 剪贴板，四层防误触）、无画面双栏文件管理与预览、交互式多标签远程终端（默认关闭需手动授权）、加密 TCP 端口转发与原生 Go MCP AI 枢纽（支持蓝光标监督、敏感应用自动暂停与 1 秒人工接管）；新增多屏热切换与拆窗、智能 H.265、120 FPS、4:4:4 锐利文字、显示缩放与自动匹配分辨率、实时性能波形浮窗、HUD 一键截图/录屏/标注与电源控制、音视频设备自选及被控外放静音、安全与信任总览（含应急断开并锁屏）、无密钥配置备份迁移、完整中英文界面与 4 标签精简设置，macOS 新增原生免驱虚拟屏（CGVirtualDisplay），许可证恢复 MIT。</p></li>
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.79</span><strong>实时权限编辑与剪贴板兼容</strong></div><p>允许在被控连接期间直接修改保存权限，加固 Windows 无人值守服务权限配置保存；macOS 与 Linux 同步合入跨端剪贴板兼容修复。</p></li>
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.77</span><strong>界面焕新与隐私保护</strong></div><p>极简浅色/深色/跟随系统界面、本地持久分组、批量传文件、Tailscale 发现改进、断开自动锁屏、保密屏试用及 Mac/Linux 网络出口。</p></li>
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.32</span><strong>文件夹直传、硬件光标与热待命</strong></div><p>支持不限大小多文件与文件夹直连复制粘贴、Windows 零延迟本地硬件光标、切屏 3 分钟热待命与默认开启系统级远控服务。</p></li>
+            </ul>
+
+            <details class="release-archive">
+              <summary>展开更早的 v1.0.0 – v1.0.78 更新记录</summary>
+              <ul class="release-archive-list">
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.78</span><strong>Windows 剪贴板修复</strong></div><p>修复 Windows 开机未复制前远控粘贴异常及临时剪贴板占用拦截问题。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.76</span><strong>Windows 局域网网络出口</strong></div><p>选定局域网代理主机一键切换系统代理并同步环境变量与 WinHTTP。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.60</span><strong>多网卡直连识别与无屏自动恢复</strong></div><p>修复多网卡/代理环境局域网识别，64 位 Win10/11 支持按需自动装 Parsec 虚拟屏。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.18</span><strong>同局域网免配对直连与 4 MiB 剪贴板</strong></div><p>同物理局域网免配对直连无人值守服务并支持免配对同步更新，剪贴板支持 4 MiB 分片。</p></li>
+                <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.0</span><strong>私有组网发现、2.5K60 与流式传文件</strong></div><p>确立 Tailscale / ZeroTier / EasyTier 自动发现、2.5K60 档位、流式不限大小文件互传与 6 项自定义快捷键。</p></li>
+              </ul>
+            </details>
+
+            <details class="upgrade-disclosure">
+              <summary>查看各平台升级方式</summary>
+              <div class="upgrade-methods">
+                <p><strong>Windows 10 / 11 与 macOS：</strong>点击顶栏更新提示或在「设置 → 更新与诊断」一键升级（可同步更新同局域网设备）。macOS 使用固定项目签名证书，更新保留录屏与辅助功能权限。</p>
+                <p><strong>Windows 7 SP1 兼容版：</strong>自动检查同位数更新，可在「帮助」开启「空闲时自动安装更新」。</p>
+                <p><strong>Linux / Android / iOS：</strong>Ubuntu / Debian 联网脚本默认走签名 APT 自动更新，手动包覆盖安装；Android 下载新版 APK 覆盖安装；iOS 在 GitHub Actions 获取新版 IPA 覆盖安装。</p>
+              </div>
+            </details>
+          </div>
+        </aside>
+
+        <div class="faq-pane" id="faq">
+          <div class="faq-head">
+            <h2>常见问题</h2>
+          </div>
+          <div class="faq-list">
+            <details>
+              <summary>免装浏览器直连与无线扩展副屏怎么用？支持哪些设备？</summary>
+              <p>在运行邻桌的电脑点击顶栏状态条上的<strong>「无线副屏」</strong>，选择<strong>无线扩展副屏</strong>或<strong>浏览器远控</strong>后，用同一局域网内的 iPhone、iPad、Android 平板或笔记本浏览器扫码或输入 6 位数字访问码即可直连，无需安装任何 App，全程走 WebRTC DTLS-SRTP 端到端加密。</p>
+              <p>Windows（需 Parsec VDD）与 macOS 12+（内置免驱 <code>CGVirtualDisplay</code>）可将平板变为独立第二块扩展屏，停止共享或断开时自动还原显示器布局；浏览器端自带触控板/直触双模式、双指捏合缩放、快捷按键条与沉浸横屏。</p>
+            </details>
+            <details>
+              <summary>2.0 改版后，AI 枢纽、无界漫游、端口转发和手动连接在哪里打开？</summary>
+              <p>2.0 将设置精简为 4 个标签页（<strong>通用</strong>、<strong>被控</strong>、<strong>键鼠与快捷</strong>、<strong>更新与诊断</strong>，以及按平台显示的<strong>网络出口</strong>）；日常高频使用的<strong>无界漫游</strong>、<strong>端口转发</strong>、<strong>AI 枢纽（MCP）</strong>、<strong>手动连接 / 配对链接</strong>与<strong>本机日志</strong>，统一收口在顶栏右上角的<strong>「工具与更多」</strong>图标菜单里。</p>
+            </details>
+            <details>
+              <summary>AI 枢纽与原生 Go MCP 怎么接入？如何防止 AI 误操作？</summary>
+              <p>邻桌桌面端直接内置零 Node.js 依赖的原生 Go MCP 服务器（支持 stdio <code>Linzhuo.exe mcp --hub auto</code> 与本地 Streamable HTTP 桥接）。在顶栏<strong>「工具与更多 → AI 枢纽（MCP）」</strong>开启总开关并授权已配对设备后，点击「复制安装提示词」粘贴到 Antigravity、Codex CLI 或 Claude Code 即可完成配置，全程不含明文密钥。</p>
+              <p>AI 操控时主控画面会实时显示蓝色虚拟光标与操作摘要，机主点屏、打字或连按两下 <code>Esc</code> 即可 1 秒接管；默认开启<strong>敏感应用自动暂停保护</strong>（命中密码管理器、微信/QQ、网银、UAC 自动暂停），同时支持硬只读模式与本地脱敏审计日志。详见 <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/mcp.md">MCP 接入文档 ↗</a>。</p>
+            </details>
+            <details>
+              <summary>无界漫游（KVM）、免 SSH 远程终端、端口转发与双栏文件管理如何保障安全？</summary>
+              <p>以上能力均严格复用邻桌配对的 TLS 1.3 加密通道与证书指纹校验。无界漫游关闭时不安装全局键鼠钩子，并提供边缘停留、四角 10% 死区、拖拽保护与修饰键门槛四层防误触保护，<code>Ctrl+Alt+P</code> 暂停、<code>Ctrl+Alt+Home</code> 或三击 <code>Esc</code> 立即返回本机。</p>
+              <p>免 SSH 远程终端在被控端默认关闭，需在「设置 → 被控 → 远程终端与端口转发」显式开启；加密 TCP 端口转发仅允许映射远端 <code>127.0.0.1</code> 服务且本机仅监听 <code>127.0.0.1</code>，自动屏蔽敏感端口；双栏文件管理器不启动视频流即可安全浏览、预览图片/文本/日志并传输文件。</p>
+            </details>
+            <details>
+              <summary>为什么不走云端中转？能跨公网远程连接吗？</summary>
+              <p>邻桌专注局域网与私有网络高画质低延迟直连，没有账号体系也不部署中转服务器，确保画面、语音、终端与文件不经过任何第三方服务器。跨公网使用时，搭配自建组网（如 Tailscale、ZeroTier、EasyTier 或 WireGuard）即可自动发现或通过配对链接点对点直连。</p>
+            </details>
+            <details>
+              <summary>能连接锁屏或没有显示器的 Windows / macOS 电脑吗？</summary>
+              <p>可以。Windows 10 / 11 默认启用 <code>LinzhuoService</code> 无人值守服务，支持锁屏登录、UAC 弹窗、<code>Ctrl+Alt+Del</code> 与退出 RDP 后直连控制台；无屏 64 位主机可安装 WHQL 签名 Parsec 虚拟屏，离线机支持 Wake-on-LAN 唤醒。macOS 12+ 内置免驱 <code>CGVirtualDisplay</code> 虚拟显示器，无需第三方驱动。</p>
+            </details>
+            <details>
+              <summary>远控控制栏在哪里？macOS 全屏与快捷键怎么用？</summary>
+              <p>桌面端控制区采用<strong>左侧边缘悬浮磨砂侧边栏</strong>，鼠标移至画面左侧居中边缘自动滑出、移开收起，也可点击图钉固定。macOS 左上角绿色全屏按钮保持系统原生窗口全屏，与无边框远控全屏（默认 <code>Ctrl+Cmd+F</code>，保留 <code>Esc</code> 给远端）互相独立。全部 6 项快捷键均可在「设置 → 键鼠与快捷」自由重绑。</p>
+            </details>
+            <details id="harmony-record">
+              <summary>iOS 与鸿蒙手机、平板和电脑分别验证到了哪一步？</summary>
+              <p><strong>iOS / iPadOS 15+：</strong>通过 GitHub Actions 提供巨魔永久版（自带局域网发现）与自签版 IPA，支持 Tailscale / MagicDNS 与绕过静音键声音回传；亦可用 Safari 扫码零安装使用无线副屏。</p>
+              <p><strong>HarmonyOS API 26+：</strong>已在 HUAWEI Pura X（HarmonyOS 7.0.0.111）完成局域网广播发现 Windows、2560 × 1440 H.264 解码与触屏操作实测；反向只读屏幕共享已验证，平板与鸿蒙电脑（<code>2in1</code>）待真机验证。</p>
+            </details>
+            <details>
+              <summary>两台设备互相找不到怎么办？</summary>
+              <p>先确认被控端已开启共享，并检查「设置 → 被控 → 允许接入的网络」（默认「局域网与组网」）。同网段发现依赖 UDP <code>48732</code> 广播，访客 Wi-Fi 隔离、跨网段或防火墙拦截时，可通过顶栏「工具与更多 → 手动连接」粘贴 <code>lanremote://</code> 配对链接，并向可信主控 IP 放行端口（默认 <code>48731</code>）的 TCP 与 UDP。</p>
+            </details>
+            <details>
+              <summary>多台电脑怎么共享一台设备的网络出口？纯内网怎么安装？</summary>
+              <p>局域网多机共享代理可在「设置 → 网络出口」选定已开启「允许局域网连接」的代理主机，验证后一键切换并自动在断开/退出时还原（详见 <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/network-relay.md">网络出口使用指南 ↗</a>）。纯内网无互联网环境可提前下载<a href="./offline/">离线完整安装包</a>，复制至目标电脑直接安装。</p>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="./" aria-label="邻桌 Linzhuo 首页">
+          <img src="../assets/linzhuo-app-icon.png?v=offline1" width="32" height="32" alt="" loading="lazy">
+          <span class="brand-wordmark">
+            <span class="brand-cn">邻桌</span>
+            <span class="brand-en" lang="en">Linzhuo</span>
+          </span>
+        </a>
+        <p>MIT 开源协议 · 纯局域网与私有组网直连跨设备远程工作台</p>
+      </div>
+      <nav class="footer-nav" aria-label="项目资源">
+        <a href="https://github.com/manibookmark/linzhuo-remote">GitHub 源码</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/releases">历史版本</a>
+        <a href="https://yl.zj-ai.cn/linzhuo/">国内镜像</a>
+        <a href="./offline/">离线完整包</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/mcp.md">MCP 接入文档</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/issues">问题反馈</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/PRIVACY.md">隐私说明</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/LICENSE">MIT 许可证</a>
+        <a href="../assets/OFL-Yongle.txt">永乐字体授权</a>
+        <a href="../" lang="en" hreflang="en">English</a>
+      </nav>
+    </div>
+  </footer>
+
+  <!-- M3 Compact (< 600px) Equivalent Bottom Navigation Bar -->
+  <nav class="bottom-nav" aria-label="移动端快捷导航">
+    <a href="#top" data-nav-target="top" aria-current="location">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/></svg>
+      <span>首页</span>
+    </a>
+    <a href="#download" data-nav-target="download">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+      <span>下载</span>
+    </a>
+    <a href="#features" data-nav-target="features">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+      <span>能力</span>
+    </a>
+    <a href="#security" data-nav-target="security">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span>安全</span>
+    </a>
+    <a href="#faq" data-nav-target="faq">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.9.8c0 1.7-2.4 2-2.4 3.4"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg>
+      <span>问答</span>
+    </a>
+  </nav>
+</body>
+</html>
