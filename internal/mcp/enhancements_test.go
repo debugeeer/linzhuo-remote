@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"image"
@@ -525,5 +526,191 @@ func TestEnhancedToolsRegionCropWaitChangeGuardWindowsDisplaysFilesAndAudit(t *t
 	defer srv2.Close()
 	if len(srv2.Supervisor().Snapshot().AuditLog) == 0 {
 		t.Fatalf("expected reloaded Supervisor to contain persisted audit entries")
+	}
+}
+
+func TestGroupListingAndGroupActionOverHub(t *testing.T) {
+	pngBytes := makeTestPNG(t, 120, 80, color.RGBA{R: 50, G: 120, B: 200, A: 255})
+	pngB64 := base64.StdEncoding.EncodeToString(pngBytes)
+
+	var (
+		mu       sync.Mutex
+		cmdCalls []string
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /hub/v1/devices", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"hubName":  "Studio-Host",
+			"readOnly": false,
+			"groups":   []string{"渲染集群", "办公室"},
+			"devices": []map[string]any{
+				{"id": "222222222222", "name": "pc2", "os": "windows", "address": "192.168.1.4:48731", "group": "渲染集群", "paired": true, "connected": true, "state": "connected"},
+				{"id": "333333333333", "name": "pc3", "os": "darwin", "address": "192.168.1.8:48731", "group": "渲染集群", "paired": true, "connected": true, "state": "connected"},
+				{"id": "444444444444", "name": "office-pc", "os": "windows", "address": "192.168.1.9:48731", "group": "办公室", "paired": true, "connected": false, "state": "paired"},
+			},
+		})
+	})
+	mux.HandleFunc("POST /hub/v1/connect", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Device string `json:"device"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		devMap := map[string]map[string]any{
+			"222222222222": {"id": "222222222222", "name": "pc2", "os": "windows", "address": "192.168.1.4:48731", "group": "渲染集群", "paired": true, "connected": true},
+			"333333333333": {"id": "333333333333", "name": "pc3", "os": "darwin", "address": "192.168.1.8:48731", "group": "渲染集群", "paired": true, "connected": true},
+		}
+		dev := devMap[req.Device]
+		if dev == nil {
+			dev = map[string]any{"id": req.Device, "name": req.Device, "os": "windows", "paired": true, "connected": true}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":           true,
+			"device":       dev,
+			"capabilities": map[string]any{"input": true, "clipboard": true, "mcpWindows": true},
+		})
+	})
+	mux.HandleFunc("POST /hub/v1/command", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Device string `json:"device"`
+			Action string `json:"action"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		cmdCalls = append(cmdCalls, req.Device+":"+req.Action)
+		mu.Unlock()
+		switch req.Action {
+		case "capture_screen":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"data": map[string]any{
+					"mime":        "image/png",
+					"imageBase64": pngB64,
+					"width":       120,
+					"height":      80,
+					"frameWidth":  120,
+					"frameHeight": 80,
+				},
+			})
+		case "keyboard_action":
+			if req.Device == "333333333333" {
+				// Simulate foreground sensitive-app pause on pc3 while pc2 succeeds.
+				w.WriteHeader(http.StatusLocked)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok":     false,
+					"paused": true,
+					"error":  "检测到敏感应用（WeChat），已自动暂停 AI",
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":   true,
+				"data": map[string]any{"summary": "typed"},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": map[string]any{}})
+		}
+	})
+	mux.HandleFunc("POST /hub/v1/disconnect", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	})
+
+	hubCfg, closeHub := startMockPinnedHub(t, mux)
+	defer closeHub()
+
+	hubClient, err := NewHubClient(hubCfg, "test-caller")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(ServerConfig{
+		Version:     "test",
+		MonitorAddr: "127.0.0.1:0",
+		Hub:         hubClient,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	ctx := WithMCPSessionID(context.Background(), "group-test-client")
+
+	// 1. list_devices with group filter returns only the 2 devices in 渲染集群 + groups list.
+	ldRes, rpcErr := srv.CallTool(ctx, "list_devices", json.RawMessage(`{"group":"渲染集群"}`))
+	if rpcErr != nil || ldRes.IsError {
+		t.Fatalf("list_devices(group) failed: err=%+v res=%+v", rpcErr, ldRes)
+	}
+	var ldPayload struct {
+		Count   int         `json:"count"`
+		Groups  []string    `json:"groups"`
+		Devices []HubDevice `json:"devices"`
+	}
+	if err := json.Unmarshal([]byte(ldRes.Content[0].Text), &ldPayload); err != nil {
+		t.Fatal(err)
+	}
+	if ldPayload.Count != 2 || len(ldPayload.Groups) != 2 {
+		t.Fatalf("unexpected filtered devices: count=%d groups=%v", ldPayload.Count, ldPayload.Groups)
+	}
+
+	// 2. group_action parallel capture_screen captures both devices and returns 2 ImageBlocks!
+	capRes, rpcErr := srv.CallTool(ctx, "group_action", json.RawMessage(`{"group":"渲染集群","action":"capture_screen","params":{"format":"png","max_width":640}}`))
+	if rpcErr != nil || capRes.IsError {
+		t.Fatalf("group_action(capture_screen) failed: err=%+v res=%+v", rpcErr, capRes)
+	}
+	var capSummary struct {
+		Total     int `json:"total"`
+		Succeeded int `json:"succeeded"`
+		Failed    int `json:"failed"`
+	}
+	if err := json.Unmarshal([]byte(capRes.Content[0].Text), &capSummary); err != nil {
+		t.Fatal(err)
+	}
+	imgCount := 0
+	for _, blk := range capRes.Content {
+		if blk.Type == "image" {
+			imgCount++
+		}
+	}
+	if capSummary.Total != 2 || capSummary.Succeeded != 2 || imgCount != 2 {
+		t.Fatalf("expected 2 succeeded captures & 2 images, got summary=%+v imgCount=%d", capSummary, imgCount)
+	}
+
+	// 3. group_action partial failure tolerance: pc2 succeeds, pc3 blocked by sensitive foreground guard.
+	kbRes, rpcErr := srv.CallTool(ctx, "group_action", json.RawMessage(`{"group":"渲染集群","action":"keyboard_action","mode":"sequential","params":{"action":"type_text","text":"hello"}}`))
+	if rpcErr != nil || kbRes.IsError {
+		t.Fatalf("expected partial success (IsError=false), got err=%+v res=%+v", rpcErr, kbRes)
+	}
+	var kbSummary struct {
+		Succeeded int `json:"succeeded"`
+		Failed    int `json:"failed"`
+		Results   []struct {
+			DeviceID string `json:"device_id"`
+			OK       bool   `json:"ok"`
+			Error    string `json:"error"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(kbRes.Content[0].Text), &kbSummary); err != nil {
+		t.Fatal(err)
+	}
+	if kbSummary.Succeeded != 1 || kbSummary.Failed != 1 || len(kbSummary.Results) != 2 {
+		t.Fatalf("expected 1 ok / 1 fail, got %+v", kbSummary)
+	}
+
+	// 4. Read-only mode allows group_action capture_screen but rejects mutating keyboard_action.
+	roSrv, err := NewServer(ServerConfig{
+		Version:     "test",
+		MonitorAddr: "127.0.0.1:0",
+		ReadOnly:    true,
+		Hub:         hubClient,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer roSrv.Close()
+	roBlock, _ := roSrv.CallTool(ctx, "group_action", json.RawMessage(`{"group":"渲染集群","action":"keyboard_action","params":{"action":"press_key","key":"Enter"}}`))
+	if !roBlock.IsError || !strings.Contains(roBlock.Content[0].Text, "--read-only") {
+		t.Fatalf("expected read-only rejection for mutating group_action, got: %+v", roBlock)
+	}
+	roCap, _ := roSrv.CallTool(ctx, "group_action", json.RawMessage(`{"group":"渲染集群","action":"capture_screen"}`))
+	if roCap.IsError {
+		t.Fatalf("expected read-only group_action capture_screen to succeed, got: %+v", roCap)
 	}
 }

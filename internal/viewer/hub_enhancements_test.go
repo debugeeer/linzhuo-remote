@@ -163,6 +163,32 @@ func TestHubCustomSensitiveGuardRulesAuditLogAndStreamingFetch(t *testing.T) {
 	if summary := sanitizeHubAction("clipboard_write", json.RawMessage(`{"text":"secret-password","paste":false}`), unused); strings.Contains(summary, "secret-password") {
 		t.Fatalf("sanitizeHubAction leaked clipboard text: %q", summary)
 	}
+
+	// 4. Verify device groups flow from /api/hub/state into GET /hub/v1/devices.
+	statePayload := `{"groups":["渲染集群"," 办公室 "],"devices":[{"id":"112233445566","name":"pc2","os":"windows","address":"192.168.1.4:48731","group":"渲染集群","paired":true}],"sessions":[]}`
+	stRec := httptest.NewRecorder()
+	stReq := httptest.NewRequest(http.MethodPost, "/api/hub/state", strings.NewReader(statePayload))
+	stReq.Header.Set("Content-Type", "application/json")
+	mgr.handleLocalState(stRec, stReq)
+	if stRec.Code != http.StatusOK {
+		t.Fatalf("handleLocalState status=%d body=%s", stRec.Code, stRec.Body.String())
+	}
+	devRec := httptest.NewRecorder()
+	devReq := httptest.NewRequest(http.MethodGet, "/hub/v1/devices", nil)
+	mgr.handleLANDevices(devRec, devReq)
+	if devRec.Code != http.StatusOK {
+		t.Fatalf("handleLANDevices status=%d", devRec.Code)
+	}
+	var devBody struct {
+		Groups  []string    `json:"groups"`
+		Devices []HubDevice `json:"devices"`
+	}
+	if err := json.Unmarshal(devRec.Body.Bytes(), &devBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(devBody.Groups) != 2 || len(devBody.Devices) != 1 || devBody.Devices[0].Group != "渲染集群" {
+		t.Fatalf("unexpected Hub devices group propagation: groups=%v devices=%+v", devBody.Groups, devBody.Devices)
+	}
 }
 
 func ptrBool(v bool) *bool       { return &v }

@@ -1,4 +1,4 @@
-import { qualityForDevice } from "./device-library.js";
+import { getDeviceGroup, getKnownGroups, qualityForDevice } from "./device-library.js";
 import { streamHealth } from "./stream-health.js";
 import { hasOwn, timeoutSignal } from "./compat.js";
 import {
@@ -3610,6 +3610,8 @@ hubAgent = createHubAgent({
   getSessions: () => sessions,
   getActive: () => active,
   getDevices: () => lastDiscoveredDevices,
+  getDeviceGroup,
+  getKnownGroups,
   isRemoteHidden: () => remote.hidden,
   sendChannel: send,
   activateSession,
@@ -3620,6 +3622,8 @@ hubAgent = createHubAgent({
   releaseInput,
   showToast: showSwitchToast,
 });
+
+window.addEventListener("linzhuo:library-changed", () => hubAgent?.onSessionsChanged());
 
 navHomeBtn?.addEventListener("click", () => showHome());
 
