@@ -128,6 +128,7 @@ type HubDevice struct {
 	Name      string `json:"name"`
 	OS        string `json:"os"`
 	Address   string `json:"address"`
+	Group     string `json:"group,omitempty"`
 	Paired    bool   `json:"paired"`
 	Connected bool   `json:"connected"`
 	ActiveTab bool   `json:"activeTab"`
@@ -180,6 +181,7 @@ type hubViewerSession struct {
 	RawName                     string `json:"rawName"`
 	OS                          string `json:"os"`
 	Address                     string `json:"address"`
+	Group                       string `json:"group,omitempty"`
 	Connected                   bool   `json:"connected"`
 	HasFrame                    bool   `json:"hasFrame"`
 	ActiveTab                   bool   `json:"activeTab"`
@@ -199,6 +201,7 @@ type hubViewerDevice struct {
 	RawName string `json:"rawName"`
 	OS      string `json:"os"`
 	Address string `json:"address"`
+	Group   string `json:"group,omitempty"`
 	Paired  bool   `json:"paired"`
 }
 
@@ -231,6 +234,7 @@ type hubResolvedDevice struct {
 	RawName                     string
 	OS                          string
 	Address                     string
+	Group                       string
 	Paired                      bool
 	Connected                   bool
 	ActiveTab                   bool
@@ -344,6 +348,7 @@ type hubManager struct {
 	viewerOnline  bool
 	viewerTabs    []hubViewerSession
 	viewerDevices []hubViewerDevice
+	viewerGroups  []string
 	delegations   map[string]*hubDelegation // keyed by 12-hex ShortID
 	terminated    map[string]hubTerminated  // keyed by 12-hex ShortID
 
@@ -1850,6 +1855,9 @@ func (m *hubManager) collectDevices() []hubResolvedDevice {
 		if d.Address != "" {
 			entry.Address = d.Address
 		}
+		if g := sanitizeGroupName(d.Group); g != "" {
+			entry.Group = g
+		}
 		if d.Paired {
 			entry.Paired = true
 		}
@@ -1875,6 +1883,9 @@ func (m *hubManager) collectDevices() []hubResolvedDevice {
 		}
 		if t.Address != "" {
 			entry.Address = t.Address
+		}
+		if g := sanitizeGroupName(t.Group); g != "" {
+			entry.Group = g
 		}
 		entry.Connected = t.Connected
 		entry.ActiveTab = t.ActiveTab
@@ -1922,6 +1933,7 @@ func (m *hubManager) toPublicDeviceLocked(d hubResolvedDevice) HubDevice {
 		Name:      d.Name,
 		OS:        d.OS,
 		Address:   d.Address,
+		Group:     d.Group,
 		Paired:    d.Paired,
 		Connected: d.Connected,
 		ActiveTab: d.ActiveTab,
@@ -2177,18 +2189,73 @@ func (m *hubManager) requireLANAndAuth(next http.Handler) http.Handler {
 	})
 }
 
+func sanitizeGroupName(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var b strings.Builder
+	count := 0
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+		count++
+		if count >= 32 {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func normalizeGroupNames(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		clean := sanitizeGroupName(item)
+		if clean == "" {
+			continue
+		}
+		low := strings.ToLower(clean)
+		if _, dup := seen[low]; dup {
+			continue
+		}
+		seen[low] = struct{}{}
+		out = append(out, clean)
+		if len(out) >= 64 {
+			break
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (m *hubManager) handleLANDevices(w http.ResponseWriter, r *http.Request) {
 	resolved := m.collectDevices()
 	m.mu.Lock()
 	readOnly := m.config.ReadOnly
 	devices := make([]HubDevice, 0, len(resolved))
+	groupPool := append([]string(nil), m.viewerGroups...)
 	for _, d := range resolved {
-		devices = append(devices, m.toPublicDeviceLocked(d))
+		pub := m.toPublicDeviceLocked(d)
+		if pub.Group != "" {
+			groupPool = append(groupPool, pub.Group)
+		}
+		devices = append(devices, pub)
 	}
 	m.mu.Unlock()
+	groups := normalizeGroupNames(groupPool)
+	if groups == nil {
+		groups = []string{}
+	}
 	signaling.JSON(w, http.StatusOK, map[string]any{
 		"hubName":  m.hubName(),
 		"readOnly": readOnly,
+		"groups":   groups,
 		"devices":  devices,
 	})
 }
@@ -3831,6 +3898,7 @@ func (m *hubManager) handleLocalState(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Sessions []hubViewerSession `json:"sessions"`
 		Devices  []hubViewerDevice  `json:"devices"`
+		Groups   []string           `json:"groups"`
 	}
 	if err := readHubJSON(w, r, 512<<10, &req); err != nil {
 		signaling.Error(w, http.StatusBadRequest, err.Error())
@@ -3848,6 +3916,7 @@ func (m *hubManager) handleLocalState(w http.ResponseWriter, r *http.Request) {
 	m.viewerOnline = true
 	m.viewerTabs = req.Sessions
 	m.viewerDevices = req.Devices
+	m.viewerGroups = normalizeGroupNames(req.Groups)
 	changed := false
 	for id, d := range m.delegations {
 		sess, alive := liveIDs[id]

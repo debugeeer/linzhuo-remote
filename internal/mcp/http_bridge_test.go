@@ -160,8 +160,8 @@ func TestLocalMCPBridgeLifecycleSecurityAndStreamableHTTP(t *testing.T) {
 	if err := json.Unmarshal(rawList.Bytes(), &rpcList); err != nil {
 		t.Fatal(err)
 	}
-	if rpcList.Error != nil || len(rpcList.Result.Tools) != 17 {
-		t.Fatalf("expected 17 MCP tools, got %d (err=%+v)", len(rpcList.Result.Tools), rpcList.Error)
+	if rpcList.Error != nil || len(rpcList.Result.Tools) != 18 {
+		t.Fatalf("expected 18 MCP tools, got %d (err=%+v)", len(rpcList.Result.Tools), rpcList.Error)
 	}
 
 	// 10. Hot-swap Hub credentials keeps same listener URL and updates HubName.

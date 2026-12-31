@@ -443,6 +443,8 @@ export function createHubAgent(deps) {
     getSessions,
     getActive,
     getDevices,
+    getDeviceGroup,
+    getKnownGroups,
     isRemoteHidden,
     sendChannel,
     activateSession,
@@ -2047,6 +2049,15 @@ export function createHubAgent(deps) {
   }
 
   function buildStatePayload() {
+    const resolveGroup = (...ids) => {
+      if (typeof getDeviceGroup !== "function") return "";
+      for (const candidate of ids) {
+        if (typeof candidate !== "string" || !candidate.trim()) continue;
+        const g = getDeviceGroup(candidate);
+        if (typeof g === "string" && g.trim()) return g.trim();
+      }
+      return "";
+    };
     const activeSession = getActive();
     const sessionsList = [];
     for (const s of getSessions().values()) {
@@ -2058,6 +2069,7 @@ export function createHubAgent(deps) {
         rawName: s.rawName || s.name || "",
         os: s.hostOS || "",
         address: s.address || s.endpoint || "",
+        group: resolveGroup(s.deviceId, s.fingerprint, s.key),
         connected: s.peer?.connectionState === "connected" || s.setupStage === "ready" || s.control?.readyState === "open",
         hasFrame: Boolean(s.hasFrame),
         activeTab: s === activeSession && !isRemoteHidden(),
@@ -2077,9 +2089,13 @@ export function createHubAgent(deps) {
       rawName: d.name || "",
       os: d.os || "",
       address: d.address || "",
+      group: resolveGroup(d.id),
       paired: Boolean(d.paired),
     }));
-    return { sessions: sessionsList, devices: devicesList };
+    const groups = typeof getKnownGroups === "function"
+      ? (getKnownGroups() || []).filter((g) => typeof g === "string" && g.trim()).map((g) => g.trim())
+      : [];
+    return { sessions: sessionsList, devices: devicesList, groups };
   }
 
   async function reportStateNow() {

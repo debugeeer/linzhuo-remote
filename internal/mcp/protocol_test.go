@@ -114,6 +114,7 @@ func TestMCPProtocolLifecycleAndStdioSeparation(t *testing.T) {
 		"switch_display",
 		"list_windows",
 		"focus_window",
+		"group_action",
 	}
 	if len(listRes.Tools) != len(wantTools) {
 		t.Fatalf("tools/list returned %d tools, want %d", len(listRes.Tools), len(wantTools))

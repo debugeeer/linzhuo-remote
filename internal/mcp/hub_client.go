@@ -482,6 +482,7 @@ type HubDevice struct {
 	Name      string `json:"name"`
 	OS        string `json:"os,omitempty"`
 	Address   string `json:"address"`
+	Group     string `json:"group,omitempty"`
 	Paired    bool   `json:"paired"`
 	Connected bool   `json:"connected"`
 	ActiveTab bool   `json:"activeTab"`
@@ -495,6 +496,7 @@ type HubDevice struct {
 type HubDevicesResponse struct {
 	HubName  string      `json:"hubName"`
 	ReadOnly bool        `json:"readOnly"`
+	Groups   []string    `json:"groups,omitempty"`
 	Devices  []HubDevice `json:"devices"`
 }
 

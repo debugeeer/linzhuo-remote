@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -563,6 +564,22 @@ func (s *Server) updateSessionFrameSize(ctx context.Context, sess SessionBackend
 	s.mu.Unlock()
 }
 
+func findBoundSessionLocked(slot *clientSessionSlot, selLower string) (SessionBackend, int, int) {
+	if slot == nil || selLower == "" {
+		return nil, 0, 0
+	}
+	for devID, b := range slot.devices {
+		if b != nil && b.session != nil && (strings.EqualFold(devID, selLower) || matchDeviceSelector(b.session.Device(), selLower)) {
+			fw, fh := b.frameW, b.frameH
+			if fw <= 0 || fh <= 0 {
+				fw, fh = b.session.FrameSize()
+			}
+			return b.session, fw, fh
+		}
+	}
+	return nil, 0, 0
+}
+
 // resolveToolSession returns the active session for the current client slot, or
 // resolves/switches to optionalDevice if explicitly passed on a tool call.
 func (s *Server) resolveToolSession(ctx context.Context, optionalDevice string) (SessionBackend, int, int, *ToolResult) {
@@ -580,17 +597,10 @@ func (s *Server) resolveToolSession(ctx context.Context, optionalDevice string) 
 	key := clientSlotKey(ctx)
 	s.mu.Lock()
 	if slot := s.clientSessions[key]; slot != nil {
-		for devID, b := range slot.devices {
-			if b != nil && b.session != nil && (strings.EqualFold(devID, selLower) || matchDeviceSelector(b.session.Device(), selLower)) {
-				slot.activeID = devID
-				fw, fh := b.frameW, b.frameH
-				if fw <= 0 || fh <= 0 {
-					fw, fh = b.session.FrameSize()
-				}
-				sess := b.session
-				s.mu.Unlock()
-				return sess, fw, fh, nil
-			}
+		if sess, fw, fh := findBoundSessionLocked(slot, selLower); sess != nil {
+			slot.activeID = strings.ToLower(strings.TrimSpace(sess.Device().ID))
+			s.mu.Unlock()
+			return sess, fw, fh, nil
 		}
 	}
 	s.mu.Unlock()
@@ -600,6 +610,12 @@ func (s *Server) resolveToolSession(ctx context.Context, optionalDevice string) 
 		connectRes, _ := s.toolConnectDeviceViaHub(ctx, sel, false)
 		if connectRes.IsError {
 			return nil, 0, 0, &connectRes
+		}
+		s.mu.Lock()
+		sess, fw, fh := findBoundSessionLocked(s.clientSessions[key], selLower)
+		s.mu.Unlock()
+		if sess != nil {
+			return sess, fw, fh, nil
 		}
 	} else {
 		rawArgs, _ := json.Marshal(map[string]string{"device": sel})
@@ -621,7 +637,7 @@ func isReadOnlyAllowedTool(name string) bool {
 	switch name {
 	case "list_devices", "connect_device", "disconnect_device", "agent_status",
 		"capture_screen", "wait_for_change", "clipboard_read", "fetch_file",
-		"list_files", "list_displays", "list_windows":
+		"list_files", "list_displays", "list_windows", "group_action":
 		return true
 	default:
 		return false
@@ -639,7 +655,7 @@ func isPauseBlockedTool(name string) bool {
 	}
 }
 
-// ListTools returns the 17 MCP tool definitions with MCP annotations exposed by linzhuo-mcp.
+// ListTools returns the 18 MCP tool definitions with MCP annotations exposed by linzhuo-mcp.
 func (s *Server) ListTools() []ToolDefinition {
 	ro := s.supervisor.IsReadOnly()
 	roNote := func(desc string, allowedInRO bool) string {
@@ -661,7 +677,7 @@ func (s *Server) ListTools() []ToolDefinition {
 	return []ToolDefinition{
 		{
 			Name:        "list_devices",
-			Description: "List authorized and discovered Linzhuo LAN devices using safe device IDs and names. Pairing links and Bearer tokens are never exposed.",
+			Description: "List authorized and discovered Linzhuo LAN devices using safe device IDs, names, and optional device groups. Pairing links and Bearer tokens are never exposed.",
 			Annotations: toolAnnotations("List LAN Devices", true, false, true),
 			InputSchema: map[string]any{
 				"type": "object",
@@ -669,6 +685,10 @@ func (s *Server) ListTools() []ToolDefinition {
 					"scan": map[string]any{
 						"type":        "boolean",
 						"description": "Set true to perform an active 2-second LAN UDP discovery scan in addition to reading local snapshots.",
+					},
+					"group": map[string]any{
+						"type":        "string",
+						"description": "Optional device group name filter (case-insensitive exact match on the group assigned in Linzhuo's device library).",
 					},
 				},
 				"additionalProperties": false,
@@ -1040,6 +1060,69 @@ func (s *Server) ListTools() []ToolDefinition {
 				"additionalProperties": false,
 			},
 		},
+		{
+			Name:        "group_action",
+			Description: roNote("Execute a single MCP action across all authorized devices in a Linzhuo device group (or an explicit list of devices) in parallel or sequential order. Each device independently enforces allowlist, read-only, human pause, and sensitive-app foreground guards.", true),
+			Annotations: toolAnnotations("Run Action Across Device Group", false, true, false),
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"group": map[string]any{
+						"type":        "string",
+						"description": "Target device group name from list_devices (case-insensitive exact match). Provide either group or devices.",
+					},
+					"devices": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "string",
+						},
+						"description": "Explicit list of target device IDs or names (alternative to group).",
+					},
+					"action": map[string]any{
+						"type": "string",
+						"enum": []string{
+							"capture_screen",
+							"list_windows",
+							"list_files",
+							"list_displays",
+							"clipboard_read",
+							"keyboard_action",
+							"mouse_action",
+							"clipboard_write",
+							"focus_window",
+							"send_file",
+							"disconnect",
+						},
+						"description": "Action to execute on every target device. In --read-only mode only capture_screen, list_windows, list_files, list_displays, clipboard_read, and disconnect are permitted.",
+					},
+					"params": map[string]any{
+						"type":        "object",
+						"description": "Optional action-specific parameters (same fields as the corresponding single-device tool, excluding device).",
+					},
+					"mode": map[string]any{
+						"type":        "string",
+						"enum":        []string{"parallel", "sequential"},
+						"description": "Execution mode across devices (default: parallel with bounded concurrency in Hub mode; sequential in direct mode).",
+					},
+					"continue_on_error": map[string]any{
+						"type":        "boolean",
+						"description": "Whether to continue running remaining devices if one device fails or is paused (default: true).",
+					},
+					"online_only": map[string]any{
+						"type":        "boolean",
+						"description": "Skip offline devices when expanding a group (default: true).",
+					},
+					"max_devices": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"maximum":     32,
+						"description": "Maximum number of devices to target in one call (default: 16, max: 32).",
+					},
+				},
+				"required":             []string{"action"},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
@@ -1123,6 +1206,8 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 		res, summary = s.toolListWindows(ctx, rawArgs)
 	case "focus_window":
 		res, summary = s.toolFocusWindow(ctx, rawArgs)
+	case "group_action":
+		res, summary = s.toolGroupAction(ctx, rawArgs)
 	}
 
 	outcome := "ok"
@@ -1144,7 +1229,8 @@ func (s *Server) isKnownTool(name string) bool {
 	case "list_devices", "connect_device", "disconnect_device", "agent_status",
 		"capture_screen", "wait_for_change", "mouse_action", "keyboard_action",
 		"clipboard_read", "clipboard_write", "send_file", "fetch_file",
-		"list_files", "list_displays", "switch_display", "list_windows", "focus_window":
+		"list_files", "list_displays", "switch_display", "list_windows", "focus_window",
+		"group_action":
 		return true
 	default:
 		return false
@@ -1166,11 +1252,13 @@ func decodeToolArgs(raw json.RawMessage, dst any) error {
 
 func (s *Server) toolListDevices(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
 	var args struct {
-		Scan bool `json:"scan"`
+		Scan  bool   `json:"scan"`
+		Group string `json:"group"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return ToolErrorResult(err.Error()), "invalid arguments"
 	}
+	groupFilter := strings.TrimSpace(args.Group)
 	connectedID := s.activeDeviceID(ctx)
 	paused, _ := s.supervisor.IsPaused()
 
@@ -1180,8 +1268,31 @@ func (s *Server) toolListDevices(ctx context.Context, raw json.RawMessage) (Tool
 			return ToolErrorResult(s.redactor.Redact(err.Error())), "hub device listing failed"
 		}
 		filtered := make([]HubDevice, 0, len(resp.Devices))
+		groupSeen := make(map[string]struct{})
+		groups := make([]string, 0, len(resp.Groups))
+		addGroup := func(g string) {
+			clean := strings.TrimSpace(g)
+			if clean == "" {
+				return
+			}
+			low := strings.ToLower(clean)
+			if _, ok := groupSeen[low]; ok {
+				return
+			}
+			groupSeen[low] = struct{}{}
+			groups = append(groups, clean)
+		}
+		for _, g := range resp.Groups {
+			addGroup(g)
+		}
 		for _, dev := range resp.Devices {
 			if !matchAllowlist(s.allowDevices, dev.ID, dev.Name, dev.Address) {
+				continue
+			}
+			if dev.Group != "" {
+				addGroup(dev.Group)
+			}
+			if groupFilter != "" && !strings.EqualFold(strings.TrimSpace(dev.Group), groupFilter) {
 				continue
 			}
 			dev.ID = safeHubDeviceID(dev.ID)
@@ -1193,12 +1304,14 @@ func (s *Server) toolListDevices(ctx context.Context, raw json.RawMessage) (Tool
 			}
 			filtered = append(filtered, dev)
 		}
+		sort.Strings(groups)
 		payload := map[string]any{
 			"mode":                "hub",
 			"hub_name":            resp.HubName,
 			"hub_address":         s.hub.Address(),
 			"hub_id":              s.hub.SafeID(),
 			"hub_read_only":       resp.ReadOnly,
+			"groups":              groups,
 			"devices":             filtered,
 			"count":               len(filtered),
 			"connected_device_id": connectedID,
@@ -1206,7 +1319,14 @@ func (s *Server) toolListDevices(ctx context.Context, raw json.RawMessage) (Tool
 			"read_only":           s.supervisor.IsReadOnly() || resp.ReadOnly,
 			"allowlist_active":    s.allowlistActive(),
 		}
-		return ToolJSONResult(payload), fmt.Sprintf("hub count=%d", len(filtered))
+		if groupFilter != "" {
+			payload["group_filter"] = groupFilter
+		}
+		return ToolJSONResult(payload), fmt.Sprintf("hub count=%d group=%q", len(filtered), groupFilter)
+	}
+
+	if groupFilter != "" {
+		return ToolErrorResult("group filtering requires Hub mode (device groups are managed in the Linzhuo desktop device library)"), "group filter requires hub"
 	}
 
 	devices, err := s.resolver.List(ctx, args.Scan, connectedID)
@@ -1214,6 +1334,7 @@ func (s *Server) toolListDevices(ctx context.Context, raw json.RawMessage) (Tool
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "device listing failed"
 	}
 	payload := map[string]any{
+		"groups":              []string{},
 		"devices":             devices,
 		"count":               len(devices),
 		"connected_device_id": connectedID,

@@ -103,10 +103,40 @@ export function allKnownGroups(groupSet, profiles) {
   return [...merged].sort(groupNames.compare);
 }
 
+function notifyLibraryChanged() {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent("linzhuo:library-changed"));
+  }
+}
+
+export function getDeviceGroup(id) {
+  if (typeof id !== "string") return "";
+  const clean = id.trim().toLowerCase();
+  if (!clean) return "";
+  const exact = records.get(clean);
+  if (exact?.group) return exact.group;
+  if (clean.length >= 8) {
+    let matched = "";
+    for (const [recId, row] of records) {
+      if (recId.startsWith(clean)) {
+        if (matched && matched !== (row?.group || "")) return "";
+        matched = row?.group || "";
+      }
+    }
+    return matched;
+  }
+  return "";
+}
+
+export function getKnownGroups() {
+  return allKnownGroups(savedGroups, records);
+}
+
 function saveGroups() {
   if (readOnly) return;
   try {
     localStorage.setItem(groupsKey, JSON.stringify([...savedGroups].sort(groupNames.compare)));
+    notifyLibraryChanged();
   } catch {
     // Ignore storage write errors.
   }
@@ -135,6 +165,7 @@ function save() {
     if (!withinByteLimit(data)) throw new Error("设备资料过大");
     localStorage.setItem(key, data);
     saveError = "";
+    notifyLibraryChanged();
   } catch {
     saveError = "设备资料过大或存储空间不足，本次更改尚未保存。";
     if (notice) {
