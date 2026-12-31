@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4f7fc">
-  <meta name="description" content="邻桌 Linzhuo 是采用 MIT 协议开源的局域网远控软件，支持 Windows、macOS、Linux（含银河麒麟与统信 UOS）、Android、iOS / iPadOS 与鸿蒙跨设备直连。">
+  <meta name="description" content="邻桌 Linzhuo 是采用 MIT 协议开源的局域网与私有组网直连远程工作台，集成桌面墙、智能 H.265 / 120 FPS / 4:4:4、无界漫游 KVM、免 SSH 远程终端与加密端口转发、无画面双栏文件管理、免装无线扩展副屏与原生 Go MCP AI 枢纽，覆盖 Windows、macOS、Linux、Android、iOS 与鸿蒙。">
   <meta property="og:title" content="邻桌 Linzhuo · 开源跨设备局域网远控">
-  <meta property="og:description" content="同一局域网，电脑与手机如在邻桌。支持 Windows、macOS、Linux、Android、iOS / iPadOS 与鸿蒙免账号局域网与私有组网直连。">
+  <meta property="og:description" content="同一局域网，电脑与手机如在邻桌。免账号零中转，集成多机桌面墙、120 FPS / 4:4:4、无界漫游 KVM、免 SSH 终端、无画面文件管理、无线副屏与原生 AI 枢纽（MCP）。">
   <meta property="og:image" content="https://lz.zj-ai.cn/assets/linzhuo-app-icon.png?v=offline1">
   <meta property="og:url" content="https://lz.zj-ai.cn/">
   <title>邻桌 Linzhuo · 开源跨设备局域网远控</title>
@@ -47,7 +47,7 @@
       <div class="wrap hero-inner">
         <div class="hero-copy">
           <h1 id="hero-title"><span class="phrase">同一局域网，</span><span class="phrase">电脑与手机如在邻桌</span></h1>
-          <p class="hero-subtitle">开源、免账号、局域网与私有组网直连，覆盖 <span class="phrase">Windows、macOS、Linux</span> 与 <span class="phrase">Android、iOS、鸿蒙。</span></p>
+          <p class="hero-subtitle">开源、免账号、零中转直连远控工作台：集多机桌面墙、无界漫游、免 SSH 终端、无线副屏与原生 AI 枢纽于一体，覆盖 <span class="phrase">Windows、macOS、Linux</span> 与 <span class="phrase">Android、iOS、鸿蒙。</span></p>
           <div class="hero-cta-group">
             <a class="btn-primary" id="hero-primary-cta" href="#download">选择平台下载 <span aria-hidden="true">↓</span></a>
             <p class="hero-release-note" id="hero-meta-release">Windows v1.0.79 · macOS / Linux v1.0.79 · Android v0.3.0 · iOS / 鸿蒙测试中</p>
@@ -62,20 +62,20 @@
 
         <div class="stage-shell" id="showcase" aria-label="邻桌跨设备远控交互演示">
           <div class="stage-switcher" role="tablist" aria-label="切换跨端使用场景">
-            <button type="button" class="stage-tab" role="tab" id="scene-tab-desktop" aria-controls="scene-desktop" aria-selected="true" data-scene="desktop">桌面多机互控</button>
+            <button type="button" class="stage-tab" role="tab" id="scene-tab-desktop" aria-controls="scene-desktop" aria-selected="true" data-scene="desktop">桌面墙与专业工具</button>
             <button type="button" class="stage-tab" role="tab" id="scene-tab-linux" aria-controls="scene-linux" aria-selected="false" data-scene="linux" tabindex="-1">Linux 与信创</button>
             <button type="button" class="stage-tab" role="tab" id="scene-tab-android" aria-controls="scene-android" aria-selected="false" data-scene="android" tabindex="-1">Android 双向</button>
-            <button type="button" class="stage-tab" role="tab" id="scene-tab-mobile" aria-controls="scene-mobile" aria-selected="false" data-scene="mobile" tabindex="-1">iOS 与鸿蒙</button>
+            <button type="button" class="stage-tab" role="tab" id="scene-tab-mobile" aria-controls="scene-mobile" aria-selected="false" data-scene="mobile" tabindex="-1">无线副屏 · iOS · 鸿蒙</button>
           </div>
 
           <div class="stage-frame">
-            <!-- Scene 1: Windows / macOS Multi-Machine -->
+            <!-- Scene 1: Windows / macOS Multi-Machine & Pro Tools -->
             <div class="stage-panel" id="scene-desktop" role="tabpanel" aria-labelledby="scene-tab-desktop">
               <div class="mock-desktop">
                 <div class="mock-topbar">
                   <div class="mock-brand">
                     <img src="./assets/linzhuo-app-icon.png?v=offline1" width="18" height="18" alt="">
-                    <span>邻桌</span>
+                    <span>邻桌 · 桌面墙</span>
                   </div>
                   <div class="mock-tabs" aria-hidden="true">
                     <span class="mock-tab is-active">书房台式机 · Win11</span>
@@ -83,27 +83,27 @@
                     <span class="mock-tab">开发工作站 · Ubuntu</span>
                   </div>
                   <div class="mock-win-actions" aria-hidden="true">
-                    <span>4K60 · 自动</span>
-                    <span>左侧悬浮控制栏</span>
+                    <span>H.265 · 120 FPS · 4:4:4</span>
+                    <span>无界漫游 · AI 枢纽</span>
                   </div>
                 </div>
                 <div class="mock-canvas">
                   <div class="mock-hud" aria-hidden="true">
                     <strong>书房台式机</strong>
-                    <span>DXGI + NVENC 零拷贝</span>
-                    <span>左缘移入滑出 · 移开自动收起</span>
-                    <span>6 项快捷键可自定义</span>
+                    <span>智能 H.265 + 4:4:4 锐利文字</span>
+                    <span>卡片直拖批量传文件 · 视口外惰性暂停</span>
+                    <span>截屏 / 录屏 / 临时批注 / 电源管理</span>
                   </div>
                   <div class="mock-desk-layout">
                     <div class="mock-sidebar">
-                      <p class="mock-sidebar-title">附近设备 · 局域网直连</p>
+                      <p class="mock-sidebar-title">桌面墙与直连工具 · TLS 1.3</p>
                       <div class="mock-peer is-connected">
                         <span class="mock-peer-icon" aria-hidden="true">
                           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
                         </span>
                         <div>
                           <strong>书房台式机</strong>
-                          <small>Windows 11 · 有线 4K60</small>
+                          <small>Win11 · 120 FPS · 被控自动静音</small>
                         </div>
                         <span class="peer-state state-ok">已连接</span>
                       </div>
@@ -113,26 +113,26 @@
                         </span>
                         <div>
                           <strong>工作 MacBook</strong>
-                          <small>macOS · 后台热待命省资源</small>
+                          <small>macOS · 免驱虚拟屏 · 无界漫游</small>
                         </div>
-                        <span class="peer-state">待命</span>
+                        <span class="peer-state">漫游就绪</span>
                       </div>
                       <div class="mock-peer">
                         <span class="mock-peer-icon" aria-hidden="true">
                           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18h2"/></svg>
                         </span>
                         <div>
-                          <strong>Redmi Note 12R</strong>
-                          <small>Android 15 · 允许操作</small>
+                          <strong>iPad / 手机浏览器</strong>
+                          <small>扫码 / 6 位码 · 无线扩展副屏</small>
                         </div>
-                        <span class="peer-state">可连接</span>
+                        <span class="peer-state">免装直连</span>
                       </div>
                     </div>
                     <div class="mock-viewport">
                       <div class="mock-remote-app" aria-hidden="true">
                         <div class="mock-remote-head">
-                          <span>远程桌面画面 · WebRTC P2P</span>
-                          <span>音轨驻留中</span>
+                          <span>远程工作台 · 免 SSH 终端 / 无画面双栏文件</span>
+                          <span>AI 枢纽监督 · 一键接管</span>
                         </div>
                         <div class="mock-remote-grid">
                           <div class="mock-block">
@@ -148,18 +148,18 @@
                           </div>
                         </div>
                         <div class="mock-toast">
-                          <span>剪贴板多文件与文件夹直连互传（不限总大小）</span>
-                          <span>三端原生快捷键 · 全量可自定义</span>
+                          <span>加密 TCP 端口转发（ComfyUI / Ollama / Web）· 无画面文件预览与直传</span>
+                          <span>原生 Go MCP · 敏感应用自动暂停</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="mock-statusbar">
-                  <span>局域网与私有组网发现</span>
-                  <span>TLS 证书指纹校验</span>
-                  <span>ScreenCaptureKit / DXGI 零拷贝</span>
-                  <span>硬件光标同步</span>
+                  <span>桌面墙多机同屏</span>
+                  <span>无界漫游四层防误触</span>
+                  <span>免 SSH 终端与端口转发</span>
+                  <span>原生 Go MCP AI 枢纽</span>
                 </div>
               </div>
             </div>
@@ -237,8 +237,8 @@
                     <div class="mock-android-points">
                       <p>电脑点「开启被控」，手机连入同一 Wi-Fi，在「附近设备」点选电脑或粘贴配对链接。</p>
                       <ul>
-                        <li>用「直触」点按、拖动，或切到「触控板」移动光标。还可用右键、滚动、双指缩放和横竖屏切换。</li>
-                        <li>控制 Windows 时，点「键盘」使用快捷键，点「输入」发送中文等文字。</li>
+                        <li>支持「直触」与「虚拟触控板」双模式、双指缩放、右键、滚轮与画中画（PiP）悬浮监看。</li>
+                        <li>内置扩展快捷按键条与中文输入栏，随时切换横竖屏或开启本地防误触「仅观看」。</li>
                       </ul>
                     </div>
                   </div>
@@ -261,36 +261,35 @@
               </div>
             </div>
 
-            <!-- Scene 4: iOS / iPadOS & HarmonyOS -->
+            <!-- Scene 4: Zero-Install Browser Wireless Display, iOS & HarmonyOS -->
             <div class="stage-panel" id="scene-mobile" role="tabpanel" aria-labelledby="scene-tab-mobile" hidden>
               <div class="mock-split">
                 <div class="mock-pane is-highlight">
                   <div class="mock-pane-head">
-                    <strong>iOS / iPadOS 主控端 · v0.1.1</strong>
-                    <span>预览测试 · iOS 15+</span>
+                    <strong>免装浏览器直连与无线扩展副屏</strong>
+                    <span>扫码 / 6 位码 · 零安装</span>
                   </div>
                   <div class="mock-android-points">
-                    <p>面向 iPhone 与 iPad 的原生 Swift 客户端，使用 <code>TLS 1.3 + SHA-256</code> 证书指纹固定校验与 WebRTC 直连 Windows、macOS、Linux。</p>
+                    <p>任意手机、iPad、平板或笔记本浏览器打开局域网链接或扫码，免装客户端即可通过 WebRTC DTLS-SRTP 加密直连电脑。</p>
                     <ul>
-                      <li><strong>两种安装方式：</strong>巨魔商店（TrollStore）永久安装且自带局域网自动发现；iOS 17/18+ 可用 Sideloadly / AltStore 自签并通过配对链接直连。</li>
-                      <li><strong>完整移动触控：</strong>直触/触控板虚拟光标、双指缩放滚轮、扩展键盘、中文输入与仅复制剪贴板、横竖屏、声音回传（绕过静音键）与一键脱敏诊断日志。</li>
-                      <li><strong>跨网支持：</strong>原生支持 Tailscale <code>100.64.0.0/10</code>、IPv6 ULA 与 MagicDNS，展开「使用其他地址」即可覆盖目标。</li>
+                      <li><strong>无线扩展副屏：</strong>Windows（Parsec VDD）与 macOS（免驱 <code>CGVirtualDisplay</code>）可将平板变为独立第二块屏幕，断开自动还原布局。</li>
+                      <li><strong>移动端优化：</strong>支持触控板与直触双模式、双指捏合缩放平移、快捷按键条、软键盘输入及沉浸横屏视图，也可设为纯显示防误触。</li>
                     </ul>
-                    <p class="mock-verified-line"><a class="mock-inline-link" href="#ios">查看 iOS 详细安装与连接步骤 ↓</a></p>
+                    <p class="mock-verified-line"><a class="mock-inline-link" href="#features">了解无线副屏与全部核心能力 ↓</a></p>
                   </div>
                 </div>
                 <div class="mock-pane">
                   <div class="mock-pane-head">
-                    <strong>HarmonyOS 鸿蒙 · v0.1.1 邀请测试</strong>
-                    <span>Pura X 已真机联调</span>
+                    <strong>iOS / iPadOS 与 HarmonyOS 原生客户端</strong>
+                    <span>v0.1.1 预览 / 邀请测试</span>
                   </div>
                   <div class="mock-android-points">
-                    <p>通用工程覆盖手机、平板与电脑（<code>2in1</code>），共用 ArkWeb 主控界面与 WebRTC 直连，目前手机版已开启华为应用市场首轮 30 人邀请测试。</p>
+                    <p>除零安装浏览器外，同时提供面向 iPhone / iPad 与鸿蒙设备的独立客户端。</p>
                     <ul>
-                      <li><strong>鸿蒙手机（已验证）：</strong>Pura X（HarmonyOS 7.0.0.111）同 Wi-Fi 自动发现 Windows 并解码 2560 × 1440 H.264 画面完成触控；反向只读共享已验证解码。</li>
-                      <li><strong>平板与鸿蒙电脑（联调中）：</strong>平板共享移动端触控工具栏；<code>2in1</code> 电脑保留完整桌面键鼠界面，接受远控需 <code>pc</code> 专用构建与华为受限权限。</li>
+                      <li><strong>iOS / iPadOS 15+：</strong>原生 Swift 客户端支持 TrollStore 永久安装与 Sideloadly 自签、Tailscale / MagicDNS 直连与绕过静音键的声音回传。</li>
+                      <li><strong>HarmonyOS API 26+：</strong>华为应用市场手机版邀请测试（Pura X 已实测 2560 × 1440 画面与触控），支持局域网与 Tailscale / EasyTier 配对。</li>
                     </ul>
-                    <p class="mock-verified-line"><a class="mock-inline-link" href="#harmony">查看鸿蒙手机试用加入步骤 ↓</a></p>
+                    <p class="mock-verified-line"><a class="mock-inline-link" href="#ios">查看 iOS 安装方法 ↓</a> · <a class="mock-inline-link" href="#harmony">鸿蒙试用步骤 ↓</a></p>
                   </div>
                 </div>
               </div>
@@ -582,35 +581,35 @@
                 <tr>
                   <th scope="row">Windows 10 / 11</th>
                   <td><span class="status-cell status-ready">v1.0.79</span></td>
-                  <td>原生客户端 · 4K60 多机快切、硬件光标同步、自定义快捷键</td>
-                  <td>DXGI 零拷贝 · 默认系统级无人值守服务与 Parsec VDD</td>
-                  <td>双向语音、远程麦、流式不限大小文件与文件夹互传（Win7 SP1 另有兼容预览版）</td>
+                  <td>原生客户端 · 桌面墙、4K60 / 120 FPS、4:4:4、无界漫游、终端、双栏文件与 AI 枢纽</td>
+                  <td>DXGI + H.265 / 4:4:4 零拷贝 · 无人值守服务、Parsec VDD 与无线副屏</td>
+                  <td>双向语音（支持被控自动静音）、远程麦、流式不限大小文件与文件夹互传、网络出口（Win7 SP1 另有兼容预览版）</td>
                 </tr>
                 <tr>
                   <th scope="row">macOS 12+</th>
                   <td><span class="status-cell status-ready">v1.0.79</span></td>
-                  <td>原生通用客户端 · 独立原生全屏与远控全屏、原生快捷键</td>
-                  <td>ScreenCaptureKit + VideoToolbox · 硬件分级选档</td>
-                  <td>系统声（13+）、BlackHole 麦、流式不限大小文件与文件夹互传</td>
+                  <td>原生通用客户端 · 独立原生/远控全屏、桌面墙、无界漫游、终端与双栏文件</td>
+                  <td>ScreenCaptureKit + VideoToolbox · 原生 <code>CGVirtualDisplay</code> 免驱虚拟屏与无线副屏</td>
+                  <td>系统声（13+）、BlackHole 麦、流式不限大小文件与文件夹互传、网络出口</td>
                 </tr>
                 <tr>
                   <th scope="row">Linux（5 架构）</th>
                   <td><span class="status-cell status-ready">v1.0.79</span></td>
                   <td>本机浏览器直连（需 H.264）· 快捷键可自定义</td>
-                  <td>X11 与 Wayland 门户 · 支持「允许并记住」</td>
-                  <td>双向纯文本剪贴板、可选系统声音回传</td>
+                  <td>X11 与 Wayland 门户 · 支持「允许并记住」与高分屏缩放</td>
+                  <td>双向纯文本剪贴板、可选系统声音回传、签名 APT 自动更新</td>
                 </tr>
                 <tr>
                   <th scope="row">Android 10+</th>
                   <td><span class="status-cell status-ready">v0.3.0</span></td>
-                  <td>控制 Android 手机或电脑，支持附近发现与断线自动重连</td>
+                  <td>控制 Android 手机或电脑 · 触控板、双指缩放、扩展快捷按键条、画中画 PiP</td>
                   <td>默认只读，机主可授权手机或电脑操作</td>
                   <td>文字输入与远控声音；手机共享仅传画面</td>
                 </tr>
                 <tr>
                   <th scope="row">iOS / iPadOS 15+</th>
                   <td><a class="status-cell status-wip" href="#ios">v0.1.1 预览</a></td>
-                  <td>巨魔 / 自签 IPA · 直触与触控板、双指缩放、扩展键盘、Tailscale 直连</td>
+                  <td>巨魔 / 自签 IPA · 直触与触控板、双指缩放、Tailscale；另支持免装 Safari 无线副屏</td>
                   <td>暂不支持（仅主控端）</td>
                   <td>远程声音回传（绕过静音键）、中文输入与仅复制剪贴板</td>
                 </tr>
@@ -640,28 +639,44 @@
 
         <div class="capability-list">
           <article class="capability-item">
-            <h3>局域网与私有组网点对点直连</h3>
-            <p>支持「全部私有网络（含局域网、Tailscale / ZeroTier / EasyTier / VPN）」「仅当前局域网」与「自定义网段」三种范围，多网卡与 IPv4/IPv6 同端口监听，10 年期稳定设备身份。同物理局域网一键直连；跨网段支持自动发现、机主确认及全平台「允许并记住」。</p>
+            <h3>桌面墙多机同屏与直拖传文件</h3>
+            <p>单窗口实时网格同时监看多台局域网电脑，支持「大图 / 标准 / 紧凑」自适应密度与缩略图带宽预算；滚出视口外的卡片自动惰性暂停推流、滚回即刻恢复，点击切入全屏精控。将文件或文件夹直接拖到单卡或勾选多台设备批量拖放，即可并行直传并实时查看进度。</p>
           </article>
           <article class="capability-item">
-            <h3>最高 4K60 零拷贝硬编与硬件光标</h3>
-            <p>Windows 优先使用 DXGI + NVENC / Quick Sync / AMF 硬件编码并同步零延迟本地硬件光标；macOS 12.3+ 采用 ScreenCaptureKit + VideoToolbox 直推 H.264。内置 2.5K60 独立档位、按硬件分级选档、无重启实时帧率限流与主控解码闭环自适应。</p>
+            <h3>智能 H.265、120 FPS 高刷与 4:4:4 锐利文字</h3>
+            <p>Windows DXGI + NVENC / QSV / AMF 与 macOS ScreenCaptureKit + VideoToolbox 零拷贝硬编，同步本地硬件光标。支持可选硬件 H.265（解码异常自动熔断回退 H.264）、有线局域网 <code>1080p 120 FPS</code> 高刷档位、<code>4:4:4</code> 原色锐利文字模式（HUD 实时显示色彩徽标，2 秒不支持自动回退 4:2:0），以及远控期间自动静音被控端外放扬声器。</p>
           </article>
           <article class="capability-item">
-            <h3>左侧悬浮控制栏与全量自定义快捷键</h3>
-            <p>桌面端控制区收纳在画面左侧居中边缘，彻底避开 macOS 顶部菜单栏、远端标签页与右侧滚动条，鼠标移至左缘自动滑出、移开自动收起。macOS 原生绿灯窗口全屏与无边框远控全屏互相独立；Windows / macOS / Linux 全部 6 项快捷键均可自由重绑。</p>
+            <h3>无界漫游（Borderless KVM）纯键鼠跨屏</h3>
+            <p>无需开启视频画面，按屏幕上下左右物理拓扑绑定局域网内 Windows 与 macOS 电脑，鼠标滑出边缘即可无缝漫游操控并同步纯文本剪贴板，全程走 TLS 1.3 加密通道。内置四层防误触保护（边缘停留延迟、四角 10% 死区、拖拽/选字禁止跨屏、可选 <code>Ctrl/Alt</code> 修饰键门槛），支持 <code>Ctrl+Alt+P</code> 随时暂停与 <code>Ctrl+Alt+Home</code> / 三击 <code>Esc</code> 紧急返回。</p>
           </article>
           <article class="capability-item">
-            <h3>多机瞬切、双向语音与文件夹直传</h3>
-            <p>单窗口同时连接多台电脑并瞬切目标，切入后台的会话保留 3 分钟热待命同时暂停视频采集省资源；系统声音智能驻留并支持一键交接，主控麦克风可直传远端（一键安装 VB-Cable / BlackHole 2ch）。剪贴板直接批量复制文本、多文件与完整文件夹，不限总大小。</p>
+            <h3>免 SSH 远程终端与加密 TCP 端口转发</h3>
+            <p>直接复用邻桌已配对 TLS 1.3 通道，提供完整交互式 VT100 / TUI 伪终端（PTY）与多标签页，流畅运行 <code>vim</code>、<code>htop</code>、<code>tmux</code> 等命令（被控端默认关闭，按需显式授权）。同时内置加密 TCP 端口转发，免 SSH 免改防火墙即可将远端 <code>127.0.0.1</code> 服务（ComfyUI / Ollama / Jupyter / Web 开发）安全映射至本机。</p>
           </article>
           <article class="capability-item">
-            <h3>锁屏登录、无头虚拟屏与远程唤醒</h3>
-            <p>Windows 启用 <code>LinzhuoService</code> 后可直连锁屏界面、发送 <code>Ctrl+Alt+Del</code>、操作 UAC 管理员弹窗与退出 RDP 后接管控制台。无显示输出的主机可按需自动安装 WHQL 签名 Parsec 虚拟屏（Win10 1903+ / Win11），离线电脑支持 Wake-on-LAN 唤醒。</p>
+            <h3>无画面双栏文件管理器</h3>
+            <p>无需建立视频串流、不占用 GPU 与编码资源，即可在左右双栏中并行浏览本机与远端目录，支持筛选搜索、直接拖放上传下载（不限总大小）、图片 / 文本 / 日志内容在线预览、新建文件夹、重命名与二次确认删除，快速完成大文件交换与日志排查。</p>
           </article>
           <article class="capability-item">
-            <h3>局域网网络出口、同步更新与诊断</h3>
-            <p>Windows 新增「网络出口」：局域网中只需一台电脑开启代理或 VPN 的局域网共享，其余设备在「设置 → 网络出口」选定该主机即可一键切换系统代理、同步用户环境变量与 WinHTTP（支持登录后自动重连、断开自动还原，无需每台装代理客户端）。同时支持同局域网一键同步验签更新与脱敏日志汇总。</p>
+            <h3>免装浏览器直连与无线扩展副屏</h3>
+            <p>同局域网内任意 iPhone、iPad、Android 平板或笔记本浏览器扫描二维码或输入 6 位访问码，免安装即可 WebRTC 端到端加密接入：既可将 Windows（Parsec VDD）或 macOS（<code>CGVirtualDisplay</code>）画面无线扩展为独立副屏（断开自动还原），也可镜像远控；移动端内置触控板/直触切换、双指缩放、快捷按键条与沉浸横屏。</p>
+          </article>
+          <article class="capability-item">
+            <h3>AI 枢纽与原生单程序 Go MCP 集成</h3>
+            <p>桌面端直接内置零 Node.js、零外置依赖的原生 Go MCP 服务器（stdio 与本地 Streamable HTTP 桥接），一键接入 Antigravity、Codex CLI、Claude Code（无明文密钥）。支持 18 项跨设备工具与群组调度、蓝色 AI 虚拟光标叠加、点屏或双击 <code>Esc</code> 人工秒接管、敏感应用自动暂停保护、硬只读模式、脱敏审计日志及信任圈直连回退。</p>
+          </article>
+          <article class="capability-item">
+            <h3>远控 HUD 电源、截屏、本地录屏与临时批注</h3>
+            <p>左侧边缘自动滑出的磨砂控制栏避开 macOS 顶部菜单栏与滚动条，集成跨系统通俗化锁屏、重启（上线自动重连）、二次确认关机与 Windows 登录唤醒（<code>Ctrl+Alt+Del</code>），以及多显示器热切换、独立弹窗、临时分辨率匹配、一键 PNG 截屏、本地录屏与临时画笔批注覆盖层。</p>
+          </article>
+          <article class="capability-item">
+            <h3>macOS 免驱虚拟屏、无人值守与移动端体验</h3>
+            <p>macOS 12+ 原生集成 <code>CGVirtualDisplay</code> 免驱虚拟显示器（支持 HiDPI，无需第三方驱动）；Windows 默认提供 <code>LinzhuoService</code> 锁屏登录 / UAC 接管、保密屏（试用）、Parsec VDD 与 Wake-on-LAN 唤醒。Android 客户端支持触控板、双指缩放、扩展快捷按键条、画中画（PiP）悬浮窗及手机双向互控。</p>
+          </article>
+          <article class="capability-item">
+            <h3>纯局域网与私有组网直连、网络出口与验签更新</h3>
+            <p>免账号、不经云端中转、零遥测，覆盖局域网及 Tailscale / ZeroTier / EasyTier / VPN，支持 IPv4/IPv6 同端口监听与 TLS 1.3 证书指纹校验。内置「局域网网络出口」便捷复用代理主机并支持断开自动还原，搭配双向语音、远程麦、剪贴板文件夹直传与 Ed25519 签名全网一键同步更新。</p>
           </article>
         </div>
 
@@ -674,20 +689,24 @@
               <button type="button" role="tab" id="ref-tab-shortcuts" aria-controls="ref-shortcuts" aria-selected="false" data-ref="shortcuts" tabindex="-1">默认快捷键（6 项可改）</button>
             </div>
           </div>
-          <div id="ref-presets" role="tabpanel" aria-labelledby="ref-tab-presets" class="table-scroll">
-            <table class="data-table">
-              <thead>
-                <tr><th scope="col">预设档位</th><th scope="col">适用场景</th><th scope="col">分辨率上限</th><th scope="col">帧率上限</th><th scope="col">码率上限</th></tr>
-              </thead>
-              <tbody>
-                <tr><th scope="row">自动（推荐）</th><td>综合屏幕、GPU 与有线 / Wi-Fi 网络动态适配</td><td>自适应</td><td>60 fps</td><td>动态自适应</td></tr>
-                <tr><th scope="row">原画优先</th><td>高清大屏与代码、设计细节优先</td><td>3840 × 2160</td><td>60 fps</td><td>14 Mbps</td></tr>
-                <tr><th scope="row">超清 2.5K</th><td>Retina / 2K 屏清晰度与 60fps 流畅兼得</td><td>2560 × 1600</td><td>60 fps</td><td>12 Mbps</td></tr>
-                <tr><th scope="row">高清流畅</th><td>日常办公与多机快速切换均衡</td><td>1920 × 1080</td><td>60 fps</td><td>10 Mbps</td></tr>
-                <tr><th scope="row">均衡</th><td>兼顾清晰度与较低带宽占用</td><td>1920 × 1080</td><td>30 fps</td><td>5 Mbps</td></tr>
-                <tr><th scope="row">流畅省资源</th><td>弱 Wi-Fi 或老旧设备省资源模式</td><td>1280 × 720</td><td>30 fps</td><td>2.5 Mbps</td></tr>
-              </tbody>
-            </table>
+          <div id="ref-presets" role="tabpanel" aria-labelledby="ref-tab-presets">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr><th scope="col">预设档位</th><th scope="col">适用场景</th><th scope="col">分辨率上限</th><th scope="col">帧率上限</th><th scope="col">码率上限</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">自动（推荐）</th><td>综合屏幕、GPU 与有线 / Wi-Fi 网络动态适配</td><td>自适应</td><td>60 fps</td><td>动态自适应</td></tr>
+                  <tr><th scope="row">原画优先</th><td>高清大屏与代码、设计细节优先</td><td>3840 × 2160</td><td>60 fps</td><td>14 Mbps</td></tr>
+                  <tr><th scope="row">超清 2.5K</th><td>Retina / 2K 屏清晰度与 60fps 流畅兼得</td><td>2560 × 1600</td><td>60 fps</td><td>12 Mbps</td></tr>
+                  <tr><th scope="row">高清流畅</th><td>日常办公与多机快速切换均衡</td><td>1920 × 1080</td><td>60 fps</td><td>10 Mbps</td></tr>
+                  <tr><th scope="row">高刷 120 FPS</th><td>有线局域网高刷新率顺滑操控（需硬件编码支持）</td><td>1920 × 1080</td><td>120 fps</td><td>20 Mbps</td></tr>
+                  <tr><th scope="row">均衡</th><td>兼顾清晰度与较低带宽占用</td><td>1920 × 1080</td><td>30 fps</td><td>5 Mbps</td></tr>
+                  <tr><th scope="row">流畅省资源</th><td>弱 Wi-Fi 或老旧设备省资源模式</td><td>1280 × 720</td><td>30 fps</td><td>2.5 Mbps</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="ref-note"><strong>编解码与色彩增强：</strong>设置中可按需启用<strong>智能 H.265 硬件编码</strong>（解码异常自动熔断回退 H.264）、<strong>4:4:4 锐利文字原色模式</strong>（HUD 实时标注色度，2 秒不支持自动回退 4:2:0）及<strong>被控端外放自动静音</strong>。</p>
           </div>
           <div id="ref-shortcuts" role="tabpanel" aria-labelledby="ref-tab-shortcuts" hidden>
             <div class="table-scroll">
@@ -740,7 +759,7 @@
                 </tbody>
               </table>
             </div>
-            <p class="ref-note"><strong>全部 6 项均可在「设置 → 键鼠与快捷」自由重绑与一键恢复默认</strong>（支持冲突检测，全屏保留 <code>Esc</code> 给远端）。跨设备复制粘贴沿用当前键位映射，支持文本、多文件与完整文件夹。</p>
+            <p class="ref-note"><strong>全部 6 项均可在「设置 → 键鼠与快捷」自由重绑与一键恢复默认</strong>（支持冲突检测，全屏保留 <code>Esc</code> 给远端）。开启无界漫游（KVM）时，按 <code>Ctrl+Alt+P</code> 可随时暂停/恢复，按 <code>Ctrl+Alt+Home</code> 或连按 3 次 <code>Esc</code> 紧急返回本机。</p>
           </div>
         </div>
       </div>
@@ -763,8 +782,8 @@
             <p>在「附近设备」点选目标并按对端提示确认。跨网段、访客 Wi-Fi 隔离、iOS 自签版或 Tailscale 私有组网场景下，直接粘贴机主提供的 <code>lanremote://</code> 配对链接。</p>
           </li>
           <li>
-            <h3>进入远程画面开始协作</h3>
-            <p>桌面端将鼠标移至画面左侧边缘滑出控制栏，移动端通过底部工具栏切换画质、触控模式、开关麦克风或收发文件。机主随时可暂停共享，结束后临时授权立即失效。</p>
+            <h3>进入远程工作台开始协作</h3>
+            <p>桌面端支持切换「桌面墙」同屏监看与直拖传文件，或在左侧边缘滑出控制栏切换画质、电源、截屏录屏与临时批注；也可按需打开无界漫游、免 SSH 远程终端、无画面双栏文件管理、免装浏览器无线副屏或原生 AI 枢纽（MCP）。</p>
           </li>
         </ol>
       </div>
@@ -824,6 +843,24 @@
             <h2>常见问题</h2>
           </div>
           <div class="faq-list">
+            <details>
+              <summary>免装浏览器直连与无线扩展副屏怎么用？支持哪些设备？</summary>
+              <p>在运行邻桌的电脑打开「无线副屏 / 浏览器直连」，选择<strong>无线扩展副屏</strong>或<strong>浏览器远控</strong>后，用同一局域网内的 iPhone、iPad、Android 平板或笔记本浏览器扫码或输入 6 位数字访问码即可直连，无需安装任何 App，画面与操控全程走 WebRTC DTLS-SRTP 端到端加密。</p>
+              <p>Windows（需 Parsec VDD）与 macOS 12+（内置免驱 <code>CGVirtualDisplay</code>）可将平板变为独立第二块扩展屏，停止共享或断开时自动还原显示器布局；浏览器端自带虚拟触控板、直接触控、双指捏合缩放、快捷按键条与沉浸横屏，也可关闭操作权限作为纯展示副屏防误触。</p>
+            </details>
+
+            <details>
+              <summary>无界漫游（KVM）、免 SSH 远程终端、端口转发与双栏文件管理如何保障安全？</summary>
+              <p>以上能力均严格复用邻桌的配对 TLS 1.3 加密通道与证书指纹校验，不经过任何第三方服务器。无界漫游关闭时不安装全局键鼠钩子，并提供边缘停留、四角 10% 死区、拖拽保护与修饰键门槛四层防误触保护，<code>Ctrl+Alt+P</code> 随时暂停、<code>Ctrl+Alt+Home</code> 或三击 <code>Esc</code> 立即返回本机。</p>
+              <p>免 SSH 远程终端在被控端默认关闭，仅在机主于个人信任设备上手动开启后开放；加密 TCP 端口转发仅允许转发远端 <code>127.0.0.1</code> 本地服务且本机仅监听 <code>127.0.0.1</code>，自动屏蔽邻桌敏感端口并禁止跨网段跳转；双栏文件管理器不启动视频流即可安全浏览、预览图片/文本/日志并传输文件。</p>
+            </details>
+
+            <details>
+              <summary>AI 枢纽与原生 Go MCP 怎么接入？如何防止 AI 误操作？</summary>
+              <p>邻桌桌面端直接内置零 Node.js 依赖的原生 Go MCP 服务器（支持 stdio <code>Linzhuo.exe mcp --hub auto</code> 与本地 Streamable HTTP 桥接）。在「设置 → AI 枢纽」开启总开关并一键授权已配对设备后，点击「复制安装提示词」粘贴到 Antigravity、Codex CLI 或 Claude Code 即可完成配置，全程不含明文密钥。</p>
+              <p>AI 操控时主控画面会实时显示蓝色虚拟光标、轨迹与操作摘要，机主点屏、打字或连按两下 <code>Esc</code> 即可瞬间接管控制权；系统默认开启<strong>敏感应用自动暂停保护</strong>（检测到密码管理器、微信/QQ、网银、UAC 等窗口自动暂停等待人工确认），同时支持硬只读模式与本地脱敏审计日志。详见 <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/mcp.md">MCP 接入文档 ↗</a>。</p>
+            </details>
+
             <details>
               <summary>远控控制栏在哪里？macOS 全屏与快捷键怎么用？</summary>
               <p>桌面端控制区采用<strong>左侧边缘悬浮磨砂侧边栏</strong>，避开 macOS 全屏顶部菜单栏、远端标签页与右侧滚动条。鼠标移至画面左侧居中边缘自动滑出，移开自动收起；窗口模式下也可点击图钉固定。</p>
@@ -899,6 +936,7 @@
         <a href="https://github.com/manibookmark/linzhuo-remote/releases">历史版本</a>
         <a href="https://yl.zj-ai.cn/linzhuo/">下载镜像</a>
         <a href="/offline/">离线完整包</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/mcp.md">MCP 接入文档</a>
         <a href="https://github.com/manibookmark/linzhuo-remote/issues">问题反馈</a>
         <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/PRIVACY.md">隐私说明</a>
         <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/LICENSE">MIT 开源许可证</a>
