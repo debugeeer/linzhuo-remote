@@ -1,5 +1,6 @@
 // Shared by the desktop viewer, browser and embedded mobile viewers.
 import { reloadAliases } from "./aliases.js";
+import { mountAudioDeviceSettings } from "./audio.js";
 import { ALLOWLISTED_STORAGE_KEYS, mountConfigBackup } from "./config-backup.js";
 import { reloadDeviceLibrary } from "./device-library.js";
 import { applyLocalePreference, initializeI18n, readStoredLangPreference } from "./i18n.js";
@@ -372,6 +373,9 @@ export function initializeInteractions(options = {}) {
     onPreferenceChange: options.onVideoCodecPreferenceChange,
   });
 
+  // Audio input / output device selection (defaults to system default)
+  const audioDevices = mountAudioDeviceSettings(document);
+
   // Language switcher (system / zh-CN / en)
   initializeI18n();
 
@@ -432,7 +436,7 @@ export function initializeInteractions(options = {}) {
     },
   });
 
-  return { videoCodec, configBackup };
+  return { videoCodec, audioDevices, configBackup };
 }
 
 // Small viewers do not have the full library. Filter mounted cards without

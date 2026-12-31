@@ -1,3 +1,17 @@
+import {
+  DEFAULT_AUDIO_DEVICE_LABEL,
+  buildMicAudioConstraints,
+  enumerateAudioDevices,
+  loadAudioInputDeviceId,
+  loadAudioOutputDeviceId,
+  normalizeDeviceId,
+  onAudioDeviceSelectionChange,
+  resolveEffectiveDeviceId,
+  saveAudioInputDeviceId,
+  saveAudioOutputDeviceId,
+  supportsAudioOutputSelection,
+  watchAudioDeviceChanges,
+} from "./audio-devices.js";
 import { viewerPlatform } from "./keymap.js";
 import { logClient } from "./logs.js";
 import { platformShortcuts } from "./shortcuts.js";
@@ -16,6 +30,8 @@ const SOUND_ACTIVE_WINDOW_MS = 4000;
 const SOUND_LEVEL_THRESHOLD = 0.003;
 
 const contexts = new WeakMap();
+const activeContexts = new Set();
+const mountedAudioSettings = new Set();
 // activeAudio tracks the currently visible remote session (always owns mic input).
 // soundOwner tracks which remote session is currently outputting system audio.
 // When switching away from a device that is actively playing sound, soundOwner
@@ -32,11 +48,22 @@ let stateListener = null;
 const MIC_PROMPT_HINT_DELAY_MS = 2200;
 const MIC_OPEN_TIMEOUT_MS = 30000;
 const MIC_REPLACE_TIMEOUT_MS = 4000;
+const BASE_MIC_AUDIO_CONSTRAINTS = Object.freeze({
+  // Echo cancellation and noise suppression stay on; automatic gain is
+  // off because it amplifies speaker leakage into a howling loop when
+  // the two computers sit next to each other.
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: false,
+  channelCount: 1,
+});
 let voiceEnabled = loadVoicePreference();
 let micUserDisabled = !voiceEnabled;
 let micTimedOut = false;
 let sourceMicTrack = null;
+let sourceMicDeviceId = "";
 let pendingMicRequest = null;
+let pendingMicDeviceId = "";
 let micOwner = null;
 let micQueue = Promise.resolve();
 
@@ -372,17 +399,100 @@ function stopMediaStream(stream, exceptTrack = null) {
   }
 }
 
-function adoptSourceMicTrack(track) {
+function syncMountedAudioSettingsFromStorage() {
+  for (const instance of mountedAudioSettings) {
+    try {
+      instance.syncFromStorage();
+    } catch {
+      // Ignore UI sync errors.
+    }
+  }
+}
+
+function refreshMountedAudioSettings(reason = "mic-granted") {
+  for (const instance of mountedAudioSettings) {
+    try {
+      void instance.refresh(reason);
+    } catch {
+      // Ignore UI refresh errors.
+    }
+  }
+}
+
+async function applySinkIdToPlayer(player, deviceId) {
+  if (!player || typeof player.setSinkId !== "function") {
+    return false;
+  }
+  const sinkId = normalizeDeviceId(deviceId);
+  try {
+    await player.setSinkId(sinkId);
+    return true;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error || "unknown");
+    logClient("audio", `setSinkId(${sinkId || "default"}) failed: ${detail}`, "", "warn");
+    return false;
+  }
+}
+
+function applySavedOutputIfConfigured(ctx) {
+  if (!ctx?.player) {
+    return;
+  }
+  const savedOutputId = loadAudioOutputDeviceId();
+  if (!savedOutputId || !supportsAudioOutputSelection()) {
+    return;
+  }
+  if (ctx.appliedSinkId === savedOutputId) {
+    return;
+  }
+  ctx.appliedSinkId = savedOutputId;
+  void applySinkIdToPlayer(ctx.player, savedOutputId).then((ok) => {
+    if (!ok && ctx.appliedSinkId === savedOutputId) {
+      ctx.appliedSinkId = "";
+    }
+  });
+}
+
+export async function applyAudioOutputDevice(deviceId) {
+  if (!supportsAudioOutputSelection()) {
+    return { supported: false, applied: 0 };
+  }
+  const sinkId = normalizeDeviceId(deviceId);
+  const targets = new Set(activeContexts);
+  if (activeAudio) targets.add(activeAudio);
+  if (soundOwner) targets.add(soundOwner);
+  let applied = 0;
+  await Promise.all([...targets].map(async (ctx) => {
+    if (!ctx?.player || typeof ctx.player.setSinkId !== "function") {
+      return;
+    }
+    const ok = await applySinkIdToPlayer(ctx.player, sinkId);
+    if (ok) {
+      ctx.appliedSinkId = sinkId;
+      applied += 1;
+    }
+  }));
+  return { supported: true, applied };
+}
+
+function isMissingOrOverconstrainedDeviceError(error) {
+  const name = error?.name || "";
+  return name === "NotFoundError" || name === "DevicesNotFoundError" || name === "OverconstrainedError";
+}
+
+function adoptSourceMicTrack(track, deviceId = "") {
   if (!track || track.readyState !== "live") {
     return null;
   }
   track.addEventListener("ended", () => {
     if (sourceMicTrack === track) {
       sourceMicTrack = null;
+      sourceMicDeviceId = "";
       void requestMicSync();
     }
   }, { once: true });
   sourceMicTrack = track;
+  sourceMicDeviceId = normalizeDeviceId(deviceId);
   return track;
 }
 
@@ -431,33 +541,50 @@ async function replaceMicTrack(sender, track) {
   }
 }
 
-async function openSourceMic() {
-  if (sourceMicTrack?.readyState === "live") {
+async function requestMicStream(requestedDeviceId) {
+  const audio = buildMicAudioConstraints(BASE_MIC_AUDIO_CONSTRAINTS, requestedDeviceId);
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
+    return { stream, fellBackToDefault: false };
+  } catch (error) {
+    if (!requestedDeviceId || !isMissingOrOverconstrainedDeviceError(error)) {
+      throw error;
+    }
+    logClient(
+      "mic",
+      `preferred input device unavailable (${error?.name || "error"}), retrying system default`,
+      activeAudio?.session?.name || "",
+      "warn",
+    );
+    const fallbackStream = await navigator.mediaDevices.getUserMedia({
+      audio: BASE_MIC_AUDIO_CONSTRAINTS,
+      video: false,
+    });
+    return { stream: fallbackStream, fellBackToDefault: true };
+  }
+}
+
+async function openSourceMic(requestedDeviceId = loadAudioInputDeviceId()) {
+  const targetDeviceId = normalizeDeviceId(requestedDeviceId);
+  if (sourceMicTrack?.readyState === "live" && sourceMicDeviceId === targetDeviceId) {
     return sourceMicTrack;
   }
-  sourceMicTrack = null;
+  if (sourceMicTrack) {
+    releaseSourceMic();
+  }
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error("当前环境不支持麦克风采集");
   }
   const { openMs, hintMs } = micTimeoutConfig();
-  let request = pendingMicRequest;
+  let request = pendingMicRequest && pendingMicDeviceId === targetDeviceId ? pendingMicRequest : null;
   if (!request) {
-    request = navigator.mediaDevices.getUserMedia({
-      audio: {
-        // Echo cancellation and noise suppression stay on; automatic gain is
-        // off because it amplifies speaker leakage into a howling loop when
-        // the two computers sit next to each other.
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: false,
-        channelCount: 1,
-      },
-      video: false,
-    });
+    request = requestMicStream(targetDeviceId);
     pendingMicRequest = request;
+    pendingMicDeviceId = targetDeviceId;
     void request.finally(() => {
       if (pendingMicRequest === request) {
         pendingMicRequest = null;
+        pendingMicDeviceId = "";
       }
     }).catch(() => {});
   }
@@ -481,9 +608,9 @@ async function openSourceMic() {
       reject(error);
     }, openMs);
   });
-  let stream;
+  let result;
   try {
-    stream = await Promise.race([request, timeout]);
+    result = await Promise.race([request, timeout]);
     settled = true;
   } catch (error) {
     settled = true;
@@ -493,17 +620,32 @@ async function openSourceMic() {
       // automatically instead of immediately killing it.
       if (!recoveryRequests.has(request)) {
         recoveryRequests.add(request);
-        void request.then((late) => {
+        void request.then((lateResult) => {
+          const late = lateResult?.stream;
+          const lateFallback = Boolean(lateResult?.fellBackToDefault);
           const [lateTrack, ...extras] = late?.getAudioTracks?.() || [];
           for (const extra of extras) {
             try { extra.stop(); } catch { /* ignore */ }
           }
-          if (lateTrack && lateTrack.readyState === "live" && !sourceMicTrack && canAutoRecoverMic()) {
-            adoptSourceMicTrack(lateTrack);
+          const effectiveLateDeviceId = lateFallback ? "" : targetDeviceId;
+          const currentWantedId = loadAudioInputDeviceId();
+          if (
+            lateTrack &&
+            lateTrack.readyState === "live" &&
+            !sourceMicTrack &&
+            canAutoRecoverMic() &&
+            (lateFallback || currentWantedId === targetDeviceId)
+          ) {
+            adoptSourceMicTrack(lateTrack, effectiveLateDeviceId);
+            if (lateFallback) {
+              saveAudioInputDeviceId("", globalThis.localStorage, { notify: false });
+              syncMountedAudioSettingsFromStorage();
+            }
             micTimedOut = false;
             voiceEnabled = true;
             logClient("mic", "recovered microphone after delayed OS permission grant", activeAudio?.session?.name || "");
-            show("麦克风已授权并自动开启");
+            show(lateFallback ? "原定麦克风不可用，已自动切换为跟随系统默认" : "麦克风已授权并自动开启");
+            refreshMountedAudioSettings("mic-granted");
             void requestMicSync();
             return;
           }
@@ -512,7 +654,7 @@ async function openSourceMic() {
       }
       throw error;
     }
-    void request.then(stopMediaStream).catch(() => {});
+    void request.then((res) => stopMediaStream(res?.stream)).catch(() => {});
     throw new Error(error?.linzhuo ? error.message : micErrorText(error));
   } finally {
     clearTimeout(hintTimer);
@@ -521,28 +663,41 @@ async function openSourceMic() {
   if (shownPromptHint && feedback?.textContent === "正在等待系统麦克风授权…") {
     show();
   }
-  const [track, ...extras] = stream.getAudioTracks();
+  const stream = result?.stream;
+  const fellBackToDefault = Boolean(result?.fellBackToDefault);
+  const [track, ...extras] = stream?.getAudioTracks?.() || [];
   for (const extra of extras) {
     try { extra.stop(); } catch { /* ignore */ }
   }
   if (!track) {
     throw new Error("未检测到本机麦克风，无法向对方输入语音");
   }
-  const adopted = adoptSourceMicTrack(track);
+  const effectiveDeviceId = fellBackToDefault ? "" : targetDeviceId;
+  const adopted = adoptSourceMicTrack(track, effectiveDeviceId);
   if (!adopted) {
     throw new Error("本机麦克风采集已中断，请重试");
+  }
+  if (fellBackToDefault) {
+    saveAudioInputDeviceId("", globalThis.localStorage, { notify: false });
+    syncMountedAudioSettingsFromStorage();
+    show("原定麦克风不可用，已自动切换为跟随系统默认");
+  }
+  if (mountedAudioSettings.size > 0) {
+    refreshMountedAudioSettings("mic-granted");
   }
   return adopted;
 }
 
 function releaseSourceMic() {
-  if (sourceMicTrack) {
+  const prev = sourceMicTrack;
+  sourceMicTrack = null;
+  sourceMicDeviceId = "";
+  if (prev) {
     try {
-      sourceMicTrack.stop();
+      prev.stop();
     } catch {
       // Ignore stop errors.
     }
-    sourceMicTrack = null;
   }
 }
 
@@ -580,15 +735,23 @@ async function syncMicOnce() {
     notify();
     return;
   }
+  const desiredInputId = loadAudioInputDeviceId();
+  const deviceChanged = Boolean(sourceMicTrack && sourceMicDeviceId !== desiredInputId);
   const senderMatches = !("track" in target.micSender) || target.micSender.track === sourceMicTrack;
-  if (micOwner === target && target.micEnabled && sourceMicTrack?.readyState === "live" && senderMatches) {
+  if (micOwner === target && target.micEnabled && sourceMicTrack?.readyState === "live" && senderMatches && !deviceChanged) {
     sourceMicTrack.enabled = true;
     return;
   }
+  if (deviceChanged) {
+    releaseSourceMic();
+  }
   let track;
   try {
-    track = await openSourceMic();
+    track = await openSourceMic(desiredInputId);
   } catch (error) {
+    if (micOwner) {
+      await detachMic(micOwner);
+    }
     micTimedOut = Boolean(error?.timedOut);
     voiceEnabled = false;
     const msg = error instanceof Error && error.message ? error.message : "无法打开本机麦克风";
@@ -613,6 +776,13 @@ async function syncMicOnce() {
     logClient("mic", `replaceTrack failed: ${detail}`, target.session?.name || "", "error");
     target.micPausedError = true;
     releaseSourceMic();
+    if (target.micEnabled) {
+      sendControl(target, "mic-stop");
+      target.micEnabled = false;
+    }
+    if (micOwner === target) {
+      micOwner = null;
+    }
     show("当前连接无法发送麦克风语音，请重试或重新连接");
     notify(target.session);
     return;
@@ -621,6 +791,9 @@ async function syncMicOnce() {
     await detachMic(target);
     void requestMicSync();
     return;
+  }
+  if (deviceChanged) {
+    logClient("mic", `switched input device to ${sourceMicDeviceId || "default"}`, target.session?.name || "");
   }
   if (!target.micEnabled) {
     if (!sendControl(target, "mic-start")) {
@@ -731,8 +904,10 @@ export function prepareAudio(session) {
       micSender: null,
       micEnabled: false,
       reportedReady: false,
+      appliedSinkId: "",
     };
     contexts.set(session, ctx);
+    activeContexts.add(ctx);
   }
   return ctx;
 }
@@ -752,6 +927,7 @@ export function attachAudio(session) {
     return;
   }
   const ctx = prepareAudio(session);
+  applySavedOutputIfConfigured(ctx);
   if (ctx !== activeAudio && sourceMicTrack) sourceMicTrack.enabled = false;
   const keepPreviousSound = Boolean(
     soundOwner &&
@@ -782,6 +958,7 @@ export function detachAudio(session) {
   pausePlayer(ctx);
   ctx.player.srcObject = null;
   contexts.delete(session);
+  activeContexts.delete(ctx);
   if (micOwner === ctx) {
     micOwner = null;
     ctx.micEnabled = false;
@@ -848,6 +1025,7 @@ export function receiveAudio(session, track, receiver = null) {
     applyLowLatencyAudioHints(receiver);
   }
   ctx.player.srcObject = new MediaStream([track]);
+  applySavedOutputIfConfigured(ctx);
   track.addEventListener?.("unmute", () => {
     if (soundOwner === ctx && ctx.enabled && ctx.player.paused) {
       playPlayer(ctx);
@@ -910,6 +1088,187 @@ export function micError(session, message, reason = "") {
   notify(session);
   void requestMicSync();
 }
+
+export function mountAudioDeviceSettings(doc = globalThis.document, options = {}) {
+  if (!doc) {
+    return null;
+  }
+  const inputSelect = doc.querySelector("#audio-input-select");
+  const outputSelect = doc.querySelector("#audio-output-select");
+  const outputUnsupported = doc.querySelector("#audio-output-unsupported");
+  const refreshBtn = doc.querySelector("#audio-devices-refresh");
+  const settingsBackdrop = doc.querySelector("#settings-backdrop");
+  if (!inputSelect && !outputSelect) {
+    return null;
+  }
+
+  const storage = options.storage !== undefined ? options.storage : globalThis.localStorage;
+  const mediaDevices = options.mediaDevices !== undefined
+    ? options.mediaDevices
+    : globalThis.navigator?.mediaDevices;
+  let lastDevices = { inputs: [], outputs: [] };
+  let refreshToken = 0;
+
+  function outputSelectionSupported() {
+    if (options.supportsOutput !== undefined) {
+      return Boolean(options.supportsOutput);
+    }
+    return supportsAudioOutputSelection();
+  }
+
+  function syncOutputSupport() {
+    const supported = outputSelectionSupported();
+    if (outputSelect) {
+      outputSelect.hidden = !supported;
+      outputSelect.disabled = !supported;
+    }
+    if (outputUnsupported) {
+      outputUnsupported.hidden = supported;
+    }
+    return supported;
+  }
+
+  function populateSelect(select, devices, savedId) {
+    if (!select) {
+      return "";
+    }
+    select.textContent = "";
+    const defaultOpt = doc.createElement("option");
+    defaultOpt.value = "";
+    defaultOpt.textContent = DEFAULT_AUDIO_DEVICE_LABEL;
+    select.appendChild(defaultOpt);
+
+    for (const device of devices) {
+      const opt = doc.createElement("option");
+      opt.value = device.deviceId;
+      opt.textContent = device.label;
+      if (device.hasNativeLabel) {
+        opt.setAttribute("data-i18n-ignore", "");
+      }
+      select.appendChild(opt);
+    }
+    const effective = resolveEffectiveDeviceId(savedId, devices);
+    select.value = effective;
+    return effective;
+  }
+
+  function syncFromStorage() {
+    if (inputSelect) {
+      inputSelect.value = resolveEffectiveDeviceId(loadAudioInputDeviceId(storage), lastDevices.inputs);
+    }
+    if (outputSelect && outputSelectionSupported()) {
+      outputSelect.value = resolveEffectiveDeviceId(loadAudioOutputDeviceId(storage), lastDevices.outputs);
+    }
+  }
+
+  async function refresh(reason = "manual") {
+    const token = ++refreshToken;
+    if (refreshBtn && reason === "manual") {
+      refreshBtn.disabled = true;
+    }
+    try {
+      const devices = await enumerateAudioDevices(mediaDevices);
+      if (token !== refreshToken) {
+        return devices;
+      }
+      lastDevices = devices;
+      const outputSupported = syncOutputSupport();
+      if (inputSelect) {
+        populateSelect(inputSelect, devices.inputs, loadAudioInputDeviceId(storage));
+      }
+      if (outputSelect && outputSupported) {
+        const savedOut = loadAudioOutputDeviceId(storage);
+        const effectiveOut = populateSelect(outputSelect, devices.outputs, savedOut);
+        if (reason === "devicechange" && savedOut) {
+          if (!effectiveOut && devices.outputs.length > 0) {
+            void applyAudioOutputDevice("");
+          } else if (effectiveOut === savedOut) {
+            void applyAudioOutputDevice(savedOut);
+          }
+        }
+      }
+      return devices;
+    } finally {
+      if (refreshBtn && token === refreshToken) {
+        refreshBtn.disabled = false;
+      }
+    }
+  }
+
+  const onInputChange = () => {
+    saveAudioInputDeviceId(inputSelect.value, storage);
+  };
+  const onOutputChange = () => {
+    saveAudioOutputDeviceId(outputSelect.value, storage);
+  };
+  const onRefreshClick = () => {
+    void refresh("manual");
+  };
+
+  inputSelect?.addEventListener("change", onInputChange);
+  outputSelect?.addEventListener("change", onOutputChange);
+  refreshBtn?.addEventListener("click", onRefreshClick);
+
+  const unwatchChanges = watchAudioDeviceChanges(() => {
+    void refresh("devicechange");
+  }, {
+    mediaDevices,
+    debounceMs: options.debounceMs,
+  });
+
+  const unsubSelection = onAudioDeviceSelectionChange((detail) => {
+    if (detail?.storage === storage) {
+      syncFromStorage();
+    }
+  });
+
+  let backdropObserver = null;
+  if (settingsBackdrop && typeof MutationObserver !== "undefined") {
+    let wasHidden = settingsBackdrop.hidden;
+    backdropObserver = new MutationObserver(() => {
+      const isHidden = settingsBackdrop.hidden;
+      if (wasHidden && !isHidden) {
+        void refresh("open");
+      }
+      wasHidden = isHidden;
+    });
+    backdropObserver.observe(settingsBackdrop, {
+      attributes: true,
+      attributeFilter: ["hidden"],
+    });
+  }
+
+  const instance = {
+    refresh,
+    syncFromStorage,
+    destroy() {
+      refreshToken += 1;
+      mountedAudioSettings.delete(instance);
+      inputSelect?.removeEventListener("change", onInputChange);
+      outputSelect?.removeEventListener("change", onOutputChange);
+      refreshBtn?.removeEventListener("click", onRefreshClick);
+      unwatchChanges();
+      unsubSelection();
+      backdropObserver?.disconnect();
+    },
+  };
+
+  mountedAudioSettings.add(instance);
+  syncOutputSupport();
+  void refresh("init");
+  return instance;
+}
+
+onAudioDeviceSelectionChange((detail) => {
+  if (detail?.storage && detail.storage !== globalThis.localStorage) {
+    return;
+  }
+  if (detail?.kind === "input") {
+    void requestMicSync();
+  } else if (detail?.kind === "output") {
+    void applyAudioOutputDevice(detail.deviceId);
+  }
+});
 
 globalThis.document?.addEventListener("visibilitychange", () => {
   void requestMicSync();

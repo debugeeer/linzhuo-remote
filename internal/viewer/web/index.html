@@ -1022,6 +1022,29 @@
               <p id="prefer-444-hint" class="section-desc section-desc-tight codec-444-hint" role="status" hidden></p>
             </section>
 
+            <section id="audio-device-settings" class="settings-block" aria-labelledby="audio-device-title" data-viewer-setting>
+              <div class="settings-block-head">
+                <h3 id="audio-device-title">音频设备</h3>
+                <button id="audio-devices-refresh" class="btn-subtle btn-xs" type="button">刷新设备</button>
+              </div>
+              <div class="audio-device-fields">
+                <div class="audio-device-field">
+                  <label for="audio-input-select">本机麦克风输入</label>
+                  <select id="audio-input-select">
+                    <option value="">跟随系统默认</option>
+                  </select>
+                </div>
+                <div id="audio-output-row" class="audio-device-field">
+                  <label for="audio-output-select">远端声音输出</label>
+                  <select id="audio-output-select">
+                    <option value="">跟随系统默认</option>
+                  </select>
+                  <p id="audio-output-unsupported" class="audio-device-unsupported" hidden>当前平台自动跟随系统默认输出</p>
+                </div>
+              </div>
+              <p id="audio-devices-hint" class="section-desc section-desc-tight audio-device-hint">默认跟随系统音频设置；如设备名称未显示，开启一次麦克风授权后即可识别完整名称。</p>
+            </section>
+
             <section id="device-name-settings" class="settings-block" aria-labelledby="device-name-title">
               <div class="settings-block-head">
                 <h3 id="device-name-title">本机设备名称</h3>
