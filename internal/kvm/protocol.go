@@ -2,6 +2,10 @@ package kvm
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"lanremote/internal/input"
 )
 
 const (
@@ -29,8 +35,16 @@ const (
 	// MaxClipboardBytes bounds text clipboard payloads synced across machines.
 	MaxClipboardBytes = 256 << 10
 
-	// MaxMessageBytes bounds a single NDJSON wire frame to prevent OOM attacks.
+	// MaxClipboardImageBytes bounds raw PNG clipboard payloads synced across machines
+	// (safely below input.MaxClipboardImageBytes = 20 MiB).
+	MaxClipboardImageBytes = 16 << 20
+
+	// MaxMessageBytes bounds a single non-image NDJSON wire frame to prevent OOM attacks.
 	MaxMessageBytes = 320 << 10
+
+	// MaxFrameBytes bounds the largest NDJSON wire frame accepted on the KVM stream
+	// (24 MiB comfortably holds a base64-encoded 16 MiB PNG plus JSON envelope).
+	MaxFrameBytes = 24 << 20
 
 	// HeartbeatInterval is how often the controller sends ping frames.
 	HeartbeatInterval = 500 * time.Millisecond
@@ -44,18 +58,19 @@ const (
 
 // Message type identifiers carried over the NDJSON stream.
 const (
-	TypeHello     = "hello"
-	TypeReady     = "ready"
-	TypeEnter     = "enter"
-	TypeLeave     = "leave"
-	TypeMoveRel   = "move_rel"
-	TypeButton    = "button"
-	TypeWheel     = "wheel"
-	TypeKey       = "key"
-	TypeClipboard = "clipboard"
-	TypeReturn    = "return"
-	TypePing      = "ping"
-	TypePong      = "pong"
+	TypeHello          = "hello"
+	TypeReady          = "ready"
+	TypeEnter          = "enter"
+	TypeLeave          = "leave"
+	TypeMoveRel        = "move_rel"
+	TypeButton         = "button"
+	TypeWheel          = "wheel"
+	TypeKey            = "key"
+	TypeClipboard      = "clipboard"
+	TypeClipboardImage = "clipboard_image"
+	TypeReturn         = "return"
+	TypePing           = "ping"
+	TypePong           = "pong"
 )
 
 // Edge represents one boundary of a desktop screen.
@@ -108,7 +123,7 @@ func ValidButton(button string) bool {
 }
 
 // ErrMessageTooLarge is returned when an incoming or outgoing wire frame
-// exceeds MaxMessageBytes or MaxClipboardBytes.
+// exceeds MaxFrameBytes, MaxMessageBytes, MaxClipboardBytes, or MaxClipboardImageBytes.
 var ErrMessageTooLarge = errors.New("kvm message exceeds maximum allowed size")
 
 // ErrInvalidMessage is returned when a wire frame is malformed or violates invariants.
@@ -117,25 +132,33 @@ var ErrInvalidMessage = errors.New("invalid kvm wire message")
 // Message is the single NDJSON envelope exchanged over /kvm/stream.
 // Fields are selectively populated depending on Type.
 type Message struct {
-	Type          string  `json:"type"`
-	Caller        string  `json:"caller,omitempty"`
-	Version       int     `json:"version,omitempty"`
-	Width         int     `json:"width,omitempty"`
-	Height        int     `json:"height,omitempty"`
-	Left          int     `json:"left,omitempty"`
-	Top           int     `json:"top,omitempty"`
-	OS            string  `json:"os,omitempty"`
-	Edge          Edge    `json:"edge,omitempty"`
-	Ratio         float64 `json:"ratio,omitempty"`
-	ClipboardText string  `json:"clipboardText,omitempty"`
-	Reason        string  `json:"reason,omitempty"`
-	DX            float64 `json:"dx,omitempty"`
-	DY            float64 `json:"dy,omitempty"`
-	Button        string  `json:"button,omitempty"`
-	Down          bool    `json:"down,omitempty"`
-	Code          string  `json:"code,omitempty"`
-	Text          string  `json:"text,omitempty"`
-	Seq           uint64  `json:"seq,omitempty"`
+	Type                    string  `json:"type"`
+	Caller                  string  `json:"caller,omitempty"`
+	Version                 int     `json:"version,omitempty"`
+	Width                   int     `json:"width,omitempty"`
+	Height                  int     `json:"height,omitempty"`
+	Left                    int     `json:"left,omitempty"`
+	Top                     int     `json:"top,omitempty"`
+	OS                      string  `json:"os,omitempty"`
+	Edge                    Edge    `json:"edge,omitempty"`
+	Ratio                   float64 `json:"ratio,omitempty"`
+	ClipboardText           string  `json:"clipboardText,omitempty"`
+	ClipboardImage          string  `json:"clipboardImage,omitempty"`
+	ClipboardImageHash      string  `json:"clipboardImageHash,omitempty"`
+	ClipboardImageSupported bool    `json:"clipboardImageSupported,omitempty"`
+	NoClipboardSync         bool    `json:"noClipboardSync,omitempty"`
+	Reason                  string  `json:"reason,omitempty"`
+	DX                      float64 `json:"dx,omitempty"`
+	DY                      float64 `json:"dy,omitempty"`
+	Button                  string  `json:"button,omitempty"`
+	Down                    bool    `json:"down,omitempty"`
+	Code                    string  `json:"code,omitempty"`
+	Text                    string  `json:"text,omitempty"`
+	Seq                     uint64  `json:"seq,omitempty"`
+}
+
+func (m Message) hasImagePayload() bool {
+	return m.Type == TypeClipboardImage || m.ClipboardImage != ""
 }
 
 // MoveDelta returns integer pixel deltas for move_rel messages.
@@ -180,6 +203,85 @@ func SanitizeClipboardText(text string) (string, error) {
 	return text, nil
 }
 
+var pngMagicHeader = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+
+func validateClipboardPNGRaw(raw []byte) error {
+	if len(raw) == 0 {
+		return fmt.Errorf("%w: clipboard image is empty", ErrInvalidMessage)
+	}
+	if len(raw) > MaxClipboardImageBytes {
+		return fmt.Errorf("%w: clipboard image exceeds %d bytes", ErrMessageTooLarge, MaxClipboardImageBytes)
+	}
+	if len(raw) < len(pngMagicHeader) || !bytes.Equal(raw[:len(pngMagicHeader)], pngMagicHeader) {
+		return fmt.Errorf("%w: clipboard image is not a valid PNG", ErrInvalidMessage)
+	}
+	if err := input.ValidateClipboardPNG(raw); err != nil {
+		// Never leak raw clipboard bytes in error strings.
+		if strings.Contains(err.Error(), "超过") {
+			return fmt.Errorf("%w: clipboard image exceeds size or resolution limits", ErrMessageTooLarge)
+		}
+		return fmt.Errorf("%w: clipboard image is not a valid PNG", ErrInvalidMessage)
+	}
+	return nil
+}
+
+// ValidateAndEncodeClipboardPNG validates raw PNG bytes (PNG magic header,
+// input.ValidateClipboardPNG, and MaxClipboardImageBytes cap) before encoding
+// to base64 and computing the SHA-256 hex digest. Never leaks clipboard bytes
+// in error strings.
+func ValidateAndEncodeClipboardPNG(raw []byte) (b64 string, sha256Hex string, err error) {
+	if err := validateClipboardPNGRaw(raw); err != nil {
+		return "", "", err
+	}
+	sum := sha256.Sum256(raw)
+	return base64.StdEncoding.EncodeToString(raw), hex.EncodeToString(sum[:]), nil
+}
+
+// DecodeAndValidateClipboardPNG decodes a base64 PNG clipboard payload,
+// enforcing MaxClipboardImageBytes before decoding and validating the PNG
+// magic header and structure via input.ValidateClipboardPNG. Never leaks
+// clipboard bytes in error strings.
+func DecodeAndValidateClipboardPNG(b64 string) (raw []byte, sha256Hex string, err error) {
+	if b64 == "" {
+		return nil, "", fmt.Errorf("%w: clipboard image is empty", ErrInvalidMessage)
+	}
+	if len(b64) > base64.StdEncoding.EncodedLen(MaxClipboardImageBytes) {
+		return nil, "", fmt.Errorf("%w: clipboard image exceeds %d bytes", ErrMessageTooLarge, MaxClipboardImageBytes)
+	}
+	decoded, decErr := base64.StdEncoding.DecodeString(b64)
+	if decErr != nil {
+		return nil, "", fmt.Errorf("%w: clipboard image has invalid base64 encoding", ErrInvalidMessage)
+	}
+	if err := validateClipboardPNGRaw(decoded); err != nil {
+		return nil, "", err
+	}
+	sum := sha256.Sum256(decoded)
+	return decoded, hex.EncodeToString(sum[:]), nil
+}
+
+func validateOptionalClipboardImage(msg *Message, required bool) error {
+	if msg.ClipboardImage == "" {
+		if required {
+			return fmt.Errorf("%w: clipboard_image missing payload", ErrInvalidMessage)
+		}
+		if msg.ClipboardImageHash != "" {
+			return fmt.Errorf("%w: clipboardImageHash provided without clipboardImage", ErrInvalidMessage)
+		}
+		return nil
+	}
+	_, computedHash, err := DecodeAndValidateClipboardPNG(msg.ClipboardImage)
+	if err != nil {
+		return err
+	}
+	if msg.ClipboardImageHash != "" {
+		if len(msg.ClipboardImageHash) != 64 || !strings.EqualFold(msg.ClipboardImageHash, computedHash) {
+			return fmt.Errorf("%w: clipboardImageHash mismatch", ErrInvalidMessage)
+		}
+		msg.ClipboardImageHash = computedHash
+	}
+	return nil
+}
+
 // PrepareOutboundMessage validates and sanitizes a message before wire encoding.
 func PrepareOutboundMessage(msg Message) (Message, error) {
 	if err := validateMessage(&msg, true); err != nil {
@@ -198,7 +300,11 @@ func EncodeMessage(w io.Writer, msg Message) error {
 	if err != nil {
 		return err
 	}
-	if len(raw)+1 > MaxMessageBytes {
+	maxBytes := MaxMessageBytes
+	if clean.hasImagePayload() {
+		maxBytes = MaxFrameBytes
+	}
+	if len(raw)+1 > maxBytes {
 		return fmt.Errorf("%w: encoded frame is %d bytes", ErrMessageTooLarge, len(raw)+1)
 	}
 	raw = append(raw, '\n')
@@ -208,13 +314,16 @@ func EncodeMessage(w io.Writer, msg Message) error {
 
 // DecodeMessage reads one bounded NDJSON line from r and validates it.
 func DecodeMessage(r *bufio.Reader) (Message, error) {
-	line, err := readLineBounded(r, MaxMessageBytes)
+	line, err := readLineBounded(r, MaxFrameBytes)
 	if err != nil {
 		return Message{}, err
 	}
 	var msg Message
 	if err := json.Unmarshal(line, &msg); err != nil {
 		return Message{}, fmt.Errorf("%w: %v", ErrInvalidMessage, err)
+	}
+	if !msg.hasImagePayload() && len(line) > MaxMessageBytes {
+		return Message{}, fmt.Errorf("%w: non-image frame is %d bytes", ErrMessageTooLarge, len(line))
 	}
 	if err := validateMessage(&msg, true); err != nil {
 		return Message{}, err
@@ -277,12 +386,12 @@ func validateMessage(msg *Message, sanitizeClipboard bool) error {
 			}
 			msg.ClipboardText = clean
 		}
-		return nil
+		return validateOptionalClipboardImage(msg, false)
 	case TypeLeave:
 		if len(msg.Reason) > 128 {
 			msg.Reason = msg.Reason[:128]
 		}
-		return nil
+		return validateOptionalClipboardImage(msg, false)
 	case TypeMoveRel:
 		if math.IsNaN(msg.DX) || math.IsInf(msg.DX, 0) || math.IsNaN(msg.DY) || math.IsInf(msg.DY, 0) {
 			return fmt.Errorf("%w: non-finite move_rel delta", ErrInvalidMessage)
@@ -320,6 +429,8 @@ func validateMessage(msg *Message, sanitizeClipboard bool) error {
 			msg.Text = clean
 		}
 		return nil
+	case TypeClipboardImage:
+		return validateOptionalClipboardImage(msg, true)
 	case TypeReturn:
 		if !msg.Edge.Valid() {
 			return fmt.Errorf("%w: invalid return edge %q", ErrInvalidMessage, msg.Edge)
@@ -335,7 +446,7 @@ func validateMessage(msg *Message, sanitizeClipboard bool) error {
 			}
 			msg.ClipboardText = clean
 		}
-		return nil
+		return validateOptionalClipboardImage(msg, false)
 	case TypePing, TypePong:
 		return nil
 	default:

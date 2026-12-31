@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,11 @@ type receiverDisplayBoundsSetter interface {
 type receiverClipboard interface {
 	ClipboardRead(ctx context.Context) (string, error)
 	ClipboardWrite(ctx context.Context, text string) error
+}
+
+type receiverImageClipboard interface {
+	ClipboardReadImage(ctx context.Context) ([]byte, error)
+	ClipboardWriteImage(ctx context.Context, png []byte) error
 }
 
 // ReceiverOptions customizes ServeStream for production hosts and unit tests.
@@ -69,20 +75,117 @@ func ServeStream(ctx context.Context, conn net.Conn, rw *bufio.ReadWriter, dev R
 	defer conn.Close()
 
 	var (
-		writeMu  sync.Mutex
-		detector ReturnDetector
-		entered  bool
+		writeMu           sync.Mutex
+		detector          ReturnDetector
+		entered           bool
+		peerSupportsImage bool
+
+		clipMu        sync.Mutex
+		syncClipboard = true
+		lastTextHash  string
+		lastImageHash string
 	)
+
+	imgClip, hasImgClip := dev.(receiverImageClipboard)
 
 	sendMsg := func(msg Message) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		timeout := 2 * time.Second
+		if msg.hasImagePayload() {
+			timeout = 10 * time.Second
+		}
+		_ = conn.SetWriteDeadline(time.Now().Add(timeout))
 		if err := EncodeMessage(rw.Writer, msg); err != nil {
 			return err
 		}
 		return rw.Writer.Flush()
 	}
+
+	isSyncClipboard := func() bool {
+		clipMu.Lock()
+		defer clipMu.Unlock()
+		return syncClipboard
+	}
+
+	setSyncClipboard := func(enabled bool) {
+		clipMu.Lock()
+		syncClipboard = enabled
+		clipMu.Unlock()
+	}
+
+	workerCtx, workerCancel := context.WithCancel(ctx)
+	imgWorker := newClipboardImageWorker(
+		workerCtx,
+		func(opCtx context.Context, job imageWriteJob) {
+			if !hasImgClip || !isSyncClipboard() || opCtx.Err() != nil {
+				return
+			}
+			raw, imgHash, err := DecodeAndValidateClipboardPNG(job.b64)
+			if err != nil {
+				return
+			}
+			if job.hash != "" && !strings.EqualFold(job.hash, imgHash) {
+				return
+			}
+
+			clipMu.Lock()
+			if !syncClipboard || imgHash == lastImageHash {
+				clipMu.Unlock()
+				return
+			}
+			clipMu.Unlock()
+
+			if err := imgClip.ClipboardWriteImage(opCtx, raw); err != nil {
+				return
+			}
+
+			clipMu.Lock()
+			lastImageHash = imgHash
+			lastTextHash = ""
+			clipMu.Unlock()
+		},
+		func(opCtx context.Context, job imageSendJob) {
+			if !hasImgClip || !isSyncClipboard() || opCtx.Err() != nil {
+				return
+			}
+			raw, err := imgClip.ClipboardReadImage(opCtx)
+			if err != nil || len(raw) == 0 || opCtx.Err() != nil {
+				return
+			}
+			b64, imgHash, err := ValidateAndEncodeClipboardPNG(raw)
+			if err != nil || opCtx.Err() != nil {
+				return
+			}
+
+			clipMu.Lock()
+			if !syncClipboard || imgHash == lastImageHash {
+				clipMu.Unlock()
+				return
+			}
+			clipMu.Unlock()
+
+			if err := sendMsg(Message{
+				Type:               TypeClipboardImage,
+				ClipboardImage:     b64,
+				ClipboardImageHash: imgHash,
+			}); err != nil {
+				return
+			}
+
+			clipMu.Lock()
+			lastImageHash = imgHash
+			if job.textEmpty {
+				lastTextHash = ""
+			}
+			clipMu.Unlock()
+		},
+	)
+	defer func() {
+		workerCancel()
+		_ = conn.Close()
+		<-imgWorker.Done()
+	}()
 
 	releaseInput := func() {
 		if entered {
@@ -116,7 +219,7 @@ func ServeStream(ctx context.Context, conn net.Conn, rw *bufio.ReadWriter, dev R
 	}
 
 	writeClipboard := func(text string) {
-		if text == "" {
+		if text == "" || !isSyncClipboard() {
 			return
 		}
 		clip, ok := dev.(receiverClipboard)
@@ -127,27 +230,49 @@ func ServeStream(ctx context.Context, conn net.Conn, rw *bufio.ReadWriter, dev R
 		if err != nil || clean == "" {
 			return
 		}
+		h := hashClipboardText(clean)
 		cctx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
-		defer cancel()
-		_ = clip.ClipboardWrite(cctx, clean)
+		err = clip.ClipboardWrite(cctx, clean)
+		cancel()
+		if err == nil {
+			clipMu.Lock()
+			lastTextHash = h
+			lastImageHash = ""
+			clipMu.Unlock()
+		}
 	}
 
-	readClipboard := func() string {
+	readOutboundClipboardText := func() (toSend string, textChanged bool, textEmpty bool) {
+		if !isSyncClipboard() {
+			return "", false, false
+		}
 		clip, ok := dev.(receiverClipboard)
 		if !ok {
-			return ""
+			return "", false, true
 		}
 		cctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-		defer cancel()
 		text, err := clip.ClipboardRead(cctx)
-		if err != nil || text == "" {
-			return ""
+		cancel()
+		if err != nil {
+			return "", false, false
 		}
 		clean, err := SanitizeClipboardText(text)
 		if err != nil {
-			return ""
+			return "", false, false
 		}
-		return clean
+		clipMu.Lock()
+		defer clipMu.Unlock()
+		if clean == "" {
+			lastTextHash = ""
+			return "", false, true
+		}
+		h := hashClipboardText(clean)
+		if h == lastTextHash {
+			return "", false, false
+		}
+		lastTextHash = h
+		lastImageHash = ""
+		return clean, true, false
 	}
 
 	for {
@@ -162,17 +287,19 @@ func ServeStream(ctx context.Context, conn net.Conn, rw *bufio.ReadWriter, dev R
 
 		switch msg.Type {
 		case TypeHello:
+			peerSupportsImage = msg.ClipboardImageSupported
 			b := boundsFn()
 			if !b.Valid() {
 				b = ScreenBounds{Width: 1920, Height: 1080}
 			}
 			if err := sendMsg(Message{
-				Type:   TypeReady,
-				Width:  b.Width,
-				Height: b.Height,
-				Left:   b.Left,
-				Top:    b.Top,
-				OS:     osName,
+				Type:                    TypeReady,
+				Width:                   b.Width,
+				Height:                  b.Height,
+				Left:                    b.Left,
+				Top:                     b.Top,
+				OS:                      osName,
+				ClipboardImageSupported: hasImgClip,
 			}); err != nil {
 				return err
 			}
@@ -183,6 +310,8 @@ func ServeStream(ctx context.Context, conn net.Conn, rw *bufio.ReadWriter, dev R
 			}
 
 		case TypeEnter:
+			setSyncClipboard(!msg.NoClipboardSync)
+			imgWorker.cancelPendingSend()
 			b := boundsFn()
 			if !b.Valid() {
 				b = ScreenBounds{Width: 1920, Height: 1080}
@@ -191,12 +320,37 @@ func ServeStream(ctx context.Context, conn net.Conn, rw *bufio.ReadWriter, dev R
 			_, _, nx, ny := detector.Enter(b, msg.Edge, msg.Ratio)
 			entered = true
 			_ = dev.Apply(input.Event{Type: "move", X: nx, Y: ny})
-			if msg.ClipboardText != "" {
-				writeClipboard(msg.ClipboardText)
+			if isSyncClipboard() {
+				if msg.ClipboardText != "" {
+					writeClipboard(msg.ClipboardText)
+				}
+				if msg.ClipboardImage != "" && hasImgClip {
+					imgWorker.enqueueWrite(imageWriteJob{
+						b64:  msg.ClipboardImage,
+						hash: msg.ClipboardImageHash,
+					})
+				}
 			}
 
 		case TypeLeave:
+			wasEntered := entered
 			releaseInput()
+			if msg.NoClipboardSync {
+				setSyncClipboard(false)
+			}
+			if isSyncClipboard() {
+				if msg.ClipboardImage != "" && hasImgClip {
+					imgWorker.enqueueWrite(imageWriteJob{
+						b64:  msg.ClipboardImage,
+						hash: msg.ClipboardImageHash,
+					})
+				} else if wasEntered && peerSupportsImage && hasImgClip && msg.Reason != "shutdown" && msg.Reason != "config_changed" {
+					_, textChanged, textEmpty := readOutboundClipboardText()
+					if !textChanged {
+						imgWorker.enqueueSend(imageSendJob{textEmpty: textEmpty})
+					}
+				}
+			}
 
 		case TypeMoveRel:
 			if !entered {
@@ -208,7 +362,14 @@ func ServeStream(ctx context.Context, conn net.Conn, rw *bufio.ReadWriter, dev R
 			if triggered {
 				retEdge := detector.ReturnEdge()
 				releaseInput()
-				clipText := readClipboard()
+				var (
+					clipText    string
+					textChanged bool
+					textEmpty   bool
+				)
+				if isSyncClipboard() {
+					clipText, textChanged, textEmpty = readOutboundClipboardText()
+				}
 				if err := sendMsg(Message{
 					Type:          TypeReturn,
 					Edge:          retEdge,
@@ -216,6 +377,9 @@ func ServeStream(ctx context.Context, conn net.Conn, rw *bufio.ReadWriter, dev R
 					ClipboardText: clipText,
 				}); err != nil {
 					return err
+				}
+				if isSyncClipboard() && !textChanged && peerSupportsImage && hasImgClip {
+					imgWorker.enqueueSend(imageSendJob{textEmpty: textEmpty})
 				}
 			}
 
@@ -258,6 +422,14 @@ func ServeStream(ctx context.Context, conn net.Conn, rw *bufio.ReadWriter, dev R
 
 		case TypeClipboard:
 			writeClipboard(msg.Text)
+
+		case TypeClipboardImage:
+			if isSyncClipboard() && hasImgClip && msg.ClipboardImage != "" {
+				imgWorker.enqueueWrite(imageWriteJob{
+					b64:  msg.ClipboardImage,
+					hash: msg.ClipboardImageHash,
+				})
+			}
 		}
 	}
 }
