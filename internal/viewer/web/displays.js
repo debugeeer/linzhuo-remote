@@ -2,6 +2,8 @@
 // Resolutions changed during a session are automatically restored by the host
 // when the session ends or if the host recovers after an unclean exit.
 
+import { loadAutoMatchRes, pickBestAutoMatchMode } from "./display-scale.js";
+
 export const DISPLAY_PREF_KEY = "linzhuo.display-res.v1";
 
 function normalizeMode(raw) {
@@ -181,15 +183,16 @@ function formatModeLabel(mode) {
   return `${mode.width}×${mode.height}`;
 }
 
-export function makeDisplays({ current, send, ready, release, toast, getVideo, onMenuToggle }) {
-  const section = document.getElementById("hud-display-section");
-  const tabsEl = document.getElementById("hud-display-tabs");
-  const refreshBtn = document.getElementById("hud-display-refresh");
-  const popoutBtn = document.getElementById("hud-display-popout");
-  const resSlot = document.getElementById("hud-resolution-slot");
-  const resBtn = document.getElementById("hud-resolution-btn");
-  const resLabel = document.getElementById("hud-resolution-label");
-  const resPopover = document.getElementById("hud-resolution-popover");
+export function makeDisplays({ current, send, ready, release, toast, getVideo, getAutoMatchTarget, onMenuToggle, storage }) {
+  const doc = globalThis.document;
+  const section = doc?.getElementById("hud-display-section") || null;
+  const tabsEl = doc?.getElementById("hud-display-tabs") || null;
+  const refreshBtn = doc?.getElementById("hud-display-refresh") || null;
+  const popoutBtn = doc?.getElementById("hud-display-popout") || null;
+  const resSlot = doc?.getElementById("hud-resolution-slot") || null;
+  const resBtn = doc?.getElementById("hud-resolution-btn") || null;
+  const resLabel = doc?.getElementById("hud-resolution-label") || null;
+  const resPopover = doc?.getElementById("hud-resolution-popover") || null;
 
   let popoutOpen = false;
   let pipWindow = null;
@@ -596,19 +599,45 @@ export function makeDisplays({ current, send, ready, release, toast, getVideo, o
         if (!normalized) return;
         const firstPayload = !session.displays;
         session.displays = normalized;
-        if (firstPayload && normalized.canSwitchResolution && !normalized.resolutionModified && session.fingerprint) {
+        if (firstPayload && normalized.canSwitchResolution && !normalized.resolutionModified) {
           const activeDisp = activeDisplayOf(normalized);
-          const pref = activeDisp ? readPreferredResolution(session.fingerprint, activeDisp.id) : null;
-          if (pref?.autoApply &&
-              (pref.width !== activeDisp.width || pref.height !== activeDisp.height) &&
-              activeDisp.modes.some(m => m.width === pref.width && m.height === pref.height)) {
-            send(session.control, {
-              type: "resolution-set",
-              display: activeDisp.id,
-              width: pref.width,
-              height: pref.height,
-              hz: pref.hz,
-            });
+          let appliedPreferred = false;
+          if (session.fingerprint && activeDisp) {
+            const pref = readPreferredResolution(session.fingerprint, activeDisp.id, storage);
+            if (pref?.autoApply &&
+                (pref.width !== activeDisp.width || pref.height !== activeDisp.height) &&
+                activeDisp.modes.some(m => m.width === pref.width && m.height === pref.height)) {
+              send(session.control, {
+                type: "resolution-set",
+                display: activeDisp.id,
+                width: pref.width,
+                height: pref.height,
+                hz: pref.hz,
+              });
+              appliedPreferred = true;
+            }
+          }
+          if (!appliedPreferred && !session.autoMatchedResolution && !session.isBackground &&
+              session.inputSupported !== false && activeDisp && activeDisp.modes.length > 0) {
+            session.autoMatchedResolution = true;
+            if (loadAutoMatchRes(storage)) {
+              const dpr = Math.max(1, Number(globalThis.window?.devicePixelRatio) || 1);
+              const fallbackTarget = {
+                width: Math.round((globalThis.window?.innerWidth || globalThis.window?.screen?.width || 0) * dpr),
+                height: Math.round((globalThis.window?.innerHeight || globalThis.window?.screen?.height || 0) * dpr),
+              };
+              const target = (typeof getAutoMatchTarget === "function" ? getAutoMatchTarget(session) : null) || fallbackTarget;
+              const best = pickBestAutoMatchMode(activeDisp.modes, target.width, target.height, activeDisp);
+              if (best) {
+                send(session.control, {
+                  type: "resolution-set",
+                  display: activeDisp.id,
+                  width: best.width,
+                  height: best.height,
+                  hz: best.hz || best.refresh || 60,
+                });
+              }
+            }
           }
         }
         if (session === current()) render();

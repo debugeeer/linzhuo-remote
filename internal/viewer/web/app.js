@@ -34,6 +34,7 @@ import { makeTelemetryHud } from "./telemetry-hud.js";
 import { makeFullscreen } from "./fullscreen.js";
 import { makeCurtain } from "./curtain.js";
 import { makeDisplays } from "./displays.js";
+import { makeDisplayScale } from "./display-scale.js";
 import { makeSystemActions } from "./system-actions.js";
 import {
   formatShortcutPair, isFullscreenToggleEvent, isMicToggleEvent, isReleaseInputEvent,
@@ -291,14 +292,70 @@ const displays = makeDisplays({
   release: releaseInput,
   toast: (message, failed = false) => showSwitchToast(message, failed, 4500),
   getVideo: session => session?.video || null,
+  getAutoMatchTarget: () => {
+    const dpr = Math.max(1, Number(window.devicePixelRatio) || 1);
+    const rect = screen?.getBoundingClientRect?.();
+    if (rect && rect.width >= 320 && rect.height >= 240) {
+      return { width: Math.round(rect.width * dpr), height: Math.round(rect.height * dpr) };
+    }
+    const sw = window.innerWidth || window.screen?.width || 0;
+    const sh = window.innerHeight || window.screen?.height || 0;
+    return { width: Math.round(sw * dpr), height: Math.round(sh * dpr) };
+  },
   onMenuToggle: (open) => {
     if (open) {
       setQualityMenuOpen(false);
       setShortcutsPanelOpen(false);
+      displayScale.closeMenu();
       systemActions.closeMenu();
     }
     syncHudMenuOpenState();
   },
+});
+
+const displayScale = makeDisplayScale({
+  current: () => active,
+  screen,
+  onLayoutChange: () => sizePicture(),
+  onPanUpdate: ({ clientX, clientY }) => {
+    captureTools.syncOverlayRect();
+    if (captured && !hubAgent?.isAIRunningOnSession(active) && !clipboardReading() &&
+        Number.isFinite(clientX) && Number.isFinite(clientY)) {
+      const pos = getPosition({ clientX, clientY }, dragPointer !== null);
+      if (pos) {
+        sendPosition("move", pos, {}, Boolean(pressedButtons.size));
+      }
+    }
+  },
+  onMenuToggle: (open) => {
+    if (open) {
+      setQualityMenuOpen(false);
+      setShortcutsPanelOpen(false);
+      displays.closeMenu();
+      systemActions.closeMenu();
+      if (captured) {
+        releaseInput();
+      }
+    }
+    syncHudMenuOpenState();
+  },
+  toast: (message, failed = false, durationMs = 0) => showSwitchToast(message, failed, durationMs),
+  log: logClient,
+  isPointerBlocked: (target) => Boolean(viewerControl(target) || document.querySelector(".modal-backdrop:not([hidden])")),
+  canEdgePan: () => Boolean(
+    canView() &&
+    !remote.hidden &&
+    !document.hidden &&
+    document.hasFocus() &&
+    !captureTools.isAnnotating() &&
+    !hubAgent?.isAIRunningOnSession(active) &&
+    !scrollGesture &&
+    !displayScale.isMenuOpen() &&
+    !displays.isMenuOpen() &&
+    !systemActions.isMenuOpen() &&
+    hudQualityPopover?.hidden !== false &&
+    hudShortcutsPanel?.hidden !== false
+  ),
 });
 
 const systemActions = makeSystemActions({
@@ -319,6 +376,7 @@ const systemActions = makeSystemActions({
       setQualityMenuOpen(false);
       setShortcutsPanelOpen(false);
       displays.closeMenu();
+      displayScale.closeMenu();
     }
     syncHudMenuOpenState();
   },
@@ -329,7 +387,9 @@ const captureTools = makeCaptureTools({
   getAudioTrack: (session) => getActiveAudioTrack(session),
   releaseInput,
   onAnnotationChange: (isAnnotating) => {
-    if (!isAnnotating && canCapture() && document.hasFocus()) {
+    if (isAnnotating) {
+      displayScale.stopEdgePan();
+    } else if (canCapture() && document.hasFocus()) {
       screen.focus({ preventScroll: true });
     }
   },
@@ -899,6 +959,7 @@ function captureInput({ deferCursorHide = false } = {}) {
 
 function sizePicture() {
   if (!active?.picture || !active?.video) {
+    displayScale.stopEdgePan();
     captureTools.syncOverlayRect();
     return;
   }
@@ -909,13 +970,19 @@ function sizePicture() {
     active.picture.dataset.waiting = "true";
     active.picture.style.width = "";
     active.picture.style.height = "";
+    active.picture.style.transform = "";
+    displayScale.resetPan();
     captureTools.syncOverlayRect();
     return;
   }
   delete active.picture.dataset.waiting;
-  const scale = Math.min(width / videoWidth, height / videoHeight);
-  active.picture.style.width = videoWidth * scale + "px";
-  active.picture.style.height = videoHeight * scale + "px";
+  displayScale.applyLayout(active.picture, {
+    stageWidth: width,
+    stageHeight: height,
+    videoWidth,
+    videoHeight,
+    dpr: window.devicePixelRatio || 1,
+  });
   captureTools.syncOverlayRect();
 }
 
@@ -1162,8 +1229,9 @@ function syncHudMenuOpenState() {
   const qualityOpen = Boolean(hudQualityPopover && !hudQualityPopover.hidden);
   const shortcutsOpen = Boolean(hudShortcutsPanel && !hudShortcutsPanel.hidden);
   const resolutionOpen = displays.isMenuOpen();
+  const scaleOpen = displayScale.isMenuOpen();
   const powerOpen = systemActions.isMenuOpen();
-  if (qualityOpen || shortcutsOpen || resolutionOpen || powerOpen) {
+  if (qualityOpen || shortcutsOpen || resolutionOpen || scaleOpen || powerOpen) {
     remoteHud.dataset.menuOpen = "true";
   } else {
     delete remoteHud.dataset.menuOpen;
@@ -1177,6 +1245,7 @@ function setShortcutsPanelOpen(open) {
   }
   if (open) {
     displays.closeMenu();
+    displayScale.closeMenu();
     systemActions.closeMenu();
   }
   hudShortcutsPanel.hidden = !open;
@@ -1197,6 +1266,7 @@ function setQualityMenuOpen(open) {
   }
   if (open) {
     displays.closeMenu();
+    displayScale.closeMenu();
     systemActions.closeMenu();
   }
   hudQualityPopover.hidden = !open;
@@ -1243,6 +1313,7 @@ function renderQualityHud(session) {
 
 function sendSas(session) {
   setQualityMenuOpen(false);
+  displayScale.closeMenu();
   systemActions.closeMenu();
   if (isEffectiveViewOnly(session)) return;
   if (!session || session.control.readyState !== "open") {
@@ -1266,6 +1337,7 @@ function sendSas(session) {
 function applyLiveQuality(preset) {
   const chosen = normalizePresetKey(preset);
   setQualityMenuOpen(false);
+  displayScale.closeMenu();
   systemActions.closeMenu();
   if (!active || !sessions.has(active.key)) {
     return;
@@ -1303,6 +1375,8 @@ function showHome(message = "") {
   setQualityMenuOpen(false);
   setShortcutsPanelOpen(false);
   displays.closeMenu();
+  displayScale.closeMenu();
+  displayScale.stopEdgePan();
   systemActions.closeMenu();
   captureTools.onSessionChange(null);
   telemetryHud.setActiveSession(null);
@@ -1432,6 +1506,7 @@ function activateSession(session) {
   setQualityMenuOpen(false);
   setShortcutsPanelOpen(false);
   displays.closeMenu();
+  displayScale.closeMenu();
   systemActions.closeMenu();
   resetDropOverlay();
   if (!session || !sessions.has(session.key)) {
@@ -1445,6 +1520,9 @@ function activateSession(session) {
   }
   if (active && active !== session) {
     captureTools.onSessionChange(session);
+    displayScale.clearPicture(active.picture);
+  } else {
+    displayScale.resetPan();
   }
   releaseInput();
   for (const s of sessions.values()) {
@@ -1462,6 +1540,7 @@ function activateSession(session) {
   active = session;
   curtain.render();
   displays.render();
+  displayScale.render();
   renderCapabilityHints(session);
   workspace.hidden = true;
   remote.hidden = false;
@@ -1520,6 +1599,8 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
   session.localViewOnly = false;
   if (wasActive) {
     setQualityMenuOpen(false);
+    displayScale.closeMenu();
+    displayScale.clearPicture(session.picture);
     systemActions.closeMenu();
     resetDropOverlay();
     releaseInput();
@@ -2528,6 +2609,7 @@ async function connect(invite, preset, meta = {}) {
     wallModeSupported: false,
     wallModeActive: false,
     localViewOnly: false,
+    isBackground: Boolean(meta.background),
   };
 
   for (const ev of ["playing", "loadeddata", "canplay", "resize"]) {
@@ -3313,6 +3395,8 @@ window.addEventListener("linzhuo-phone-pip", ({ detail }) => {
     setQualityMenuOpen(false);
     setShortcutsPanelOpen(false);
     displays.closeMenu();
+    displayScale.closeMenu();
+    displayScale.stopEdgePan();
     systemActions.closeMenu();
     captureTools.exitAnnotation();
     resetDropOverlay();
@@ -3332,6 +3416,7 @@ hudOpenShortcutSettings?.addEventListener("click", async (event) => {
   event.stopPropagation();
   setShortcutsPanelOpen(false);
   setQualityMenuOpen(false);
+  displayScale.closeMenu();
   systemActions.closeMenu();
   if (fullscreen.active) {
     await fullscreen.leave();
@@ -3361,12 +3446,25 @@ document.addEventListener("pointerdown", (event) => {
   if (displays.isMenuOpen()) {
     displays.closeMenu();
   }
+  if (displayScale.isMenuOpen()) {
+    displayScale.closeMenu();
+  }
   if (systemActions.isMenuOpen()) {
     systemActions.closeMenu();
   }
 }, true);
 syncPlatformShortcutHints();
 renderMicHint();
+
+screen.addEventListener("pointermove", (event) => {
+  if (event.isPrimary) {
+    displayScale.updatePointer(event.clientX, event.clientY, event.target, event.pointerType);
+  }
+});
+
+screen.addEventListener("pointerleave", () => {
+  displayScale.stopEdgePan();
+});
 
 screen.addEventListener("pointerdown", (event) => {
   if (active && !remote.hidden && event.isPrimary && !viewerControl(event.target)
@@ -3641,6 +3739,12 @@ window.addEventListener("keydown", (event) => {
   const code = resolveEventCode(event);
   const targetNode = event.target instanceof Node ? event.target : null;
   if (code === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey
+      && displayScale.isMenuOpen()) {
+    event.preventDefault();
+    displayScale.handleEscape();
+    return;
+  }
+  if (code === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey
       && systemActions.isMenuOpen()) {
     event.preventDefault();
     systemActions.handleEscape();
@@ -3837,13 +3941,18 @@ function handleFocusLoss() {
   releaseInput();
 }
 
-screen.addEventListener("blur", handleFocusLoss);
+screen.addEventListener("blur", () => {
+  displayScale.stopEdgePan();
+  handleFocusLoss();
+});
 window.addEventListener("blur", () => {
+  displayScale.stopEdgePan();
   resetDropOverlay();
   handleFocusLoss();
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    displayScale.stopEdgePan();
     resetDropOverlay();
     releaseInput();
   }
@@ -4058,6 +4167,8 @@ deskWall = createDeskWall({
     setQualityMenuOpen(false);
     setShortcutsPanelOpen(false);
     displays.closeMenu();
+    displayScale.closeMenu();
+    displayScale.stopEdgePan();
     systemActions.closeMenu();
     captureTools.onSessionChange(null);
     telemetryHud.setActiveSession(null);

@@ -16,6 +16,7 @@ import { mountKvmSettings } from "./kvm-settings.js";
 import { loadShortcuts, saveShortcuts } from "./shortcuts.js";
 import { mountTerminalPanel } from "./terminal-panel.js";
 import { mountHostToolsPolicy, mountTunnelSettings } from "./tunnel-settings.js";
+import { mountAutoMatchResSetting } from "./display-scale.js";
 import { loadPrefer444, loadPreferH265, mountVideoCodecSettings } from "./video-codec.js";
 
 export function initializeInteractions(options = {}) {
@@ -373,6 +374,9 @@ export function initializeInteractions(options = {}) {
     onPreferenceChange: options.onVideoCodecPreferenceChange,
   });
 
+  // Opt-in auto-match host resolution on connect (Settings -> General)
+  const autoMatchRes = mountAutoMatchResSetting(document, globalThis.localStorage);
+
   // Audio input / output device selection (defaults to system default)
   const audioDevices = mountAudioDeviceSettings(document);
 
@@ -412,6 +416,12 @@ export function initializeInteractions(options = {}) {
         }
         videoCodec?.syncStatus?.();
       }
+      if (keys.has(ALLOWLISTED_STORAGE_KEYS.autoMatchRes)) {
+        autoMatchRes?.sync?.();
+      }
+      if (keys.has(ALLOWLISTED_STORAGE_KEYS.audioInputDevice) || keys.has(ALLOWLISTED_STORAGE_KEYS.audioOutputDevice)) {
+        void audioDevices?.refresh?.();
+      }
       if (keys.has(ALLOWLISTED_STORAGE_KEYS.shortcuts)) {
         saveShortcuts(loadShortcuts());
       }
@@ -436,7 +446,7 @@ export function initializeInteractions(options = {}) {
     },
   });
 
-  return { videoCodec, audioDevices, configBackup };
+  return { videoCodec, autoMatchRes, audioDevices, configBackup };
 }
 
 // Small viewers do not have the full library. Filter mounted cards without

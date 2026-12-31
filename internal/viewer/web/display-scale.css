@@ -1,0 +1,32 @@
+/* Display scaling modes (fit / 1:1 native pixel with edge pan / fill) */
+
+.screen-stage {
+  position: relative;
+  overflow: hidden;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.picture[data-scale-pannable="true"] {
+  will-change: transform;
+}
+
+#hud-scale-btn[aria-expanded="true"] .hud-quality-caret {
+  transform: rotate(180deg);
+}
+
+#hud-scale-label.is-accent {
+  background: rgba(10, 132, 255, 0.22);
+  color: #9ecbff;
+}
+
+.hud-scale-popover {
+  padding: 4px;
+  gap: 2px;
+}
+
+@media (pointer: coarse) {
+  #remote-hud .hud-scale-opt {
+    min-height: 44px;
+  }
+}
