@@ -42,8 +42,9 @@ import {
 import { createHubAgent } from "./hub-agent.js";
 import { createDeskWall } from "./desk-wall.js";
 import {
-  HEVC_WATCHDOG_MS, answerSupportsH265, createH265Watchdog, formatCodecBadge,
-  normalizeCodecName, prioritizeOfferCodec, shouldRequestH265, tripH265Fallback,
+  CHROMA444_WATCHDOG_MS, HEVC_WATCHDOG_MS, answerSupportsH265, create444Watchdog,
+  createH265Watchdog, formatCodecBadge, normalizeChromaMode, normalizeCodecName,
+  prioritizeOfferCodec, shouldRequest444, shouldRequestH265, trip444Fallback, tripH265Fallback,
 } from "./video-codec.js";
 
 const workspace = document.querySelector("#workspace");
@@ -892,6 +893,8 @@ function markFrameReady(session) {
   }
   if (!session.hasFrame) {
     session.hasFrame = true;
+    session.chroma444Watchdog?.markFrame();
+    session.chroma444StallCount = 0;
     session.h265Watchdog?.markFrame();
     session.h265StallCount = 0;
     delete session.picture.dataset.waiting;
@@ -907,11 +910,44 @@ function markFrameReady(session) {
   }
 }
 
+function trigger444Fallback(session, reason, toastText = "") {
+  if (!session || session.chroma444FallbackTriggered || sessions.get(session.key) !== session) {
+    return;
+  }
+  session.chroma444FallbackTriggered = true;
+  session.chroma444Watchdog?.cancel();
+  session.h265Watchdog?.cancel();
+  trip444Fallback(session.key, reason);
+  logClient("codec", `4:4:4 chroma circuit breaker tripped (${reason}), falling back to 4:2:0`, session.name, "warn");
+  const wasActive = active === session && !deskWall?.isOpen();
+  const fallbackMsg = toastText || `${session.name}：当前设备不支持 4:4:4 原色解码，已自动回退为 4:2:0`;
+  if (wasActive) {
+    showSwitchToast(fallbackMsg, false, 4500);
+  }
+  const retryInvite = session.invite;
+  const retryPreset = session.preset || presetField.value;
+  const retryMeta = {
+    deviceId: session.deviceId,
+    name: session.name,
+    rawName: session.rawName,
+    mac: session.mac,
+    address: session.address,
+    background: !wasActive,
+    // Keep H.265 intact so only 4:4:4 falls back to 4:2:0 first.
+    force420: true,
+  };
+  endSession(session, "", false);
+  void connect(retryInvite, retryPreset, retryMeta).catch((err) => {
+    showError(err?.message || "4:2:0 回退重连失败");
+  });
+}
+
 function triggerH265Fallback(session, reason, toastText = "") {
   if (!session || session.h265FallbackTriggered || sessions.get(session.key) !== session) {
     return;
   }
   session.h265FallbackTriggered = true;
+  session.chroma444Watchdog?.cancel();
   session.h265Watchdog?.cancel();
   tripH265Fallback(session.key, reason);
   logClient("codec", `H.265 circuit breaker tripped (${reason}), switching to H.264`, session.name, "warn");
@@ -1428,6 +1464,7 @@ function endSession(session, message = "", focus = true, notifyHost = true) {
     attachInbox(null);
   }
   clearTimeout(session.setupTimer);
+  session.chroma444Watchdog?.cancel();
   session.h265Watchdog?.cancel();
   stopRecovery(session);
   clearTimeout(session.bgPauseTimer);
@@ -1653,7 +1690,7 @@ async function updateStats(session) {
   if (observedCodec) {
     session.activeCodec = observedCodec;
   }
-  const codecBadge = formatCodecBadge(session.activeCodec);
+  const codecBadge = formatCodecBadge(session.activeCodec, session.activeChroma);
   const parts = [`${proto} ${linkSummary(session)}`, codecBadge, res];
   if (fps !== null) {
     parts.push(`${fps} FPS`);
@@ -1687,7 +1724,24 @@ async function updateStats(session) {
     parts.push(`解码卡住(收包${pktsRx}/解${decoded}/关键帧${keyframes})`);
   }
 
-  const usingH265 = session.activeCodec === "h265" || session.negotiatedCodec === "h265";
+  const using444 = session.activeChroma === "444" || session.chroma444Requested;
+  if (using444 && !session.chroma444FallbackTriggered && !session.bgPaused && !document.hidden) {
+    if (!session.hasFrame && pktsRx > 25 && decoded === 0) {
+      trigger444Fallback(session, "chroma444-zero-decoded", `${session.name}：当前设备不支持 4:4:4 原色解码，已自动回退为 4:2:0`);
+      return;
+    }
+    if (stalled && dPkts > 20 && dDecoded === 0) {
+      session.chroma444StallCount = (session.chroma444StallCount || 0) + 1;
+      if (session.chroma444StallCount >= 2) {
+        trigger444Fallback(session, "chroma444-decode-stalled", `${session.name}：当前设备不支持 4:4:4 原色解码，已自动回退为 4:2:0`);
+        return;
+      }
+    } else if (dDecoded > 0) {
+      session.chroma444StallCount = 0;
+    }
+  }
+
+  const usingH265 = !using444 && (session.activeCodec === "h265" || session.negotiatedCodec === "h265");
   if (usingH265 && !session.h265FallbackTriggered && !session.bgPaused && !document.hidden) {
     if (!session.hasFrame && pktsRx > 25 && decoded === 0) {
       triggerH265Fallback(session, "h265-zero-decoded", `${session.name}：H.265 解码异常，已自动切换为 H.264`);
@@ -1842,6 +1896,9 @@ function monitorSession(session) {
         }
         if (session.hasFrame) {
           enableInputWhenReady(session);
+        } else if (session.activeChroma === "444" || session.chroma444Requested) {
+          session.h265Watchdog?.cancel();
+          session.chroma444Watchdog?.arm();
         } else if (session.negotiatedCodec === "h265") {
           session.h265Watchdog?.arm();
         }
@@ -1963,6 +2020,25 @@ function monitorSession(session) {
         if (typeof message.hevcSupported === "boolean") {
           session.hevcSupported = message.hevcSupported;
         }
+        if (typeof message.chroma444Supported === "boolean") {
+          session.chroma444Supported = message.chroma444Supported;
+        }
+        if (typeof message.activeChroma === "string" && message.activeChroma) {
+          const nextChroma = normalizeChromaMode(message.activeChroma) || "420";
+          session.activeChroma = nextChroma;
+          if (nextChroma === "444") {
+            session.h265Watchdog?.cancel();
+            if (!session.hasFrame && session.peer.connectionState === "connected") {
+              session.chroma444Watchdog?.arm();
+            }
+          } else {
+            session.chroma444Requested = false;
+            session.chroma444Watchdog?.cancel();
+            if (!session.hasFrame && session.negotiatedCodec === "h265" && session.peer.connectionState === "connected") {
+              session.h265Watchdog?.arm();
+            }
+          }
+        }
         if (typeof message.highRefresh120 === "boolean") {
           session.highRefresh120 = message.highRefresh120;
         }
@@ -1973,10 +2049,17 @@ function monitorSession(session) {
           renderQualityHud(session);
         }
       } else if (message.type === "codec-fallback") {
-        const fallbackMsg = typeof message.message === "string" && message.message.trim()
-          ? message.message.trim()
-          : "被控端硬件 H.265 编码不可用，正在自动回退至 H.264…";
-        triggerH265Fallback(session, "host-hevc-unavailable", fallbackMsg);
+        if (normalizeChromaMode(message.from) === "444") {
+          const fallbackMsg = typeof message.message === "string" && message.message.trim()
+            ? message.message.trim()
+            : `${session.name}：当前设备不支持 4:4:4 原色解码，已自动回退为 4:2:0`;
+          trigger444Fallback(session, "host-444-unavailable", fallbackMsg);
+        } else {
+          const fallbackMsg = typeof message.message === "string" && message.message.trim()
+            ? message.message.trim()
+            : "被控端硬件 H.265 编码不可用，正在自动回退至 H.264…";
+          triggerH265Fallback(session, "host-hevc-unavailable", fallbackMsg);
+        }
       } else if (message.type === "uipi-blocked" && typeof message.message === "string") {
         const hint = message.message.trim();
         if (hint) {
@@ -2033,9 +2116,34 @@ function monitorSession(session) {
           }
           session.liveQualitySupported = message.liveQuality === true;
           session.hevcSupported = message.hevcSupported === true;
+          session.chroma444Supported = message.chroma444Supported === true;
           session.highRefresh120 = message.highRefresh120 === true;
           if (typeof message.activeCodec === "string" && message.activeCodec) {
             session.activeCodec = normalizeCodecName(message.activeCodec) || "h264";
+          }
+          if (typeof message.activeChroma === "string" && message.activeChroma) {
+            const nextChroma = normalizeChromaMode(message.activeChroma) || "420";
+            session.activeChroma = nextChroma;
+            if (nextChroma === "444") {
+              session.h265Watchdog?.cancel();
+              if (!session.hasFrame && session.peer.connectionState === "connected") {
+                session.chroma444Watchdog?.arm();
+              }
+            } else {
+              session.chroma444Requested = false;
+              session.chroma444Watchdog?.cancel();
+              if (!session.hasFrame && session.negotiatedCodec === "h265" && session.peer.connectionState === "connected") {
+                session.h265Watchdog?.arm();
+              }
+            }
+          } else if (session.chroma444Requested) {
+            // Older hosts omit activeChroma and always stream 4:2:0.
+            session.activeChroma = "420";
+            session.chroma444Requested = false;
+            session.chroma444Watchdog?.cancel();
+            if (!session.hasFrame && session.negotiatedCodec === "h265" && session.peer.connectionState === "connected") {
+              session.h265Watchdog?.arm();
+            }
           }
           session.serviceMode = message.serviceMode === true;
           session.systemActionsSupported = message.systemActionsSupported === true;
@@ -2191,13 +2299,19 @@ async function connect(invite, preset, meta = {}) {
     autoMode: preset === "auto" || preset === "auto-wifi",
     liveQualitySupported: false,
     hevcSupported: false,
+    chroma444Supported: false,
     highRefresh120: false,
     activeCodec: "h264",
     negotiatedCodec: "h264",
+    activeChroma: "420",
     h265Requested: false,
     h265FallbackTriggered: false,
     h265StallCount: 0,
     h265Watchdog: null,
+    chroma444Requested: false,
+    chroma444FallbackTriggered: false,
+    chroma444StallCount: 0,
+    chroma444Watchdog: null,
     serviceMode: false,
     systemActionsSupported: false,
     sasSupported: false,
@@ -2286,8 +2400,16 @@ async function connect(invite, preset, meta = {}) {
     }
     const capabilities = globalThis.RTCRtpReceiver?.getCapabilities?.("video");
     const wantH265 = shouldRequestH265({ deviceKey: key, forceH264: meta.forceH264, capabilities });
+    const want444 = shouldRequest444({ deviceKey: key, force420: meta.force420 });
     const codecPref = prioritizeOfferCodec(transceiver, wantH265, capabilities);
     session.h265Requested = codecPref.h265Requested;
+    session.chroma444Requested = want444;
+    session.chroma444Watchdog = create444Watchdog({
+      timeoutMs: CHROMA444_WATCHDOG_MS,
+      onTrip: (reason) => {
+        trigger444Fallback(session, reason, `${session.name}：当前设备不支持 4:4:4 原色解码，已自动回退为 4:2:0`);
+      },
+    });
     session.h265Watchdog = createH265Watchdog({
       timeoutMs: HEVC_WATCHDOG_MS,
       onTrip: (reason) => {
@@ -2324,6 +2446,7 @@ async function connect(invite, preset, meta = {}) {
         viewerHeight,
         localCursor: !phoneViewer(),
         ...(codecPref.h265Requested ? { preferCodec: "h265" } : {}),
+        ...(want444 ? { prefer444: true } : {}),
       }),
     });
     enterSetupStage(session, "signaling", `正在交换配对信令（${session.endpoint || "被控端"}）`);
@@ -2387,9 +2510,13 @@ async function connect(invite, preset, meta = {}) {
     if (codecPref.h265Requested && answerSupportsH265(result.answer)) {
       session.negotiatedCodec = "h265";
       session.activeCodec = "h265";
-      if (peer.connectionState === "connected" && !session.hasFrame) {
+      if (peer.connectionState === "connected" && !session.hasFrame && !session.chroma444Requested && session.activeChroma !== "444") {
         session.h265Watchdog?.arm();
       }
+    }
+    if ((session.chroma444Requested || session.activeChroma === "444") && peer.connectionState === "connected" && !session.hasFrame) {
+      session.h265Watchdog?.cancel();
+      session.chroma444Watchdog?.arm();
     }
     if (meta.ownerLink) {
       void rememberOwnerLink(invite).catch((error) => showError(error.message));

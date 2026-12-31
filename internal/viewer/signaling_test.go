@@ -102,8 +102,10 @@ func TestChangePairingAddressKeepsIdentity(t *testing.T) {
 
 func TestConnectForwardsPreferCodecHeader(t *testing.T) {
 	var gotCodecHeader string
+	var gotChromaHeader string
 	peer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotCodecHeader = r.Header.Get("X-Linzhuo-Codec")
+		gotChromaHeader = r.Header.Get("X-Linzhuo-Chroma")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"session":"s1","answer":{"type":"answer","sdp":"v=0"}}`))
 	}))
@@ -121,7 +123,7 @@ func TestConnectForwardsPreferCodecHeader(t *testing.T) {
 	}
 	defer listener.Close()
 
-	postConnect := func(preferCodec string) int {
+	postConnect := func(preferCodec string, prefer444 bool) int {
 		t.Helper()
 		payload := map[string]any{
 			"invite": invite.String(),
@@ -130,6 +132,9 @@ func TestConnectForwardsPreferCodecHeader(t *testing.T) {
 		}
 		if preferCodec != "" {
 			payload["preferCodec"] = preferCodec
+		}
+		if prefer444 {
+			payload["prefer444"] = true
 		}
 		raw, err := json.Marshal(payload)
 		if err != nil {
@@ -144,13 +149,13 @@ func TestConnectForwardsPreferCodecHeader(t *testing.T) {
 		return w.Code
 	}
 
-	gotCodecHeader = ""
-	if status := postConnect("h265"); status != http.StatusOK || gotCodecHeader != "h265" {
-		t.Fatalf("preferCodec=h265 -> status=%d header=%q, want 200 and h265", status, gotCodecHeader)
+	gotCodecHeader, gotChromaHeader = "", ""
+	if status := postConnect("h265", true); status != http.StatusOK || gotCodecHeader != "h265" || gotChromaHeader != "444" {
+		t.Fatalf("preferCodec=h265 prefer444=true -> status=%d codec=%q chroma=%q, want 200 h265 444", status, gotCodecHeader, gotChromaHeader)
 	}
 
-	gotCodecHeader = "stale"
-	if status := postConnect(""); status != http.StatusOK || gotCodecHeader != "" {
-		t.Fatalf("default preferCodec -> status=%d header=%q, want 200 and empty", status, gotCodecHeader)
+	gotCodecHeader, gotChromaHeader = "stale", "stale"
+	if status := postConnect("", false); status != http.StatusOK || gotCodecHeader != "" || gotChromaHeader != "" {
+		t.Fatalf("default connect -> status=%d codec=%q chroma=%q, want 200 empty empty", status, gotCodecHeader, gotChromaHeader)
 	}
 }

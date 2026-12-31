@@ -173,6 +173,20 @@ func encoderOrderForCodec(platform, codec, requested string) []string {
 	return encoderOrder(platform, requested)
 }
 
+func encoderCandidatesForConfig(platform string, cfg Config) map[string][]encoderSettings {
+	if cfg.Chroma444 {
+		return chroma444EncoderCandidates(platform, cfg.Codec)
+	}
+	return encoderCandidatesForCodec(platform, cfg.Codec)
+}
+
+func encoderOrderForConfig(platform string, cfg Config) []string {
+	if cfg.Chroma444 {
+		return chroma444EncoderOrder(platform, cfg.Codec, cfg.Encoder)
+	}
+	return encoderOrderForCodec(platform, cfg.Codec, cfg.Encoder)
+}
+
 // HardwareHEVCAvailable reports whether this host has a supported hardware HEVC
 // encoder (NVENC, QSV, AMF, VideoToolbox, or VAAPI). Never returns true for
 // software libx265.

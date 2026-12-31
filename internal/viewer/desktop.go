@@ -136,6 +136,24 @@ func (d *desktopEndpoints) register(routes *http.ServeMux, origin string) {
 			signaling.JSON(w, 200, report)
 		}))
 	}
+	routes.HandleFunc("GET /api/host/audio-mute", d.authorized(origin, func(w http.ResponseWriter, r *http.Request) {
+		signaling.JSON(w, http.StatusOK, d.host.AudioMutePref(r.Context()))
+	}))
+	routes.HandleFunc("POST /api/host/audio-mute", d.authorized(origin, func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			MuteLocalSpeaker *bool `json:"muteLocalSpeaker"`
+		}
+		if signaling.ReadJSON(w, r, &req) != nil || req.MuteLocalSpeaker == nil {
+			signaling.Error(w, http.StatusBadRequest, "扬声器静音设置无效")
+			return
+		}
+		status, err := d.host.SetAudioMutePref(r.Context(), *req.MuteLocalSpeaker)
+		if err != nil {
+			signaling.Error(w, http.StatusConflict, err.Error())
+			return
+		}
+		signaling.JSON(w, http.StatusOK, status)
+	}))
 	routes.HandleFunc("GET /api/host/logs", d.authorized(origin, d.logs))
 	if d.hub != nil {
 		routes.HandleFunc("GET /api/hub/config", d.authorized(origin, d.hub.handleLocalGetConfig))

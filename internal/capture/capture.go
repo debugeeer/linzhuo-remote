@@ -47,6 +47,7 @@ type Config struct {
 	FFmpeg           string
 	Encoder          string
 	Codec            string // "" / "h264" (default) or "h265" (hardware-only HEVC)
+	Chroma444        bool   // opt-in hardware-only 4:4:4 full chroma sharp text mode
 	Display          string
 	Width            int
 	Height           int
@@ -91,8 +92,11 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 		return err
 	}
 
-	candidates := encoderCandidatesForCodec(runtime.GOOS, config.Codec)
+	candidates := encoderCandidatesForConfig(runtime.GOOS, config)
 	if len(candidates) == 0 {
+		if config.Chroma444 {
+			return chroma444UnavailableError(fmt.Sprintf("unsupported on %s", runtime.GOOS))
+		}
 		if config.Codec == CodecH265 {
 			return fmt.Errorf("%w: unsupported on %s", ErrHEVCUnavailable, runtime.GOOS)
 		}
@@ -106,6 +110,9 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 			}
 		}
 		if _, supported := candidates[lookup]; !supported {
+			if config.Chroma444 {
+				return chroma444UnavailableError(fmt.Sprintf("unsupported %s 4:4:4 encoder %q", runtime.GOOS, config.Encoder))
+			}
 			if config.Codec == CodecH265 {
 				return fmt.Errorf("%w: unsupported %s H.265 encoder %q", ErrHEVCUnavailable, runtime.GOOS, config.Encoder)
 			}
@@ -128,13 +135,13 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 
 	buildOrder := func(cfg Config, target DXGIOutputInfo) []encoderSettings {
 		var ddaOrder, gdiOrder []encoderSettings
-		names := encoderOrderForCodec(runtime.GOOS, cfg.Codec, cfg.Encoder)
+		names := encoderOrderForConfig(runtime.GOOS, cfg)
 		if cfg.Codec == CodecH265 {
 			lastDXGIHEVCEncoder.Load().prefer(names, cfg.FFmpeg, target)
 		} else {
 			lastDXGIEncoder.Load().prefer(names, cfg.FFmpeg, target)
 		}
-		preferCGDS := runtime.GOOS == "darwin" && cfg.Codec != CodecH265 && preferCGDisplayStream()
+		preferCGDS := runtime.GOOS == "darwin" && cfg.Codec != CodecH265 && !cfg.Chroma444 && preferCGDisplayStream()
 		for _, name := range names {
 			if !available[name] {
 				continue
@@ -189,6 +196,10 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 	}
 
 	if len(buildOrder(config, DXGIOutputInfo{})) == 0 {
+		if config.Chroma444 {
+			markChroma444Broken(config.FFmpeg, config.Codec)
+			return chroma444UnavailableError(fmt.Sprintf("FFmpeg has no usable hardware 4:4:4 encoder for %s/%s (requested %s)", runtime.GOOS, config.Codec, config.Encoder))
+		}
 		if config.Codec == CodecH265 {
 			hevcHardwareBroken.Store(true)
 			return fmt.Errorf("%w: FFmpeg has no usable hardware H.265 encoder for %s (requested %s)", ErrHEVCUnavailable, runtime.GOOS, config.Encoder)
@@ -524,6 +535,10 @@ func Start(ctx context.Context, config Config, write func([]byte) error) error {
 					}
 					continue
 				}
+			}
+			if config.Chroma444 {
+				markChroma444Broken(config.FFmpeg, config.Codec)
+				return fmt.Errorf("%w: %w", ErrChroma444Unavailable, joined)
 			}
 			if config.Codec == CodecH265 {
 				hevcHardwareBroken.Store(true)

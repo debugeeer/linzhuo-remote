@@ -8,7 +8,10 @@ import (
 	"lanremote/internal/capture"
 )
 
-const codecHeader = "X-Linzhuo-Codec"
+const (
+	codecHeader  = "X-Linzhuo-Codec"
+	chromaHeader = "X-Linzhuo-Chroma"
+)
 
 func parsePreferredCodecHeader(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -17,6 +20,22 @@ func parsePreferredCodecHeader(raw string) string {
 	default:
 		return ""
 	}
+}
+
+func parsePreferredChromaHeader(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "444", "yuv444", "yuv444p":
+		return capture.Chroma444
+	default:
+		return ""
+	}
+}
+
+// selectNegotiatedChroma enables 4:4:4 full-chroma mode ONLY when the viewer
+// explicitly opted in with X-Linzhuo-Chroma: 444 AND the host confirmed
+// hardware 4:4:4 support for the negotiated video codec.
+func selectNegotiatedChroma(preferChroma string, host444Available bool) bool {
+	return preferChroma == capture.Chroma444 && host444Available
 }
 
 // registerVideoCodecs registers Pion's default audio/video codecs (which
@@ -150,4 +169,17 @@ func (h *host) highRefreshAvailable() bool {
 		return false
 	}
 	return capture.HardwareHighRefreshAvailableFor(h.options.FFmpeg)
+}
+
+func (h *host) chroma444Available(codec string) bool {
+	if h == nil {
+		return false
+	}
+	if h.options.chroma444Available != nil {
+		return h.options.chroma444Available(codec)
+	}
+	if usesPortal() {
+		return false
+	}
+	return capture.Hardware444AvailableFor(h.options.FFmpeg, codec)
 }

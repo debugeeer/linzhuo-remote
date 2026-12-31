@@ -131,6 +131,9 @@ const micActions = document.querySelector("#mic-actions");
 const installVBCableBtn = document.querySelector("#install-vbcable");
 const micInstallMsg = document.querySelector("#mic-install-msg");
 const openVBCableBtn = document.querySelector("#open-vbcable");
+const hostAudioSection = document.querySelector("#host-audio-settings");
+const hostMuteSpeakerToggle = document.querySelector("#host-mute-speaker-toggle");
+const hostMuteSpeakerMsg = document.querySelector("#host-mute-speaker-msg");
 const headlessSection = document.querySelector("#headless-settings");
 const headlessBadge = document.querySelector("#headless-badge");
 const headlessStatus = document.querySelector("#headless-status");
@@ -238,7 +241,31 @@ function setSettingsTab(tab) {
     pane.hidden = pane.dataset.settingsPane !== target;
   }
   relayControls?.setVisible(!settingsBackdrop.hidden && target === "relay");
-  if (!settingsBackdrop.hidden) accessControls?.load(target);
+  if (!settingsBackdrop.hidden) {
+    accessControls?.load(target);
+    if (target === "host") void syncHostAudioMute();
+  }
+}
+
+let hostAudioMuteSaving = false;
+async function syncHostAudioMute() {
+  if (!hostAudioSection || !hostMuteSpeakerToggle || !(desktopKey || shareKey)) {
+    return;
+  }
+  try {
+    const res = await hostRequest("audio-mute", null, timeoutSignal(5000));
+    if (res?.supported === false) {
+      hostAudioSection.hidden = true;
+      return;
+    }
+    hostAudioSection.hidden = false;
+    if (!hostAudioMuteSaving) {
+      hostMuteSpeakerToggle.checked = res?.muteLocalSpeaker !== false;
+      hostMuteSpeakerToggle.disabled = false;
+    }
+  } catch {
+    // Keep default UI state if endpoint is unavailable on older shells.
+  }
 }
 
 function renderKeymapControls() {
@@ -304,10 +331,14 @@ function setSettingsOpen(open, tab = "") {
       showMessage(shortcutError);
       showMessage(settingsNameMsg);
       showMessage(hostNetworkFeedback);
+      showMessage(hostMuteSpeakerMsg);
       if (settingsNameInput) {
         settingsNameInput.value = status.customName || status.name || "";
       }
       void syncAutoStart();
+      if (activeSettingsTab === "host") {
+        void syncHostAudioMute();
+      }
     } else {
       relayControls?.setVisible(false);
       stopShortcutRecording(true);
@@ -1659,6 +1690,39 @@ export function initializeDesktop(connect, selectConnected = null, options = {})
     }
   });
   openVBCableBtn?.addEventListener("click", () => windowAction("open-vbcable"));
+  hostMuteSpeakerToggle?.addEventListener("change", async () => {
+    if (hostAudioMuteSaving || !(desktopKey || shareKey)) {
+      return;
+    }
+    const want = hostMuteSpeakerToggle.checked;
+    hostAudioMuteSaving = true;
+    hostMuteSpeakerToggle.disabled = true;
+    showMessage(hostMuteSpeakerMsg);
+    try {
+      const res = await hostRequest("audio-mute", { muteLocalSpeaker: want }, timeoutSignal(6000));
+      const actual = res?.muteLocalSpeaker !== false;
+      hostMuteSpeakerToggle.checked = actual;
+      if (hostMuteSpeakerMsg) {
+        hostMuteSpeakerMsg.dataset.error = "false";
+        showMessage(
+          hostMuteSpeakerMsg,
+          actual
+            ? "已开启：被控传声时将自动静音本机扬声器（断连自动恢复）。"
+            : "已关闭：被控传声时将保留本机扬声器外放。",
+        );
+      }
+    } catch (error) {
+      hostMuteSpeakerToggle.checked = !want;
+      if (hostMuteSpeakerMsg) {
+        hostMuteSpeakerMsg.dataset.error = "true";
+        showMessage(hostMuteSpeakerMsg, errorText(error, "无法保存本机扬声器静音设置"));
+      }
+    } finally {
+      hostAudioMuteSaving = false;
+      hostMuteSpeakerToggle.disabled = false;
+    }
+  });
+  void syncHostAudioMute();
   const triggerMacPerm = (kind) => {
     if (kind === "screen" && status.screenPermission !== true && status.screenPermissionPendingRestart === true) {
       windowAction("relaunch");

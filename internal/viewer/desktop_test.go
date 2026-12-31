@@ -493,3 +493,64 @@ console.log("ALL_CLIPBOARD_CASES_PASSED");
 		t.Fatalf("unexpected node test output: %s", string(out))
 	}
 }
+
+func TestDesktopHostAudioMuteAPI(t *testing.T) {
+	isolateDesktopProfile(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d := &desktopEndpoints{key: "audio-mute-test-key", host: host.NewDesktop(ctx)}
+	defer d.host.Close()
+	server, listener, origin, err := localServer(0, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	doReq := func(method, key, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, origin+"/api/host/audio-mute", strings.NewReader(body))
+		req.Host = listener.Addr().String()
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("X-LanRemote-Desktop", key)
+		}
+		w := httptest.NewRecorder()
+		server.Handler.ServeHTTP(w, req)
+		return w
+	}
+
+	if w := doReq(http.MethodGet, "", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("unauthenticated GET /api/host/audio-mute = %d, want 403", w.Code)
+	}
+
+	w := doReq(http.MethodGet, d.key, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/host/audio-mute = %d, want 200", w.Code)
+	}
+	var status host.AudioMuteStatus
+	if err := json.NewDecoder(w.Body).Decode(&status); err != nil {
+		t.Fatal(err)
+	}
+	if !status.MuteLocalSpeaker {
+		t.Fatalf("default GET /api/host/audio-mute = %+v, want MuteLocalSpeaker=true", status)
+	}
+
+	if w := doReq(http.MethodPost, d.key, `{}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("POST missing muteLocalSpeaker = %d, want 400", w.Code)
+	}
+
+	w = doReq(http.MethodPost, d.key, `{"muteLocalSpeaker":false}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST muteLocalSpeaker=false = %d, want 200", w.Code)
+	}
+	status = host.AudioMuteStatus{}
+	if err := json.NewDecoder(w.Body).Decode(&status); err != nil || status.MuteLocalSpeaker {
+		t.Fatalf("POST muteLocalSpeaker=false body = %+v (err=%v), want false", status, err)
+	}
+
+	w = doReq(http.MethodGet, d.key, "")
+	status = host.AudioMuteStatus{}
+	if err := json.NewDecoder(w.Body).Decode(&status); err != nil || status.MuteLocalSpeaker {
+		t.Fatalf("subsequent GET = %+v (err=%v), want persisted false", status, err)
+	}
+}

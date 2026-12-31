@@ -26,7 +26,13 @@ type audioRoutingState struct {
 	PrevComm       string `json:"prevComm,omitempty"`
 	SinkID         string `json:"sinkId,omitempty"`
 	MutedID        string `json:"mutedId,omitempty"`
+	SpeakerID      string `json:"speakerId,omitempty"`
+	WasMuted       bool   `json:"wasMuted,omitempty"`
 }
+
+// HostSpeakerMuteSupported reports whether this OS supports muting the host's
+// local physical speaker while streaming system audio to a remote viewer.
+func HostSpeakerMuteSupported() bool { return true }
 
 var (
 	routingMu          sync.Mutex
@@ -147,7 +153,9 @@ func EnsurePlaybackOffCable() bool {
 				activeRoutingState.PrevComm = prevComm
 			}
 			activeRoutingState.SinkID = sink
-			if !endpointMuted(en, sink) {
+			activeRoutingState.SpeakerID = sink
+			activeRoutingState.WasMuted = endpointMuted(en, sink)
+			if MuteLocalSpeakerEnabled() && !activeRoutingState.WasMuted {
 				if setEndpointMute(en, sink, true) == nil {
 					activeRoutingState.MutedID = sink
 				}
@@ -219,6 +227,67 @@ func saveRoutingState(state audioRoutingState) {
 	}
 }
 
+// ApplyLiveSpeakerMute immediately mutes or unmutes the host's local physical
+// speaker when a remote session is currently active, while preserving virtual
+// cable separation and ensuring original state is restored on disconnect.
+func ApplyLiveSpeakerMute(mute bool) {
+	routingMu.Lock()
+	defer routingMu.Unlock()
+	if sessionAudioCount == 0 || activeRoutingState == nil {
+		return
+	}
+	onCOMThread(func(en *wca.IMMDeviceEnumerator) {
+		if !mute {
+			if activeRoutingState.MutedID == "" {
+				return
+			}
+			if err := setEndpointMute(en, activeRoutingState.MutedID, false); err == nil {
+				slog.Info("session audio: host speaker unmuted live by host setting")
+			}
+			activeRoutingState.MutedID = ""
+			if activeRoutingState.SinkID != "" {
+				saveRoutingState(*activeRoutingState)
+			} else if path := routingStatePath(); path != "" {
+				_ = os.Remove(path)
+			}
+			return
+		}
+		if activeRoutingState.MutedID != "" {
+			return
+		}
+		renders := listEndpoints(en, wca.ERender)
+		target := activeRoutingState.SpeakerID
+		if target == "" {
+			target = activeRoutingState.SinkID
+		}
+		if target == "" {
+			defID := defaultEndpointID(en, wca.ERender, wca.EConsole)
+			if info, ok := matchVirtualMicPair(renders, listEndpoints(en, wca.ECapture)); ok && strings.EqualFold(defID, info.RenderID) {
+				target = pickSessionSink(renders, info.RenderID)
+			} else {
+				target = defID
+			}
+		}
+		if target == "" || endpointMuted(en, target) {
+			return
+		}
+		activeRoutingState.OwnerPID = os.Getpid()
+		activeRoutingState.SpeakerID = target
+		activeRoutingState.MutedID = target
+		saveRoutingState(*activeRoutingState)
+		if err := setEndpointMute(en, target, true); err != nil {
+			activeRoutingState.MutedID = ""
+			if activeRoutingState.SinkID != "" {
+				saveRoutingState(*activeRoutingState)
+			} else if path := routingStatePath(); path != "" {
+				_ = os.Remove(path)
+			}
+			return
+		}
+		slog.Info("session audio: host speaker muted live by host setting", "speaker", endpointName(renders, target))
+	})
+}
+
 func applySessionRouting(en *wca.IMMDeviceEnumerator) audioRoutingState {
 	state := audioRoutingState{
 		OwnerPID:       os.Getpid(),
@@ -236,8 +305,12 @@ func applySessionRouting(en *wca.IMMDeviceEnumerator) audioRoutingState {
 			sink = ""
 		}
 	}
-	if sink != "" && !endpointMuted(en, sink) {
-		state.MutedID = sink
+	state.SpeakerID = sink
+	if sink != "" {
+		state.WasMuted = endpointMuted(en, sink)
+		if MuteLocalSpeakerEnabled() && !state.WasMuted {
+			state.MutedID = sink
+		}
 	}
 	if state.SinkID == "" && state.MutedID == "" {
 		return state

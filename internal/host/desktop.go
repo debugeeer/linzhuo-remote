@@ -179,8 +179,10 @@ func NewDesktop(ctx context.Context) *Desktop {
 	} else if runtime.GOOS == "windows" {
 		d.status.ShareOnLaunch = !loadWindowsHostPaused()
 	}
-	// Undo speaker/default-device changes left by a session that was killed,
+	// Load persisted host audio-mute preference before any session connects,
+	// undo speaker/default-device changes left by a session that was killed,
 	// and warm audio/display probes asynchronously so desktop startup never stalls.
+	InitAudioMutePref()
 	go capture.RestorePendingAudioRouting()
 	d.triggerProbeRefresh()
 	return d
@@ -243,6 +245,7 @@ func (d *Desktop) SetServiceMode(enabled bool) {
 		d.status.CustomName = d.customName
 		d.status.DefaultName = d.defaultName
 		d.status.Network = &network
+		InitAudioMutePref()
 	}
 	d.mu.Unlock()
 }
