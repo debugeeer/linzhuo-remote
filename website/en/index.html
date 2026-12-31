@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4f7fc">
-  <meta name="description" content="Linzhuo is a zero-account peer-to-peer LAN & private mesh remote desktop app for Windows, macOS, Linux (5 CPU architectures), Android, iOS / iPadOS, and HarmonyOS.">
+  <meta name="description" content="Linzhuo is a zero-account, MIT-licensed peer-to-peer LAN & private mesh remote workspace with DeskHub multi-device wall, Smart H.265 / 120 FPS / 4:4:4, Borderless KVM, Zero-SSH terminal & port forwarding, headless file manager, zero-install wireless display, and native Go MCP AI Hub.">
   <meta property="og:title" content="Linzhuo · Peer-to-Peer LAN Remote Desktop">
-  <meta property="og:description" content="Zero accounts, zero cloud relays. Direct LAN and private-mesh remote desktop across Windows, macOS, Linux, Android, iOS / iPadOS, and HarmonyOS.">
+  <meta property="og:description" content="Zero accounts, zero cloud relays. Multi-device DeskHub Wall, 120 FPS / 4:4:4, Borderless KVM, Zero-SSH terminal, headless file manager, wireless extended display & native Go MCP AI Hub.">
   <meta property="og:image" content="https://lz.zj-ai.cn/assets/linzhuo-app-icon.png?v=offline1">
   <meta property="og:url" content="https://lz.zj-ai.cn/en/">
   <title>Linzhuo · Peer-to-Peer LAN Remote Desktop</title>
@@ -47,7 +47,7 @@
       <div class="wrap hero-inner">
         <div class="hero-copy">
           <h1 id="hero-title"><span class="phrase">Same LAN,</span> <span class="phrase">every screen right beside you.</span></h1>
-          <p class="hero-subtitle">Zero accounts, zero cloud relays. Peer-to-peer LAN &amp; private-mesh remote desktop across <span class="phrase">Windows, macOS, Linux</span> and <span class="phrase">Android, iOS, HarmonyOS.</span></p>
+          <p class="hero-subtitle">Open-source, zero-account LAN &amp; private-mesh remote workspace with DeskHub Wall, Borderless KVM, Zero-SSH terminal, wireless display &amp; native MCP AI Hub across <span class="phrase">Windows, macOS, Linux</span> and <span class="phrase">Android, iOS, HarmonyOS.</span></p>
           <div class="hero-cta-group">
             <a class="btn-primary" id="hero-primary-cta" href="#download">Choose your platform <span aria-hidden="true">↓</span></a>
             <p class="hero-release-note" id="hero-meta-release">Windows v1.0.79 · macOS / Linux v1.0.79 · Android v0.3.0 · iOS / HarmonyOS preview</p>
@@ -62,20 +62,20 @@
 
         <div class="stage-shell" id="showcase" aria-label="Linzhuo cross-device interactive preview">
           <div class="stage-switcher" role="tablist" aria-label="Switch device scenarios">
-            <button type="button" class="stage-tab" role="tab" id="scene-tab-desktop" aria-controls="scene-desktop" aria-selected="true" data-scene="desktop">Multi-Desktop</button>
+            <button type="button" class="stage-tab" role="tab" id="scene-tab-desktop" aria-controls="scene-desktop" aria-selected="true" data-scene="desktop">DeskHub &amp; Pro Tools</button>
             <button type="button" class="stage-tab" role="tab" id="scene-tab-linux" aria-controls="scene-linux" aria-selected="false" data-scene="linux" tabindex="-1">Linux &amp; Wayland</button>
             <button type="button" class="stage-tab" role="tab" id="scene-tab-android" aria-controls="scene-android" aria-selected="false" data-scene="android" tabindex="-1">Android Two-Way</button>
-            <button type="button" class="stage-tab" role="tab" id="scene-tab-mobile" aria-controls="scene-mobile" aria-selected="false" data-scene="mobile" tabindex="-1">iOS &amp; HarmonyOS</button>
+            <button type="button" class="stage-tab" role="tab" id="scene-tab-mobile" aria-controls="scene-mobile" aria-selected="false" data-scene="mobile" tabindex="-1">Web Display · iOS · Harmony</button>
           </div>
 
           <div class="stage-frame">
-            <!-- Scene 1: Windows / macOS Multi-Machine -->
+            <!-- Scene 1: Windows / macOS Multi-Machine & Pro Tools -->
             <div class="stage-panel" id="scene-desktop" role="tabpanel" aria-labelledby="scene-tab-desktop">
               <div class="mock-desktop">
                 <div class="mock-topbar">
                   <div class="mock-brand">
                     <img src="../assets/linzhuo-app-icon.png?v=offline1" width="18" height="18" alt="">
-                    <span>Linzhuo</span>
+                    <span>Linzhuo · DeskHub</span>
                   </div>
                   <div class="mock-tabs" aria-hidden="true">
                     <span class="mock-tab is-active">Studio PC · Win11</span>
@@ -83,27 +83,27 @@
                     <span class="mock-tab">Dev Box · Ubuntu</span>
                   </div>
                   <div class="mock-win-actions" aria-hidden="true">
-                    <span>4K60 · Auto</span>
-                    <span>Left Edge Rail</span>
+                    <span>H.265 · 120 FPS · 4:4:4</span>
+                    <span>KVM · AI Hub</span>
                   </div>
                 </div>
                 <div class="mock-canvas">
                   <div class="mock-hud" aria-hidden="true">
                     <strong>Studio PC</strong>
-                    <span>DXGI + NVENC zero-copy</span>
-                    <span>Hover left edge · Auto-hides</span>
-                    <span>6 customizable shortcuts</span>
+                    <span>Smart H.265 + 4:4:4 Sharp Text</span>
+                    <span>Direct Card &amp; Batch File Drop · Lazy Pause</span>
+                    <span>Screenshot / Recording / Annotations / Power</span>
                   </div>
                   <div class="mock-desk-layout">
                     <div class="mock-sidebar">
-                      <p class="mock-sidebar-title">Nearby Devices · Direct LAN</p>
+                      <p class="mock-sidebar-title">DeskHub Wall &amp; Direct Tools · TLS 1.3</p>
                       <div class="mock-peer is-connected">
                         <span class="mock-peer-icon" aria-hidden="true">
                           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
                         </span>
                         <div>
                           <strong>Studio PC</strong>
-                          <small>Windows 11 · Wired 4K60</small>
+                          <small>Win11 · 120 FPS · Auto-Mute Host</small>
                         </div>
                         <span class="peer-state state-ok">Connected</span>
                       </div>
@@ -113,26 +113,26 @@
                         </span>
                         <div>
                           <strong>Work MacBook</strong>
-                          <small>macOS · Warm standby</small>
+                          <small>macOS · Driverless VDD · Borderless KVM</small>
                         </div>
-                        <span class="peer-state">Standby</span>
+                        <span class="peer-state">KVM Ready</span>
                       </div>
                       <div class="mock-peer">
                         <span class="mock-peer-icon" aria-hidden="true">
                           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18h2"/></svg>
                         </span>
                         <div>
-                          <strong>Redmi Note 12R</strong>
-                          <small>Android 15 · Touch enabled</small>
+                          <strong>iPad / Browser Display</strong>
+                          <small>QR / 6-Digit PIN · Wireless Extended Screen</small>
                         </div>
-                        <span class="peer-state">Ready</span>
+                        <span class="peer-state">Zero-Install</span>
                       </div>
                     </div>
                     <div class="mock-viewport">
                       <div class="mock-remote-app" aria-hidden="true">
                         <div class="mock-remote-head">
-                          <span>Remote Desktop · WebRTC P2P</span>
-                          <span>Audio active</span>
+                          <span>Workspace · Zero-SSH Terminal / Headless Files</span>
+                          <span>AI Hub Supervised · 1-Click Takeover</span>
                         </div>
                         <div class="mock-remote-grid">
                           <div class="mock-block">
@@ -148,18 +148,18 @@
                           </div>
                         </div>
                         <div class="mock-toast">
-                          <span>Direct clipboard copy for files &amp; nested folders (no size cap)</span>
-                          <span>Native OS shortcuts · Fully customizable</span>
+                          <span>Encrypted TCP Port Forwarding (ComfyUI / Ollama / Web) · Headless File Preview</span>
+                          <span>Native Go MCP · Sensitive-App Auto-Pause</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="mock-statusbar">
-                  <span>LAN &amp; Private Mesh Discovery</span>
-                  <span>TLS 1.3 Fingerprint Pinning</span>
-                  <span>ScreenCaptureKit / DXGI Zero-Copy</span>
-                  <span>Local Hardware Cursor</span>
+                  <span>DeskHub Multi-Device Wall</span>
+                  <span>4-Layer Borderless KVM</span>
+                  <span>Zero-SSH Terminal &amp; Tunnels</span>
+                  <span>Native Go MCP AI Hub</span>
                 </div>
               </div>
             </div>
@@ -237,8 +237,8 @@
                     <div class="mock-android-points">
                       <p>Start sharing on your PC, join the same Wi-Fi, and tap the computer under <strong>Nearby Devices</strong> or paste a pairing link.</p>
                       <ul>
-                        <li>Switch between direct touch and virtual trackpad, with right-click, scroll, pinch zoom, and orientation toggle.</li>
-                        <li>Extended shortcut keyboard and text input bar for fast desktop typing.</li>
+                        <li>Switch between direct touch and virtual touchpad, with pinch-zoom, right-click, scroll, orientation toggle, and Picture-in-Picture (PiP).</li>
+                        <li>Extended quick-keys bar, text input bar, and local View-Only lock to prevent accidental taps.</li>
                       </ul>
                     </div>
                   </div>
@@ -261,36 +261,35 @@
               </div>
             </div>
 
-            <!-- Scene 4: iOS / iPadOS & HarmonyOS -->
+            <!-- Scene 4: Zero-Install Browser Wireless Display, iOS & HarmonyOS -->
             <div class="stage-panel" id="scene-mobile" role="tabpanel" aria-labelledby="scene-tab-mobile" hidden>
               <div class="mock-split">
                 <div class="mock-pane is-highlight">
                   <div class="mock-pane-head">
-                    <strong>iOS / iPadOS Controller · v0.1.1</strong>
-                    <span>Preview · iOS 15+</span>
+                    <strong>Zero-Install LAN Browser &amp; Wireless Display</strong>
+                    <span>QR / 6-Digit PIN · No App</span>
                   </div>
                   <div class="mock-android-points">
-                    <p>Native Swift client using <code>TLS 1.3 + SHA-256</code> certificate fingerprint pinning and WebRTC P2P to control Windows, macOS, and Linux.</p>
+                    <p>Scan a QR code or enter a 6-digit PIN from Safari, Chrome, or Edge on any phone, iPad, tablet, or laptop on the same LAN over encrypted WebRTC DTLS-SRTP.</p>
                     <ul>
-                      <li><strong>Two install options:</strong> Permanent TrollStore install (with LAN auto-discovery) or Sideloadly / AltStore signing for iOS 17/18+.</li>
-                      <li><strong>Full mobile ergonomics:</strong> Direct touch &amp; trackpad cursor, pinch zoom, extended keyboard, clipboard input, audio (bypasses mute switch), and redacted logs.</li>
-                      <li><strong>Private mesh ready:</strong> Tailscale <code>100.64.0.0/10</code>, IPv6 ULA, and MagicDNS hostname overrides built in.</li>
+                      <li><strong>Wireless Extended Display:</strong> Extend Windows (Parsec VDD) or macOS (driverless <code>CGVirtualDisplay</code>) onto a second screen and auto-revert on disconnect.</li>
+                      <li><strong>Mobile ergonomics:</strong> Virtual touchpad &amp; direct touch, two-finger pinch-zoom &amp; pan, quick-key bar, software keyboard, and immersive landscape mode.</li>
                     </ul>
-                    <p class="mock-verified-line"><a class="mock-inline-link" href="#ios">View iOS install &amp; setup steps ↓</a></p>
+                    <p class="mock-verified-line"><a class="mock-inline-link" href="#features">Explore all capabilities ↓</a></p>
                   </div>
                 </div>
                 <div class="mock-pane">
                   <div class="mock-pane-head">
-                    <strong>HarmonyOS · v0.1.1 Invite Test</strong>
-                    <span>Verified on Pura X</span>
+                    <strong>Native iOS / iPadOS &amp; HarmonyOS Clients</strong>
+                    <span>v0.1.1 Preview / Invite Test</span>
                   </div>
                   <div class="mock-android-points">
-                    <p>Universal project targeting HarmonyOS phones, tablets, and <code>2in1</code> PCs via ArkWeb + WebRTC; AppGallery invite test is open for phones.</p>
+                    <p>Dedicated mobile apps alongside the zero-install browser experience.</p>
                     <ul>
-                      <li><strong>HarmonyOS Phone (verified):</strong> HUAWEI Pura X auto-discovered Windows over Wi-Fi, decoded 2560 × 1440 H.264, and sent touch input; reverse view-only share verified.</li>
-                      <li><strong>Tablet &amp; 2in1 PC (in verification):</strong> Tablets share the touch rail; <code>2in1</code> PCs keep desktop keyboard/mouse controls.</li>
+                      <li><strong>iOS / iPadOS 15+:</strong> Native Swift client via TrollStore or Sideloadly / AltStore with TLS 1.3 pinning, Tailscale / MagicDNS, and mute-bypass desktop audio.</li>
+                      <li><strong>HarmonyOS API 26+:</strong> Huawei AppGallery invite test (verified on Pura X at 2560 × 1440 H.264) over LAN and Tailscale / EasyTier.</li>
                     </ul>
-                    <p class="mock-verified-line"><a class="mock-inline-link" href="#harmony">View HarmonyOS invite test steps ↓</a></p>
+                    <p class="mock-verified-line"><a class="mock-inline-link" href="#ios">iOS setup guide ↓</a> · <a class="mock-inline-link" href="#harmony">HarmonyOS invite test ↓</a></p>
                   </div>
                 </div>
               </div>
@@ -518,35 +517,35 @@
                 <tr>
                   <th scope="row">Windows 10 / 11</th>
                   <td><span class="status-cell status-ready">v1.0.79</span></td>
-                  <td>Native app · 4K60 multi-host switch, local hardware cursor, custom shortcuts</td>
-                  <td>DXGI zero-copy · Default <code>LinzhuoService</code> &amp; Parsec VDD</td>
-                  <td>Two-way audio, remote mic, unlimited streaming file/folder copy (Win7 SP1 preview separate)</td>
+                  <td>Native app · DeskHub Wall, 4K60 / 120 FPS, 4:4:4, Borderless KVM, Terminal, Headless Files &amp; AI Hub</td>
+                  <td>DXGI + H.265 / 4:4:4 zero-copy · <code>LinzhuoService</code>, Parsec VDD &amp; wireless extended display</td>
+                  <td>Two-way audio (with host speaker auto-mute), remote mic, unlimited file/folder copy &amp; LAN network exit (Win7 SP1 preview separate)</td>
                 </tr>
                 <tr>
                   <th scope="row">macOS 12+</th>
                   <td><span class="status-cell status-ready">v1.0.79</span></td>
-                  <td>Native Universal app · Separate native &amp; borderless fullscreen</td>
-                  <td>ScreenCaptureKit + VideoToolbox · Hardware-tiered presets</td>
-                  <td>System audio (13+), BlackHole 2ch mic, unlimited streaming file/folder copy</td>
+                  <td>Native Universal app · Separate native/borderless fullscreen, DeskHub Wall, KVM, Terminal &amp; Headless Files</td>
+                  <td>ScreenCaptureKit + VideoToolbox · Driverless <code>CGVirtualDisplay</code> (HiDPI) &amp; wireless extended display</td>
+                  <td>System audio (13+), BlackHole 2ch mic, unlimited streaming file/folder copy &amp; LAN network exit</td>
                 </tr>
                 <tr>
                   <th scope="row">Linux (5 Arch)</th>
                   <td><span class="status-cell status-ready">v1.0.79</span></td>
                   <td>Local browser viewer (WebRTC H.264) · Custom shortcuts</td>
-                  <td>X11 &amp; Wayland portal · Allow &amp; Remember</td>
-                  <td>Two-way plain-text clipboard, optional system audio</td>
+                  <td>X11 &amp; Wayland portal · Allow &amp; Remember + HiDPI scaling</td>
+                  <td>Two-way plain-text clipboard, optional system audio &amp; signed APT updates</td>
                 </tr>
                 <tr>
                   <th scope="row">Android 10+</th>
                   <td><span class="status-cell status-ready">v0.3.0</span></td>
-                  <td>Control Android phones or desktops, nearby discovery &amp; auto-retry</td>
+                  <td>Control phones or desktops · Touchpad, pinch-zoom, extended quick-keys &amp; Picture-in-Picture (PiP)</td>
                   <td>View-only by default; owner can grant accessibility touch</td>
                   <td>Text input &amp; desktop audio; phone sharing streams video</td>
                 </tr>
                 <tr>
                   <th scope="row">iOS / iPadOS 15+</th>
                   <td><a class="status-cell status-wip" href="#ios">v0.1.1 Preview</a></td>
-                  <td>TrollStore / Sideload IPA · Touch/trackpad, pinch zoom, Tailscale</td>
+                  <td>TrollStore / Sideload IPA · Touch/trackpad, Tailscale; plus zero-install Safari wireless display</td>
                   <td>Not supported (controller only)</td>
                   <td>Desktop audio (bypasses mute switch), text input &amp; copy clipboard</td>
                 </tr>
@@ -576,28 +575,44 @@
 
         <div class="capability-list">
           <article class="capability-item">
-            <h3>Direct Peer-to-Peer Over LAN &amp; Private Mesh</h3>
-            <p>Choose between <strong>All private networks</strong> (LAN, Tailscale, ZeroTier, EasyTier, VPN), <strong>Direct LAN only</strong>, or custom CIDRs. Dual-stack IPv4/IPv6 with 10-year persistent device identities, TLS 1.3 fingerprint pinning, and per-host Allow &amp; Remember.</p>
+            <h3>DeskHub Multi-Device Wall &amp; Direct File Drop</h3>
+            <p>Watch multiple LAN desktops live in one adaptive grid (<code>Large / Medium / Compact</code>) with a managed thumbnail bandwidth budget. Off-screen cards lazy-pause automatically to save GPU and bandwidth, then resume the moment you scroll back. Drop files or folders directly onto any card or batch-dispatch across selected hosts in parallel.</p>
           </article>
           <article class="capability-item">
-            <h3>Up to 4K60 Zero-Copy Hardware Encode &amp; Local Cursor</h3>
-            <p>Windows DXGI + NVENC / QSV / AMF and macOS ScreenCaptureKit + VideoToolbox zero-copy H.264 pipelines, paired with zero-latency local hardware cursor rendering, 2.5K60 preset, and adaptive bitrate/framerate feedback.</p>
+            <h3>Smart H.265, 120 FPS High-Refresh &amp; 4:4:4 Sharp Text</h3>
+            <p>Zero-copy Windows DXGI + NVENC / QSV / AMF and macOS ScreenCaptureKit + VideoToolbox pipelines with local hardware cursor sync. Opt into Smart H.265 (with an automatic H.264 fallback circuit breaker on decode stalls), wired-LAN <code>1080p 120 FPS</code>, <code>4:4:4</code> full-chroma sharp text mode (explicit HUD badge + 2s fallback to 4:2:0), and automatic remote host speaker mute during sessions.</p>
           </article>
           <article class="capability-item">
-            <h3>Left-Edge Frosted Control Rail &amp; Custom Shortcuts</h3>
-            <p>Controls dock cleanly along the left screen edge so they never collide with macOS menu bars, browser tabs, or scrollbars. Rebind all 6 shortcuts per OS while keeping <code>Esc</code> reserved for the remote desktop in borderless fullscreen.</p>
+            <h3>Borderless KVM Roaming (Zero-Video Edge Crossing)</h3>
+            <p>Glide your pointer across screen edges to control paired Windows and macOS machines and share plain-text clipboard over TLS 1.3 without opening a video stream. Four anti-mis-trigger layers—edge dwell delay, 10% corner dead-zones, drag/selection blocking, and optional <code>Ctrl/Alt</code> modifier gate—pair with <code>Ctrl+Alt+P</code> pause and <code>Ctrl+Alt+Home</code> or triple-tap <code>Esc</code> emergency return.</p>
           </article>
           <article class="capability-item">
-            <h3>Instant Multi-Host Switch, Two-Way Audio &amp; Folder Copy</h3>
-            <p>Keep multiple desktops connected in one window with 3-minute warm standby (pausing background capture to save GPU/bandwidth). Persistent audio handoff, remote microphone forwarding, and native Ctrl/Cmd+C/V copying of files and nested folders with no size cap.</p>
+            <h3>Zero-SSH Remote Terminal &amp; Encrypted TCP Port Forwarding</h3>
+            <p>Open a full interactive VT100/TUI PTY shell with multi-tab support (<code>vim</code>, <code>htop</code>, <code>tmux</code>, PowerShell/Bash) directly over paired TLS 1.3 (disabled by default on hosts until explicitly enabled). Map remote <code>127.0.0.1</code> services (ComfyUI, Ollama, Jupyter, web dev servers) to local <code>127.0.0.1</code> ports with zero SSH setup or firewall rules.</p>
           </article>
           <article class="capability-item">
-            <h3>Lock-Screen Login, Screen Curtain &amp; Headless VDD</h3>
-            <p><code>LinzhuoService</code> handles Windows lock screens, <code>Ctrl+Alt+Del</code>, UAC prompts, and post-RDP console sessions, plus opt-in Screen Curtain, Lock on Disconnect, WHQL-signed Parsec VDD for headless PCs, and Wake-on-LAN.</p>
+            <h3>Headless Dual-Pane File Manager</h3>
+            <p>Browse local and remote directories side by side, search/filter, drag-and-drop upload or download files with no total size cap, preview remote images, text, and log files inline, and manage folders over paired TLS 1.3—without launching a video stream or touching the GPU.</p>
           </article>
           <article class="capability-item">
-            <h3>LAN Network Exit, Signed Sync Updates &amp; Diagnostics</h3>
-            <p>Point Windows/macOS/Linux machines to an existing LAN proxy host in one click with automatic rollback on disconnect. Push Ed25519-signed updates across nearby LAN machines and inspect sanitized diagnostics locally.</p>
+            <h3>Zero-Install LAN Browser Direct &amp; Wireless Extended Display</h3>
+            <p>Scan a QR code or enter a 6-digit PIN from any phone, iPad, tablet, or laptop browser on the same LAN over end-to-end encrypted WebRTC DTLS-SRTP. Extend Windows (Parsec VDD) or macOS (<code>CGVirtualDisplay</code>) onto a wireless second display that auto-reverts on disconnect, or mirror with virtual touchpad, pinch-zoom, quick-keys, and immersive landscape.</p>
+          </article>
+          <article class="capability-item">
+            <h3>AI Hub &amp; Native Single-Binary Go MCP Server</h3>
+            <p>Zero-Node.js native Go MCP server built directly into Linzhuo (stdio &amp; local Streamable HTTP bridge) for Antigravity, Codex CLI, and Claude Code with zero plaintext secrets. Includes 18 tools with group batch actions, live blue AI cursor overlay, instant human takeover (click, type, or double-tap <code>Esc</code>), sensitive-app auto-pause guard, read-only mode, redacted audit logs, and trusted-circle direct LAN fallback.</p>
+          </article>
+          <article class="capability-item">
+            <h3>Remote HUD Power, Screenshot, Recording &amp; Annotations</h3>
+            <p>Left-edge auto-hiding frosted HUD integrates plain-language cross-OS Lock Screen, Restart (auto-reconnects once online), Shut Down (2-step confirmation), and Windows <code>Ctrl+Alt+Del</code> SAS unlock—alongside multi-display hot-switching, pop-out windows, temporary resolution matching, one-click PNG screenshots, local recording, and ephemeral on-screen draw annotations.</p>
+          </article>
+          <article class="capability-item">
+            <h3>Driverless macOS Virtual Display, Unattended Windows &amp; Mobile UX</h3>
+            <p>macOS 12+ creates driverless HiDPI virtual displays natively via <code>CGVirtualDisplay</code> with zero kernel extensions; Windows provides <code>LinzhuoService</code> for lock-screen/UAC access, Screen Curtain (preview), Parsec VDD, and Wake-on-LAN. Android adds touchpad &amp; direct touch, pinch-zoom, extended quick-keys, Picture-in-Picture (PiP), and two-way phone control.</p>
+          </article>
+          <article class="capability-item">
+            <h3>Zero-Account LAN &amp; Mesh Direct, Network Exit &amp; Signed Updates</h3>
+            <p>Zero accounts, zero cloud relays, zero telemetry across LAN, Tailscale, ZeroTier, EasyTier, and VPN with dual-stack IPv4/IPv6 and TLS 1.3 fingerprint pinning. Includes one-click LAN Network Exit with automatic rollback, two-way audio with remote mic, unlimited file/folder clipboard copy, and Ed25519-signed LAN sync updates.</p>
           </article>
         </div>
 
@@ -610,20 +625,24 @@
               <button type="button" role="tab" id="ref-tab-shortcuts" aria-controls="ref-shortcuts" aria-selected="false" data-ref="shortcuts" tabindex="-1">Default Shortcuts (6 Editable)</button>
             </div>
           </div>
-          <div id="ref-presets" role="tabpanel" aria-labelledby="ref-tab-presets" class="table-scroll">
-            <table class="data-table">
-              <thead>
-                <tr><th scope="col">Preset</th><th scope="col">Best For</th><th scope="col">Max Resolution</th><th scope="col">Max FPS</th><th scope="col">Max Bitrate</th></tr>
-              </thead>
-              <tbody>
-                <tr><th scope="row">Auto (Recommended)</th><td>Adapts dynamically to display, GPU &amp; wired/Wi-Fi link</td><td>Adaptive</td><td>60 fps</td><td>Adaptive</td></tr>
-                <tr><th scope="row">Original Quality</th><td>4K monitors, code editors &amp; crisp fine detail</td><td>3840 × 2160</td><td>60 fps</td><td>14 Mbps</td></tr>
-                <tr><th scope="row">Ultra 2.5K</th><td>Retina / 2K sharpness at smooth 60 fps</td><td>2560 × 1600</td><td>60 fps</td><td>12 Mbps</td></tr>
-                <tr><th scope="row">HD Smooth</th><td>Daily productivity &amp; fast multi-host switching</td><td>1920 × 1080</td><td>60 fps</td><td>10 Mbps</td></tr>
-                <tr><th scope="row">Balanced</th><td>Sharp desktop with lower LAN bandwidth usage</td><td>1920 × 1080</td><td>30 fps</td><td>5 Mbps</td></tr>
-                <tr><th scope="row">Saver</th><td>Weak Wi-Fi or older hardware</td><td>1280 × 720</td><td>30 fps</td><td>2.5 Mbps</td></tr>
-              </tbody>
-            </table>
+          <div id="ref-presets" role="tabpanel" aria-labelledby="ref-tab-presets">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr><th scope="col">Preset</th><th scope="col">Best For</th><th scope="col">Max Resolution</th><th scope="col">Max FPS</th><th scope="col">Max Bitrate</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">Auto (Recommended)</th><td>Adapts dynamically to display, GPU &amp; wired/Wi-Fi link</td><td>Adaptive</td><td>60 fps</td><td>Adaptive</td></tr>
+                  <tr><th scope="row">Original Quality</th><td>4K monitors, code editors &amp; crisp fine detail</td><td>3840 × 2160</td><td>60 fps</td><td>14 Mbps</td></tr>
+                  <tr><th scope="row">Ultra 2.5K</th><td>Retina / 2K sharpness at smooth 60 fps</td><td>2560 × 1600</td><td>60 fps</td><td>12 Mbps</td></tr>
+                  <tr><th scope="row">HD Smooth</th><td>Daily productivity &amp; fast multi-host switching</td><td>1920 × 1080</td><td>60 fps</td><td>10 Mbps</td></tr>
+                  <tr><th scope="row">High Refresh 120 FPS</th><td>Ultra-smooth wired-LAN responsiveness (hardware encode required)</td><td>1920 × 1080</td><td>120 fps</td><td>20 Mbps</td></tr>
+                  <tr><th scope="row">Balanced</th><td>Sharp desktop with lower LAN bandwidth usage</td><td>1920 × 1080</td><td>30 fps</td><td>5 Mbps</td></tr>
+                  <tr><th scope="row">Saver</th><td>Weak Wi-Fi or older hardware</td><td>1280 × 720</td><td>30 fps</td><td>2.5 Mbps</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="ref-note"><strong>Codec &amp; color options:</strong> Enable opt-in <strong>Smart H.265 hardware encoding</strong> (auto-fallback to H.264 on decode stalls), <strong>4:4:4 sharp text mode</strong> (live HUD chroma badge + 2s fallback to 4:2:0), and <strong>host speaker auto-mute</strong> in Settings.</p>
           </div>
           <div id="ref-shortcuts" role="tabpanel" aria-labelledby="ref-tab-shortcuts" hidden>
             <div class="table-scroll">
@@ -646,7 +665,7 @@
                 </tbody>
               </table>
             </div>
-            <p class="ref-note"><strong>Rebind any of the 6 shortcuts under Settings → Input &amp; Shortcuts</strong> (with conflict detection; <code>Esc</code> always goes to the remote desktop in fullscreen).</p>
+            <p class="ref-note"><strong>Rebind any of the 6 shortcuts under Settings → Input &amp; Shortcuts</strong> (with conflict detection; <code>Esc</code> stays remote in fullscreen). With Borderless KVM active, use <code>Ctrl+Alt+P</code> to pause/resume and <code>Ctrl+Alt+Home</code> or triple-tap <code>Esc</code> for emergency return.</p>
           </div>
         </div>
       </div>
@@ -669,8 +688,8 @@
             <p>Pick it from <strong>Nearby Devices</strong>, or paste the host's <code>lanremote://</code> pairing link across subnets, guest Wi-Fi, sideloaded iOS, or Tailscale.</p>
           </li>
           <li>
-            <h3>Control at full speed</h3>
-            <p>Move the pointer to the left screen edge on desktop (or use the bottom rail on mobile) to switch quality, audio, mic, screen curtain, or files. Stop sharing anytime to revoke temporary links immediately.</p>
+            <h3>Collaborate across every tool</h3>
+            <p>Switch to <strong>DeskHub Wall</strong> for multi-machine monitoring and direct card file drops, hover the left edge HUD for power, screenshots, recording, and annotations, or open Borderless KVM, Zero-SSH Terminal, Headless Files, Wireless Display, or the native MCP AI Hub.</p>
           </li>
         </ol>
       </div>
@@ -699,6 +718,21 @@
             <h2>FAQ</h2>
           </div>
           <div class="faq-list">
+            <details>
+              <summary>How do Zero-Install LAN Browser Direct and Wireless Extended Display work?</summary>
+              <p>Open <strong>Wireless Display &amp; Direct Browser</strong> on a Windows or macOS host, choose <strong>Wireless Extended Display</strong> or <strong>Browser Remote</strong>, and scan the QR code or enter the 6-digit PIN in Safari, Chrome, or Edge on any phone, iPad, tablet, or laptop on the same LAN. Streams stay end-to-end encrypted via WebRTC DTLS-SRTP and links expire immediately when stopped.</p>
+              <p>Extended display uses Parsec VDD on Windows and driverless <code>CGVirtualDisplay</code> on macOS 12+, automatically removing the virtual monitor on disconnect. Mobile browsers get virtual touchpad and direct-touch modes, two-finger pinch-zoom &amp; pan, a quick-key bar, and immersive landscape.</p>
+            </details>
+            <details>
+              <summary>How do Borderless KVM, Zero-SSH Terminal, Port Forwarding, and Headless Files stay secure?</summary>
+              <p>All four tools reuse Linzhuo's paired TLS 1.3 channel with SHA-256 certificate pinning and never leave your LAN or private mesh. Borderless KVM installs zero input hooks when off and enforces four anti-mis-trigger protections plus <code>Ctrl+Alt+P</code> pause and <code>Ctrl+Alt+Home</code> / triple-tap <code>Esc</code> emergency return.</p>
+              <p>Zero-SSH Remote Terminal is off by default on hosts until explicitly enabled on trusted machines; Encrypted TCP Port Forwarding only forwards remote <code>127.0.0.1</code> services to local <code>127.0.0.1</code> ports while blocking sensitive ports and lateral pivoting; the Headless Dual-Pane File Manager transfers and previews images, text, and logs without starting video capture.</p>
+            </details>
+            <details>
+              <summary>How does the AI Hub &amp; native Go MCP server work, and how do I take over?</summary>
+              <p>Linzhuo embeds a zero-dependency Go MCP server (stdio <code>Linzhuo.exe mcp --hub auto</code> and a local Streamable HTTP bridge) for Antigravity, Codex CLI, and Claude Code. Enable <strong>Settings → AI Hub</strong>, click <strong>Authorize</strong> for trusted devices, and paste the secret-free setup prompt into your AI client—pairing links and Bearer tokens are never exposed to the LLM.</p>
+              <p>While an agent operates, your screen displays a live blue AI cursor overlay and action status bar. Click anywhere, type, or double-tap <code>Esc</code> to take over immediately. A default-on <strong>sensitive-app guard</strong> auto-pauses on password managers, chat/banking apps, and UAC prompts, complemented by strict read-only mode and redacted audit logs. See the <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/mcp.md">MCP Guide ↗</a>.</p>
+            </details>
             <details>
               <summary>Why are there no cloud relays? Can I connect over the internet?</summary>
               <p>Linzhuo keeps all screen frames, audio, clipboard data, and files strictly between your own machines with zero accounts and zero central servers. For remote access over the internet, pair Linzhuo with your own private mesh such as Tailscale, ZeroTier, EasyTier, or WireGuard—nearby discovery and <code>lanremote://</code> pairing links work directly over private mesh interfaces.</p>
@@ -742,6 +776,7 @@
         <a href="https://github.com/manibookmark/linzhuo-remote/releases">Releases</a>
         <a href="https://yl.zj-ai.cn/linzhuo/">Mirror</a>
         <a href="/offline/">Offline Bundles</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/mcp.md">MCP Guide</a>
         <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/PRIVACY.md">Privacy Policy</a>
         <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/LICENSE">License</a>
         <a href="../" lang="zh-CN" hreflang="zh-CN">简体中文</a>
