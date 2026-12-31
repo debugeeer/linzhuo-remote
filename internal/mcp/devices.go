@@ -78,6 +78,12 @@ func (r *SecretRedactor) Register(secret string) {
 	}
 	r.mu.Lock()
 	r.secrets[secret] = struct{}{}
+	if upper := strings.ToUpper(secret); upper != secret && isHexString(strings.ToLower(secret)) {
+		r.secrets[upper] = struct{}{}
+	}
+	if lower := strings.ToLower(secret); lower != secret && isHexString(lower) {
+		r.secrets[lower] = struct{}{}
+	}
 	r.mu.Unlock()
 }
 
@@ -210,6 +216,103 @@ func (r *DeviceResolver) List(ctx context.Context, scan bool, connectedID string
 	return out, nil
 }
 
+// isTrustedCircleTarget reports whether target is a locally paired,
+// owner-trusted peer with both a non-empty Bearer token and a pinned non-zero
+// SHA-256 TLS certificate fingerprint. Unauthenticated open LAN discovery
+// strangers are strictly excluded.
+func isTrustedCircleTarget(t ResolvedTarget) bool {
+	if !t.Public.Paired || strings.TrimSpace(t.Invite.Token) == "" {
+		return false
+	}
+	var zeroFP [32]byte
+	return t.Invite.Fingerprint != zeroFP
+}
+
+// ListTrusted returns safe public descriptors ONLY for locally paired,
+// owner-trusted peers (owner-invites.json or local trusted service invites
+// with pinned SHA-256 fingerprints), enforcing --allow-device. Unpaired LAN
+// discovery strangers are strictly excluded.
+func (r *DeviceResolver) ListTrusted(ctx context.Context, scan bool, connectedID string) ([]PublicDevice, error) {
+	all, err := r.loadTargets(ctx, scan)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PublicDevice, 0, len(all))
+	for _, target := range all {
+		if !isTrustedCircleTarget(target) || !r.isAllowed(target) {
+			continue
+		}
+		pub := target.Public
+		if connectedID != "" && pub.ID == connectedID {
+			pub.State = "connected"
+		}
+		out = append(out, pub)
+	}
+	return out, nil
+}
+
+// ResolveTrustedForConnect resolves a device selector strictly against locally
+// paired, owner-trusted peers with pinned SHA-256 TLS fingerprints and Bearer
+// tokens. Unauthenticated LAN discovery strangers are never accepted and cannot
+// shadow or cause ambiguity with a trusted peer.
+func (r *DeviceResolver) ResolveTrustedForConnect(ctx context.Context, selector string) (ResolvedTarget, error) {
+	query := strings.TrimSpace(selector)
+	if query == "" {
+		return ResolvedTarget{}, errors.New("device selector is required; pass a device id or name from list_devices")
+	}
+	lower := strings.ToLower(query)
+	if strings.Contains(lower, "lanremote://") || strings.Contains(lower, "linzhuo-hub://") || strings.Contains(lower, "token=") {
+		return ResolvedTarget{}, errors.New("raw pairing links and tokens are not accepted; pass a device id or name from list_devices")
+	}
+
+	all, err := r.loadTargets(ctx, false)
+	if err != nil {
+		return ResolvedTarget{}, err
+	}
+	filterTrusted := func(list []ResolvedTarget) []ResolvedTarget {
+		out := make([]ResolvedTarget, 0, len(list))
+		for _, t := range list {
+			if isTrustedCircleTarget(t) {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+
+	trusted := filterTrusted(all)
+	match, found, ambiguous := findMatchingTarget(trusted, lower)
+	if !found && len(ambiguous) == 0 && r.DiscoveryScan != nil {
+		if refreshed, scanErr := r.loadTargets(ctx, true); scanErr == nil {
+			all = refreshed
+			trusted = filterTrusted(all)
+			match, found, ambiguous = findMatchingTarget(trusted, lower)
+		}
+	}
+	if len(ambiguous) > 1 {
+		labels := make([]string, 0, len(ambiguous))
+		for _, t := range ambiguous {
+			if r.isAllowed(t) {
+				labels = append(labels, fmt.Sprintf("%s (%s)", t.Public.Name, t.Public.ID))
+			}
+		}
+		if len(labels) == 0 {
+			return ResolvedTarget{}, errors.New("target device is not permitted by --allow-device policy")
+		}
+		return ResolvedTarget{}, fmt.Errorf("ambiguous device selector %q matched multiple trusted devices: %s; specify the exact 12-char id", query, strings.Join(labels, ", "))
+	}
+	if !found {
+		// Check whether an unpaired LAN stranger matched so the caller gets an honest security explanation.
+		if unpaired, ok, _ := findMatchingTarget(all, lower); ok && !isTrustedCircleTarget(unpaired) {
+			return ResolvedTarget{}, fmt.Errorf("direct fallback only connects to locally paired trusted-circle devices; %q (%s) is discovered on LAN but not paired in owner-invites.json", unpaired.Public.Name, unpaired.Public.ID)
+		}
+		return ResolvedTarget{}, fmt.Errorf("trusted device %q was not found in local owner-invites.json; call list_devices to see available trusted devices", query)
+	}
+	if !r.isAllowed(match) {
+		return ResolvedTarget{}, fmt.Errorf("device %q (%s) is not permitted by --allow-device allowlist", match.Public.Name, match.Public.ID)
+	}
+	return match, nil
+}
+
 // ResolveForConnect resolves a device selector (safe ID prefix, device name, or
 // host:port address) into an authorized ResolvedTarget with a pinned pairing
 // invite. Raw lanremote:// URLs are explicitly rejected to preserve secret
@@ -332,8 +435,12 @@ func (r *DeviceResolver) loadTargets(ctx context.Context, forceScan bool) ([]Res
 		if len(fpHex) != 64 {
 			return
 		}
-		if inv.Token != "" && r.Redactor != nil {
-			r.Redactor.Register(inv.Token)
+		if r.Redactor != nil {
+			r.Redactor.Register(fpHex)
+			if inv.Token != "" {
+				r.Redactor.Register(inv.Token)
+				r.Redactor.Register(inv.String())
+			}
 		}
 		cleanAddr := strings.TrimSpace(address)
 		if cleanAddr == "" {
@@ -342,6 +449,11 @@ func (r *DeviceResolver) loadTargets(ctx context.Context, forceScan bool) ([]Res
 		cleanName := strings.TrimSpace(name)
 		if cleanName == "" {
 			cleanName = cleanAddr
+		}
+		if r.Redactor != nil {
+			cleanName = r.Redactor.Redact(cleanName)
+		} else {
+			cleanName = RedactSecrets(cleanName)
 		}
 		if existing, ok := byFP[fpHex]; ok {
 			// Preserve paired credentials while enriching live name/OS/address.

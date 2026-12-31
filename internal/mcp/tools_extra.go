@@ -91,6 +91,7 @@ func (s *Server) checkDirectForegroundGuard(ctx context.Context, sess SessionBac
 // action, grabs a fresh screen frame, updates cached dimensions, and appends
 // the JPEG ImageBlock alongside the action JSON so the LLM saves a round-trip.
 func (s *Server) maybeAttachPostCapture(ctx context.Context, sess SessionBackend, captureAfterMs int, resultMap map[string]any) ToolResult {
+	s.annotateRouteMeta(resultMap, sess)
 	if captureAfterMs <= 0 {
 		return ToolJSONResult(resultMap)
 	}
@@ -183,21 +184,28 @@ func (s *Server) toolWaitForChange(ctx context.Context, raw json.RawMessage) (To
 		Format:         format,
 	}
 
-	var out WaitForChangeResult
-	if waiter, ok := sess.(WaitForChangeBackend); ok {
-		var err error
-		out, err = waiter.WaitForChange(ctx, opts)
-		if err != nil {
-			s.handleSessionError(ctx, sess, err)
-			return ToolErrorResult(s.redactor.Redact(err.Error())), "wait_for_change failed"
+	runWait := func(target SessionBackend) (WaitForChangeResult, error) {
+		if waiter, ok := target.(WaitForChangeBackend); ok {
+			return waiter.WaitForChange(ctx, opts)
 		}
-	} else {
-		var err error
-		out, err = s.fallbackWaitForChange(ctx, sess, opts)
-		if err != nil {
-			s.handleSessionError(ctx, sess, err)
-			return ToolErrorResult(s.redactor.Redact(err.Error())), "wait_for_change failed"
+		return s.fallbackWaitForChange(ctx, target, opts)
+	}
+
+	out, err := runWait(sess)
+	if err != nil {
+		if directSess, _, _, ok, failoverErr := s.maybeFailoverHubSessionError(ctx, sess, err); failoverErr != nil {
+			return *failoverErr, "wait_for_change failover failed"
+		} else if ok {
+			sess = directSess
+			out, err = runWait(sess)
 		}
+	}
+	if err != nil {
+		s.handleSessionError(ctx, sess, err)
+		return ToolErrorResult(s.redactor.Redact(err.Error())), "wait_for_change failed"
+	}
+	if _, isHub := sess.(*HubSession); isHub {
+		s.router.RecordHubSuccess()
 	}
 
 	if out.Frame.Captured.IsZero() {
@@ -221,6 +229,7 @@ func (s *Server) toolWaitForChange(ctx context.Context, raw json.RawMessage) (To
 		"bytes":       len(out.Frame.Data),
 		"captured_at": out.Frame.Captured.UTC().Format(time.RFC3339),
 	}
+	s.annotateRouteMeta(meta, sess)
 	if out.Frame.FrameWidth > 0 && out.Frame.FrameHeight > 0 {
 		meta["frame_width"] = out.Frame.FrameWidth
 		meta["frame_height"] = out.Frame.FrameHeight
@@ -312,18 +321,35 @@ func (s *Server) toolListDisplays(ctx context.Context, raw json.RawMessage) (Too
 	}
 	res, err := dc.ListDisplays(ctx)
 	if err != nil {
+		if directSess, _, _, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, sess, err); failoverErr != nil {
+			return *failoverErr, "list_displays failover failed"
+		} else if retried {
+			sess = directSess
+			dc, ok = sess.(DisplayControlBackend)
+			if !ok {
+				return ToolErrorResult("direct fallback session backend does not support display listing"), "unsupported"
+			}
+			res, err = dc.ListDisplays(ctx)
+		}
+	}
+	if err != nil {
 		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "list_displays failed"
 	}
+	if _, isHub := sess.(*HubSession); isHub {
+		s.router.RecordHubSuccess()
+	}
 	dev := sess.Device()
-	return ToolJSONResult(map[string]any{
+	payload := map[string]any{
 		"device_id":          dev.ID,
 		"device_name":        dev.Name,
 		"active":             res.Active,
 		"can_switch_display": res.CanSwitchDisplay,
 		"displays":           res.Displays,
 		"count":              len(res.Displays),
-	}), fmt.Sprintf("displays=%d active=%s", len(res.Displays), res.Active)
+	}
+	s.annotateRouteMeta(payload, sess)
+	return ToolJSONResult(payload), fmt.Sprintf("displays=%d active=%s", len(res.Displays), res.Active)
 }
 
 func (s *Server) toolSwitchDisplay(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
@@ -349,8 +375,23 @@ func (s *Server) toolSwitchDisplay(ctx context.Context, raw json.RawMessage) (To
 	}
 	res, err := dc.SwitchDisplay(ctx, displayID)
 	if err != nil {
+		if directSess, _, _, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, sess, err); failoverErr != nil {
+			return *failoverErr, "switch_display failover failed"
+		} else if retried {
+			sess = directSess
+			dc, ok = sess.(DisplayControlBackend)
+			if !ok {
+				return ToolErrorResult("direct fallback session backend does not support display switching"), "unsupported"
+			}
+			res, err = dc.SwitchDisplay(ctx, displayID)
+		}
+	}
+	if err != nil {
 		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "switch_display failed"
+	}
+	if _, isHub := sess.(*HubSession); isHub {
+		s.router.RecordHubSuccess()
 	}
 	resultMap := map[string]any{
 		"status":   "ok",
@@ -379,19 +420,36 @@ func (s *Server) toolListWindows(ctx context.Context, raw json.RawMessage) (Tool
 	}
 	windows, err := wc.ListWindows(ctx)
 	if err != nil {
+		if directSess, _, _, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, sess, err); failoverErr != nil {
+			return *failoverErr, "list_windows failover failed"
+		} else if retried {
+			sess = directSess
+			wc, ok = sess.(WindowControlBackend)
+			if !ok {
+				return ToolErrorResult("direct fallback session backend does not support window listing"), "unsupported"
+			}
+			windows, err = wc.ListWindows(ctx)
+		}
+	}
+	if err != nil {
 		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "list_windows failed"
+	}
+	if _, isHub := sess.(*HubSession); isHub {
+		s.router.RecordHubSuccess()
 	}
 	if windows == nil {
 		windows = []RemoteWindow{}
 	}
 	dev := sess.Device()
-	return ToolJSONResult(map[string]any{
+	payload := map[string]any{
 		"device_id":   dev.ID,
 		"device_name": dev.Name,
 		"windows":     windows,
 		"count":       len(windows),
-	}), fmt.Sprintf("windows=%d", len(windows))
+	}
+	s.annotateRouteMeta(payload, sess)
+	return ToolJSONResult(payload), fmt.Sprintf("windows=%d", len(windows))
 }
 
 func (s *Server) toolFocusWindow(ctx context.Context, raw json.RawMessage) (ToolResult, string) {
@@ -419,14 +477,33 @@ func (s *Server) toolFocusWindow(ctx context.Context, raw json.RawMessage) (Tool
 	if !ok {
 		return ToolErrorResult("current session backend does not support window focusing"), "unsupported"
 	}
-	win, err := wc.FocusWindow(ctx, FocusWindowRequest{
+	req := FocusWindowRequest{
 		WindowID:      strings.TrimSpace(args.WindowID),
 		App:           strings.TrimSpace(args.App),
 		TitleContains: strings.TrimSpace(args.TitleContains),
-	})
+	}
+	win, err := wc.FocusWindow(ctx, req)
+	if err != nil {
+		if directSess, _, _, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, sess, err); failoverErr != nil {
+			return *failoverErr, "focus_window failover failed"
+		} else if retried {
+			sess = directSess
+			if blocked := s.checkDirectForegroundGuard(ctx, sess); blocked != nil {
+				return *blocked, "blocked by sensitive foreground guard"
+			}
+			wc, ok = sess.(WindowControlBackend)
+			if !ok {
+				return ToolErrorResult("direct fallback session backend does not support window focusing"), "unsupported"
+			}
+			win, err = wc.FocusWindow(ctx, req)
+		}
+	}
 	if err != nil {
 		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "focus_window failed"
+	}
+	if _, isHub := sess.(*HubSession); isHub {
+		s.router.RecordHubSuccess()
 	}
 	resultMap := map[string]any{
 		"status": "ok",
@@ -465,19 +542,36 @@ func (s *Server) toolListFiles(ctx context.Context, raw json.RawMessage) (ToolRe
 	}
 	res, err := fl.ListFiles(ctx, strings.TrimSpace(args.Dir), limit)
 	if err != nil {
+		if directSess, _, _, retried, failoverErr := s.maybeFailoverHubSessionError(ctx, sess, err); failoverErr != nil {
+			return *failoverErr, "list_files failover failed"
+		} else if retried {
+			sess = directSess
+			fl, ok = sess.(FileListBackend)
+			if !ok {
+				return ToolErrorResult("direct fallback session backend does not support remote directory listing"), "unsupported"
+			}
+			res, err = fl.ListFiles(ctx, strings.TrimSpace(args.Dir), limit)
+		}
+	}
+	if err != nil {
 		s.handleSessionError(ctx, sess, err)
 		return ToolErrorResult(s.redactor.Redact(err.Error())), "list_files failed"
+	}
+	if _, isHub := sess.(*HubSession); isHub {
+		s.router.RecordHubSuccess()
 	}
 	if res.Entries == nil {
 		res.Entries = []RemoteFileEntry{}
 	}
 	dev := sess.Device()
-	return ToolJSONResult(map[string]any{
+	payload := map[string]any{
 		"device_id":   dev.ID,
 		"device_name": dev.Name,
 		"dir":         s.redactor.Redact(res.Dir),
 		"entries":     res.Entries,
 		"count":       len(res.Entries),
 		"truncated":   res.Truncated,
-	}), fmt.Sprintf("entries=%d truncated=%v", len(res.Entries), res.Truncated)
+	}
+	s.annotateRouteMeta(payload, sess)
+	return ToolJSONResult(payload), fmt.Sprintf("entries=%d truncated=%v", len(res.Entries), res.Truncated)
 }

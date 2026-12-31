@@ -54,6 +54,7 @@ func RunCLIContext(ctx context.Context, args []string, version string, stdin io.
 	saveHub := flags.String("save-hub", "", "Parse and securely save a linzhuo-hub:// pairing URI to local mcp-hub.json (mode 0600) and exit")
 	hubFlag := flags.String("hub", "", "Delegate remote control through a Linzhuo Host Hub (auto, default, <host:port>, or <path-to-hub.json>)")
 	caller := flags.String("caller", "", "Caller display name shown on the Host Hub supervision banner (default: local hostname)")
+	noDirectFallback := flags.Bool("no-direct-fallback", false, "Disable automatic trusted-circle direct fallback when the configured Host AI Hub is unreachable")
 
 	if err := flags.Parse(normalizeCLIArgs(args)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -100,15 +101,16 @@ func RunCLIContext(ctx context.Context, args []string, version string, stdin io.
 
 	allowlist := ParseAllowlist(*allowDevice)
 	server, err := NewServer(ServerConfig{
-		Version:      version,
-		MonitorAddr:  *monitorAddr,
-		AllowDevices: allowlist,
-		StartPaused:  *startPaused,
-		ReadOnly:     *readOnly,
-		FFmpegPath:   *ffmpegPath,
-		AuditLogPath: DefaultAuditLogPath(),
-		LogOut:       stderr,
-		Hub:          hubClient,
+		Version:               version,
+		MonitorAddr:           *monitorAddr,
+		AllowDevices:          allowlist,
+		StartPaused:           *startPaused,
+		ReadOnly:              *readOnly,
+		FFmpegPath:            *ffmpegPath,
+		AuditLogPath:          DefaultAuditLogPath(),
+		LogOut:                stderr,
+		Hub:                   hubClient,
+		DisableDirectFallback: *noDirectFallback,
 	})
 	if err != nil {
 		if hubClient != nil {
@@ -127,8 +129,8 @@ func RunCLIContext(ctx context.Context, args []string, version string, stdin io.
 		modeLabel = "start-paused"
 	}
 	if hubClient != nil {
-		fmt.Fprintf(stderr, "[linzhuo-mcp] Local human supervision monitor: %s (mode=%s, hub=%s, hub_id=%s, caller=%s, allowlist=%d)\n",
-			server.MonitorURL(), modeLabel, hubClient.Address(), hubClient.SafeID(), hubClient.Caller(), len(allowlist))
+		fmt.Fprintf(stderr, "[linzhuo-mcp] Local human supervision monitor: %s (mode=%s, hub=%s, hub_id=%s, caller=%s, allowlist=%d, direct_fallback=%v)\n",
+			server.MonitorURL(), modeLabel, hubClient.Address(), hubClient.SafeID(), hubClient.Caller(), len(allowlist), server.router.Enabled())
 	} else {
 		fmt.Fprintf(stderr, "[linzhuo-mcp] Local human supervision monitor: %s (mode=%s, allowlist=%d)\n",
 			server.MonitorURL(), modeLabel, len(allowlist))
