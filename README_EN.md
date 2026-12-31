@@ -19,7 +19,7 @@
 | **Windows 7 SP1 (x64 / x86)** | `2026.12.10` preview | Standalone desktop client | Active desktop sharing | Auto / idle update checks |
 | **macOS 12.0+** | `v1.0.79` | Native Universal app (Apple Silicon & Intel), separate native & borderless fullscreen, DeskHub Wall & pro tools | ScreenCaptureKit + VideoToolbox zero-copy, driverless `CGVirtualDisplay` (HiDPI / Retina) | System audio (macOS 13+), BlackHole 2ch mic, wireless extended display, Borderless KVM roaming, unlimited file/folder transfer |
 | **Linux (5 architectures)** | `v1.0.79` | Local browser viewer (WebRTC H.264) | X11 & Wayland portal (`Allow & Remember` + HiDPI scaling) | Two-way plain-text clipboard, optional system audio, signed APT auto-updates |
-| **Android 10+** | `v0.3.0` | Control another Android phone or desktop; direct touch & virtual touchpad, pinch-zoom, quick-keys bar, Picture-in-Picture (PiP) | View-only by default; owner can grant accessibility touch control | Text input & desktop audio; phone sharing streams video |
+| **Android 10+** | `v0.4.0` | Control another Android phone or desktop; direct touch & virtual touchpad, pinch-zoom, quick-keys bar, Picture-in-Picture (PiP) | View-only by default; owner can grant accessibility touch control | Text input & desktop audio; phone sharing streams video |
 | **iOS / iPadOS 15+** | `v0.1.1` preview | Native Swift client (TrollStore / Sideload IPA), direct touch & trackpad, Tailscale / MagicDNS | Not supported (controller only); also supports zero-install Safari wireless display / web remote | Desktop audio (bypasses mute switch), text input & copy clipboard |
 | **HarmonyOS (API 26+)** | Phone `v0.1.1` invite test | AppGallery invite test; LAN & Tailscale / EasyTier / IPv6 pairing | Owner-approved view-only phone screen sharing | Phone sharing streams video; tablet & 2in1 PC pending device verification |
 
@@ -144,7 +144,7 @@
 - **Other distributions & architectures** (`amd64`, `arm64`, `loong64`, `mips64le`, `riscv64`): Install the matching `.deb`, `.rpm`, or portable `.tar.gz` from the [download mirror](https://yl.zj-ai.cn/linzhuo/).
 
 ### Mobile (Android / iOS / HarmonyOS) & Zero-Install LAN Browser
-- **Android 10+**: Install the universal [APK v0.3.0](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.3.0.apk?build=5525507758fd) ([SHA-256](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.3.0.apk.sha256)) for phone-to-PC and phone-to-phone control with direct touch & touchpad, pinch-zoom, extended quick-keys, and Picture-in-Picture (PiP).
+- **Android 10+**: Install the universal [APK v0.4.0](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.4.0.apk?build=f936decad3ed) ([SHA-256](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.4.0.apk.sha256)) for phone-to-PC and phone-to-phone control with direct touch & touchpad, pinch-zoom, extended quick-keys, and Picture-in-Picture (PiP).
 - **iOS / iPadOS 15+**: Download the preview `.ipa` artifacts (TrollStore or Sideloadly/AltStore) from [Build iOS IPA](https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml).
 - **HarmonyOS (API 26+)**: Join the AppGallery invite test from the [website HarmonyOS section](https://lz.zj-ai.cn/en/#harmony).
 - **Zero-Install LAN Browser / Wireless Display**: Scan the host QR code or enter the 6-digit PIN in any LAN mobile or laptop browser to mirror or extend a wireless virtual display with zero client install.

@@ -16,6 +16,9 @@ on:
       macos_notes:
         description: macOS 更新清单专用说明（可选，留空沿用 notes）
         type: string
+      en_notes:
+        description: 英文官网更新记录说明（可选，留空沿用 notes）
+        type: string
       publish:
         description: 正式发布并同步官网、镜像和自动更新（不勾选仅演练）
         type: boolean
@@ -107,6 +110,7 @@ jobs:
       - name: Build site and release tool
         env:
           NOTES: ${{ inputs.notes }}
+          EN_NOTES: ${{ inputs.en_notes }}
         run: |
           go build -o dist/sign ./cmd/linzhuo-release
           python3 scripts/release/release.py render
@@ -142,6 +146,7 @@ jobs:
       - name: Record published versions and download URLs on main
         env:
           NOTES: ${{ inputs.notes }}
+          EN_NOTES: ${{ inputs.en_notes }}
         run: |
           python3 scripts/release/release.py render
           git config user.name 'github-actions[bot]'

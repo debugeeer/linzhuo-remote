@@ -19,7 +19,7 @@
 | **Windows 7 SP1 (x64 / x86)** | `2026.12.10` 兼容预览版 | 独立桌面客户端 | 已登录图形桌面共享 | 支持自动 / 空闲时更新检查 |
 | **macOS 12.0+** | `v1.0.79` | 原生通用客户端（Apple / Intel），独立原生全屏与无边框远控全屏、桌面墙与多机工具 | ScreenCaptureKit + VideoToolbox 零拷贝、原生 `CGVirtualDisplay` 免驱虚拟屏（支持 HiDPI） | 系统声回传（13+）、BlackHole 2ch 麦、无线副屏、无界漫游跨屏、流式不限大小文件与文件夹互传 |
 | **Linux（5 架构）** | `v1.0.79` | 本机浏览器直连（需支持 WebRTC H.264） | X11 与 Wayland 门户，支持「允许并记住」与高分屏缩放 | 双向纯文本剪贴板、可选系统声音回传、签名 APT 自动更新 |
-| **Android 10+** | `v0.3.0` | 控制 Android 手机或电脑；直触与虚拟触控板、双指缩放、扩展快捷按键条、画中画 PiP | 默认只读，机主可授权手机或电脑无障碍操作 | 远控声音与中文输入；手机共享仅传画面 |
+| **Android 10+** | `v0.4.0` | 控制 Android 手机或电脑；直触与虚拟触控板、双指缩放、扩展快捷按键条、画中画 PiP | 默认只读，机主可授权手机或电脑无障碍操作 | 远控声音与中文输入；手机共享仅传画面 |
 | **iOS / iPadOS 15+** | `v0.1.1` 预览版 | 原生 Swift 客户端（TrollStore / 自签 IPA），直触与触控板、Tailscale / MagicDNS 直连 | 暂不支持（仅主控端）；另支持免装 Safari 无线副屏 / 浏览器直连 | 远程声音（绕过静音键）、文字输入与剪贴板复制 |
 | **HarmonyOS（API 26+）** | 手机版 `v0.1.1` 邀请测试 | 华为应用市场邀请测试，支持局域网与 Tailscale / EasyTier / IPv6 触控电脑 | 经机主授权共享手机屏幕，电脑端只读 | 手机共享当前仅传画面；已装 0.1.0 需先卸载再安装 0.1.1；平板与鸿蒙电脑待真机验证 |
 
@@ -194,17 +194,17 @@ sudo bash ./linzhuo-linux-install.sh
 - **实测范围**：Ubuntu 26.04.1 LTS GNOME 50 Wayland（含 100% / 150% / 200% 缩放及 Firefox 启用 [OpenH264](https://support.mozilla.org/en-US/kb/open-h264-plugin-firefox) 主控）、Ubuntu 24.04、银河麒麟桌面 V10 SP1 2503（APT 装 DEB；若公共网络防火墙拦截入站，请向可信主控 IP 放行配对端口默认 `48731` 的 TCP/UDP）与统信 UOS V20 专业版 1070（便携包）均已完成画面、键鼠与断线重连实测；其余四种架构已完成交叉编译与包结构校验，具体机型待实机验证。
 - **能力边界**：Linux 被控端支持画面、键鼠、双向纯文本剪贴板与可选系统声音回传；文件传输与远程麦克风暂未集成。GNOME 终端内请使用系统本机剪贴板快捷键 `Ctrl+Shift+C/V`。
 
-### 4. Android 手机（v0.3.0）
+### 4. Android 手机（v0.4.0）
 
 适用于 Android 10（API 29）及以上手机，通用 APK 包含 ARM64 / ARMv7 / x86-64 / x86。系统 WebView 需支持 WebRTC 与 H.264，无需账号或 USB 调试。
 
-- [官方镜像下载 APK（v0.3.0）](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.3.0.apk?build=5525507758fd) · [GitHub 备用下载](https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.3.0/Linzhuo-android-0.3.0.apk) · [SHA-256 校验文件](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.3.0.apk.sha256)
-- **手机控手机**。两台 Android 手机都升级至 v0.3.0，连入同一 Wi-Fi。被控手机默认仅观看。如需操作，先勾选「允许对方操作这台手机」，启用「邻桌远程操作」无障碍服务，再点「开启共享」并共享整个屏幕。主控手机从「附近设备」发起连接，机主核对设备后确认。
+- [官方镜像下载 APK（v0.4.0）](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.4.0.apk?build=f936decad3ed) · [GitHub 备用下载](https://github.com/manibookmark/linzhuo-remote/releases/download/android-v0.4.0/Linzhuo-android-0.4.0.apk) · [SHA-256 校验文件](https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-android-0.4.0.apk.sha256)
+- **手机控手机**。两台 Android 手机都升级至 v0.4.0，连入同一 Wi-Fi。被控手机默认仅观看。如需操作，先勾选「允许对方操作这台手机」，启用「邻桌远程操作」无障碍服务，再点「开启共享」并共享整个屏幕。主控手机从「附近设备」发起连接，机主核对设备后确认。
 - **触控与导航**。点按、长按或单指滑动，抬手后执行。底栏的「返回」「桌面」「最近任务」控制对方手机。双指默认缩放本机画面，打开「双指控对方」后即可在对方手机上缩放。
 - **共享权限**。电脑也能从「附近设备」请求观看或操作手机。机主可点「改为仅观看」收回操作权限。持有配对链接的设备可直接连接，请只将链接发给信任的人。停止共享或熄屏后链接失效。
 - **手机控电脑**。从「附近设备」选择电脑或粘贴配对链接。支持直触与虚拟触控板模式、双指缩放、扩展快捷按键条、文字输入以及画中画（PiP）悬浮窗；通过附近设备连接后，意外断线时最多自动重试 3 次。
 - **零安装浏览器直连**。同一局域网内任何手机、平板或笔记本浏览器，亦可直接扫描电脑端二维码或输入 6 位访问码，免安装进入镜像远控或无线扩展副屏。
-- 详细使用说明、权限提示与构建方法见 [Android 使用说明](https://github.com/manibookmark/linzhuo-remote/blob/android-v0.3.0/android/README.md)。
+- 详细使用说明、权限提示与构建方法见 [Android 使用说明](https://github.com/manibookmark/linzhuo-remote/blob/android-v0.4.0/android/README.md)。
 
 ### 5. iOS / iPadOS（v0.1.1 预览版）与 HarmonyOS 鸿蒙（手机版 v0.1.1 邀请测试）
 

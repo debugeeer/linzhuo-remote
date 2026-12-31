@@ -57,8 +57,11 @@ def render(v):
         if name == "website/en/index.html":
             marker = '<li class="release-item">'
             require(marker in data, "Missing English website history")
+            en_notes = html.escape(os.environ.get("EN_NOTES", "").strip()
+                                   or os.environ.get("NOTES", "").strip()
+                                   or "Desktop update. See GitHub Release for details.")
             entry = (marker + '<div class="release-head"><span class="release-tag">v'+v+
-                     '</span><strong>Linzhuo Desktop</strong></div><p>'+notes+'</p></li>\n              ')
+                     '</span><strong>Linzhuo Desktop</strong></div><p>'+en_notes+'</p></li>\n              ')
             data = data.replace(marker, entry+marker, 1)
         if name == "website/mirror/index.html":
             marker = "<li><strong>v"+latest+"</strong>"

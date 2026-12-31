@@ -9,9 +9,9 @@ const DOWNLOAD_BASE = "https://yl.zj-ai.cn/linzhuo/downloads/";
 const DESKTOP_VERSION = "1.0.79";
 const WINDOWS_VERSION = "1.0.79";
 const MACOS_VERSION = "1.0.79";
-const ANDROID_VERSION = "0.3.0";
+const ANDROID_VERSION = "0.4.0";
 const IOS_VERSION = "0.1.1";
-const ANDROID_APK_URL = DOWNLOAD_BASE + "Linzhuo-android-0.3.0.apk?build=5525507758fd";
+const ANDROID_APK_URL = DOWNLOAD_BASE + "Linzhuo-android-0.4.0.apk?build=f936decad3ed";
 const IS_EN = (document.documentElement.lang || "").toLowerCase().startsWith("en");
 
 function syncHeaderScroll() {
