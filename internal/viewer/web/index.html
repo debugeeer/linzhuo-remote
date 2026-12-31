@@ -1457,6 +1457,27 @@
               </div>
             </section>
 
+            <section id="config-backup-section" class="settings-block" aria-labelledby="config-backup-title">
+              <div class="settings-block-head">
+                <h3 id="config-backup-title">配置备份与迁移</h3>
+              </div>
+              <p class="section-desc">仅包含设备备注/分组、快捷键、终端常用命令与界面偏好，不含任何配对密钥或凭据。</p>
+              <div class="update-actions">
+                <button id="config-export-btn" class="btn-subtle btn-sm" type="button">导出配置 (.json)</button>
+                <button id="config-import-btn" class="btn-subtle btn-sm" type="button">导入配置…</button>
+                <input id="config-import-input" type="file" accept=".json,application/json" aria-label="选择配置文件" hidden>
+              </div>
+              <div id="config-import-confirm" class="config-import-confirm" hidden>
+                <p id="config-import-meta" class="config-import-meta" data-i18n-ignore></p>
+                <p id="config-import-summary" class="config-import-summary"></p>
+                <div class="config-import-actions">
+                  <button id="config-import-apply-btn" class="btn-primary btn-sm" type="button">确认导入并生效</button>
+                  <button id="config-import-cancel-btn" class="btn-ghost btn-sm" type="button">取消</button>
+                </div>
+              </div>
+              <p id="config-backup-msg" class="copy-feedback" role="status" hidden></p>
+            </section>
+
             <section id="diagnostics-settings" class="settings-block" aria-labelledby="diagnostics-title">
               <div class="settings-block-head">
                 <h3 id="diagnostics-title">诊断与日志</h3>

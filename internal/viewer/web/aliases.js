@@ -103,6 +103,18 @@ export function setDeviceAlias(device, rawAlias) {
   return clean;
 }
 
+export function reloadAliases() {
+  aliases = loadAliases();
+  for (const cb of listeners) {
+    try {
+      cb();
+    } catch {
+      // Never let a listener failure break alias reload.
+    }
+  }
+  return aliases.size;
+}
+
 export function onAliasesChange(callback) {
   if (typeof callback === "function") {
     listeners.add(callback);

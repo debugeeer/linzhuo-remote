@@ -1052,6 +1052,12 @@ export function createDeskWall(deps) {
     }
   }
 
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("linzhuo:config-imported", () => {
+      setDensity(loadWallDensity());
+    });
+  }
+
   function updateToggleButton() {
     if (!toggleButton) return;
     if (isPhoneViewer?.()) {
