@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -363,14 +364,18 @@ loop:
 	}
 
 	// 2. Blocked path returns ok=false with error cleanly.
-	blockedReq, _ := json.Marshal(mcpFetchFileRequest{Type: "mcp-fetch-file", ID: "fetch-2", Path: `C:\Windows\System32\config\SAM`})
+	blockedPath := `/etc/sudoers`
+	if runtime.GOOS == "windows" {
+		blockedPath = `C:\Windows\System32\config\SAM`
+	}
+	blockedReq, _ := json.Marshal(mcpFetchFileRequest{Type: "mcp-fetch-file", ID: "fetch-2", Path: blockedPath})
 	if err := controlDC.SendText(string(blockedReq)); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case ev := <-eventsCh:
 		if ev.done == nil || ev.done.OK || ev.done.ID != "fetch-2" || !strings.Contains(ev.done.Error, "安全策略") {
-			t.Fatalf("expected security policy error for System32, got %+v", ev)
+			t.Fatalf("expected security policy error for %s, got %+v", blockedPath, ev)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for blocked error reply")
