@@ -2165,7 +2165,7 @@ func (s *Server) toolSendFile(ctx context.Context, raw json.RawMessage) (ToolRes
 		return ToolErrorResult("local_path contains invalid NUL byte"), "invalid local_path"
 	}
 	if localPath == "~" || strings.HasPrefix(localPath, "~/") || strings.HasPrefix(localPath, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if home, err := resolveMCPUserHomeDir(); err == nil && home != "" {
 			localPath = filepath.Join(home, strings.TrimLeft(localPath[1:], `/\`))
 		}
 	}
@@ -2287,6 +2287,11 @@ func (s *Server) toolFetchFile(ctx context.Context, raw json.RawMessage) (ToolRe
 	}), fmt.Sprintf("fetched %s (%d bytes)", finalName, len(fetched.Data))
 }
 
+var (
+	resolveMCPUserDownloadsDir = platformUserDownloadsDir
+	resolveMCPUserHomeDir      = platformUserHomeDir
+)
+
 func resolveLocalFetchDir(raw string) (string, error) {
 	dir := strings.TrimSpace(raw)
 	if dir != "" {
@@ -2294,13 +2299,13 @@ func resolveLocalFetchDir(raw string) (string, error) {
 			return "", errors.New("local_dir contains invalid NUL byte")
 		}
 		if dir == "~" || strings.HasPrefix(dir, "~/") || strings.HasPrefix(dir, `~\`) {
-			if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if home, err := resolveMCPUserHomeDir(); err == nil && home != "" {
 				dir = filepath.Join(home, strings.TrimLeft(dir[1:], `/\`))
 			}
 		}
 		dir = filepath.Clean(dir)
 	} else {
-		if dl, err := transfer.Downloads(); err == nil && strings.TrimSpace(dl) != "" {
+		if dl, err := resolveMCPUserDownloadsDir(); err == nil && strings.TrimSpace(dl) != "" {
 			dir = filepath.Join(dl, "Linzhuo-MCP")
 		} else {
 			dir = filepath.Join(os.TempDir(), "linzhuo-mcp")
