@@ -16,8 +16,8 @@
   <link rel="alternate" hreflang="en" href="https://manibookmark.github.io/linzhuo-remote/">
   <link rel="alternate" hreflang="x-default" href="https://manibookmark.github.io/linzhuo-remote/">
   <link rel="icon" type="image/png" href="../assets/linzhuo-app-icon.png?v=offline1">
-  <link rel="stylesheet" href="../styles.css?v=2.0.0-r4">
-  <script src="../platforms.js?v=2.0.0-r3" defer></script>
+  <link rel="stylesheet" href="../styles.css?v=2.0.0-r5">
+  <script src="../platforms.js?v=2.0.0-r4" defer></script>
 </head>
 <body id="top">
   <a class="skip-link" href="#main">跳到正文</a>
@@ -71,46 +71,55 @@
           </div>
         </div>
 
-        <div class="video-stage" id="showcase" aria-label="邻桌 2.0 90 秒完整功能演示">
-          <div class="video-frame" id="promo-video-frame">
-            <video id="promo-video" controls preload="none" playsinline poster="../assets/promo-poster-zh.jpg" aria-label="邻桌 2.0 完整产品演示视频">
-              <source src="../media/linzhuo-promo-zh-1080p60.mp4" type="video/mp4">
-              <source src="https://github.com/manibookmark/linzhuo-remote/releases/download/media-v2.0/linzhuo-promo-zh-1080p60.mp4" type="video/mp4">
-            </video>
-            <button type="button" class="video-poster-overlay" id="promo-play-overlay" aria-label="播放 90 秒邻桌 2.0 产品演示视频">
-              <span class="video-play-pill">
-                <span class="video-play-circle" aria-hidden="true">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 21 12 7 20 7 4"/></svg>
+        <div class="video-stage-slot" id="showcase">
+          <div class="video-stage" id="promo-video-stage" aria-label="邻桌 2.0 90 秒完整功能演示">
+            <div class="video-frame" id="promo-video-frame">
+              <video id="promo-video" controls preload="none" playsinline poster="../assets/promo-poster-zh.jpg" aria-label="邻桌 2.0 完整产品演示视频">
+                <source src="../media/linzhuo-promo-zh-1080p60.mp4" type="video/mp4">
+                <source src="https://github.com/manibookmark/linzhuo-remote/releases/download/media-v2.0/linzhuo-promo-zh-1080p60.mp4" type="video/mp4">
+              </video>
+              <button type="button" class="video-poster-overlay" id="promo-play-overlay" aria-label="播放 90 秒邻桌 2.0 产品演示视频">
+                <span class="video-play-pill">
+                  <span class="video-play-circle" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 21 12 7 20 7 4"/></svg>
+                  </span>
+                  <span>观看 90 秒演示</span>
                 </span>
-                <span>观看 90 秒演示</span>
-              </span>
-            </button>
-          </div>
-          <div class="chapter-strip" role="group" aria-label="按章节跳转视频">
-            <button type="button" class="chapter-btn" data-seek="7" aria-pressed="false">
-              <span class="chapter-time">0:07</span>
-              <span class="chapter-label">桌面墙</span>
-            </button>
-            <button type="button" class="chapter-btn" data-seek="20" aria-pressed="false">
-              <span class="chapter-time">0:20</span>
-              <span class="chapter-label">无界漫游</span>
-            </button>
-            <button type="button" class="chapter-btn" data-seek="30" aria-pressed="false">
-              <span class="chapter-time">0:30</span>
-              <span class="chapter-label">终端与文件</span>
-            </button>
-            <button type="button" class="chapter-btn" data-seek="41" aria-pressed="false">
-              <span class="chapter-time">0:41</span>
-              <span class="chapter-label">无线副屏</span>
-            </button>
-            <button type="button" class="chapter-btn" data-seek="56" aria-pressed="false">
-              <span class="chapter-time">0:56</span>
-              <span class="chapter-label">AI 枢纽</span>
-            </button>
-            <button type="button" class="chapter-btn" data-seek="80" aria-pressed="false">
-              <span class="chapter-time">1:20</span>
-              <span class="chapter-label">安全总览</span>
-            </button>
+              </button>
+            </div>
+            <div class="video-bar">
+              <div class="chapter-strip" role="group" aria-label="按章节跳转视频">
+                <button type="button" class="chapter-btn" data-seek="7" aria-pressed="false">
+                  <span class="chapter-time">0:07</span>
+                  <span class="chapter-label">桌面墙</span>
+                </button>
+                <button type="button" class="chapter-btn" data-seek="20" aria-pressed="false">
+                  <span class="chapter-time">0:20</span>
+                  <span class="chapter-label">无界漫游</span>
+                </button>
+                <button type="button" class="chapter-btn" data-seek="30" aria-pressed="false">
+                  <span class="chapter-time">0:30</span>
+                  <span class="chapter-label">终端与文件</span>
+                </button>
+                <button type="button" class="chapter-btn" data-seek="41" aria-pressed="false">
+                  <span class="chapter-time">0:41</span>
+                  <span class="chapter-label">无线副屏</span>
+                </button>
+                <button type="button" class="chapter-btn" data-seek="56" aria-pressed="false">
+                  <span class="chapter-time">0:56</span>
+                  <span class="chapter-label">AI 枢纽</span>
+                </button>
+                <button type="button" class="chapter-btn" data-seek="80" aria-pressed="false">
+                  <span class="chapter-time">1:20</span>
+                  <span class="chapter-label">安全总览</span>
+                </button>
+              </div>
+              <button type="button" class="video-theater-btn" id="promo-theater-btn" aria-pressed="false" aria-label="切换剧场放大观看" data-label-enter="剧场模式" data-label-exit="退出 (Esc)">
+                <svg class="icon-enter" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                <svg class="icon-exit" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                <span class="theater-btn-label">剧场模式</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

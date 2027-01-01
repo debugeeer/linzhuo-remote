@@ -16,8 +16,8 @@
   <link rel="alternate" hreflang="zh-CN" href="https://lz.zj-ai.cn/">
   <link rel="alternate" hreflang="x-default" href="https://manibookmark.github.io/linzhuo-remote/">
   <link rel="icon" type="image/png" href="./assets/linzhuo-app-icon.png?v=offline1">
-  <link rel="stylesheet" href="./styles.css?v=2.0.0-r4">
-  <script src="./platforms.js?v=2.0.0-r3" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=2.0.0-r5">
+  <script src="./platforms.js?v=2.0.0-r4" defer></script>
 </head>
 <body id="top">
   <a class="skip-link" href="#main">Skip to content</a>
@@ -71,46 +71,55 @@
           </div>
         </div>
 
-        <div class="video-stage" id="showcase" aria-label="Linzhuo 2.0 90-second product walkthrough">
-          <div class="video-frame" id="promo-video-frame">
-            <video id="promo-video" controls preload="none" playsinline poster="./assets/promo-poster-en.jpg" aria-label="Linzhuo 2.0 product walkthrough video">
-              <source src="./media/linzhuo-promo-en-1080p60.mp4" type="video/mp4">
-              <source src="https://github.com/manibookmark/linzhuo-remote/releases/download/media-v2.0/linzhuo-promo-en-1080p60.mp4" type="video/mp4">
-            </video>
-            <button type="button" class="video-poster-overlay" id="promo-play-overlay" aria-label="Play 90-second Linzhuo 2.0 walkthrough video">
-              <span class="video-play-pill">
-                <span class="video-play-circle" aria-hidden="true">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 21 12 7 20 7 4"/></svg>
+        <div class="video-stage-slot" id="showcase">
+          <div class="video-stage" id="promo-video-stage" aria-label="Linzhuo 2.0 90-second product walkthrough">
+            <div class="video-frame" id="promo-video-frame">
+              <video id="promo-video" controls preload="none" playsinline poster="./assets/promo-poster-en.jpg" aria-label="Linzhuo 2.0 product walkthrough video">
+                <source src="./media/linzhuo-promo-en-1080p60.mp4" type="video/mp4">
+                <source src="https://github.com/manibookmark/linzhuo-remote/releases/download/media-v2.0/linzhuo-promo-en-1080p60.mp4" type="video/mp4">
+              </video>
+              <button type="button" class="video-poster-overlay" id="promo-play-overlay" aria-label="Play 90-second Linzhuo 2.0 walkthrough video">
+                <span class="video-play-pill">
+                  <span class="video-play-circle" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 21 12 7 20 7 4"/></svg>
+                  </span>
+                  <span>Watch the 90-second video</span>
                 </span>
-                <span>Watch the 90-second video</span>
-              </span>
-            </button>
-          </div>
-          <div class="chapter-strip" role="group" aria-label="Jump to video chapter">
-            <button type="button" class="chapter-btn" data-seek="7" aria-pressed="false">
-              <span class="chapter-time">0:07</span>
-              <span class="chapter-label">DeskHub Wall</span>
-            </button>
-            <button type="button" class="chapter-btn" data-seek="20" aria-pressed="false">
-              <span class="chapter-time">0:20</span>
-              <span class="chapter-label">Borderless KVM</span>
-            </button>
-            <button type="button" class="chapter-btn" data-seek="30" aria-pressed="false">
-              <span class="chapter-time">0:30</span>
-              <span class="chapter-label">Terminal and files</span>
-            </button>
-            <button type="button" class="chapter-btn" data-seek="41" aria-pressed="false">
-              <span class="chapter-time">0:41</span>
-              <span class="chapter-label">Wireless display</span>
-            </button>
-            <button type="button" class="chapter-btn" data-seek="56" aria-pressed="false">
-              <span class="chapter-time">0:56</span>
-              <span class="chapter-label">AI Hub</span>
-            </button>
-            <button type="button" class="chapter-btn" data-seek="80" aria-pressed="false">
-              <span class="chapter-time">1:20</span>
-              <span class="chapter-label">Security</span>
-            </button>
+              </button>
+            </div>
+            <div class="video-bar">
+              <div class="chapter-strip" role="group" aria-label="Jump to video chapter">
+                <button type="button" class="chapter-btn" data-seek="7" aria-pressed="false">
+                  <span class="chapter-time">0:07</span>
+                  <span class="chapter-label">DeskHub Wall</span>
+                </button>
+                <button type="button" class="chapter-btn" data-seek="20" aria-pressed="false">
+                  <span class="chapter-time">0:20</span>
+                  <span class="chapter-label">Borderless KVM</span>
+                </button>
+                <button type="button" class="chapter-btn" data-seek="30" aria-pressed="false">
+                  <span class="chapter-time">0:30</span>
+                  <span class="chapter-label">Terminal and files</span>
+                </button>
+                <button type="button" class="chapter-btn" data-seek="41" aria-pressed="false">
+                  <span class="chapter-time">0:41</span>
+                  <span class="chapter-label">Wireless display</span>
+                </button>
+                <button type="button" class="chapter-btn" data-seek="56" aria-pressed="false">
+                  <span class="chapter-time">0:56</span>
+                  <span class="chapter-label">AI Hub</span>
+                </button>
+                <button type="button" class="chapter-btn" data-seek="80" aria-pressed="false">
+                  <span class="chapter-time">1:20</span>
+                  <span class="chapter-label">Security</span>
+                </button>
+              </div>
+              <button type="button" class="video-theater-btn" id="promo-theater-btn" aria-pressed="false" aria-label="Toggle theater view" data-label-enter="Theater" data-label-exit="Exit (Esc)">
+                <svg class="icon-enter" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                <svg class="icon-exit" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                <span class="theater-btn-label">Theater</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

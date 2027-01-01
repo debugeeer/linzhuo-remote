@@ -245,10 +245,13 @@ if (bottomNavLinks.length) {
   window.addEventListener("scroll", syncActiveNav, { passive: true });
 }
 
-// 2. Interactive 90s promo video player + chapter jump strip
+// 2. Interactive 90s promo video player + header-safe framing + Theater mode
+const videoSlot = document.getElementById("showcase");
+const videoStage = document.getElementById("promo-video-stage");
 const videoFrame = document.getElementById("promo-video-frame");
 const promoVideo = document.getElementById("promo-video");
 const promoOverlay = document.getElementById("promo-play-overlay");
+const theaterBtn = document.getElementById("promo-theater-btn");
 const chapterButtons = Array.from(document.querySelectorAll(".chapter-btn[data-seek]"));
 
 if (promoVideo && videoFrame) {
@@ -269,6 +272,63 @@ if (promoVideo && videoFrame) {
     try {
       promoVideo.currentTime = targetSec;
     } catch (_) {}
+  }
+
+  function scrollVideoIntoView() {
+    if (videoStage?.classList.contains("is-theater")) return;
+    const target = videoStage || videoFrame;
+    const rect = target.getBoundingClientRect();
+    const headerH = header ? header.getBoundingClientRect().height : 64;
+    const bottomNav = document.querySelector(".bottom-nav");
+    const bottomNavH = bottomNav && getComputedStyle(bottomNav).display !== "none"
+      ? bottomNav.getBoundingClientRect().height
+      : 0;
+    const safeTop = headerH + 14;
+    const safeBottom = window.innerHeight - bottomNavH - 12;
+    if (rect.top >= safeTop && rect.bottom <= safeBottom) return;
+    const avail = Math.max(0, safeBottom - safeTop);
+    const offset = rect.height < avail ? (avail - rect.height) / 2 : 0;
+    const nextY = window.scrollY + rect.top - (safeTop + offset);
+    window.scrollTo({ top: Math.max(0, nextY), behavior: "smooth" });
+  }
+
+  function setTheaterMode(open) {
+    if (!videoStage || !theaterBtn) return;
+    const active = Boolean(open);
+    if (active === videoStage.classList.contains("is-theater")) return;
+    if (active && videoSlot) {
+      videoSlot.style.minHeight = `${videoSlot.getBoundingClientRect().height}px`;
+    }
+    videoStage.classList.toggle("is-theater", active);
+    document.body.classList.toggle("is-video-theater", active);
+    theaterBtn.setAttribute("aria-pressed", String(active));
+    const labelEl = theaterBtn.querySelector(".theater-btn-label");
+    if (labelEl) {
+      labelEl.textContent = active ? (theaterBtn.dataset.labelExit || "Exit") : (theaterBtn.dataset.labelEnter || "Theater");
+    }
+    if (!active && videoSlot) {
+      videoSlot.style.minHeight = "";
+    }
+  }
+
+  if (theaterBtn && videoStage) {
+    theaterBtn.addEventListener("click", () => {
+      const opening = !videoStage.classList.contains("is-theater");
+      setTheaterMode(opening);
+      if (opening && !videoFrame.classList.contains("is-playing")) {
+        startPlayback();
+      }
+    });
+    videoStage.addEventListener("click", event => {
+      if (videoStage.classList.contains("is-theater") && event.target === videoStage) {
+        setTheaterMode(false);
+      }
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && videoStage.classList.contains("is-theater")) {
+        setTheaterMode(false);
+      }
+    });
   }
 
   function startPlayback(seekSeconds) {
@@ -297,7 +357,10 @@ if (promoVideo && videoFrame) {
   }
 
   if (promoOverlay) {
-    promoOverlay.addEventListener("click", () => startPlayback());
+    promoOverlay.addEventListener("click", () => {
+      scrollVideoIntoView();
+      startPlayback();
+    });
   }
 
   promoVideo.addEventListener("play", () => {
@@ -324,6 +387,7 @@ if (promoVideo && videoFrame) {
     btn.addEventListener("click", () => {
       const sec = Number(btn.dataset.seek) || 0;
       setActiveChapter(btn);
+      scrollVideoIntoView();
       startPlayback(sec);
     });
   });
@@ -336,7 +400,7 @@ if (promoVideo && videoFrame) {
       const targetSec = Number.isFinite(seek) ? seek : 0;
       const match = chapters.find(ch => ch.sec === targetSec);
       if (match) setActiveChapter(match.btn);
-      videoFrame.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollVideoIntoView();
       startPlayback(targetSec);
     });
   });
