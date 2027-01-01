@@ -118,7 +118,7 @@ jobs:
           sudo apt-get install -y python3-fonttools python3-brotli python3-pil python3-cryptography python-is-python3
           /usr/bin/python3 scripts/release/test_sync.py
           /usr/bin/python3 scripts/release/test_history.py
-          PATH=/usr/bin:$PATH pwsh -File website/build.ps1 -Output dist/site -MirrorOutput dist/site/mirror
+          PATH=/usr/bin:$PATH pwsh -File website/build.ps1 -Output dist/pages -ChinaOutput dist/site -MirrorOutput dist/site/mirror
       - name: Verify packages and sign five manifests
         env:
           DESKTOP_UPDATE_KEY: ${{ secrets.DESKTOP_UPDATE_KEY }}

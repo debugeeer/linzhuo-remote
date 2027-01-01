@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from common import (CHANNELS, INDEX, ROOT, SITE, address, checksums, names, require,
                     sha, validate, version)
@@ -29,6 +29,11 @@ def preflight(v):
                    "--jq", '.[]|select(.ref=="refs/tags/v'+v+'")|.ref'), "Tag exists")
     require(gh("api", "repos/{owner}/{repo}/commits/main", "--jq", ".sha") == os.environ["GITHUB_SHA"],
             "main moved, please restart on current main")
+    # lz.zj-ai.cn loads its pictures and video from the mirror, outside the signed catalog.
+    page = Path("website/zh/index.html").read_text(encoding="utf8")
+    for name in sorted(set(re.findall(r'"\.\./(?:assets|media)/((?:screens/|promo-|linzhuo-promo-)[^"]+)"', page))):
+        with urlopen(Request(ROOT+"site/"+name, method="HEAD"), timeout=30) as f:
+            require(f.status == 200, "Upload to the mirror first: site/"+name)
 
 
 def render(v):

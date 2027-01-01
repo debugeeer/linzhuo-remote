@@ -1,6 +1,7 @@
-﻿param(
+param(
     [string]$Output = 'dist/linzhuo-website',
-    [string]$MirrorOutput = 'dist/linzhuo-mirror'
+    [string]$MirrorOutput = 'dist/linzhuo-mirror',
+    [string]$ChinaOutput = 'dist/linzhuo-china'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,9 +41,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not resize the site artwork. Install the
 # Copy website poster artworks if present
 $webAssets = Join-Path $PSScriptRoot 'assets'
 if (Test-Path -LiteralPath $webAssets) {
-    Get-ChildItem -LiteralPath $webAssets -File | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination $siteAssets -Force
-    }
+    Copy-Item -Path (Join-Path $webAssets '*') -Destination $siteAssets -Recurse -Force
 }
 
 Copy-Item -LiteralPath $html -Destination $outputPath -Force
@@ -79,3 +78,38 @@ $mirrorPath = [IO.Path]::GetFullPath($MirrorOutput)
 New-Item -ItemType Directory -Path $mirrorPath -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'mirror/index.html') -Destination $mirrorPath -Force
 Get-Item -LiteralPath (Join-Path $mirrorPath 'index.html')
+
+# lz.zj-ai.cn serves the Chinese pages from its root. The signed release catalog carries only the
+# files listed in scripts/release/common.py, so pictures and the video load from the download mirror.
+$pages = 'https://manibookmark.github.io/linzhuo-remote/'
+$media = 'https://yl.zj-ai.cn/linzhuo/site/'
+$chinaPath = [IO.Path]::GetFullPath($ChinaOutput)
+foreach ($folder in 'assets', 'offline') {
+    New-Item -ItemType Directory -Path (Join-Path $chinaPath $folder) -Force | Out-Null
+}
+foreach ($file in 'styles.css', 'platforms.js', 'assets/OFL-Yongle.txt', 'assets/linzhuo-app-icon.png', 'offline/offline.css', 'offline/sources.html') {
+    Copy-Item -LiteralPath (Join-Path $outputPath $file) -Destination (Join-Path $chinaPath $file) -Force
+}
+$utf8 = New-Object Text.UTF8Encoding $false
+$chinaPages = @{
+    'index.html' = @(
+        @('href="../" lang="en"', "href=`"$pages`" lang=`"en`""),
+        @('../assets/linzhuo-app-icon.png', './assets/linzhuo-app-icon.png'),
+        @('../assets/OFL-Yongle.txt', './assets/OFL-Yongle.txt'),
+        @("${pages}assets/", $media),
+        @('../assets/', $media),
+        @('../media/', $media),
+        @('"../', '"./')
+    )
+    'offline/index.html' = @(
+        @('href="../../offline/" lang="en"', "href=`"${pages}offline/`" lang=`"en`""),
+        @('../../offline/', './'),
+        @('../../', '../')
+    )
+}
+foreach ($page in $chinaPages.Keys) {
+    $text = [IO.File]::ReadAllText((Join-Path $zhPath $page))
+    foreach ($pair in $chinaPages[$page]) { $text = $text.Replace($pair[0], $pair[1]) }
+    [IO.File]::WriteAllText((Join-Path $chinaPath $page), $text, $utf8)
+}
+Get-Item -LiteralPath (Join-Path $chinaPath 'index.html')
