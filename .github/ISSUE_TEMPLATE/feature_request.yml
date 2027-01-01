@@ -1,27 +1,27 @@
-name: 功能建议（Feature Request）
-description: 提出新功能想法或体验改进建议
+name: Feature Request / 功能建议
+description: Propose a new capability or UX improvement / 提出新功能想法或体验改进建议
 title: "[Feat]: "
 labels: ["enhancement"]
 body:
   - type: textarea
     id: scenario
     attributes:
-      label: 使用场景与痛点
-      description: 描述你希望解决什么问题，或什么场景下需要该能力
-      placeholder: 例如：在多显示器被控场景下，希望快速切换单个屏幕...
+      label: Use Case & Problem / 使用场景与痛点
+      description: Describe the workflow or problem you want to solve / 描述你想解决什么问题或在什么场景下需要该能力
+      placeholder: "e.g. When switching between multiple headless servers on LAN..."
     validations:
       required: true
 
   - type: textarea
     id: proposal
     attributes:
-      label: 期望的实现方式
-      description: 你理想中的交互或功能表现（注意：邻桌坚持免账号、无云端中转、纯局域网/私有组网直连原则）
+      label: Proposed Solution / 期望的实现方式
+      description: How should it work? Note that Linzhuo stays zero-account, zero-cloud-relay, and LAN/private-mesh direct. / 理想中的交互与表现（邻桌坚持免账号、无云端中转、局域网或私有组网直连）
     validations:
       required: true
 
   - type: input
     id: platforms
     attributes:
-      label: 期望支持的平台（可选）
-      placeholder: 例如：Windows / macOS / Linux / Android / 鸿蒙
+      label: Target Platform(s) (Optional) / 期望支持的平台（可选）
+      placeholder: "e.g. Windows / macOS / Linux / Android / iOS / HarmonyOS"

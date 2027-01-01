@@ -1,102 +1,97 @@
-name: 问题反馈（Bug Report）
-description: 反馈连接异常、黑屏、花屏、音视频/键鼠/剪贴板异常或崩溃问题（请附日志文件）
+name: Bug Report / 问题反馈
+description: Report a connection issue, video/audio/input bug, or crash (please attach logs) / 反馈连接异常、音视频键鼠问题或崩溃（请附日志）
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        ### ⚠️ 提交前请务必附上日志文件（大幅加快定位与修复）
+        ### Please attach diagnostic logs / 提交前请尽量附上日志文件
 
-        **最推荐方式（桌面端一键导出，已自动脱敏配对链接与令牌）：**
-        - **Windows / macOS**：打开邻桌 → 点击右上角齿轮 **「设置与更新」** → 切换到左侧 **「更新与诊断」** → 在 **「诊断与日志」** 点击 **「全网诊断日志」→「导出报告」**（建议在右上角下拉框选择 **「完整原始日志」** 后再导出；macOS 自动保存在 `~/Downloads/Linzhuo/`）。
-        - **Linux（浏览器模式）**：点击页面顶部 **「本机日志」** → 选择 **「完整原始日志」** → 点击 **「导出报告」**。
+        **Recommended (one-click export, automatically redacts pairing links & tokens / 桌面端一键导出，已自动脱敏):**
+        - **Windows / macOS**: Open Linzhuo → **Settings → Updates & Diagnostics → Diagnostics & Logs → Network Diagnostic Logs → Export Report** (choose **Full Raw Logs** if possible; macOS saves to `~/Downloads/Linzhuo/`).
+        - **Linux (browser viewer)**: Click **Local Logs** at the top → select **Full Raw Logs** → **Export Report**.
 
         <details>
-        <summary>📂 点击展开：各平台日志文件真实路径与命令行获取方式（无法打开界面时使用）</summary>
+        <summary>Log file paths & CLI collection (if the UI cannot open) / 各平台日志路径与命令行导出</summary>
 
-        - **Windows 桌面端（Win10 / Win11）**：`%LocalAppData%\Linzhuo\logs\linzhuo.log`（超过 2 MB 会轮转为 `linzhuo.log.old`；界面内也可点「打开本机日志」直接定位）
-        - **Windows 无人值守系统服务（LinzhuoService）**：
-          - 守护服务日志：`C:\ProgramData\Linzhuo\logs\service.log`（及 `service.log.old`）
-          - 交互代理 / 安装 / 自动更新日志：`C:\ProgramData\Linzhuo\logs\linzhuo.log`（及 `linzhuo.log.old`）
-        - **macOS 桌面端**：`~/Library/Caches/Linzhuo/logs/linzhuo.log`（超过 2 MB 会轮转为 `linzhuo.log.old`；界面点「打开本机日志」可在 Finder 中定位）
-        - **Linux 桌面端**：`~/.cache/Linzhuo/logs/linzhuo.log`（遵循 `$XDG_CACHE_HOME`，超过 2 MB 会轮转为 `linzhuo.log.old`）
-        - **Windows 7 兼容预览版**：默认不写磁盘日志文件，请在浏览器界面「全网诊断日志 → 导出报告」导出内存日志，或直接复制启动黑色控制台窗口的输出
-        - **CLI 命令行版**：运行 `linzhuo logs --mode raw --lines 1000 --save ./linzhuo-logs` 一键打包本机与局域网设备日志
-        - **Android 端**：当前不在手机本地生成日志文件；排查与电脑互连问题请优先在**对端电脑**导出「全网诊断日志」。如需手机端原生日志，请连接电脑开启 USB 调试后运行：
-          ```bash
-          adb logcat -d -s Linzhuo:V AndroidRuntime:E > linzhuo-android.log
-          ```
-        - **鸿蒙端（HarmonyOS）**：当前不在设备本地生成日志文件；排查与电脑互连问题请优先在**对端电脑**导出「全网诊断日志」。如需鸿蒙端原生日志，请通过 `hdc` 运行：
-          ```bash
-          hdc hilog -x > linzhuo-harmony.log
-          ```
+        - **Windows Desktop (Win10 / 11)**: `%LocalAppData%\Linzhuo\logs\linzhuo.log` (rotates to `linzhuo.log.old`)
+        - **Windows Unattended Service (`LinzhuoService`)**:
+          - Daemon log: `C:\ProgramData\Linzhuo\logs\service.log`
+          - Agent / update log: `C:\ProgramData\Linzhuo\logs\linzhuo.log`
+        - **macOS Desktop**: `~/Library/Caches/Linzhuo/logs/linzhuo.log`
+        - **Linux Desktop**: `~/.cache/Linzhuo/logs/linzhuo.log` (follows `$XDG_CACHE_HOME`)
+        - **Windows 7 SP1 Preview**: Export in-memory logs from the browser UI, or copy console window output
+        - **CLI**: `linzhuo logs --mode raw --lines 1000 --save ./linzhuo-logs`
+        - **Android**: Export logs from the desktop peer first; for Android native logs: `adb logcat -d -s Linzhuo:V AndroidRuntime:E > linzhuo-android.log`
+        - **HarmonyOS**: Export logs from the desktop peer first; for HarmonyOS logs: `hdc hilog -x > linzhuo-harmony.log`
 
         </details>
 
-        > **隐私提示**：软件内「导出报告」与 `linzhuo logs` 已自动脱敏配对链接与访问令牌，但仍可能包含局域网 IP、设备名、显卡/显示器型号。若直接上传磁盘原始 `linzhuo.log` / `service.log` 或 `logcat` / `hilog`，**请先检查并抹除任何 `lanremote://` 链接、令牌或您不愿公开的本机用户名/路径信息**。
+        > **Privacy notice / 隐私提示:** Please double-check and remove any `lanremote://` pairing links, access tokens, or private paths before attaching raw log files.
 
   - type: input
     id: version
     attributes:
-      label: 邻桌版本号
-      description: 可在「设置与更新 → 更新与诊断」或安装包文件名中查看（主控端与被控端版本不一致时请分别注明）
-      placeholder: 例如：主控端 v1.0.6 / 被控端 v1.0.6
+      label: Linzhuo Version / 邻桌版本号
+      description: Found in Settings → Updates & Diagnostics or installer filename (list both sides if different) / 可在「设置 → 更新与诊断」查看（两端版本不同请分别注明）
+      placeholder: "e.g. Controller v2.0.0 / Host v2.0.0"
     validations:
       required: true
 
   - type: dropdown
     id: platform
     attributes:
-      label: 问题发生的平台（可多选）
+      label: Affected Platform(s) / 问题发生的平台
       multiple: true
       options:
-        - Windows 11 / 10（桌面端）
-        - Windows（无人值守系统服务 LinzhuoService）
-        - Windows 7（兼容预览版）
-        - macOS（Apple Silicon / Intel）
-        - Linux（Ubuntu / Debian / 银河麒麟 / 统信 UOS 等）
+        - Windows 11 / 10 (Desktop)
+        - Windows (Unattended Service / LinzhuoService)
+        - Windows 7 SP1 (Preview)
+        - macOS (Apple Silicon / Intel)
+        - Linux (Ubuntu / Debian / Kylin / UOS / etc.)
         - Android
-        - HarmonyOS（鸿蒙）
-        - CLI 命令行版
+        - iOS / iPadOS
+        - HarmonyOS
+        - CLI / MCP
     validations:
       required: true
 
   - type: input
     id: os_detail
     attributes:
-      label: 系统版本、网络环境与使用场景
-      description: 简述操作系统具体版本、主控/被控组合及网络类型（局域网 Wi-Fi/有线、Tailscale/WireGuard 私有组网等）
-      placeholder: 例如：Win11 24H2（有线）主控 → macOS 15.3（Wi-Fi）被控，双显示器
+      label: OS, Network & Setup / 系统版本、网络环境与使用场景
+      description: OS versions, controller/host pair, display setup, and network type (LAN Wi-Fi/wired, Tailscale/WireGuard, etc.)
+      placeholder: "e.g. Win11 24H2 (wired) -> macOS 15.3 (Wi-Fi), dual monitors"
     validations:
       required: true
 
   - type: textarea
     id: description
     attributes:
-      label: 问题描述与复现步骤
-      description: 请描述具体现象、复现操作步骤、实际结果与预期结果（可附截图或录屏）
+      label: Description & Steps to Reproduce / 问题描述与复现步骤
+      description: Describe what happened, exact reproduction steps, and expected behavior (screenshots or clips welcome)
       placeholder: |
-        1. 打开邻桌并连接被控端...
-        2. 执行某操作（如最大化窗口后再最小化恢复）...
-        3. 实际现象：...
-        4. 预期行为：...
+        1. Open Linzhuo and connect to ...
+        2. Perform action ...
+        3. Actual result: ...
+        4. Expected result: ...
     validations:
       required: true
 
   - type: textarea
     id: logs
     attributes:
-      label: 日志文件上传区（强烈建议上传）
-      description: 直接将导出的 `.txt` / `.log` / `.zip` 日志文件拖拽到此输入框即可上传；如遇多端互连问题，建议同时上传主控端与被控端日志（或使用「全网诊断日志」一键导出）。
-      placeholder: 请将日志文件拖拽到此处上传（若确实无法获取日志，请在此说明原因）
+      label: Logs / 日志文件
+      description: Drag and drop exported `.txt` / `.log` / `.zip` files here (or explain if logs could not be collected)
+      placeholder: Drop log files here / 将日志文件拖拽到此处
     validations:
       required: true
 
   - type: checkboxes
     id: checklist
     attributes:
-      label: 提交前确认
+      label: Before submitting / 提交前确认
       options:
-        - label: 我已附上相关日志文件（或已在上方说明无法获取日志的原因），并已确认不包含不愿公开的隐私信息
+        - label: I attached relevant logs (or explained why not) and removed any pairing links or secrets / 我已附上日志（或说明原因），并确认不含配对链接或隐私信息
           required: true

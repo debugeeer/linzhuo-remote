@@ -1,1 +1,11 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability / 私下报告安全漏洞
+    url: https://github.com/manibookmark/linzhuo-remote/security/advisories/new
+    about: Please report security issues privately instead of opening a public issue. / 请不要公开提交安全漏洞，点此私下上报。
+  - name: Website & Downloads / 官网与下载
+    url: https://manibookmark.github.io/linzhuo-remote/
+    about: Downloads, 90-second walkthrough, offline installers & FAQ. / 安装包、90 秒演示、离线包与常见问题。
+  - name: Documentation / 使用文档
+    url: https://github.com/manibookmark/linzhuo-remote/blob/main/docs/guide.md
+    about: Feature guide, MCP setup, quality presets, shortcuts & ports. / 功能详解、MCP 接入、画质档位与快捷键。
