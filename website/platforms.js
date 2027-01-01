@@ -218,7 +218,7 @@ syncHeaderScroll();
 window.addEventListener("scroll", syncHeaderScroll, { passive: true });
 
 const bottomNavLinks = Array.from(document.querySelectorAll(".bottom-nav a[data-nav-target]"));
-const spySections = ["features", "download", "security", "faq"]
+const spySections = ["download", "features", "security", "faq"]
   .map(id => document.getElementById(id))
   .filter(Boolean);
 
@@ -331,8 +331,13 @@ if (promoVideo && videoFrame) {
   document.querySelectorAll("[data-watch-promo]").forEach(trigger => {
     trigger.addEventListener("click", event => {
       event.preventDefault();
+      const rawSeek = trigger.dataset.seek;
+      const seek = rawSeek !== undefined ? Number(rawSeek) : 0;
+      const targetSec = Number.isFinite(seek) ? seek : 0;
+      const match = chapters.find(ch => ch.sec === targetSec);
+      if (match) setActiveChapter(match.btn);
       videoFrame.scrollIntoView({ behavior: "smooth", block: "center" });
-      startPlayback(0);
+      startPlayback(targetSec);
     });
   });
 }

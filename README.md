@@ -21,10 +21,6 @@ Linzhuo (邻桌, "the next desk over") lets you see and control your other compu
 - **Work without opening the desktop.** Browse files, open a terminal or forward a local port over the same encrypted connection.
 - **Let an AI agent help, while you watch.** The built-in [MCP server](docs/mcp.md) works with Codex CLI, Claude Code and others. Click, type or double-tap `Esc` to take back control.
 
-| One mouse, several computers | A tablet as a second screen |
-| --- | --- |
-| ![Choosing which computer sits on each edge of the screen](website/assets/screens/kvm-en.webp) | ![QR code and PIN for connecting a tablet browser](website/assets/screens/display-en.webp) |
-
 ## Download
 
 | Platform | Get it | Can control others | Can be controlled |

@@ -21,10 +21,6 @@
 - **不开桌面也能干活。** 直接管理远端文件、打开终端，或把远端端口映射到本机。
 - **让 AI 帮你操作，你在旁边看着。** 内置 [MCP 服务](docs/mcp.md)，可接入 Codex CLI、Claude Code 等。点一下画面、打字或连按两下 `Esc` 就能接管。
 
-| 一套键鼠控制多台电脑 | 平板扫码变副屏 |
-| --- | --- |
-| ![设置每台电脑在屏幕的哪一侧](website/assets/screens/kvm-zh.webp) | ![供平板浏览器连接的二维码和访问码](website/assets/screens/display-zh.webp) |
-
 ## 下载
 
 | 平台 | 下载 | 控制其他设备 | 被其他设备控制 |
