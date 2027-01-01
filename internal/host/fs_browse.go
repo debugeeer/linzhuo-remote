@@ -936,6 +936,9 @@ func FSServePreview(w http.ResponseWriter, r *http.Request, rawPath string) {
 // FSReceiveUpload streams body to a temporary file inside dir and atomically
 // publishes it under name (or an auto-suffixed name when overwrite is false).
 func FSReceiveUpload(ctx context.Context, dir, name string, overwrite bool, body io.Reader, expectedSize int64) (FSUploadResponse, error) {
+	if ctx.Err() != nil {
+		return FSUploadResponse{}, fsErr(http.StatusConflict, "文件上传已取消")
+	}
 	resolvedDir, err := validateAbsoluteDir(dir)
 	if err != nil {
 		return FSUploadResponse{}, err

@@ -68,10 +68,3 @@ To connect over the internet, put both devices on your own VPN or mesh network. 
 ## License
 
 [MIT](LICENSE). The wordmark uses [Yongle SC Common](https://yl.zj-ai.cn/) under the [SIL OFL 1.1](assets/brand/OFL-Yongle.txt). See also the [third-party notices](THIRD-PARTY-NOTICES.txt).
-
-### Code signing policy
-
-Windows releases are currently unsigned. We are applying for free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). This section will be updated once signed builds are available.
-
-- Committers, reviewers and approvers: [manibookmark](https://github.com/manibookmark)
-- Privacy: this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. See [PRIVACY.md](PRIVACY.md).

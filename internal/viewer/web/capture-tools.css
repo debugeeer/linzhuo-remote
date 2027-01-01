@@ -12,7 +12,7 @@
 .hud-capture-split {
   display: flex;
   align-items: stretch;
-  flex: 0 0 74px;
+  flex: 1.25 1 auto;
   min-width: 74px;
   border: 1px solid var(--hud-line);
   border-radius: 9px;
@@ -150,6 +150,35 @@
 .hud-cap-ann[aria-pressed="true"] svg,
 .hud-cap-ann[data-active="true"] svg {
   color: #8fc0ff;
+}
+
+/* Keep longer English capture labels ("Screenshot / Record / Annotate") crisp without icon overlap. */
+:root[data-lang="en"] .hud-capture-strip {
+  gap: 3px;
+}
+:root[data-lang="en"] .hud-capture-split {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+:root[data-lang="en"] .hud-cap-btn {
+  font-size: 10.5px;
+  gap: 2.5px;
+  padding: 0 4px;
+}
+:root[data-lang="en"] .hud-cap-btn svg {
+  width: 11px;
+  height: 11px;
+}
+:root[data-lang="en"] .hud-cap-shot {
+  padding: 0 4px 0 5px;
+}
+:root[data-lang="en"] .hud-cap-save {
+  width: 18px;
+  padding: 0;
+}
+:root[data-lang="en"] .hud-cap-rec,
+:root[data-lang="en"] .hud-cap-ann {
+  flex: 1 1 auto;
 }
 
 .hud-hotzone[data-recording="true"] .hud-hotzone-dot {

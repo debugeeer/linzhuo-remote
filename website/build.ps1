@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Output = 'dist/linzhuo-website',
     [string]$MirrorOutput = 'dist/linzhuo-mirror',
     [string]$ChinaOutput = 'dist/linzhuo-china'
@@ -112,4 +112,7 @@ foreach ($page in $chinaPages.Keys) {
     foreach ($pair in $chinaPages[$page]) { $text = $text.Replace($pair[0], $pair[1]) }
     [IO.File]::WriteAllText((Join-Path $chinaPath $page), $text, $utf8)
 }
+$chinaSources = Join-Path $chinaPath 'offline/sources.html'
+$sourcesText = [IO.File]::ReadAllText($chinaSources).Replace('href="../zh/offline/"', 'href="./"')
+[IO.File]::WriteAllText($chinaSources, $sourcesText, $utf8)
 Get-Item -LiteralPath (Join-Path $chinaPath 'index.html')

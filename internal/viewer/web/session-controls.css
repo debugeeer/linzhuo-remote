@@ -2130,13 +2130,17 @@ body[data-platform="android"] #audio-toggle-state { padding-inline: 4px; }
 .kvm-edge-select {
   width: 100%;
   min-width: 0;
-  padding: 5px 8px;
+  height: auto;
+  padding: 5px 24px 5px 8px;
   border-radius: 7px;
   border: 1px solid var(--line);
-  background: var(--panel);
+  background-color: var(--panel);
   color: var(--ink);
   font: inherit;
   font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .kvm-edge-select:focus-visible {
   outline: 2px solid var(--focus);

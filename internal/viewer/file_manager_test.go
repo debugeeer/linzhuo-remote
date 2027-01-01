@@ -379,6 +379,33 @@ func TestFileManagerTransferCancelAndDenyFilesPropagation(t *testing.T) {
 		t.Fatal("slow download did not start")
 	}
 
+	// Wait until at least one chunk has been written to the local .part file so
+	// cancellation deterministically verifies mid-stream temp-file cleanup.
+	bytesDeadline := time.Now().Add(5 * time.Second)
+	sawBytes := false
+	for time.Now().Before(bytesDeadline) {
+		rec = httptest.NewRecorder()
+		fm.handleTransferList(rec, httptest.NewRequest(http.MethodGet, "/api/fs/transfers", nil))
+		var payload struct {
+			Transfers []FileTransferSnapshot `json:"transfers"`
+		}
+		if json.Unmarshal(rec.Body.Bytes(), &payload) == nil {
+			for _, snap := range payload.Transfers {
+				if snap.ID == started.ID && snap.BytesDone > 0 {
+					sawBytes = true
+					break
+				}
+			}
+		}
+		if sawBytes {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !sawBytes {
+		t.Fatal("slow download never received bytes before cancellation")
+	}
+
 	cancelBody, _ := json.Marshal(map[string]string{"id": started.ID})
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/api/fs/transfer/cancel", bytes.NewReader(cancelBody))

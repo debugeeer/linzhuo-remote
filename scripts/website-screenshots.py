@@ -19,7 +19,16 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "internal/viewer/web"
 OUT = ROOT / "website/assets/screens"
-HEIGHTS = {"wall": 940, "files": 640}
+VIEWPORTS = {
+    "wall": {"width": 1320, "height": 990},
+    "remote": {"width": 1200, "height": 900},
+    "kvm": {"width": 1200, "height": 695},
+    "ai-hub": {"width": 1200, "height": 775},
+    "files": {"width": 1200, "height": 640},
+}
+LANG_VIEWPORTS = {
+    ("zh", "ai-hub"): {"width": 1200, "height": 715},
+}
 ORIGIN = "http://127.0.0.1:48733"
 MIME = {".js": "text/javascript", ".css": "text/css", ".html": "text/html"}
 
@@ -65,8 +74,8 @@ def api(path, lang):
                     "transport": "http", "configPath": p}
                    for i, n, p in (("codex", "Codex CLI", "config.toml"), ("claude", "Claude Code", ".claude.json"))]
         peers = [{"id": IDS[k], "name": names[k], "os": OS[k], "address": f"192.168.1.{30 + i}", "online": True,
-                  "authorized": k != "linux", "connected": k == "work", "hasOwnerInvite": True, "canSync": True}
-                 for i, k in enumerate(("mac", "work", "linux"))]
+                  "authorized": True, "connected": False, "hasOwnerInvite": True, "canSync": True}
+                 for i, k in enumerate(("mac",))]
         local = {"ready": True, "url": "http://127.0.0.1:48738/mcp", "hubName": names["local"], "clients": clients}
         return {"enabled": True, "running": True, "readOnly": False, "autoPause": True, "sensitiveGuard": True,
                 "port": 48737, "localSaved": True, "platform": "windows", "syncablePeers": peers, "peers": peers, "localMcp": local,
@@ -98,12 +107,16 @@ const rr = (c, x, y, w, h, r, fill) => { c.fillStyle = fill; c.beginPath(); c.ro
 const bars = (c, x, y, widths, colors, step) => widths.forEach((w, i) => w && rr(c, x + (i % 4 === 1 || i % 4 === 2 ? 26 : 0), y + i * step, w, step * .36, 4, colors[i % colors.length]));
 const scenes = {
   editor(c) {
-    const g = c.createLinearGradient(0, 0, 1280, 720); g.addColorStop(0, "#28407a"); g.addColorStop(1, "#6a4f93");
-    c.fillStyle = g; c.fillRect(0, 0, 1280, 720);
-    rr(c, 90, 56, 1100, 590, 14, "#171c28"); rr(c, 90, 56, 1100, 40, [14, 14, 0, 0], "#222938"); rr(c, 90, 96, 210, 550, [0, 0, 0, 14], "#1c2230");
-    bars(c, 116, 124, [120, 96, 110, 84, 128, 90, 104], ["#56627c"], 34);
-    bars(c, 336, 126, [320, 420, 260, 380, 180, 460, 340, 290, 410, 220, 370, 300, 150], ["#7aa2f7", "#9ece6a", "#bb9af7", "#e0af68", "#7dcfff"], 38);
-    rr(c, 820, 400, 340, 220, 10, "#0e121b"); bars(c, 842, 424, [200, 260, 150, 230, 180], ["#9ece6a", "#8592ad"], 36);
+    const W = c.canvas.width, H = c.canvas.height;
+    const g = c.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#28407a"); g.addColorStop(1, "#6a4f93");
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    const padX = 90, padY = 56, boxW = W - padX * 2, boxH = H - padY - 74;
+    rr(c, padX, padY, boxW, boxH, 14, "#171c28");
+    rr(c, padX, padY, boxW, 40, [14, 14, 0, 0], "#222938");
+    rr(c, padX, padY + 40, 210, boxH - 40, [0, 0, 0, 14], "#1c2230");
+    bars(c, padX + 26, padY + 68, [120, 96, 110, 84, 128, 90, 104, 112, 88], ["#56627c"], 34);
+    bars(c, padX + 246, padY + 70, [320, 420, 260, 380, 180, 460, 340, 290, 410, 220, 370, 300, 150, 360, 280], ["#7aa2f7", "#9ece6a", "#bb9af7", "#e0af68", "#7dcfff"], 38);
+    rr(c, W - 460, H - 300, 340, 210, 10, "#0e121b"); bars(c, W - 438, H - 276, [200, 260, 150, 230, 180], ["#9ece6a", "#8592ad"], 36);
   },
   mac(c) {
     const g = c.createLinearGradient(0, 0, 900, 720); g.addColorStop(0, "#f3b47c"); g.addColorStop(.5, "#d8748c"); g.addColorStop(1, "#56488f");
@@ -133,7 +146,7 @@ const scenes = {
 window.demoSessions = (rows) => {
   sessions.clear();
   for (const row of rows) {
-    const canvas = Object.assign(document.createElement("canvas"), { width: 1280, height: 720 });
+    const canvas = Object.assign(document.createElement("canvas"), { width: row.w || 1280, height: row.h || 720 });
     const c = canvas.getContext("2d"); scenes[row.scene](c);
     const stream = canvas.captureStream(5); setInterval(() => { c.fillStyle = "#00000001"; c.fillRect(0, 0, 1, 1); }, 120);
     const channel = { readyState: "open", send() {}, close() {} };
@@ -161,6 +174,7 @@ def shoot(page, lang, name):
     if name == "wall":
         page.evaluate("rows => { demoSessions(rows); demoWall(); }", rows)
     elif name == "remote":
+        rows[0]["w"], rows[0]["h"] = 1280, 916
         page.evaluate("rows => { demoSessions(rows); demoActivate(rows[0].id); }", rows)
         page.evaluate("() => { const h = document.querySelector('#remote-hud'); h.dataset.peek = 'true'; }")
     elif name == "files":
@@ -228,8 +242,9 @@ def main(langs, names):
         browser = driver.chromium.launch()
         for lang in langs:
             for name in names:
+                vp = LANG_VIEWPORTS.get((lang, name)) or VIEWPORTS.get(name, {"width": 1200, "height": 750})
                 page = browser.new_page(locale="zh-CN" if lang == "zh" else "en-US",
-                                        viewport={"width": 1200, "height": HEIGHTS.get(name, 750)}, device_scale_factor=1.5)
+                                        viewport=vp, device_scale_factor=1.5)
                 page.add_init_script(
                     f"localStorage.setItem('linzhuo.lang.v1', '{'zh-CN' if lang == 'zh' else 'en'}');"
                     "localStorage.setItem('linzhuo.theme.v1', 'light'); window.__linzhuoPlatform = 'windows';")

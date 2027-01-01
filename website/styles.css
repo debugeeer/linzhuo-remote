@@ -1078,14 +1078,17 @@ a.status-wip:hover {
 .shot-card img {
   width: 100%;
   height: auto;
-  aspect-ratio: 1 / 1;
-  object-fit: cover;
-  object-position: top;
+  aspect-ratio: 10 / 10.6;
+  object-fit: contain;
+  object-position: center;
+  background: var(--surface-lowest);
   border-bottom: 1px solid var(--line);
 }
 
 .shot-card.is-wide img {
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  object-position: top;
 }
 
 .shot-copy {
@@ -1545,7 +1548,7 @@ a.status-wip:hover {
     grid-column: 1 / -1;
   }
   .shot-card:not(.is-wide, .is-full) img {
-    aspect-ratio: 4 / 3;
+    aspect-ratio: auto;
   }
   :root {
     --header-h: 3.5rem;

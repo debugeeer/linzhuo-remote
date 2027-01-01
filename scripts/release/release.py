@@ -31,7 +31,9 @@ def preflight(v):
             "main moved, please restart on current main")
     # lz.zj-ai.cn loads its pictures and video from the mirror, outside the signed catalog.
     page = Path("website/zh/index.html").read_text(encoding="utf8")
-    for name in sorted(set(re.findall(r'"\.\./(?:assets|media)/((?:screens/|promo-|linzhuo-promo-)[^"]+)"', page))):
+    mirror_assets = set(re.findall(r'"\.\./(?:assets|media)/((?:screens/|promo-|linzhuo-promo-)[^"]+)"', page))
+    mirror_assets.update(re.findall(r'"https://manibookmark\.github\.io/linzhuo-remote/assets/([^"]+)"', page))
+    for name in sorted(mirror_assets):
         with urlopen(Request(ROOT+"site/"+name, method="HEAD"), timeout=30) as f:
             require(f.status == 200, "Upload to the mirror first: site/"+name)
 

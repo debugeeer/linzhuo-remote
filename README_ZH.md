@@ -6,7 +6,7 @@
 
 在一台电脑上查看和操作你的其他电脑。画面、文件和键鼠操作只在你自己的设备之间直接传输。两台设备不在同一局域网时，可以搭配 Tailscale、ZeroTier、EasyTier 等私有组网使用。
 
-[官网](https://lz.zj-ai.cn/) · [下载](#下载) · [90 秒演示](https://manibookmark.github.io/linzhuo-remote/zh/#showcase) · [功能详解](docs/guide.zh.md)
+[官网](https://lz.zj-ai.cn/) · [下载](#下载) · [90 秒演示](https://lz.zj-ai.cn/#showcase) · [功能详解](docs/guide.zh.md)
 
 ![在邻桌里同时查看四台电脑的实时画面](website/assets/screens/wall-zh.webp)
 
@@ -68,7 +68,3 @@ Linux 版支持银河麒麟、统信 UOS，以及龙芯、飞腾、鲲鹏等处�
 ## 许可证
 
 [MIT](LICENSE)。字标使用[永乐简体常用版](https://yl.zj-ai.cn/)，遵循 [SIL OFL 1.1](assets/brand/OFL-Yongle.txt)。其他组件见[第三方声明](THIRD-PARTY-NOTICES.txt)。
-
-### 代码签名
-
-Windows 版目前没有代码签名，正在申请由 [SignPath.io](https://about.signpath.io) 提供、[SignPath Foundation](https://signpath.org) 颁发证书的免费签名。签名版本可用后会更新这里。提交、审核和签名审批均由 [manibookmark](https://github.com/manibookmark) 负责。

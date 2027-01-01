@@ -101,17 +101,26 @@ Read-only observation mode (connect + capture screen + read clipboard, zero inpu
 
 ---
 
-## Exposed MCP Tools / 提供的 MCP 工具
+## Exposed MCP Tools (18) / 提供的 MCP 工具（共 18 项）
 
-1. `list_devices` — Lists safe device descriptors (`id`, `name`, `os`, `address`, `paired`, `state`, plus Hub status fields in `--hub` mode); supports optional `scan: true` in direct mode.
+1. `list_devices` — Lists authorized and discovered LAN devices (`id`, `name`, `os`, `address`, `group`, `paired`, `state`, plus Hub status fields in `--hub` mode); supports optional `scan: true` in direct mode.
 2. `connect_device` — Delegates connection through the Host Hub (`POST /hub/v1/connect`) or connects directly over TLS 1.3 (SHA-256 certificate pinned) + WebRTC, strictly by safe `id` or `name`.
-3. `disconnect_device` — Releases all remote keys/buttons and disconnects the active Hub-delegated or direct session.
-4. `agent_status` — Reports supervision state (`paused`, `read_only`, `connected`, active device, frame dimensions, local monitor URL, and live Hub status when in `--hub` mode).
-5. `capture_screen` — Captures the latest remote desktop frame scaled to `max_width` (default `1280`, JPEG or PNG) and returns both an MCP `image` block and exact pixel dimensions.
-6. `mouse_action` — `move`, `click`, `double_click`, `right_click`, `drag`, `scroll` using normalized `[0..1]` or pixel coordinates relative to the latest frame.
-7. `keyboard_action` — `type_text` (ASCII keystrokes, with automatic clipboard-paste fallback for Unicode/CJK when supported), `press_key`, and `hotkey` (e.g. `Ctrl+C`, `Alt+Tab`).
-8. `clipboard_read` — Reads bounded UTF-8 text from the remote clipboard (with automatic secret redaction).
-9. `clipboard_write` — Writes bounded UTF-8 text via Linzhuo's `clipboard-paste` channel (writes to remote clipboard and triggers paste on the focused window).
+3. `disconnect_device` — Releases all remote keys/buttons and disconnects the active Hub-delegated or direct session (or a specific device).
+4. `agent_status` — Reports supervision state (`paused`, `read_only`, `connected`, active device OS/capabilities, frame dimensions, local monitor URL, and live Hub status when in `--hub` mode).
+5. `capture_screen` — Captures the latest remote desktop frame (or a native-resolution cropped `region`) scaled to `max_width` (default `1280`, JPEG or PNG) and returns both an MCP `image` block and exact pixel dimensions.
+6. `wait_for_change` — Waits until the remote screen (or a specified `region`) visually changes above threshold or times out, returning the updated frame and change metrics.
+7. `mouse_action` — `move`, `click`, `double_click`, `right_click`, `drag`, `scroll` using normalized `[0..1]` or pixel coordinates relative to the latest frame, with optional post-action screenshot (`capture_after_ms`).
+8. `keyboard_action` — `type_text`, `press_key`, and `hotkey` (e.g. `Ctrl+C`, `Alt+Tab`, `Meta+L`), with `use_clipboard: true` for IME-safe ASCII/Unicode text entry.
+9. `clipboard_read` — Reads bounded UTF-8 text from the remote clipboard (with automatic secret redaction).
+10. `clipboard_write` — Writes bounded UTF-8 text to the remote clipboard (`paste: true` by default triggers paste; pass `paste: false` to only populate the clipboard).
+11. `send_file` — Sends a local regular file to the remote desktop's `Downloads/Linzhuo` folder (up to 64 MiB).
+12. `fetch_file` — Fetches a file from the remote desktop and saves it locally (up to 128 MiB over streaming HTTPS; accepts an absolute path or `"latest-download"`, with sensitive system/credential paths blocked).
+13. `list_files` — Lists non-sensitive files and folders in a remote directory (defaults to `"downloads"`; also supports `"linzhuo"` or any non-blocked absolute path), sorted newest-first.
+14. `list_displays` — Lists monitors on the connected remote device along with active display ID, dimensions, and multi-display switch capability.
+15. `switch_display` — Hot-switches the active captured monitor on a multi-display remote device by display ID.
+16. `list_windows` — Lists visible top-level windows on the remote desktop (app name, bounds, active/minimized state; sensitive app titles are masked as `"[protected]"`).
+17. `focus_window` — Brings a non-sensitive remote window to the foreground by `window_id`, app name, or title substring (blocks protected sensitive apps).
+18. `group_action` — Executes a single MCP action across all authorized devices in a device group (or an explicit `devices` list) in parallel or sequential order, enforcing allowlist, read-only, human pause, and sensitive-app guards per device.
 
 ---
 
@@ -125,8 +134,8 @@ Read-only observation mode (connect + capture screen + read clipboard, zero inpu
 - **Device Allowlist (`--allow-device`)**:
   - Restricts both discovery visibility (`list_devices`) and connections (`connect_device`) to explicitly listed LAN devices in both Host Hub and direct P2P modes.
 - **Read-Only Mode (`--read-only`)**:
-  - Permits `list_devices`, `connect_device`, `disconnect_device`, `agent_status`, `capture_screen`, and `clipboard_read` so an agent can safely connect and inspect allowed displays.
-  - Hard-blocks `mouse_action`, `keyboard_action`, and `clipboard_write` locally (zero remote input injection or clipboard mutation) and passes `readOnly: true` when connecting to a Host Hub.
+  - Permits read-only inspection and file-fetch tools (`list_devices`, `connect_device`, `disconnect_device`, `agent_status`, `capture_screen`, `wait_for_change`, `clipboard_read`, `fetch_file`, `list_files`, `list_displays`, `list_windows`, and read-only actions in `group_action`).
+  - Hard-blocks mutating tools (`mouse_action`, `keyboard_action`, `clipboard_write`, `send_file`, `switch_display`, `focus_window`, and mutating `group_action` actions) locally and passes `readOnly: true` when connecting to a Host Hub.
 - **Dual-Layer Human Takeover (Host Hub + Local Loopback Monitor)**:
   - **Host Hub Supervision**: When the Host operator pauses or terminates AI delegation (or auto-pause triggers on local mouse/keyboard activity), the MCP server immediately surfaces a clear actionable status (`Paused by Host operator...` / `Terminated by Host operator...`) and cleanly detaches terminated sessions.
   - **Local Human Takeover Monitor (`127.0.0.1` only)**: Strictly bound to loopback (`--monitor-addr` rejects non-loopback IPs) and protected by `Host`/`Origin` checks plus a per-process 256-bit random CSRF token (`X-Linzhuo-CSRF`) on all `POST /api/*` routes.
@@ -178,5 +187,5 @@ Omit `--hub` to connect directly from the MCP machine over LAN WebRTC without a 
 | `--monitor-addr` | `127.0.0.1:0` | Loopback-only HTTP bind address for the local human takeover dashboard (`127.0.0.1` or `::1` only). / 本机人工监督与接管控制台地址（强制仅绑定回环网卡）。 |
 | `--allow-device` | *(empty)* | Comma-separated allowlist of device names, 12-char IDs, or LAN addresses. Works in both `--hub` and direct modes: disallowed devices are hidden from `list_devices` and blocked on `connect_device`. / 逗号分隔的设备白名单（设备名、12 位 ID 或局域网地址）；Hub 与直连模式均生效，未在白名单中的设备不会暴露且禁止连接。 |
 | `--start-paused` | `false` | Start in paused/human-takeover state until the operator clicks **Resume Agent** in the local monitor. / 启动即暂停 AI 控制，需人工在本地控制台点击「Resume Agent」后才放行操作。 |
-| `--read-only` | `false` | Strictly allow only `list_devices`, `connect_device`, `disconnect_device`, `agent_status`, `capture_screen`, and `clipboard_read` — zero mouse, keyboard, or clipboard-write injection. In `--hub` mode, also sends `readOnly: true` to the Hub. / 只读模式：允许连接/断开设备、查看状态、截屏与读剪贴板，严格硬禁用键鼠操作与剪贴板写入（Hub 模式下同步向主控端声明 `readOnly: true`）。 |
+| `--read-only` | `false` | Strictly allow only read-only inspection tools (`list_devices`, `connect_device`, `disconnect_device`, `agent_status`, `capture_screen`, `wait_for_change`, `clipboard_read`, `fetch_file`, `list_files`, `list_displays`, `list_windows`, and read-only `group_action`) — zero mouse, keyboard, clipboard-write, file-upload, display-switch, or window-focus mutations. In `--hub` mode, also sends `readOnly: true` to the Hub. / 只读模式：仅放行只读观察与拉取工具（含设备/窗口/显示器/文件列表、截屏、等待画面变化、读剪贴板、拉取文件及只读群组动作），硬禁用键鼠、写入剪贴板、发文件、切屏与切换焦点（Hub 模式下同步声明 `readOnly: true`）。 |
 | `--ffmpeg` | *(auto)* | Optional path to `ffmpeg` executable for H.264 frame decoding (direct mode). / 可选的 `ffmpeg` 可执行文件路径（直连模式使用）。 |

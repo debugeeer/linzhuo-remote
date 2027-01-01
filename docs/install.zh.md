@@ -8,7 +8,7 @@
 
 Windows 10 / 11 x64 使用正式版，界面依赖 Microsoft Edge WebView2（可选的 Parsec 虚拟屏需 Win10 1903+ 或 Win11）。Windows 7 SP1 提供独立的 32 位与 64 位兼容预览版，自带界面与视频组件，支持在已登录桌面远控。Windows 8 / 8.1 暂无对应版本。
 
-1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/)、[离线完整安装包](https://manibookmark.github.io/linzhuo-remote/zh/offline/)。
+1. 在目标电脑运行 [Windows 联网安装器](https://yl.zj-ai.cn/linzhuo/)（自动识别系统版本和 32/64 位），或选用 [Windows 10 / 11 x64 绿色版](https://yl.zj-ai.cn/linzhuo/)、[Windows 10 32 位（x86）绿色版](https://yl.zj-ai.cn/linzhuo/)、[离线完整安装包](https://lz.zj-ai.cn/offline/)。
 2. 两台电脑接入同一局域网（或同一私有组网）并打开「邻桌」。Windows 10 / 11 正式版首次运行若缺少 FFmpeg，会自动下载并校验约 39 MB 视频组件；组件就绪后即可纯内网离线使用。
 3. 在被控机点击「开启被控」，在主控机的「附近设备」点选目标电脑即可连接；Windows 无人值守服务（`LinzhuoService`）使用机主分享的配对链接。
 
@@ -75,8 +75,8 @@ sudo bash ./linzhuo-linux-install.sh
 
 ## iOS / iPadOS 与鸿蒙
 
-- **iOS / iPadOS 15+ 预览版**：原生 Swift 客户端通过 [GitHub Actions Build iOS IPA](https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml) 提供 TrollStore 永久安装版（带局域网自动发现）与 Sideloadly / AltStore 自签版，支持直触与虚拟触控板、双指缩放、远程声音（绕过静音键）及 Tailscale / MagicDNS 直连；详见 [官网 iOS 安装指南](https://manibookmark.github.io/linzhuo-remote/zh/#ios)。也可直接使用 iPhone / iPad 的 Safari 扫码接入电脑端「无线副屏 / 浏览器直连」。
-- **HarmonyOS 华为应用市场邀请测试**：面向 HarmonyOS API 26 及以上的鸿蒙手机，北京时间 2026 年 12 月 30 日更新至 `v0.1.1`（限 30 人，2027 年 1 月 7 日 10:54 截止加入，1 月 28 日结束测试）。支持 Windows 无人值守服务本机弹窗确认与临时桌面委派、真实拒绝原因透传、会话内记住手动配对链接，以及 Tailscale/EasyTier（`100.64.0.0/10`）、私有 IPv6 与组网主机名配对。因本版更换了发布签名，已安装 `0.1.0` 的手机需先卸载旧版再安装 `0.1.1`。在鸿蒙手机浏览器打开 [官网鸿蒙下载区](https://manibookmark.github.io/linzhuo-remote/zh/#harmony) 点击「加入鸿蒙邀请试用」即可按指引在华为应用市场安装。
+- **iOS / iPadOS 15+ 预览版**：原生 Swift 客户端通过 [GitHub Actions Build iOS IPA](https://github.com/manibookmark/linzhuo-remote/actions/workflows/build-ios.yml) 提供 TrollStore 永久安装版（带局域网自动发现）与 Sideloadly / AltStore 自签版，支持直触与虚拟触控板、双指缩放、远程声音（绕过静音键）及 Tailscale / MagicDNS 直连；详见 [官网 iOS 安装指南](https://lz.zj-ai.cn/#ios)。也可直接使用 iPhone / iPad 的 Safari 扫码接入电脑端「无线副屏 / 浏览器直连」。
+- **HarmonyOS 华为应用市场邀请测试**：面向 HarmonyOS API 26 及以上的鸿蒙手机，北京时间 2026 年 12 月 30 日更新至 `v0.1.1`（限 30 人，2027 年 1 月 7 日 10:54 截止加入，1 月 28 日结束测试）。支持 Windows 无人值守服务本机弹窗确认与临时桌面委派、真实拒绝原因透传、会话内记住手动配对链接，以及 Tailscale/EasyTier（`100.64.0.0/10`）、私有 IPv6 与组网主机名配对。因本版更换了发布签名，已安装 `0.1.0` 的手机需先卸载旧版再安装 `0.1.1`。在鸿蒙手机浏览器打开 [官网鸿蒙下载区](https://lz.zj-ai.cn/#harmony) 点击「加入鸿蒙邀请试用」即可按指引在华为应用市场安装。
 - **鸿蒙实测与形态进展**：
   - **鸿蒙手机**：已在 HUAWEI Pura X（HarmonyOS 7.0.0.111）同一 Wi-Fi 下完成广播发现 Windows 电脑、解码 2560 × 1440 H.264 画面与触屏操作实测（无需 USB 转发）；反向 796 × 1280 只读屏幕共享已由 Windows 测试接收器解码，Windows 邻桌主控界面的完整接入待复测。
   - **鸿蒙平板与鸿蒙电脑（`2in1`）**：通用构建已覆盖平板与 `2in1` 电脑目标（`2in1` 保持桌面键鼠体验），实机仍待验证；鸿蒙电脑接受远程键鼠需 `pc` 专用构建与华为受限权限 `ohos.permission.CONTROL_DEVICE`。暂未提供公开 HAP 离线下载。

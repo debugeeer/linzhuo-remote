@@ -824,8 +824,12 @@ func (j *fileTransferJob) snapshot() FileTransferSnapshot {
 
 func (j *fileTransferJob) cancelWithStatus() {
 	j.mu.Lock()
-	if j.status == "queued" || j.status == "running" {
+	if j.status == "queued" {
 		j.status = "canceled"
+		j.speedBps = 0
+	} else if j.status == "running" {
+		// Leave status as "running" until runJob finishes unwinding and removes any
+		// temporary .part files, so callers polling for completion never race cleanup.
 		j.speedBps = 0
 	}
 	j.mu.Unlock()
