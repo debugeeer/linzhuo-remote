@@ -115,18 +115,18 @@ function configureDownloadsForEnv(env) {
   const presets = IS_EN
     ? {
         windows: {
-          label: "Download Windows Online Installer",
+          label: "Download for Windows",
           href: `${DOWNLOAD_BASE}Linzhuo-${WINDOWS_VERSION}-windows-online-setup.exe`,
-          meta: `Windows 10 / 11 (x64 / x86) v${WINDOWS_VERSION} · Windows 7 SP1 preview`
+          meta: `Windows 10 and 11 · v${WINDOWS_VERSION}`
         },
         macos: {
-          label: "Download macOS Universal",
+          label: "Download for macOS",
           href: `${DOWNLOAD_BASE}Linzhuo-${MACOS_VERSION}-macos-universal.dmg`,
-          meta: `Detected macOS · Apple Silicon & Intel Universal (v${MACOS_VERSION})`
+          meta: `macOS 12 or later, Apple silicon and Intel · v${MACOS_VERSION}`
         },
         linux,
         android: {
-          label: "Download Android APK",
+          label: "Download for Android",
           href: ANDROID_APK_URL,
           meta: `Detected Android · Universal APK (v${ANDROID_VERSION}) · No account or USB debugging`
         },
@@ -143,18 +143,18 @@ function configureDownloadsForEnv(env) {
       }
     : {
         windows: {
-          label: "下载 Windows 联网安装器",
+          label: "下载 Windows 版",
           href: `${DOWNLOAD_BASE}Linzhuo-${WINDOWS_VERSION}-windows-online-setup.exe`,
-          meta: `Windows 10 / 11（x64 / x86）正式版 v${WINDOWS_VERSION} · Windows 7 SP1 兼容预览版`
+          meta: `适用于 Windows 10 / 11 · v${WINDOWS_VERSION}`
         },
         macos: {
-          label: "下载 macOS 通用版",
+          label: "下载 macOS 版",
           href: `${DOWNLOAD_BASE}Linzhuo-${MACOS_VERSION}-macos-universal.dmg`,
-          meta: `已识别 macOS · Apple 芯片与 Intel 通用（v${MACOS_VERSION}）· MIT 开源协议`
+          meta: `macOS 12 及以上，Apple 芯片与 Intel 通用 · v${MACOS_VERSION}`
         },
         linux,
         android: {
-          label: "下载 Android APK",
+          label: "下载 Android 版",
           href: ANDROID_APK_URL,
           meta: `已识别 Android · 通用 APK（v${ANDROID_VERSION}）· 免账号免 USB 调试`
         },
@@ -218,7 +218,7 @@ syncHeaderScroll();
 window.addEventListener("scroll", syncHeaderScroll, { passive: true });
 
 const bottomNavLinks = Array.from(document.querySelectorAll(".bottom-nav a[data-nav-target]"));
-const spySections = ["download", "features", "security", "faq"]
+const spySections = ["features", "download", "security", "faq"]
   .map(id => document.getElementById(id))
   .filter(Boolean);
 
@@ -337,12 +337,7 @@ if (promoVideo && videoFrame) {
   });
 }
 
-// 3. Reference table tabs (quality presets vs shortcuts)
-const refTabs = Array.from(document.querySelectorAll(".segmented-mini [role='tab']"));
-const refPanels = refTabs.map(tab => document.getElementById(tab.getAttribute("aria-controls")));
-wireTabGroup(refTabs, refPanels);
-
-// 4. Download platform tabs + explicit hash routing
+// 3. Download platform tabs + explicit hash routing
 let selectPlatform = () => {};
 if (platformList && platformTabs.length) {
   platformList.setAttribute("role", "tablist");

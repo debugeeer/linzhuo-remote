@@ -9,6 +9,12 @@
 - 如果公网检查超时，先核对 GitHub 最新版和源站日志。已发布版本不可重复构建覆盖。若仅记录版本步骤因 main 前移而失败，在最新 main 上用相同的 VERSION 和 NOTES 运行 python3 scripts/release/release.py render，检查差异后合入。
 - Win7 继续采用 scripts/windows-online/build.ps1 中单独固定的包和哈希。Android 同样独立发布。
 
+## 国内官网
+
+lz.zj-ai.cn 与 GitHub Pages 的中文版共用 website/zh/。website/build.ps1 的 ChinaOutput 会把中文页放到站点根目录，并改写资源地址，发布任务把这份结果放进签名目录。
+
+截图、视频封面和视频不在签名目录内，由镜像提供，地址为 https://yl.zj-ai.cn/linzhuo/site/，对应源站目录 /srv/linzhuo/site/。新增或更换这些文件时，需先手动上传。发布前检查会逐个确认文件可以访问，缺少时停止发布。
+
 ## 国内源站
 
 使用 Python 3.11 以上、cryptography、curl 和 systemd。部署前运行 python3 test_sync.py。将 common.py 和 sync.py 安装至 /usr/local/libexec/linzhuo-desktop/，两个同名服务与计时器文件安装至 /etc/systemd/system/。执行 systemctl daemon-reload 和 systemctl enable --now linzhuo-desktop-sync.timer。更新同步脚本需独立审查安装，源站不会执行发布包中的代码。

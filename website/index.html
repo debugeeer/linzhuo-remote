@@ -4,19 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4f7fc">
-  <meta name="description" content="Linzhuo 2.0 is an open-source (MIT), zero-account peer-to-peer LAN & private-mesh remote workspace combining DeskHub multi-device wall, 120 FPS / Smart H.265 / 4:4:4, Borderless KVM, Zero-SSH terminal & port forwarding, headless dual-pane file manager, zero-install wireless extended display, and a native Go MCP AI Hub.">
-  <meta property="og:title" content="Linzhuo · Open-Source LAN Remote Workspace">
-  <meta property="og:description" content="Same LAN, every screen right beside you. Zero accounts, zero cloud relays—DeskHub wall, Borderless KVM, wireless display, Zero-SSH tools & native Go MCP AI Hub across 6 platforms.">
-  <meta property="og:image" content="https://manibookmark.github.io/linzhuo-remote/assets/promo-poster-en.jpg">
+  <meta name="description" content="Control your Windows, macOS and Linux computers from another computer, phone or browser. Free, open source, no account and no cloud relay.">
+  <meta property="og:title" content="Linzhuo · Open-source remote desktop for your own network">
+  <meta property="og:description" content="Control your Windows, macOS and Linux computers from another computer, phone or browser. Free, open source, no account and no cloud relay.">
+  <meta property="og:image" content="https://manibookmark.github.io/linzhuo-remote/assets/social-en.png">
+  <meta name="twitter:card" content="summary_large_image">
   <meta property="og:url" content="https://manibookmark.github.io/linzhuo-remote/">
-  <title>Linzhuo · Open-Source Cross-Device LAN Remote Workspace</title>
+  <title>Linzhuo · Open-source remote desktop for your own network</title>
   <link rel="canonical" href="https://manibookmark.github.io/linzhuo-remote/">
   <link rel="alternate" hreflang="en" href="https://manibookmark.github.io/linzhuo-remote/">
-  <link rel="alternate" hreflang="zh-CN" href="https://manibookmark.github.io/linzhuo-remote/zh/">
+  <link rel="alternate" hreflang="zh-CN" href="https://lz.zj-ai.cn/">
   <link rel="alternate" hreflang="x-default" href="https://manibookmark.github.io/linzhuo-remote/">
   <link rel="icon" type="image/png" href="./assets/linzhuo-app-icon.png?v=offline1">
-  <link rel="stylesheet" href="./styles.css?v=2.0.0-r1">
-  <script src="./platforms.js?v=2.0.0" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=2.0.0-r2">
+  <script src="./platforms.js?v=2.0.0-r2" defer></script>
 </head>
 <body id="top">
   <a class="skip-link" href="#main">Skip to content</a>
@@ -31,10 +32,10 @@
         </span>
       </a>
       <nav class="site-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="#features">Features</a>
         <a class="nav-link" href="#download">Download</a>
-        <a class="nav-link" href="#features">Capabilities</a>
         <a class="nav-link" href="#security">Security</a>
-        <a class="nav-link" href="#updates">Updates &amp; FAQ</a>
+        <a class="nav-link" href="#faq">FAQ</a>
         <a class="nav-lang" href="./zh/" lang="zh-CN" hreflang="zh-CN">中文</a>
         <a class="nav-github" href="https://github.com/manibookmark/linzhuo-remote">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
@@ -48,30 +49,24 @@
         <div class="hero-copy">
           <a class="hero-eyebrow" href="#updates">
             <span class="eyebrow-badge">v2.0.0</span>
-            <span>Major release · DeskHub Wall, Borderless KVM, Wireless Display &amp; Native MCP</span>
+            <span>See what's new</span>
           </a>
-          <h1 id="hero-title"><span class="phrase">Same LAN,</span> <span class="phrase">every screen right beside you.</span></h1>
-          <p class="hero-subtitle">Replace half a dozen separate multi-device tools with one lightweight, open-source remote workspace—across <span class="phrase">Windows, macOS, Linux</span> and <span class="phrase">Android, iOS, HarmonyOS.</span></p>
+          <h1 id="hero-title">Remote desktop for your own network</h1>
+          <p class="hero-subtitle">Control your computers from another computer, a phone or a browser. Linzhuo is free and open source. It needs no account, and nothing passes through a cloud server.</p>
           <div class="hero-cta-group">
             <div class="hero-cta-row">
               <a class="btn-primary" id="hero-primary-cta" href="#download">Choose your platform <span aria-hidden="true">↓</span></a>
               <a class="btn-tonal" href="#showcase" data-watch-promo>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                <span>Watch 90s Walkthrough</span>
+                <span>Watch the 90-second video</span>
               </a>
             </div>
             <p class="hero-release-note" id="hero-meta-release">Desktop v2.0.0 (Windows / macOS / Linux) · Android v0.4.0 · iOS / HarmonyOS preview</p>
-            <div class="hero-trust-strip" aria-label="Core commitments">
-              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> MIT Open Source</span>
-              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> Zero Accounts</span>
-              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> Zero Cloud Relays</span>
-              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> Zero Telemetry</span>
-            </div>
-            <div class="hero-quick-links" aria-label="Quick links">
-              <a href="#download">All 6 platforms</a>
-              <a href="./offline/">Offline installers</a>
-              <a href="#ios">iOS install guide</a>
-              <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/PRIVACY.md">Privacy Policy</a>
+            <div class="hero-trust-strip" aria-label="Key points">
+              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> MIT licensed</span>
+              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> No account</span>
+              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> No cloud relay</span>
+              <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> No telemetry</span>
             </div>
           </div>
         </div>
@@ -87,15 +82,14 @@
                 <span class="video-play-circle" aria-hidden="true">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 21 12 7 20 7 4"/></svg>
                 </span>
-                <span>Watch 90s Linzhuo 2.0 Walkthrough</span>
+                <span>Watch the 90-second video</span>
               </span>
-              <span class="video-play-meta">1080p 60fps · DeskHub · KVM · Zero-SSH · Wireless Display · Native MCP</span>
             </button>
           </div>
           <div class="chapter-strip" role="group" aria-label="Jump to video chapter">
             <button type="button" class="chapter-btn" data-seek="7" aria-pressed="false">
               <span class="chapter-time">0:07</span>
-              <span class="chapter-label">DeskHub &amp; 4:4:4</span>
+              <span class="chapter-label">DeskHub Wall</span>
             </button>
             <button type="button" class="chapter-btn" data-seek="20" aria-pressed="false">
               <span class="chapter-time">0:20</span>
@@ -103,34 +97,89 @@
             </button>
             <button type="button" class="chapter-btn" data-seek="30" aria-pressed="false">
               <span class="chapter-time">0:30</span>
-              <span class="chapter-label">Zero-SSH Tools</span>
+              <span class="chapter-label">Terminal and files</span>
             </button>
             <button type="button" class="chapter-btn" data-seek="41" aria-pressed="false">
               <span class="chapter-time">0:41</span>
-              <span class="chapter-label">Wireless Display</span>
+              <span class="chapter-label">Wireless display</span>
             </button>
             <button type="button" class="chapter-btn" data-seek="56" aria-pressed="false">
               <span class="chapter-time">0:56</span>
-              <span class="chapter-label">Native MCP AI Hub</span>
+              <span class="chapter-label">AI Hub</span>
             </button>
             <button type="button" class="chapter-btn" data-seek="80" aria-pressed="false">
               <span class="chapter-time">1:20</span>
-              <span class="chapter-label">Security &amp; Lock</span>
+              <span class="chapter-label">Security</span>
             </button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Download & Compatibility Center -->
+    <section class="features-band" id="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2 id="features-title">What you can do with it</h2>
+            <p class="section-desc">These are screenshots of the real app with demo devices.</p>
+          </div>
+        </div>
+        <div class="shot-grid">
+          <article class="shot-card is-wide">
+            <img src="./assets/screens/wall-en.webp" width="1800" height="1410" alt="Four computers shown live in one Linzhuo window" loading="lazy">
+            <div class="shot-copy">
+              <h3>See every computer at once</h3>
+              <p>Live previews of your machines sit in one window. Click one to take over, or drop a file on it to send it.</p>
+            </div>
+          </article>
+          <article class="shot-card is-wide">
+            <img src="./assets/screens/remote-en.webp" width="1800" height="1125" alt="Controlling a workstation with the session toolbar open" loading="lazy">
+            <div class="shot-copy">
+              <h3>Take control of one</h3>
+              <p>Work at up to 4K 60 fps, or 1080p 120 fps on a wired network, with sound, clipboard and file transfer. The toolbar stays hidden at the left edge.</p>
+            </div>
+          </article>
+          <article class="shot-card">
+            <img src="./assets/screens/kvm-en.webp" width="1020" height="1065" alt="Choosing which computer sits on each edge of the screen" loading="lazy">
+            <div class="shot-copy">
+              <h3>One mouse, several computers</h3>
+              <p>Move the pointer off the edge of the screen and onto your other Windows PC or Mac. Copied text and screenshots come along.</p>
+            </div>
+          </article>
+          <article class="shot-card">
+            <img src="./assets/screens/display-en.webp" width="840" height="864" alt="QR code and PIN for connecting a tablet browser" loading="lazy">
+            <div class="shot-copy">
+              <h3>A tablet as a second screen</h3>
+              <p>Scan a QR code with an iPad, an Android tablet or a laptop. It opens in the browser, so there is nothing to install.</p>
+            </div>
+          </article>
+          <article class="shot-card">
+            <img src="./assets/screens/ai-hub-en.webp" width="1020" height="1065" alt="AI Hub settings with safety switches and authorized devices" loading="lazy">
+            <div class="shot-copy">
+              <h3>AI agents, with you in charge</h3>
+              <p>Codex CLI, Claude Code and other MCP clients can use the computers you authorize. Click, type or double-tap <kbd>Esc</kbd> to take over.</p>
+            </div>
+          </article>
+          <article class="shot-card is-full">
+            <img src="./assets/screens/files-en.webp" width="1740" height="912" alt="Two-pane file manager showing local and remote folders" loading="lazy">
+            <div class="shot-copy">
+              <h3>Skip the desktop when you don't need it</h3>
+              <p>Browse and move files between two computers side by side. You can also open a remote terminal or reach a service on a remote port, all over the same encrypted connection.</p>
+            </div>
+          </article>
+        </div>
+        <p class="features-more">Linzhuo also handles lock screens, computers without a monitor, Wake-on-LAN, recording and annotations. The <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/guide.md">feature guide</a> covers everything, including quality presets, shortcuts and ports.</p>
+      </div>
+    </section>
+
     <section class="download-band" id="download" aria-labelledby="download-title">
       <div class="wrap">
         <div class="section-head">
           <div>
-            <h2 id="download-title">Downloads &amp; Installation</h2>
-            <p class="section-desc">Pick your platform below. All desktop binaries are published via GitHub Actions with SHA-256 checksums; for air-gapped networks, use the <a href="./offline/">complete offline installers</a>.</p>
+            <h2 id="download-title">Download</h2>
+            <p class="section-desc">Choose your platform. For computers without internet access, use the <a href="./offline/">offline installers</a>.</p>
           </div>
-          <a class="inline-link" href="https://yl.zj-ai.cn/linzhuo/">China Fast Mirror <span aria-hidden="true">↗</span></a>
+          <a class="inline-link" href="https://yl.zj-ai.cn/linzhuo/">Mirror in China <span aria-hidden="true">↗</span></a>
         </div>
 
         <nav class="platform-tabs" aria-label="Choose operating system">
@@ -146,11 +195,11 @@
           <!-- Windows -->
           <section class="platform-panel" id="windows" aria-labelledby="tab-windows">
             <div class="platform-summary">
-              <h3>Windows Desktop Client</h3>
-              <p class="platform-release">Windows 10 / 11 (x64 &amp; x86) v2.0.0 · Windows 7 SP1 preview available</p>
-              <p>Run the online installer to automatically detect your Windows version and CPU architecture (including Win10 32-bit and Win7 SP1 x86/x64) and install the matching release.</p>
+              <h3>Windows</h3>
+              <p class="platform-release">Windows 10 / 11 v2.0.0 · Preview build for Windows 7 SP1</p>
+              <p>The installer picks the right version for your PC, including 32-bit Windows 10 and Windows 7 SP1.</p>
               <div class="platform-actions">
-                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-online-setup.exe">Download Windows Online Installer <span aria-hidden="true">↓</span></a>
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-online-setup.exe">Download the installer <span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
                   <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x64.exe">Win10 / 11 x64 Portable</a>
                   <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-windows-x86.exe">Win10 x86 Portable</a>
@@ -160,20 +209,20 @@
               </div>
             </div>
             <dl class="platform-facts">
-              <div><dt>Two-Way Control</dt><dd>Control Windows, macOS, Linux, and authorized Android phones; share your desktop with any desktop, mobile, or zero-install LAN browser client.</dd></div>
-              <div><dt>Runtime</dt><dd>Uses built-in Microsoft Edge WebView2 on Win10/11. If FFmpeg is absent on first launch, a verified ~39 MB runtime downloads automatically; afterwards it runs completely offline.</dd></div>
-              <div><dt>Unattended &amp; VDD</dt><dd>Installs <code>LinzhuoService</code> by default for lock-screen login, UAC prompts, and <code>Ctrl+Alt+Del</code>, with optional Parsec VDD for headless PCs and built-in LAN Network Exit.</dd></div>
+              <div><dt>First run</dt><dd>Windows builds are not code-signed yet, so SmartScreen may ask you to confirm. If FFmpeg is missing, Linzhuo downloads a verified 39 MB copy once.</dd></div>
+              <div><dt>Lock screen</dt><dd>The installer adds a background service, so you can sign in remotely and respond to administrator prompts.</dd></div>
+              <div><dt>No monitor</dt><dd>64-bit Windows 10 (1903 or later) and Windows 11 can add a virtual display.</dd></div>
             </dl>
           </section>
 
           <!-- macOS -->
           <section class="platform-panel" id="macos" aria-labelledby="tab-macos">
             <div class="platform-summary">
-              <h3>macOS Universal Client</h3>
-              <p class="platform-release">v2.0.0 · macOS 12.0+ (Apple Silicon &amp; Intel Universal)</p>
-              <p>Zero-copy <code>ScreenCaptureKit</code> + <code>VideoToolbox</code> H.264 / Smart H.265 streaming on macOS 12.3+, driverless <code>CGVirtualDisplay</code> headless virtual screens, and separate native/borderless fullscreen modes.</p>
+              <h3>macOS</h3>
+              <p class="platform-release">v2.0.0 · macOS 12 or later · Apple silicon and Intel</p>
+              <p>One app for every supported Mac. It can control other computers and be controlled.</p>
               <div class="platform-actions">
-                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-macos-universal.dmg">Download Universal DMG <span aria-hidden="true">↓</span></a>
+                <a class="btn-primary" href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-macos-universal.dmg">Download the DMG <span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
                   <a href="https://yl.zj-ai.cn/linzhuo/downloads/v2.0.0/Linzhuo-2.0.0-macos-universal.zip">ZIP Archive</a>
                   <a href="https://github.com/manibookmark/linzhuo-remote/releases/tag/v2.0.0">GitHub Release</a>
@@ -182,20 +231,20 @@
               </div>
             </div>
             <dl class="platform-facts">
-              <div><dt>Two-Way Parity</dt><dd>Full controller and host parity, including Borderless KVM controller support, driverless HiDPI virtual displays, macOS 13+ system audio, and one-click BlackHole 2ch remote mic setup.</dd></div>
-              <div><dt>First Launch</dt><dd>Drag <code>Linzhuo.app</code> to Applications. If Gatekeeper prompts for an unnotarized app, choose <strong>Open Anyway</strong> in Privacy &amp; Security or run <code>xattr -cr /Applications/Linzhuo.app</code>.</dd></div>
-              <div><dt>Permissions</dt><dd>Allow Local Network access. Controller-only mode needs no extra permissions; official releases reuse one persistent project signing certificate so in-app updates preserve grants.</dd></div>
+              <div><dt>First run</dt><dd>Drag Linzhuo to Applications. If macOS blocks it, open <strong>Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong>. You can also run <code>xattr -cr /Applications/Linzhuo.app</code>.</dd></div>
+              <div><dt>Permissions</dt><dd>Allow Local Network access. To let others control this Mac, also allow Screen Recording and Accessibility. Updates keep these permissions.</dd></div>
+              <div><dt>Sound</dt><dd>Sharing system sound needs macOS 13 or later.</dd></div>
             </dl>
           </section>
 
           <!-- Linux -->
           <section class="platform-panel platform-panel-wide" id="linux" aria-labelledby="tab-linux">
             <div class="platform-summary">
-              <h3>Linux Desktop (5 CPU Architectures)</h3>
-              <p class="platform-release">v2.0.0 · DEB / RPM / Portable tar.gz · amd64, arm64, loong64, mips64le, riscv64</p>
-              <p>Viewer runs in your local browser (WebRTC H.264); host supports both X11 and Wayland desktops exposing RemoteDesktop / ScreenCast portals.</p>
+              <h3>Linux</h3>
+              <p class="platform-release">v2.0.0 · DEB, RPM and portable packages · 5 CPU architectures</p>
+              <p>You control other computers from a browser on your Linux machine. To be controlled, it needs an X11 or Wayland desktop session.</p>
               <div class="platform-actions">
-                <a class="btn-primary" id="linux-primary-cta" href="https://yl.zj-ai.cn/linzhuo/downloads/linzhuo-linux-install.sh">Download Ubuntu / Debian Installer Script <span aria-hidden="true">↓</span></a>
+                <a class="btn-primary" id="linux-primary-cta" href="https://yl.zj-ai.cn/linzhuo/downloads/linzhuo-linux-install.sh">Download the Ubuntu / Debian script <span aria-hidden="true">↓</span></a>
                 <div class="secondary-links">
                   <a href="#linux-packages">Browse all 5 architectures</a>
                   <a href="https://yl.zj-ai.cn/linzhuo/downloads/Linzhuo-2.0.0-linux-amd64.tar.gz">Portable amd64 tar.gz</a>
@@ -204,12 +253,13 @@
               </div>
             </div>
             <dl class="platform-facts">
-              <div><dt>Signed APT Repo</dt><dd>On Ubuntu 24.04 / 26.04 or Debian 13 (amd64 / arm64), run <code>sudo bash ./linzhuo-linux-install.sh</code> to install and subscribe to signed automatic APT updates.</dd></div>
-              <div><dt>Package Formats</dt><dd>Use <strong>DEB</strong> for Ubuntu / Debian / Mint / Kylin, <strong>RPM</strong> for Fedora / RHEL / openEuler, or <strong>tar.gz</strong> for Arch / Alpine / UOS V20 and portable use.</dd></div>
-              <div><dt>Verified Scope</dt><dd>Verified on Ubuntu 26.04.1 GNOME Wayland (100% / 150% / 200% scaling), Kylin V10 SP1, and UOS V20 with Allow &amp; Remember, plain-text clipboard, and optional system audio.</dd></div>
+              <div><dt>Ubuntu, Debian</dt><dd>On Ubuntu 24.04 / 26.04 and Debian 13, run <code>sudo bash ./linzhuo-linux-install.sh</code>. This also sets up automatic updates.</dd></div>
+              <div><dt>Other systems</dt><dd>Use <strong>RPM</strong> for Fedora, RHEL and openEuler, or the <strong>portable package</strong> for Arch and Alpine.</dd></div>
+              <div><dt>Tested on</dt><dd>Ubuntu 26.04 with GNOME on Wayland, Kylin V10 SP1 and UOS V20. File transfer and remote microphone are not available on Linux yet.</dd></div>
             </dl>
 
-            <div class="panel-extra" id="linux-packages">
+            <details class="panel-extra fold" id="linux-packages">
+              <summary>All Linux packages and CPU architectures</summary>
               <div class="table-scroll">
                 <table class="data-table">
                   <caption>All 5 CPU architectures &amp; 3 package formats (v2.0.0) · Check with <code>uname -m</code></caption>
@@ -261,7 +311,7 @@
                   </tbody>
                 </table>
               </div>
-            </div>
+            </details>
           </section>
 
           <!-- Android -->
@@ -386,8 +436,8 @@
         </div>
 
         <!-- 6-Platform Capability Matrix -->
-        <div class="matrix-block" id="matrix">
-          <h3>6-Platform Capability Overview</h3>
+        <details class="fold matrix-block" id="matrix">
+          <summary>Compare all six platforms</summary>
           <div class="table-scroll">
             <table class="data-table matrix-table">
               <thead>
@@ -445,275 +495,84 @@
               </tbody>
             </table>
           </div>
-        </div>
+        </details>
       </div>
     </section>
 
-    <!-- Core Capabilities (4 Thematic Pillars) -->
-    <section class="features-band" id="features" aria-labelledby="features-title">
-      <div class="wrap">
-        <div class="section-head">
-          <div>
-            <h2 id="features-title">Four pillars of the 2.0 remote workspace</h2>
-            <p class="section-desc">Engineered for ultra-low-latency direct LAN and private-mesh workflows—bringing multi-machine control, headless tools, and supervised AI delegation into one binary.</p>
-          </div>
-        </div>
-
-        <div class="pillar-cards">
-          <article class="pillar-card">
-            <div class="pillar-head">
-              <div>
-                <p class="pillar-kicker"><span>01</span> <code>DeskHub · 120 FPS · 4:4:4</code></p>
-                <h3>Multi-Device Wall &amp; Pro Streaming</h3>
-              </div>
-            </div>
-            <p class="pillar-lead">Monitor every computer on your LAN in one adaptive grid and drop into razor-sharp, hardware-accelerated control in a single click.</p>
-            <ul class="pillar-points">
-              <li><strong>DeskHub Live Wall:</strong> Adaptive <code>Large / Medium / Compact</code> grid with managed thumbnail bandwidth, automatic off-screen lazy pause, and direct card or multi-host batch drag-and-drop file transfer.</li>
-              <li><strong>Zero-Copy Hardware Pipeline:</strong> DXGI + NVENC/QSV/AMF on Windows and ScreenCaptureKit + VideoToolbox on macOS, with local hardware cursor, Smart H.265 (auto-fallback to H.264), wired-LAN <code>120 FPS</code>, <code>4:4:4</code> sharp text mode, and host speaker auto-mute.</li>
-              <li><strong>Pro Left-Edge HUD:</strong> Multi-display hot-switch &amp; pop-out window, <code>Fit / 1:1 Pan / Fill</code> scaling, opt-in auto-match resolution, live FPS/RTT/Bitrate/Loss sparklines, HD PNG screenshots, local recording with audio, ephemeral annotations, and cross-OS Lock/Restart/Shut Down.</li>
-            </ul>
-          </article>
-
-          <article class="pillar-card">
-            <div class="pillar-head">
-              <div>
-                <p class="pillar-kicker"><span>02</span> <code>KVM · Wireless Display · Mobile</code></p>
-                <h3>Borderless Roaming &amp; Wireless Second Screen</h3>
-              </div>
-            </div>
-            <p class="pillar-lead">Move fluidly across physical screens without opening video, or turn any nearby tablet into an instant extended monitor.</p>
-            <ul class="pillar-points">
-              <li><strong>Borderless KVM Roaming:</strong> Glide across screen edges between paired Windows and macOS desktops (both Win &amp; Mac controllers supported) with async text &amp; PNG screenshot clipboard sync over TLS 1.3 and 4-layer anti-mis-trigger protection (<code>Ctrl+Alt+P</code> pause, <code>Ctrl+Alt+Home</code> / triple-<code>Esc</code> return).</li>
-              <li><strong>Zero-Install Wireless Extended Display:</strong> Click <strong>Wireless Display</strong> on the host status bar and scan a QR code or enter a 6-digit PIN in any iPad, phone, or laptop browser over WebRTC DTLS-SRTP. Extends Windows (Parsec VDD) or macOS (driverless <code>CGVirtualDisplay</code>) and auto-reverts on disconnect.</li>
-              <li><strong>Mobile-First Touch Ergonomics:</strong> Virtual touchpad &amp; direct-touch modes, two-finger pinch-zoom &amp; pan, quick-key strip, immersive landscape, Android Picture-in-Picture (PiP), and two-way phone-to-phone control.</li>
-            </ul>
-          </article>
-
-          <article class="pillar-card">
-            <div class="pillar-head">
-              <div>
-                <p class="pillar-kicker"><span>03</span> <code>Zero-Video · 0% Encoder Load</code></p>
-                <h3>Headless Dev &amp; Ops Toolkit</h3>
-              </div>
-            </div>
-            <p class="pillar-lead">Run shells, forward local web services, and move huge folders directly over paired TLS 1.3—without streaming video or waking the GPU encoder.</p>
-            <ul class="pillar-points">
-              <li><strong>Zero-SSH Remote Terminal:</strong> Full interactive multi-tab VT100/TUI PTY shell (<code>vim</code>, <code>htop</code>, <code>tmux</code>, PowerShell/Bash) with quick command snippets. Disabled by default on hosts until explicitly turned on in Settings.</li>
-              <li><strong>Encrypted TCP Port Forwarding:</strong> Map remote <code>127.0.0.1</code> services (one-click presets for ComfyUI <code>8188</code>, Ollama <code>11434</code>, Web Dev <code>3000</code>, Jupyter <code>8888</code>) to local <code>127.0.0.1</code> ports with zero SSH setup or firewall changes.</li>
-              <li><strong>Headless Dual-Pane File Manager:</strong> Side-by-side local &amp; remote directory browsing, drag-and-drop upload/download with no total size cap, inline image/text/log preview, and 2-step delete confirmation.</li>
-            </ul>
-          </article>
-
-          <article class="pillar-card">
-            <div class="pillar-head">
-              <div>
-                <p class="pillar-kicker"><span>04</span> <code>Native Go MCP · 18 Tools</code></p>
-                <h3>Supervised AI Hub Built into the Binary</h3>
-              </div>
-            </div>
-            <p class="pillar-lead">Let coding and desktop AI agents work across your authorized LAN machines under live visual supervision and instant human takeover.</p>
-            <ul class="pillar-points">
-              <li><strong>Zero-Dependency Single Binary:</strong> Embedded Go MCP server (stdio &amp; local Streamable HTTP bridge) ready for <strong>Antigravity</strong>, <strong>Codex CLI</strong>, and <strong>Claude Code</strong>—no Node.js runtime, no plaintext secrets in prompts.</li>
-              <li><strong>Cross-Device Automation &amp; Groups:</strong> 18 tools spanning device discovery, screenshots, <code>wait_for_change</code>, mouse/keyboard, clipboard, window/display switching, <code>send_file</code> / <code>fetch_file</code>, and <code>group_action</code> batch runs.</li>
-              <li><strong>Always Visible, Instant Takeover:</strong> Live blue AI virtual cursor overlay, default-on <strong>sensitive-app auto-pause guard</strong> (password managers, chat/banking apps, UAC), strict <code>--read-only</code> mode, redacted audit logs, and 1-second takeover via click, typing, or double-tap <code>Esc</code>.</li>
-            </ul>
-          </article>
-        </div>
-
-        <div class="secondary-strip" aria-label="Additional platform engineering highlights">
-          <article class="secondary-card">
-            <h3>Driverless macOS VDD &amp; Windows Service</h3>
-            <p>Native <code>CGVirtualDisplay</code> HiDPI virtual screens on macOS 12+; <code>LinzhuoService</code> lock-screen/UAC access, Screen Curtain (preview), Parsec VDD &amp; Wake-on-LAN on Windows.</p>
-          </article>
-          <article class="secondary-card">
-            <h3>Audio Picker &amp; Zero-Secret Backup</h3>
-            <p>Optional microphone/speaker selection plus 1-click JSON backup &amp; migration for aliases, groups, shortcuts, and terminal snippets—strictly zero credentials.</p>
-          </article>
-          <article class="secondary-card">
-            <h3>Private Mesh &amp; LAN Network Exit</h3>
-            <p>Works natively across Tailscale, ZeroTier, EasyTier &amp; WireGuard; optional LAN proxy exit sharing on Windows, macOS &amp; Linux.</p>
-          </article>
-          <article class="secondary-card">
-            <h3>Ed25519-Signed LAN Sync Updates</h3>
-            <p>Update your local machine and nearby trusted LAN desktops in one click with Ed25519 signature verification and SHA-256 checks.</p>
-          </article>
-        </div>
-
-        <!-- Compact Reference Switcher: Presets & Shortcuts -->
-        <div class="reference-box">
-          <div class="reference-head">
-            <h3>Quality Presets &amp; Default Shortcuts</h3>
-            <div class="segmented-mini" role="tablist" aria-label="Switch reference table">
-              <button type="button" role="tab" id="ref-tab-presets" aria-controls="ref-presets" aria-selected="true" data-ref="presets">Quality Presets (Live Switch)</button>
-              <button type="button" role="tab" id="ref-tab-shortcuts" aria-controls="ref-shortcuts" aria-selected="false" data-ref="shortcuts" tabindex="-1">Default Shortcuts (6 Editable)</button>
-            </div>
-          </div>
-          <div id="ref-presets" role="tabpanel" aria-labelledby="ref-tab-presets">
-            <div class="table-scroll">
-              <table class="data-table">
-                <thead>
-                  <tr><th scope="col">Preset</th><th scope="col">Best For</th><th scope="col">Max Resolution</th><th scope="col">Max FPS</th><th scope="col">Max Bitrate</th></tr>
-                </thead>
-                <tbody>
-                  <tr><th scope="row">Auto (Recommended)</th><td>Adaptive to display, GPU &amp; wired/Wi-Fi link</td><td>Adaptive</td><td>60 fps</td><td>Adaptive</td></tr>
-                  <tr><th scope="row">Original Quality</th><td>4K displays, code &amp; fine design detail</td><td>3840 × 2160</td><td>60 fps</td><td>14 Mbps</td></tr>
-                  <tr><th scope="row">Ultra 2.5K</th><td>Retina / 2K sharpness at 60 fps</td><td>2560 × 1600</td><td>60 fps</td><td>12 Mbps</td></tr>
-                  <tr><th scope="row">HD Smooth</th><td>Everyday office &amp; fast multi-host switching</td><td>1920 × 1080</td><td>60 fps</td><td>10 Mbps</td></tr>
-                  <tr><th scope="row">High Refresh 120 FPS</th><td>Ultra-smooth wired-LAN control (hardware encode)</td><td>1920 × 1080</td><td>120 fps</td><td>20 Mbps</td></tr>
-                  <tr><th scope="row">Balanced</th><td>Crisp view with lower bandwidth</td><td>1920 × 1080</td><td>30 fps</td><td>5 Mbps</td></tr>
-                  <tr><th scope="row">Saver</th><td>Weak Wi-Fi or older hardware</td><td>1280 × 720</td><td>30 fps</td><td>2.5 Mbps</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <p class="ref-note"><strong>Codec &amp; Chroma:</strong> Toggle <strong>Smart H.265 hardware encoding</strong> (auto-fallback to H.264), <strong>4:4:4 sharp text mode</strong> (2-second fallback to 4:2:0 if unsupported), and <strong>auto-match resolution</strong> under <strong>Settings → General</strong>.</p>
-          </div>
-          <div id="ref-shortcuts" role="tabpanel" aria-labelledby="ref-tab-shortcuts" hidden>
-            <div class="table-scroll">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Action</th>
-                    <th scope="col">Windows Default</th>
-                    <th scope="col">macOS Default</th>
-                    <th scope="col">Linux Default</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr><th scope="row">Toggle borderless fullscreen</th><td><kbd>F11</kbd></td><td><kbd>Ctrl+Cmd+F</kbd></td><td><kbd>F11</kbd> / <kbd>Ctrl+Alt+F</kbd></td></tr>
-                  <tr><th scope="row">Release keyboard &amp; mouse focus</th><td><kbd>F8</kbd></td><td><kbd>Ctrl+Cmd+Esc</kbd></td><td><kbd>F8</kbd> / <kbd>Ctrl+Alt+G</kbd></td></tr>
-                  <tr><th scope="row">Toggle remote microphone</th><td><kbd>Ctrl+Alt+M</kbd></td><td><kbd>Ctrl+Option+M</kbd></td><td><kbd>Ctrl+Alt+M</kbd></td></tr>
-                  <tr><th scope="row">Send Ctrl+Alt+Del (Windows)</th><td><kbd>Ctrl+Alt+End</kbd></td><td><kbd>Ctrl+Option+Delete</kbd></td><td><kbd>Ctrl+Alt+End</kbd></td></tr>
-                  <tr><th scope="row">Switch to previous host</th><td><kbd>Ctrl+Alt+←</kbd></td><td><kbd>Ctrl+Cmd+←</kbd></td><td><kbd>Ctrl+Alt+[</kbd></td></tr>
-                  <tr><th scope="row">Switch to next host</th><td><kbd>Ctrl+Alt+→</kbd></td><td><kbd>Ctrl+Cmd+→</kbd></td><td><kbd>Ctrl+Alt+]</kbd></td></tr>
-                </tbody>
-              </table>
-            </div>
-            <p class="ref-note"><strong>Rebind any of the 6 shortcuts under Settings → Input &amp; Shortcuts</strong> (with conflict detection; <code>Esc</code> stays remote in fullscreen). With Borderless KVM active, use <code>Ctrl+Alt+P</code> to pause/resume and <code>Ctrl+Alt+Home</code> or triple-tap <code>Esc</code> for emergency return.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Architecture & Security Boundaries -->
-    <section class="security-band" id="security" aria-labelledby="security-title">
-      <div class="wrap">
-        <div class="section-head">
-          <div>
-            <h2 id="security-title">Local-first architecture &amp; explicit security boundaries</h2>
-            <p class="section-desc">Every stream, shell, tunnel, file transfer, and AI action stays strictly between your own machines—with pinned certificates and opt-in host controls.</p>
-          </div>
-          <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/blob/main/PRIVACY.md">Read Privacy Policy <span aria-hidden="true">↗</span></a>
-        </div>
-
-        <div class="security-layout">
-          <div class="security-table-wrap">
-            <h3>Transport &amp; Permission Layers</h3>
-            <div class="table-scroll">
-              <table class="data-table">
-                <thead>
-                  <tr><th scope="col">Layer</th><th scope="col">Protocol / Port</th><th scope="col">Security Boundary</th></tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <th scope="row">Discovery</th>
-                    <td>LAN &amp; mesh UDP <code>48732</code></td>
-                    <td>Local network discovery only; fallback to <code>lanremote://</code> pairing links across subnets.</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Control &amp; Pro Tools</th>
-                    <td>TLS 1.3 + SHA-256 Pinning (<code>48731</code>)</td>
-                    <td>Secures signaling, Borderless KVM, remote terminal, TCP tunnels, headless files, and AI Hub trust sync.</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Media &amp; Input</th>
-                    <td>WebRTC P2P (DTLS-SRTP)</td>
-                    <td>End-to-end encrypted direct frames &amp; audio; zero central relay servers or session time caps.</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Browser Wireless Display</th>
-                    <td>Opt-in LAN listener (<code>48736</code>)</td>
-                    <td>Strictly same-LAN with QR / 6-digit PIN; link &amp; virtual extended screen are revoked immediately on stop.</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Host Tool Policies</th>
-                    <td>Explicit opt-in + Ed25519 updates</td>
-                    <td>Remote terminal is <strong>off by default</strong>; TCP forwarding binds strictly to <code>127.0.0.1</code> and blocks sensitive ports.</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="security-side">
-            <div class="trust-card">
-              <h3>Security &amp; Trust Overview</h3>
-              <p>Inspect and revoke every inbound session from the top of <strong>Settings → Host</strong>.</p>
-              <ul class="trust-list">
-                <li><span class="trust-dot" aria-hidden="true"></span><span>Live breakdown of active screen, terminal, tunnel, wireless display, KVM, and AI Hub connections.</span></li>
-                <li><span class="trust-dot" aria-hidden="true"></span><span>Per-peer trusted device revocation and redacted local audit log (zero secrets stored in logs).</span></li>
-                <li><span class="trust-dot is-danger" aria-hidden="true"></span><span><strong>2-step Emergency Lockdown:</strong> cut every remote session and lock the local screen in one click.</span></li>
-              </ul>
-            </div>
-
-            <div class="mcp-card">
-              <h3>Native Go MCP Quick Start</h3>
-              <p>Open <strong>Tools &amp; More → AI Hub (MCP)</strong> in the top bar to authorize trusted devices, then connect your AI agent with zero Node.js dependencies:</p>
-              <pre class="mcp-code"><code><span class="prompt">$</span> Linzhuo.exe mcp --hub auto
-<span class="prompt">$</span> lanremote mcp --hub auto --read-only</code></pre>
-              <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/mcp.md">Full MCP Setup Guide <span aria-hidden="true">↗</span></a>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 3-Step Getting Started Guide -->
     <section class="guide-band" id="guide" aria-labelledby="guide-title">
-      <div class="wrap guide-layout">
-        <div class="guide-intro">
-          <h2 id="guide-title">Connect in three steps</h2>
-          <p>Put both devices on the same LAN or private mesh (wired and Wi-Fi work seamlessly together)—no account sign-up required.</p>
-        </div>
+      <div class="wrap">
+        <h2 id="guide-title">Connect in three steps</h2>
+        <p class="guide-lead">Both devices need to be on the same network. Wired and Wi-Fi can be mixed.</p>
         <ol class="guide-steps">
           <li>
-            <h3>Enable sharing on the host</h3>
-            <p>Click <strong>Start Sharing</strong> on the host desktop (or Android / HarmonyOS phone) and grant Screen Recording &amp; input permissions when prompted on macOS, Linux Wayland, or mobile.</p>
+            <h3>Turn on sharing</h3>
+            <p>Open Linzhuo on the computer you want to control and click <strong>Start Sharing</strong>. macOS, Linux and phones will ask for screen permission.</p>
           </li>
           <li>
-            <h3>Select the device on the controller</h3>
-            <p>Pick it from <strong>Nearby Devices</strong>, or open <strong>Tools &amp; More → Manual Connect</strong> to paste the host's <code>lanremote://</code> pairing link across subnets, guest Wi-Fi, sideloaded iOS, or Tailscale.</p>
+            <h3>Pick the device</h3>
+            <p>On the other device, choose it under <strong>Nearby Devices</strong> and approve the request on the computer being controlled.</p>
           </li>
           <li>
-            <h3>Work across the full 2.0 toolkit</h3>
-            <p>Switch to <strong>DeskHub</strong> in the top bar for multi-machine monitoring and card file drops, click <strong>Wireless Display</strong> on the status bar to add a tablet screen, or open <strong>Tools &amp; More</strong> for Borderless KVM, Port Forwarding, and the native MCP AI Hub.</p>
+            <h3>Not listed?</h3>
+            <p>Copy the pairing link from the computer being controlled. Paste it under <strong>Tools &amp; More → Manual Connect</strong>. This also works over Tailscale and other mesh networks.</p>
           </li>
         </ol>
       </div>
     </section>
 
-    <!-- Updates & FAQ (Balanced Supporting Pane) -->
+    <section class="security-band" id="security" aria-labelledby="security-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2 id="security-title">Your screen stays between your devices</h2>
+            <p class="section-desc">Linzhuo connects your machines directly. You can check how it works in the source code.</p>
+          </div>
+        </div>
+        <ul class="security-points">
+          <li>
+            <h3>Encrypted connections</h3>
+            <p>TLS 1.3 protects control traffic and WebRTC encrypts video and sound. Each device's certificate fingerprint is checked.</p>
+          </li>
+          <li>
+            <h3>No server in the middle</h3>
+            <p>There is no account system, relay or usage tracking. To connect from outside, use your own VPN or mesh network.</p>
+          </li>
+          <li>
+            <h3>Sensitive tools need permission</h3>
+            <p>The remote terminal is off by default. AI control pauses when a password manager, banking app or system prompt appears.</p>
+          </li>
+          <li>
+            <h3>One switch to end everything</h3>
+            <p>Settings show who is connected. A single action disconnects everyone and locks the screen.</p>
+          </li>
+        </ul>
+        <div class="security-links">
+          <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/blob/main/PRIVACY.md">Privacy policy <span aria-hidden="true">↗</span></a>
+          <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/guide.md#protocols-ports-and-permissions">Protocols and ports <span aria-hidden="true">↗</span></a>
+          <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/security/policy">Report a vulnerability <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </section>
+
     <section class="help-band" id="updates" aria-labelledby="updates-title">
       <div class="wrap help-layout">
-        <aside class="help-aside" aria-label="Recent updates and upgrade guide">
+        <aside class="help-aside">
           <div class="help-aside-head">
-            <h2 id="updates-title">Recent Updates</h2>
-            <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/releases">All Releases ↗</a>
+            <h2 id="updates-title">Recent updates</h2>
+            <a class="inline-link" href="https://github.com/manibookmark/linzhuo-remote/releases">All releases <span aria-hidden="true">↗</span></a>
           </div>
           <div class="update-summary">
-            <ul class="release-highlights" aria-label="Recent desktop releases">
-              <li class="release-item"><div class="release-head"><span class="release-tag">v2.0.0</span><strong>Linzhuo 2.0 Major Release</strong></div><p>Introduces DeskHub multi-device live wall with card/batch file drop, Zero-Install LAN Browser &amp; Wireless Extended Display, Borderless KVM roaming (Win/Mac bidirectional + text/PNG clipboard + 4-layer anti-mis-trigger), Headless Dual-Pane File Manager with preview, interactive multi-tab Zero-SSH Terminal, Encrypted TCP Port Forwarding, and native single-binary Go MCP AI Hub with live cursor &amp; sensitive-app auto-pause. Also adds Smart H.265, 120 FPS, 4:4:4 sharp text, driverless macOS CGVirtualDisplay, HUD scaling, telemetry sparklines, screenshots, local recording, annotations, and power actions, Security &amp; Trust Overview with 2-step lockdown, audio device picker, zero-secret config backup, full English/Chinese UI, redesigned topbar Tools menu &amp; 4-tab Settings, and MIT license restoration.</p></li>
-              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.79</span><strong>Live Permission Editing &amp; Clipboard Parity</strong></div><p>Edit and save host access permissions during active sessions, hardened Windows unattended service policy storage, improved diagnostics, and cross-platform clipboard sync fixes for freshly booted Windows hosts.</p></li>
-              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.77</span><strong>Minimalist UI &amp; Privacy Controls</strong></div><p>Light/dark/system UI, persistent local device groups, opt-in Screen Curtain (preview), Lock on Disconnect, Tailscale discovery improvements, and macOS/Linux LAN Network Exit.</p></li>
-              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.32</span><strong>Folder Transfer, Hardware Cursor &amp; Hot Standby</strong></div><p>Unlimited multi-file and folder copy/paste, zero-latency Windows local hardware cursor, 3-minute session standby, and default unattended service installation.</p></li>
+            <ul class="release-highlights">
+              <li class="release-item"><div class="release-head"><span class="release-tag">v2.0.0</span><strong>Linzhuo 2.0</strong></div><p>Adds the DeskHub Wall, Borderless KVM, wireless display, file manager, remote terminal, port forwarding and AI Hub. Also adds 120 fps, sharper text, recording, an English interface and a security overview.</p></li>
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.79</span><strong>Permissions and clipboard</strong></div><p>Change access permissions while someone is connected. Fixes clipboard sync on freshly started Windows PCs.</p></li>
+              <li class="release-item"><div class="release-head"><span class="release-tag">v1.0.77</span><strong>New look and privacy controls</strong></div><p>Adds light and dark themes, device groups, lock on disconnect and a preview of the privacy screen.</p></li>
             </ul>
-
             <details class="upgrade-disclosure">
-              <summary>How to upgrade on each platform</summary>
+              <summary>How to update</summary>
               <div class="upgrade-methods">
-                <p><strong>Windows 10 / 11 &amp; macOS:</strong> Click the top-bar update pill or go to <strong>Settings → Updates &amp; Diagnostics</strong> to update locally or sync-upgrade nearby LAN desktops (Ed25519 verified). macOS reuses a persistent project signing certificate so permissions stay intact.</p>
-                <p><strong>Windows 7 SP1 Preview:</strong> Automatically checks matching architecture updates; enable idle auto-install under Help.</p>
-                <p><strong>Linux / Android / iOS:</strong> Ubuntu/Debian script subscribers update via signed APT; manual packages overwrite in place; Android upgrades in place with the official APK; iOS installs the latest IPA from GitHub Actions.</p>
+                <p><strong>Windows 10 / 11 and macOS:</strong> Click the update notice at the top of the app, or open <strong>Settings → Updates &amp; Diagnostics</strong>.</p>
+                <p><strong>Linux:</strong> The Ubuntu and Debian script sets up automatic APT updates. Install other packages over the old version.</p>
+                <p><strong>Android and iOS:</strong> Install the new APK or IPA over the old version.</p>
               </div>
             </details>
           </div>
@@ -721,52 +580,40 @@
 
         <div class="faq-pane" id="faq">
           <div class="faq-head">
-            <h2>Frequently Asked Questions</h2>
+            <h2>Common questions</h2>
           </div>
           <div class="faq-list">
             <details>
-              <summary>How do Zero-Install LAN Browser Direct and Wireless Extended Display work?</summary>
-              <p>Click <strong>Wireless Display</strong> on the host computer's top local status bar, choose <strong>Wireless Extended Display</strong> or <strong>Browser Remote</strong>, and scan the QR code or enter the 6-digit PIN in Safari, Chrome, or Edge on any phone, iPad, tablet, or laptop on the same LAN. Media stays end-to-end encrypted via WebRTC DTLS-SRTP and links expire immediately when stopped.</p>
-              <p>Extended display uses Parsec VDD on Windows and driverless <code>CGVirtualDisplay</code> on macOS 12+, automatically removing the virtual monitor on disconnect. Mobile browsers get virtual touchpad and direct-touch modes, two-finger pinch-zoom &amp; pan, a quick-key bar, and immersive landscape.</p>
+              <summary>Can I connect over the internet?</summary>
+              <p>Yes, if both devices are on your own VPN or mesh network, such as Tailscale, ZeroTier, EasyTier or WireGuard. Linzhuo does not run a relay service.</p>
             </details>
             <details>
-              <summary>Where are AI Hub, Borderless KVM, Port Forwarding, and Manual Connect in 2.0?</summary>
-              <p>In 2.0, Settings has been streamlined into 4 tabs (<strong>General</strong>, <strong>Host</strong>, <strong>Input &amp; Shortcuts</strong>, and <strong>Updates &amp; Diagnostics</strong>, plus <strong>Network Exit</strong> on supported platforms). Everyday multi-device tools—<strong>Borderless KVM</strong>, <strong>Port Forwarding</strong>, <strong>AI Hub (MCP)</strong>, <strong>Manual Connect</strong>, and <strong>Local Logs</strong>—now live together in the top bar's <strong>Tools &amp; More</strong> icon menu.</p>
+              <summary>Why does Windows or macOS show a warning?</summary>
+              <p>The Windows builds are not code-signed yet, so SmartScreen may ask you to confirm. The macOS app is not notarized by Apple. Open <strong>System Settings → Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong>.</p>
+              <p>You can compare your download with the published SHA-256 checksums first.</p>
             </details>
             <details>
-              <summary>How does the native Go MCP AI Hub work, and how do I prevent unwanted AI actions?</summary>
-              <p>Linzhuo embeds a zero-dependency Go MCP server (stdio <code>Linzhuo.exe mcp --hub auto</code> and a local Streamable HTTP bridge) for Antigravity, Codex CLI, and Claude Code. Open <strong>Tools &amp; More → AI Hub (MCP)</strong>, authorize trusted devices, and copy the secret-free setup prompt—pairing links and Bearer tokens are never exposed to the LLM.</p>
-              <p>While an agent operates, your screen displays a live blue AI cursor overlay and action banner. Click anywhere, type, or double-tap <code>Esc</code> to take over in 1 second. A default-on <strong>sensitive-app guard</strong> auto-pauses on password managers, chat/banking apps, and UAC prompts, alongside strict <code>--read-only</code> mode and redacted audit logs. See the <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/mcp.md">MCP Guide ↗</a>.</p>
+              <summary>My devices can't find each other. What should I check?</summary>
+              <p>Make sure sharing is on and both devices use the same network. Guest Wi-Fi often blocks devices from seeing each other. In that case, paste the pairing link under <strong>Tools &amp; More → Manual Connect</strong>.</p>
+              <p>If a firewall is active, allow TCP and UDP port <code>48731</code>. Discovery uses UDP port <code>48732</code>.</p>
             </details>
             <details>
-              <summary>How do Borderless KVM, Zero-SSH Terminal, Port Forwarding, and Headless Files stay secure?</summary>
-              <p>All four tools reuse Linzhuo's paired TLS 1.3 channel with SHA-256 certificate pinning and never leave your LAN or private mesh. Borderless KVM installs zero input hooks when disabled and enforces four anti-mis-trigger protections plus <code>Ctrl+Alt+P</code> pause and <code>Ctrl+Alt+Home</code> / triple-tap <code>Esc</code> emergency return.</p>
-              <p>Zero-SSH Remote Terminal is off by default on hosts until explicitly enabled under <strong>Settings → Host → Remote Terminal &amp; Port Forwarding</strong>; Encrypted TCP Port Forwarding only maps remote <code>127.0.0.1</code> services to local <code>127.0.0.1</code> ports while blocking sensitive ports and lateral pivoting; the Headless Dual-Pane File Manager transfers and previews files without starting video capture.</p>
+              <summary>Can I reach a locked PC or one without a monitor?</summary>
+              <p>Yes on Windows 10 and 11. The installer adds a service that works on the lock screen and with administrator prompts. 64-bit PCs without a monitor can add a virtual display. A sleeping PC can be woken with Wake-on-LAN if it supports it.</p>
+              <p>On macOS 12 and later, Linzhuo can create a virtual display without an extra driver. Someone must be signed in.</p>
             </details>
             <details>
-              <summary>Why are there no cloud relays? Can I connect over the internet?</summary>
-              <p>Linzhuo keeps all screen frames, audio, clipboard data, shells, and files strictly between your own machines with zero accounts and zero central relay servers. For internet access, pair Linzhuo with your own private mesh such as Tailscale, ZeroTier, EasyTier, or WireGuard—nearby discovery and <code>lanremote://</code> pairing links work directly over private mesh interfaces.</p>
+              <summary>How do I stop an AI agent?</summary>
+              <p>Click the screen, type, or double-tap <kbd>Esc</kbd>. You can also limit agents to viewing only. Setup and permissions are explained in the <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/mcp.md">MCP guide</a>.</p>
             </details>
             <details>
-              <summary>Can Linzhuo control locked or headless Windows / macOS computers?</summary>
-              <p>Yes. The Windows 10/11 installer enables <code>LinzhuoService</code> by default for lock-screen login, <code>Ctrl+Alt+Del</code>, UAC prompts, and post-RDP console sessions; headless 64-bit Win10 (1903+)/11 PCs can install WHQL-signed Parsec VDD, and sleeping PCs can be woken via Wake-on-LAN. On macOS 12+, Linzhuo creates driverless HiDPI virtual displays natively via <code>CGVirtualDisplay</code> with no third-party drivers.</p>
-            </details>
-            <details>
-              <summary>Where is the remote control toolbar, and how do macOS fullscreen &amp; shortcuts work?</summary>
-              <p>Desktop sessions use a <strong>left-edge auto-hiding frosted HUD</strong> that stays clear of the macOS menu bar, browser tabs, and scrollbars—hover the left center edge to reveal it, or click the pin icon to keep it open. On macOS, the green traffic-light window fullscreen stays independent from borderless remote fullscreen (default <code>Ctrl+Cmd+F</code>, which passes <code>Esc</code> to the remote host). Customize all 6 shortcuts under <strong>Settings → Input &amp; Shortcuts</strong>.</p>
+              <summary>Where is the toolbar during a session?</summary>
+              <p>Move the pointer to the middle of the left edge. Use the pin to keep it open. Shortcuts can be changed under <strong>Settings → Input &amp; Shortcuts</strong>.</p>
             </details>
             <details id="harmony-record">
               <summary>What is the current verification status for iOS and HarmonyOS?</summary>
               <p><strong>iOS / iPadOS 15+:</strong> Native Swift controller IPA builds automatically via GitHub Actions (TrollStore permanent build with LAN discovery, plus Sideloadly/AltStore build), supporting Tailscale / MagicDNS and mute-bypass audio; Safari also works zero-install as a wireless extended display.</p>
               <p><strong>HarmonyOS API 26+:</strong> Verified on HUAWEI Pura X (HarmonyOS 7.0.0.111) over Wi-Fi discovering Windows hosts, decoding 2560 × 1440 H.264 video, and sending touch input. Reverse view-only sharing is tested; tablet and <code>2in1</code> PC targets await physical device verification.</p>
-            </details>
-            <details>
-              <summary>What if two devices cannot discover each other on the LAN?</summary>
-              <p>Confirm sharing is enabled on the host and check <strong>Settings → Host → Allowed Networks</strong> (defaults to all private networks). Local discovery uses UDP <code>48732</code>; if guest Wi-Fi isolation, cross-subnet routing, or a firewall blocks broadcast, paste the host's <code>lanremote://</code> pairing link via <strong>Tools &amp; More → Manual Connect</strong> and allow TCP/UDP port <code>48731</code>.</p>
-            </details>
-            <details>
-              <summary>How do I switch between English and Chinese, or install on an air-gapped network?</summary>
-              <p>Linzhuo automatically follows your OS language and lets you switch anytime under <strong>Settings → General → Language</strong> without dropping active sessions. For air-gapped machines with no internet access, download the <a href="./offline/">complete offline installer bundles</a> (which include the verified FFmpeg runtime) and transfer them over USB or LAN.</p>
             </details>
           </div>
         </div>
@@ -784,17 +631,17 @@
             <span class="brand-cn" lang="zh-CN">邻桌</span>
           </span>
         </a>
-        <p>MIT License · Zero-account peer-to-peer LAN &amp; private-mesh remote workspace</p>
+        <p>Open-source remote desktop for your own network</p>
       </div>
       <nav class="footer-nav" aria-label="Project links">
-        <a href="https://github.com/manibookmark/linzhuo-remote">GitHub Source</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote">Source code</a>
         <a href="https://github.com/manibookmark/linzhuo-remote/releases">Releases</a>
-        <a href="https://yl.zj-ai.cn/linzhuo/">China Mirror</a>
-        <a href="./offline/">Offline Bundles</a>
-        <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/docs/mcp.md">MCP Guide</a>
-        <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/PRIVACY.md">Privacy Policy</a>
+        <a href="./offline/">Offline installers</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/tree/main/docs">Documentation</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/issues">Report a problem</a>
+        <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/PRIVACY.md">Privacy</a>
         <a href="https://github.com/manibookmark/linzhuo-remote/blob/main/LICENSE">MIT License</a>
-        <a href="./assets/OFL-Yongle.txt">Font License</a>
+        <a href="./assets/OFL-Yongle.txt">Font license</a>
         <a href="./zh/" lang="zh-CN" hreflang="zh-CN">简体中文</a>
       </nav>
     </div>
@@ -806,13 +653,13 @@
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/></svg>
       <span>Home</span>
     </a>
-    <a href="#download" data-nav-target="download">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
-      <span>Download</span>
-    </a>
     <a href="#features" data-nav-target="features">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
       <span>Features</span>
+    </a>
+    <a href="#download" data-nav-target="download">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+      <span>Download</span>
     </a>
     <a href="#security" data-nav-target="security">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
